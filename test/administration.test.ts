@@ -8,10 +8,10 @@ import { openAdministration } from "../src/administration.ts";
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
 
-function form(path: string, fields: Record<string, string>, formOrigin = origin) {
+function form(path: string, fields: Record<string, string>, formOrigin = origin, cookie = "") {
   return new Request(origin + path, {
     method: "POST",
-    headers: { Origin: formOrigin },
+    headers: { Origin: formOrigin, Cookie: cookie },
     body: new URLSearchParams(fields),
   });
 }
@@ -43,6 +43,87 @@ test("the first-run form asks for the installer code without revealing it", asyn
   assert.match(page, /name="setupCode"/);
   assert.ok(app.setupCode);
   assert.ok(!page.includes(app.setupCode));
+});
+
+test("only a signed-in administrator can pair a wall display, and its access survives a server restart", async (t) => {
+  const fixture = householdFixture(t);
+  let { app } = fixture;
+  const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const post = (path: string, fields: Record<string, string>, cookie = "") => app.handle(form(path, fields, origin, cookie));
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const signIn = () => post("/sign-in", { password });
+  let admin = (await signIn()).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(admin);
+
+  assert.equal((await send("/wall/calendar")).status, 403);
+  assert.equal((await send("/wall/calendar", admin)).status, 403);
+  assert.equal((await post("/wall/connect", { serverUrl: "https://another.example" })).status, 400);
+  const connect = await post("/wall/connect", { serverUrl: origin + "/" });
+  const wallCookie = connect.headers.get("set-cookie") ?? "";
+  assert.match(wallCookie, /Secure/);
+  assert.match(wallCookie, /HttpOnly/);
+  assert.match(wallCookie, /Max-Age=[1-9]/);
+  const wall = wallCookie.split(";")[0];
+  const waiting = await (await send("/wall", wall)).text();
+  const code = waiting.match(/<code[^>]*>([A-F0-9-]+)<\/code>/)?.[1];
+  assert.ok(code);
+  assert.equal((await send("/wall/calendar", wall)).status, 403);
+  assert.equal((await post("/admin/displays", { code }, wall)).status, 403);
+  assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
+  assert.equal((await post("/admin/displays", { code }, admin)).status, 400);
+  assert.equal((await send("/wall", wall)).headers.get("location"), "/wall/calendar");
+  assert.equal((await send("/admin", wall)).headers.get("location"), "/sign-in");
+  assert.match(await (await send("/wall/calendar", wall)).text(), /No events this month/);
+
+  app = fixture.restart();
+  assert.equal((await send("/wall/calendar", wall)).status, 200);
+  admin = (await signIn()).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(admin);
+  const management = await (await send("/admin", admin)).text();
+  const displayId = management.match(/name="displayId" value="(\d+)"/)?.[1];
+  assert.ok(displayId);
+  assert.equal((await post("/admin/displays/revoke", { displayId }, wall)).status, 403);
+  assert.equal((await post("/admin/displays/revoke", { displayId }, admin)).status, 303);
+  assert.equal((await send("/wall/calendar", wall)).status, 403);
+  assert.match(await (await send("/wall", wall)).text(), /Server URL/);
+});
+
+test("a pairing code expires and the month view follows the household date across a year boundary", async (t) => {
+  const { app } = householdFixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-01-01T03:00:00Z") });
+  const post = (path: string, fields: Record<string, string>, cookie = "") => app.handle(form(path, fields, origin, cookie));
+  const send = async (path: string, cookie: string) => {
+    const response = await app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+    return response.text();
+  };
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const admin = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(admin);
+
+  async function startPairing() {
+    const response = await post("/wall/connect", { serverUrl: origin });
+    const cookie = response.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie);
+    const code = (await send("/wall", cookie)).match(/<code[^>]*>([A-F0-9-]+)<\/code>/)?.[1];
+    assert.ok(code);
+    return { cookie, code };
+  }
+
+  const expired = await startPairing();
+  t.mock.timers.tick(5 * 60 * 1000);
+  assert.equal((await post("/admin/displays", { code: expired.code }, admin)).status, 400);
+  assert.match(await send("/wall", expired.cookie), /Server URL/);
+  const { code, cookie } = await startPairing();
+  assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
+
+  const december = await send("/wall/calendar", cookie);
+  assert.match(december, /<h1>December 2025<\/h1>/);
+  assert.match(december, /aria-current="date"[^>]*datetime="2025-12-31"/);
+  assert.match(december, /href="\/wall\/calendar\?month=2026-01"[^>]*>Next month/);
+  const january = await send("/wall/calendar?month=2026-01", cookie);
+  assert.match(january, /<h1>January 2026<\/h1>/);
+  assert.match(january, /href="\/wall\/calendar\?month=2025-12"[^>]*>Previous month/);
+  assert.match(january, /href="\/wall\/calendar"[^>]*>Today/);
 });
 
 test("only the installer code can claim the installation once", async (t) => {

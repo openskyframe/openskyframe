@@ -1,24 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { firefox } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
 
-function testCertificates(directory: string) {
-  const openssl = (...args: string[]) => execFileSync("openssl", args, { cwd: directory, stdio: "ignore" });
-  openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=OpenSkyframe Browser Test CA",
-    "-keyout", "ca.key", "-out", "ca.pem", "-addext", "basicConstraints=critical,CA:TRUE",
-    "-addext", "keyUsage=critical,keyCertSign,cRLSign");
-  openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=OpenSkyframe browser test",
-    "-keyout", "server.key", "-out", "server.csr");
-  writeFileSync(join(directory, "server.ext"), "subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n");
-  openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
-    "-days", "1", "-extfile", "server.ext", "-out", "server.pem");
-  return { certPath: join(directory, "server.pem"), keyPath: join(directory, "server.key"), caPath: join(directory, "ca.pem") };
-}
+import { launchTrustedFirefox, testCertificates } from "./support.ts";
 
 test("a browser trusts the server, claims the administrator, and signs in after restart", { timeout: 60_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-browser-"));
@@ -37,11 +25,7 @@ test("a browser trusts the server, claims the administrator, and signs in after 
   const setupCode = server.setupCode;
   assert.ok(setupCode);
 
-  const profile = join(directory, "firefox");
-  mkdirSync(profile);
-  execFileSync("certutil", ["-N", "--empty-password", "-d", `sql:${profile}`], { stdio: "ignore" });
-  execFileSync("certutil", ["-A", "-d", `sql:${profile}`, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", certificates.caPath], { stdio: "ignore" });
-  browser = await firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false });
+  browser = await launchTrustedFirefox(join(directory, "firefox"), certificates.caPath);
   const page = await browser.newPage();
   await page.goto(server.origin);
   await page.getByRole("heading", { name: "Claim this installation" }).waitFor();

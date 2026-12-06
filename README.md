@@ -40,7 +40,13 @@ On the administrator's browser, open the HTTPS URL printed on the server console
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 
-## Check the setup flow
+## Pair a wall display
+
+Use a separate browser profile or device on the same trusted HTTPS server. On the wall browser, open the server's `/wall` page. Enter the server's HTTPS URL and choose **Connect display**. In the signed-in administrator browser, enter the displayed pairing code under **Wall displays** and choose **Approve display**. The code expires after five minutes and can be used once.
+
+Bookmark `/wall` or set it as the wall browser's startup page. Use a regular browser profile that keeps cookies so it can reopen the current month after restarting. To remove a display's access, choose **Revoke** beside it in Household administration.
+
+## Check setup and pairing
 
 ```bash
 npm ci
@@ -48,11 +54,11 @@ npm run typecheck
 npm test
 ```
 
-For the real-browser restart test, use a host where local TCP listeners and Firefox can run. The test uses OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in an isolated Firefox profile.
+For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles.
 
 ```bash
 npx playwright-core install firefox
 npm run test:browser
 ```
 
-The browser test uses loopback. To verify the separate-device acceptance criterion, run the setup from another device on the LAN using the server's configured HTTPS address. After claiming the administrator, restart the server and confirm that the same password opens the saved household timezone.
+The browser tests use loopback and require no touchscreen. To verify direct LAN access, use the server's configured HTTPS address from another device. After claiming the administrator, restart the server and confirm that the same password opens the saved household timezone.

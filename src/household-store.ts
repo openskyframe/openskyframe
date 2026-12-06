@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { prepareDisplayPairing } from "./display-pairing.ts";
 
 interface Household {
   administrator: { passwordHash: string; salt: string };
@@ -43,7 +44,9 @@ export function openHouseholdStore(directory: string) {
       ON CONFLICT (singleton) DO NOTHING
     `);
 
+    const displays = prepareDisplayPairing(database);
     return {
+      displays,
       household(): Household | undefined {
         const row = read.get();
         if (!row) return undefined;

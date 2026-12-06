@@ -4,12 +4,13 @@ function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-export function adminPage(title: string, content: string) {
+export function adminPage(title: string, content: string, refresh = false) {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  ${refresh ? '<meta http-equiv="refresh" content="3">' : ""}
   <title>${title} · OpenSkyframe</title>
   <style>
     :root { color: #142638; background: #e5eff8; font: 17px/1.5 system-ui, sans-serif; }
@@ -36,6 +37,11 @@ export function adminPage(title: string, content: string) {
     :focus-visible { outline: 3px solid #2973af; outline-offset: 3px; }
     .help { color: #445d73; font-size: .9rem; }
     .error { padding: 8px 12px; border-radius: 8px; background: #fceaea; color: #7d242a; }
+    .actions { margin-top: 24px; }
+    .displays { list-style: none; padding: 0; }
+    .displays li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .displays li + li { margin-top: 8px; }
+    output { display: block; margin-bottom: 16px; font-size: 1.5rem; font-weight: 700; }
     @media (prefers-reduced-transparency: reduce) { .brand { background: #f4f8fc; backdrop-filter: none; } }
   </style>
 </head>
@@ -69,11 +75,46 @@ export function signInPage(error?: string) {
     <form method="post" action="/sign-in">
       <label>Administrator password<input name="password" type="password" required maxlength="${administratorPasswordLength.max}" autocomplete="current-password"></label>
       <button type="submit">Sign in</button>
+    </form>
+    <p class="actions"><a href="/wall">Set up a wall display</a></p>`);
+}
+
+export function householdPage(timezone: string, displays: number[], error?: string, approved = false) {
+  return adminPage("Household administration", `
+    <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
+    <h2>Wall displays</h2>
+    <p>Open <a href="/wall">the wall display page</a> on the display browser and enter the code it shows below.</p>
+    ${errorMessage(error)}
+    ${approved ? '<p role="status">Wall display approved.</p>' : ""}
+    <form method="post" action="/admin/displays">
+      <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+      <button type="submit">Approve display</button>
+    </form>
+    ${displays.length ? `<ul class="displays">${displays.map((id) => `
+      <li>Wall display ${id}
+        <form method="post" action="/admin/displays/revoke">
+          <input type="hidden" name="displayId" value="${id}">
+          <button type="submit" aria-label="Revoke wall display ${id}">Revoke</button>
+        </form>
+      </li>`).join("")}</ul>` : ""}
+    <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
+}
+
+export function connectDisplayPage(error?: string) {
+  return adminPage("Connect this wall display", `
+    <p>Enter the HTTPS server address for this installation.</p>
+    ${errorMessage(error)}
+    <form method="post" action="/wall/connect">
+      <label>Server URL<input name="serverUrl" type="url" required autocomplete="url" spellcheck="false" inputmode="url"></label>
+      <button type="submit">Connect display</button>
     </form>`);
 }
 
-export function householdPage(timezone: string) {
-  return adminPage("Household administration", `
-    <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
-    <form method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
+export function waitingForDisplayApprovalPage(code: string) {
+  const formatted = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
+  return adminPage("Pair this wall display", `
+    <p>Enter this code in Household administration within 5 minutes.</p>
+    <output><code>${escapeHtml(formatted)}</code></output>
+    <p>This page opens the calendar when the administrator approves the display.</p>
+    <a href="/wall">Check approval</a>`, true);
 }

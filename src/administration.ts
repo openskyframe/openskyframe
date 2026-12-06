@@ -1,7 +1,10 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import {
+  adminPage, connectDisplayPage, householdPage, setupPage, signInPage, waitingForDisplayApprovalPage,
+} from "./admin-view.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
+import { monthPage } from "./month-view.ts";
 
 const headers = {
   "Cache-Control": "no-store",
@@ -24,6 +27,27 @@ function digest(value: string) {
   return createHash("sha256").update(value).digest();
 }
 
+function credentialHash(request: Request, name: string) {
+  const value = request.headers.get("cookie")?.split(";")
+    .map((part) => part.trim()).find((part) => part.startsWith(name + "="));
+  const token = value?.slice(name.length + 1);
+  return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? digest(token).toString("hex") : undefined;
+}
+
+function cookie(name: string, token: string, maxAge: number) {
+  return `${name}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
+}
+
+function matchesServerAddress(value: string, origin: string) {
+  try {
+    const url = new URL(value);
+    return url.origin === origin && url.protocol === "https:" && !url.username && !url.password
+      && !url.search && !url.hash && (url.pathname === "/" || url.pathname === "/wall");
+  } catch {
+    return false;
+  }
+}
+
 function passwordHash(password: string, salt: Buffer) {
   return new Promise<Buffer>((resolve, reject) => {
     scrypt(password, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 160 * 1024 * 1024 }, (error, hash) => {
@@ -39,22 +63,13 @@ export function openAdministration({ directory, origin }: { directory: string; o
   let checkingPassword = false;
   const sessions = new Map<string, number>();
   const sessionCookie = "__Host-openskyframe-admin";
+  const displayCookie = "__Host-openskyframe-wall";
   const sessionDuration = 8 * 60 * 60;
-
-  function sessionId(request: Request) {
-    const value = request.headers.get("cookie")?.split(";")
-      .map((part) => part.trim()).find((part) => part.startsWith(sessionCookie + "="));
-    const token = value?.slice(sessionCookie.length + 1);
-    return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? digest(token).toString("hex") : undefined;
-  }
+  const displayCookieDuration = 365 * 24 * 60 * 60;
 
   function activeSession(request: Request) {
-    const id = sessionId(request);
+    const id = credentialHash(request, sessionCookie);
     return id !== undefined && (sessions.get(id) ?? 0) > Date.now();
-  }
-
-  function cookie(token: string, maxAge: number) {
-    return `${sessionCookie}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
   }
 
   async function claim(request: Request) {
@@ -103,14 +118,62 @@ export function openAdministration({ directory, origin }: { directory: string; o
       for (const [id, expiry] of sessions) {
         if (expiry <= now) sessions.delete(id);
       }
-      const previousSession = sessionId(request);
+      const previousSession = credentialHash(request, sessionCookie);
       if (previousSession) sessions.delete(previousSession);
       const token = randomBytes(32).toString("base64url");
       sessions.set(digest(token).toString("hex"), now + sessionDuration * 1000);
-      return redirect("/admin", cookie(token, sessionDuration));
+      return redirect("/admin", cookie(sessionCookie, token, sessionDuration));
     } finally {
       checkingPassword = false;
     }
+  }
+
+  async function handleWall(request: Request, url: URL) {
+    const path = url.pathname;
+    const household = store.household();
+    const display = credentialHash(request, displayCookie);
+    const paired = display !== undefined && store.displays.paired(display);
+    if (request.method === "GET" && path === "/wall/calendar") {
+      if (!household || !paired) {
+        return html(adminPage("Display access required", '<p><a href="/wall">Connect a wall display</a></p>'), 403);
+      }
+      return html(monthPage(household.timezone, url.searchParams.get("month")));
+    }
+    if (!household) {
+      return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
+    }
+    if (request.method === "GET" && path === "/wall") {
+      if (paired) return redirect("/wall/calendar");
+      const code = display && store.displays.pendingCode(display);
+      return html(code ? waitingForDisplayApprovalPage(code) : connectDisplayPage());
+    }
+    if (request.method === "POST" && path === "/wall/connect") {
+      const form = new URLSearchParams(await request.text());
+      if (!matchesServerAddress(form.get("serverUrl") ?? "", origin)) {
+        return html(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
+      }
+      if (paired || (display && store.displays.pendingCode(display))) return redirect("/wall");
+      const token = randomBytes(32).toString("base64url");
+      store.displays.request(digest(token).toString("hex"));
+      return redirect("/wall", cookie(displayCookie, token, displayCookieDuration));
+    }
+    return html(adminPage("Page unavailable", ""), 404);
+  }
+
+  async function manageDisplay(request: Request, path: string) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const form = new URLSearchParams(await request.text());
+    if (path === "/admin/displays") {
+      if (!store.displays.approve(form.get("code") ?? "")) {
+        return html(householdPage(household.timezone, store.displays.list(), "That pairing code is invalid, expired, or already used."), 400);
+      }
+      return redirect("/admin?display=approved");
+    }
+    const id = Number(form.get("displayId"));
+    if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
+    store.displays.revoke(id);
+    return redirect("/admin");
   }
 
   return {
@@ -120,9 +183,13 @@ export function openAdministration({ directory, origin }: { directory: string; o
       if (url.origin !== origin || (request.method === "POST" && request.headers.get("origin") !== origin)) {
         return html(adminPage("Request denied", ""), 403);
       }
-      if (request.method === "POST" && (url.pathname === "/setup" || url.pathname === "/sign-in")
+      if (request.method === "POST" && url.pathname !== "/sign-out"
         && request.headers.get("content-type")?.split(";")[0].trim() !== "application/x-www-form-urlencoded") {
         return html(adminPage("Form unavailable", "<p>Submit the form from OpenSkyframe.</p>"), 415);
+      }
+      if (url.pathname === "/wall" || url.pathname.startsWith("/wall/")) return handleWall(request, url);
+      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
+        return manageDisplay(request, url.pathname);
       }
       if (request.method === "GET" && url.pathname === "/") {
         if (!store.household()) return redirect("/setup");
@@ -139,12 +206,14 @@ export function openAdministration({ directory, origin }: { directory: string; o
       if (request.method === "GET" && url.pathname === "/admin") {
         const household = store.household();
         if (!household) return redirect("/setup");
-        return activeSession(request) ? html(householdPage(household.timezone)) : redirect("/sign-in");
+        return activeSession(request)
+          ? html(householdPage(household.timezone, store.displays.list(), undefined, url.searchParams.get("display") === "approved"))
+          : redirect("/sign-in");
       }
       if (request.method === "POST" && url.pathname === "/sign-out") {
-        const id = sessionId(request);
+        const id = credentialHash(request, sessionCookie);
         if (id) sessions.delete(id);
-        return redirect("/sign-in", cookie("", 0));
+        return redirect("/sign-in", cookie(sessionCookie, "", 0));
       }
       return html(adminPage("Page unavailable", ""), 404);
     },
