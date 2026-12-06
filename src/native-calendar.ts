@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { nextCalendarDate } from "./calendar-date.ts";
 
 export const calendarVisibilityLabels = {
   public: "Full details",
@@ -32,6 +33,10 @@ interface EventDetails {
 
 export type NativeEvent = EventTiming & EventDetails & { id: string; timezone: string | null };
 export type SavedNativeEvent = NativeEvent & { revision: string };
+
+export function supportsEventEditing(event: NativeEvent) {
+  return event.kind === "timed" || nextCalendarDate(event.startsAt) === event.endsAt;
+}
 
 export type WallCalendarEvent = EventTiming & (
   | { visibility: "busy-only" }

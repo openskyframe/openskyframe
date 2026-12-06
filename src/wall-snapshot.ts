@@ -115,11 +115,13 @@ if (liveView) {
     if (calendarPage && "serviceWorker" in navigator) {
       const refreshedAt = Number(calendarPage.dataset.refreshedAt);
       const month = calendarPage.dataset.pairedCalendar;
+      const snapshotCalendar = calendarPage.cloneNode(true);
+      for (const link of snapshotCalendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
       const retained = await keepSnapshot({
         version: 1,
         title: document.querySelector("h1").textContent,
         month,
-        calendarHtml: calendarPage.innerHTML,
+        calendarHtml: snapshotCalendar.innerHTML,
         refreshedAt,
         expiresAt: refreshedAt + snapshotLifetime,
       }, navigationStartedAt, true);
@@ -150,11 +152,13 @@ if (liveView && "serviceWorker" in navigator) {
   const registration = registerSnapshotWorker();
   const saveButton = wallMutation?.querySelector('[type="submit"]');
   const editorStatus = document.querySelector("[data-editor-disconnected]");
+  const mutationError = document.querySelector("[data-mutation-error]");
+  const draft = wallMutation?.querySelector("[data-event-draft]");
+  const reviewedEvent = document.querySelector("[data-reviewed-event]");
   const submitLabel = saveButton?.textContent;
   const action = wallMutation?.dataset.eventMutation;
   const month = calendarPage?.dataset.pairedCalendar ?? wallMutation?.elements.month.value ?? eventDetails?.dataset.month;
   const event = wallMutation?.elements.event?.value ?? eventDetails?.dataset.event;
-  const revision = wallMutation?.elements.revision?.value ?? eventDetails?.dataset.revision;
   let refreshing = false;
   let checkingSave = false;
   let refreshTimer;
@@ -168,17 +172,24 @@ if (liveView && "serviceWorker" in navigator) {
     else location.reload();
   }
 
-  function showEditorStatus(message, blocked = message !== "", label = submitLabel) {
+  function showEditorStatus(message, blocked = message !== "", needsReview = false) {
     if (!saveButton) return;
     saveButton.disabled = blocked;
-    saveButton.textContent = label;
+    saveButton.textContent = needsReview ? "Review current event" : submitLabel;
+    saveButton.formNoValidate = needsReview;
     editorStatus.querySelector("span").textContent = message;
     editorStatus.hidden = message === "";
+  }
+
+  function showEventPanels(showDraft, showReviewedEvent) {
+    if (draft) draft.hidden = !showDraft;
+    if (reviewedEvent) reviewedEvent.hidden = !showReviewedEvent || !reviewedEvent.firstElementChild;
   }
 
   function signalConnectionLoss() {
     markDisconnected();
     if (wallMutation) {
+      showEventPanels(false, false);
       showEditorStatus("Calendar connection lost. " + action + " is unavailable.");
     } else {
       leaveLiveView(disconnectedCalendarUrl(month));
@@ -189,7 +200,7 @@ if (liveView && "serviceWorker" in navigator) {
     const params = new URLSearchParams({ month });
     if (event) {
       params.set("event", event);
-      params.set("revision", revision);
+      params.set("revision", wallMutation?.elements.revision?.value ?? eventDetails.dataset.revision);
     }
     const requestedAt = Date.now();
     const request = ++latestRequest;
@@ -208,6 +219,7 @@ if (liveView && "serviceWorker" in navigator) {
         return false;
       }
       if (!response.ok) {
+        showEventPanels(false, false);
         showEditorStatus("The calendar server is unavailable. " + action + " is paused.");
         return false;
       }
@@ -220,12 +232,13 @@ if (liveView && "serviceWorker" in navigator) {
       } else if (eventDetails && (snapshot.eventState !== "current" || String(snapshot.canEdit) !== eventDetails.dataset.canEdit)) {
         leaveLiveView();
       } else if (wallMutation) {
+        showEventPanels(snapshot.eventState !== "missing", snapshot.eventState === "current");
         if (snapshot.eventState === "missing") {
           showEditorStatus("Event no longer available. Return to the calendar.");
         } else if (snapshot.canEdit !== true) {
           showEditorStatus("Calendar is read-only. " + action + " is unavailable.");
         } else if (snapshot.eventState === "changed") {
-          showEditorStatus("Another wall changed this event.", false, "Review current event");
+          showEditorStatus("Another wall changed this event.", false, true);
         } else {
           showEditorStatus("");
         }
@@ -253,6 +266,41 @@ if (liveView && "serviceWorker" in navigator) {
     }
   }
 
+  async function submitSavedEvent() {
+    try {
+      const response = await fetch(wallMutation.action, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: new URLSearchParams(new FormData(wallMutation)),
+        cache: "no-store",
+        signal: AbortSignal.timeout(${networkTimeout}),
+      });
+      if (response.ok) {
+        const { location } = await response.json();
+        leaveLiveView(location);
+        return;
+      }
+      if (response.status === 403 || response.status === 404) {
+        await requestSnapshot();
+        return;
+      }
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const currentEvent = page.querySelector("[data-reviewed-event]");
+      const revision = page.querySelector('input[name="revision"]');
+      if (response.status === 409 && currentEvent && revision) {
+        reviewedEvent.replaceChildren(...currentEvent.childNodes);
+        wallMutation.elements.revision.value = revision.value;
+        showEventPanels(true, true);
+        showEditorStatus("");
+      }
+      mutationError.textContent = page.querySelector("[data-mutation-error]")?.textContent
+        || "The calendar server did not accept this change.";
+      mutationError.hidden = false;
+    } catch {
+      signalConnectionLoss();
+    }
+  }
+
   if (saveButton) {
     let confirmedOnline = false;
     wallMutation.addEventListener("submit", async (event) => {
@@ -262,8 +310,12 @@ if (liveView && "serviceWorker" in navigator) {
       checkingSave = true;
       try {
         if (await requestSnapshot() && !saveButton.disabled && !leaving) {
-          confirmedOnline = true;
-          wallMutation.requestSubmit(saveButton);
+          if (wallMutation.elements.event) {
+            await submitSavedEvent();
+          } else {
+            confirmedOnline = true;
+            wallMutation.requestSubmit(saveButton);
+          }
         }
       } finally {
         confirmedOnline = checkingSave = false;

@@ -84,6 +84,15 @@ export function openHouseholdStore(directory: string) {
     return {
       displays,
       nativeCalendar,
+      readWallCalendar(display: string, eventId: string | null) {
+        return transaction("DEFERRED", () => {
+          if (!displays.paired(display)) return undefined;
+          return {
+            calendar: nativeCalendar.wallView(),
+            event: eventId === null ? undefined : readWallEvent(display, eventId),
+          };
+        });
+      },
       readWallEvent(display: string, id: string) {
         return transaction("DEFERRED", () => readWallEvent(display, id));
       },

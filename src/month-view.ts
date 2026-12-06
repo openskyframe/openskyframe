@@ -12,7 +12,7 @@ function monthLink(date: Date, label: string) {
   return isCalendarMonth(month) ? `<a href="${wallCalendarPath}?month=${month}">${label}</a>` : "";
 }
 
-function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, month: string) {
+function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, linkMonth?: string) {
   const timing = event.kind === "all-day" ? "All day" : `
     <time datetime="${escapeHtml(event.startsAt)}">${clock.format(new Date(event.startsAt))}</time>
     <span aria-hidden="true">–</span>
@@ -21,13 +21,15 @@ function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, month: 
     return `<li><strong>Busy</strong><div class="event-timing">${timing}</div></li>`;
   }
   const title = escapeHtml(event.title);
-  const link = `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, month))}">${title}</a>`;
+  const label = linkMonth
+    ? `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, linkMonth))}">${title}</a>`
+    : title;
   const details = [event.location, event.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  return `<li>${details ? `<details><summary>${link}</summary>${details}</details>` : `<strong>${link}</strong>`}
+  return `<li>${details ? `<details><summary>${label}</summary>${details}</details>` : `<strong>${label}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
 }
 
-export function wallMonth(timezone: string, requestedMonth: string | null, calendar: WallCalendar) {
+export function wallMonth(timezone: string, requestedMonth: string | null, calendar: WallCalendar, linkEvents = false) {
   const householdDate = calendarDateFormat(timezone);
   const clock = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
   const dateAndClock = new Intl.DateTimeFormat("en-US", {
@@ -51,7 +53,7 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
     const end = allDay ? lastInstant.toISOString().slice(0, 10) : householdDate.format(lastInstant);
     if (start > lastDate || end < firstDate) return [];
     const crossesMidnight = !allDay && start !== householdDate.format(new Date(event.endsAt));
-    return [{ start, end, card: eventCard(event, crossesMidnight ? dateAndClock : clock, period) }];
+    return [{ event, start, end, card: eventCard(event, crossesMidnight ? dateAndClock : clock, linkEvents ? period : undefined) }];
   });
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
@@ -72,7 +74,9 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
         <tbody>${weeks.join("")}</tbody>
       </table>
       ${events.length ? "" : '<p class="empty">No events this month.</p>'}`;
-  const revision = createHash("sha256").update(calendarHtml).update(String(calendar.canEdit)).digest("hex");
+  const revision = createHash("sha256").update(JSON.stringify({
+    period, today, timezone, canEdit: calendar.canEdit, events: events.map(({ event }) => event),
+  })).digest("hex");
   return { title, period, year, month, calendarHtml, revision };
 }
 
@@ -138,7 +142,7 @@ function calendarDocument(title: string, content: string, script: string, guardL
 export function monthPage(
   timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, change?: "saved" | "deleted",
 ) {
-  const { title, period, year, month, calendarHtml, revision } = wallMonth(timezone, requestedMonth, calendar);
+  const { title, period, year, month, calendarHtml, revision } = wallMonth(timezone, requestedMonth, calendar, true);
   return calendarDocument(title, `
     <header>
       <div>

@@ -397,6 +397,9 @@ test("a wall can inspect a native event when it has full-detail visibility", asy
   assert.match(page, /Bring a blanket/);
   assert.doesNotMatch(page, />Edit</);
   assert.equal((await send(eventPath)).status, 403);
+  const publicSnapshot = await (await send("/wall/snapshot?month=2027-05", wall)).text();
+  assert.match(publicSnapshot, /Family picnic/);
+  assert.doesNotMatch(publicSnapshot, /\/wall\/events|a84ad401/);
 
   for (const visibility of ["busy-only", "hidden"]) {
     await setAccess(visibility, true);
@@ -406,6 +409,25 @@ test("a wall can inspect a native event when it has full-detail visibility", asy
     const snapshot = await (await send("/wall/snapshot?month=2027-05", wall)).text();
     assert.doesNotMatch(snapshot, /Family picnic|Bring a blanket|a84ad401/);
   }
+});
+
+test("a saved all-day range remains viewable and cannot be shortened by the single-date editor", async (t) => {
+  const { send, post, wall, directory, original } = await nativeEventFixture(t);
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  try {
+    database.prepare("UPDATE native_calendar_events SET ends_at = ? WHERE id = ?").run("2027-05-17", original.requestId);
+  } finally {
+    database.close();
+  }
+  const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  const details = linkTo(month, "Family picnic");
+  const page = await (await send(details, wall)).text();
+  assert.match(page, /May 14.*16, 2027/);
+  assert.doesNotMatch(page, />Edit</);
+  const edit = details.replace("/view?", "/edit?");
+  assert.equal((await send(edit, wall)).status, 409);
+  assert.equal((await post(edit, { ...original, title: "New details" }, wall)).status, 409);
+  assert.match(await (await send(details, wall)).text(), /May 14.*16, 2027/);
 });
 
 function eventForm(page: string) {

@@ -29,6 +29,7 @@ export function adminPage(title: string, content: string, scriptPath?: string) {
     p { margin: 0 0 16px; }
     form, label { display: grid; gap: 7px; }
     form { gap: 15px; }
+    .event-fields:not([hidden]) { display: grid; gap: 15px; }
     form[data-event-mutation][hidden] { display: none; }
     label { font-weight: 650; }
     input, select, textarea, button { padding: 8px 12px; min-height: 44px; border-radius: 10px; font: inherit; }
