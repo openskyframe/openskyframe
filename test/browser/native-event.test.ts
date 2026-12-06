@@ -50,6 +50,7 @@ test("a paired wall creates timed and all-day events that persist across a serve
   await addEvent.click();
   await wall.getByText("Native calendar", { exact: true }).waitFor();
   assert.equal(await wall.getByLabel("Event timezone").inputValue(), "America/Chicago");
+  await wall.getByLabel("Event timezone").selectOption("America/New_York");
   await wall.getByLabel("Title").fill("Evening appointment");
   await wall.getByLabel("Start", { exact: true }).fill("2027-06-05T21:30");
   await wall.getByLabel("End", { exact: true }).fill("2027-06-05T20:30");
@@ -63,7 +64,7 @@ test("a paired wall creates timed and all-day events that persist across a serve
   await saved.waitFor();
   const timedCell = wall.getByRole("cell").filter({ has: wall.locator('time.day-number[datetime="2027-06-05"]') });
   await timedCell.getByText("Evening appointment", { exact: true }).waitFor();
-  assert.equal(await timedCell.getByText("9:30 PM", { exact: true }).getAttribute("datetime"), "2027-06-06T02:30:00.000Z");
+  assert.equal(await timedCell.getByText("8:30 PM", { exact: true }).getAttribute("datetime"), "2027-06-06T01:30:00.000Z");
 
   await addEvent.click();
   await wall.getByLabel("Title").fill("Family day");

@@ -205,6 +205,17 @@ test("a paired wall can save a native event exactly once while both permissions 
   assert.match(invalid, /Choose a valid start and end/);
   assert.doesNotMatch(invalid, /Event saved/);
 
+  for (const [fields, error] of [
+    [{ title: "Family\0picnic" }, /Remove null characters/],
+    [{ kind: "timed", startsAt: "9999-12-31T17:00", endsAt: "9999-12-31T19:00" }, /Choose a valid start and end/],
+  ] as const) {
+    const response = await post("/wall/events", { ...event, ...fields }, wall);
+    assert.equal(response.status, 400);
+    const page = await response.text();
+    assert.match(page, error);
+    assert.doesNotMatch(page, /Event saved/);
+  }
+
   const before = await (await send("/wall/calendar?month=2027-05", wall)).text();
   assert.doesNotMatch(before, /Family picnic|Event saved/);
   const saved = await post("/wall/events", event, wall);
@@ -212,7 +223,8 @@ test("a paired wall can save a native event exactly once while both permissions 
   const location = saved.headers.get("location");
   assert.ok(location);
   assert.match(await (await send(location, wall)).text(), /Event saved/);
-  assert.equal((await post("/wall/events", event, wall)).headers.get("location"), location);
+  assert.doesNotMatch(await (await send(location, wall)).text(), /Event saved/);
+  assert.equal((await post("/wall/events", event, wall)).status, 303);
   assert.equal((await post("/wall/events", { ...event, title: "Different event" }, wall)).status, 409);
 
   app = fixture.restart();

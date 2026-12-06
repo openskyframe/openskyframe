@@ -72,6 +72,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   let checkingPassword = false;
   const sessions = new Map<string, number>();
+  const saveReceipts = new Map<string, { display: string; expires: number }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
   const sessionDuration = 8 * 60 * 60;
@@ -170,7 +171,13 @@ export function openAdministration({ directory, origin }: { directory: string; o
       return wallHtml(eventEditorPage(fields, month, "This form already saved a different event. Review the details before saving again."), 409);
     }
     const date = event.kind === "all-day" ? event.startsAt : calendarDateFormat(timezone).format(new Date(event.startsAt));
-    return redirect(`${wallCalendarPath}?month=${date.slice(0, 7)}&saved=${event.id}`);
+    const now = Date.now();
+    for (const [token, receipt] of saveReceipts) {
+      if (receipt.expires <= now) saveReceipts.delete(token);
+    }
+    const token = randomUUID();
+    saveReceipts.set(token, { display, expires: now + 60_000 });
+    return redirect(`${wallCalendarPath}?month=${date.slice(0, 7)}&saved=${token}`);
   }
 
   async function handleWall(request: Request, url: URL) {
@@ -194,9 +201,12 @@ export function openAdministration({ directory, origin }: { directory: string; o
       }
       if (editingEvent) return editWallEvent(request, url, display, household.timezone);
       const calendar = store.nativeCalendar.wallView();
-      const saved = url.searchParams.get("saved");
-      const announcedSave = calendar.canEdit && saved !== null && isEventRequestId(saved) && store.nativeCalendar.hasEvent(saved);
-      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), calendar, announcedSave));
+      const token = url.searchParams.get("saved") ?? "";
+      const receipt = saveReceipts.get(token);
+      const matches = receipt?.display === display;
+      if (matches) saveReceipts.delete(token);
+      const saved = calendar.canEdit && matches && Date.now() < receipt.expires;
+      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), calendar, saved));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);

@@ -38,20 +38,26 @@ export function validateEvent(fields: EventFields): { event: NativeEvent } | { e
     return { error: "Enter a title and keep the event details within the field limits." };
   }
 
+  if ([title, notes, location].some((value) => value.includes("\0"))) {
+    return { error: "Remove null characters from the event details." };
+  }
+
   const details = { id: requestId, title, notes, location };
   if (kind === "all-day") {
     if (isCalendarDate(date)) {
       const end = nextCalendarDate(date);
-      if (isCalendarDate(end)) return { event: { ...details, kind, startsAt: date, endsAt: end } };
+      if (isCalendarDate(end)) return { event: { ...details, kind, startsAt: date, endsAt: end, timezone: null } };
     }
     return { error: "Choose a valid date for the all-day event." };
   }
   if (kind !== "timed" || !householdTimezones.includes(timezone)) return { error: "Choose a valid event type and timezone." };
 
   const { startsAt, endsAt } = timedEventRange(fields.startsAt, fields.endsAt, timezone);
-  if (!startsAt || !endsAt) return { error: "Choose a valid start and end in the selected timezone." };
+  if (!startsAt || !endsAt || !isCalendarDate(startsAt.slice(0, 10)) || !isCalendarDate(endsAt.slice(0, 10))) {
+    return { error: "Choose a valid start and end in the selected timezone." };
+  }
   if (Date.parse(endsAt) <= Date.parse(startsAt)) return { error: "The end must be after the start." };
-  return { event: { ...details, kind, startsAt, endsAt } };
+  return { event: { ...details, kind, startsAt, endsAt, timezone } };
 }
 
 export function eventEditorPage(fields: EventFields, month: string, error?: string) {

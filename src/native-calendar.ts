@@ -29,7 +29,7 @@ interface EventDetails {
   location: string;
 }
 
-export type NativeEvent = EventTiming & EventDetails & { id: string };
+export type NativeEvent = EventTiming & EventDetails & { id: string; timezone: string | null };
 
 export type WallCalendarEvent = EventTiming & (
   | { visibility: "busy-only" }
@@ -51,6 +51,7 @@ function validEndpoint(value: unknown, kind: EventTiming["kind"]): value is stri
 
 export function prepareNativeCalendar(database: DatabaseSync) {
   database.exec(`
+    BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS native_calendar (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
       visibility TEXT NOT NULL CHECK (visibility IN ('public', 'busy-only', 'hidden')),
@@ -67,9 +68,13 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
       title TEXT NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
-      location TEXT NOT NULL DEFAULT ''
+      location TEXT NOT NULL DEFAULT '',
+      timezone TEXT
     ) STRICT;
   `);
+  const timezoneColumn = database.prepare("SELECT 1 FROM pragma_table_info('native_calendar_events') WHERE name = 'timezone'");
+  if (!timezoneColumn.get()) database.exec("ALTER TABLE native_calendar_events ADD COLUMN timezone TEXT");
+  database.exec("COMMIT");
 
   const readSettings = database.prepare("SELECT visibility, wall_editing FROM native_calendar WHERE singleton = 1");
   const saveSettings = database.prepare("UPDATE native_calendar SET visibility = ?, wall_editing = ? WHERE singleton = 1");
@@ -82,14 +87,13 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   `);
 
   const insertEvent = database.prepare(`
-    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location)
-    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
   `);
   const matchingEvent = database.prepare(`
     SELECT 1 FROM native_calendar_events
-    WHERE id = ? AND kind = ? AND starts_at = ? AND ends_at = ? AND title = ? AND notes = ? AND location = ?
+    WHERE id = ? AND kind = ? AND starts_at = ? AND ends_at = ? AND title = ? AND notes = ? AND location = ? AND timezone IS ?
   `);
-  const eventById = database.prepare("SELECT 1 FROM native_calendar_events WHERE id = ?");
 
   function settings(): CalendarSettings {
     const row = readSettings.get();
@@ -106,11 +110,8 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   return {
     settings,
     wallCanEdit,
-    hasEvent(id: string) {
-      return eventById.get(id) !== undefined;
-    },
-    createEvent({ id, kind, startsAt, endsAt, title, notes, location }: NativeEvent) {
-      const values = [id, kind, startsAt, endsAt, title, notes, location];
+    createEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent) {
+      const values = [id, kind, startsAt, endsAt, title, notes, location, timezone];
       return insertEvent.run(...values).changes === 1 || matchingEvent.get(...values) !== undefined;
     },
     wallView(): WallCalendar {
