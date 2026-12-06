@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-const pairingDuration = 5 * 60 * 1000;
+export const pairingDurationMinutes = 5;
 
 export function prepareDisplayPairing(database: DatabaseSync) {
   database.exec(`
@@ -35,7 +35,7 @@ export function prepareDisplayPairing(database: DatabaseSync) {
       prune.run(now);
       for (;;) {
         const code = randomBytes(6).toString("hex").toUpperCase();
-        if (insert.run(credentialHash, code, now + pairingDuration).changes === 1) return;
+        if (insert.run(credentialHash, code, now + pairingDurationMinutes * 60_000).changes === 1) return;
       }
     },
     pendingCode(credentialHash: string) {

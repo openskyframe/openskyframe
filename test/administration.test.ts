@@ -68,15 +68,18 @@ test("only a signed-in administrator can pair a wall display, and its access sur
   const code = waiting.match(/<code[^>]*>([A-F0-9-]+)<\/code>/)?.[1];
   assert.ok(code);
   assert.equal((await send("/wall/calendar", wall)).status, 403);
+  assert.equal((await send("/wall/pairing-status", wall)).status, 204);
   assert.equal((await post("/admin/displays", { code }, wall)).status, 403);
   assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
   assert.equal((await post("/admin/displays", { code }, admin)).status, 400);
+  assert.equal((await send("/wall/pairing-status", wall)).status, 200);
   assert.equal((await send("/wall", wall)).headers.get("location"), "/wall/calendar");
   assert.equal((await send("/admin", wall)).headers.get("location"), "/sign-in");
   assert.match(await (await send("/wall/calendar", wall)).text(), /No events this month/);
 
   app = fixture.restart();
   assert.equal((await send("/wall/calendar", wall)).status, 200);
+  assert.equal((await send("/", wall)).headers.get("location"), "/wall/calendar");
   admin = (await signIn()).headers.get("set-cookie")?.split(";")[0];
   assert.ok(admin);
   const management = await (await send("/admin", admin)).text();
@@ -85,6 +88,7 @@ test("only a signed-in administrator can pair a wall display, and its access sur
   assert.equal((await post("/admin/displays/revoke", { displayId }, wall)).status, 403);
   assert.equal((await post("/admin/displays/revoke", { displayId }, admin)).status, 303);
   assert.equal((await send("/wall/calendar", wall)).status, 403);
+  assert.equal((await send("/wall/pairing-status", wall)).status, 410);
   assert.match(await (await send("/wall", wall)).text(), /Server URL/);
 });
 

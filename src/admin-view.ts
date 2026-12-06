@@ -4,13 +4,13 @@ function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-export function adminPage(title: string, content: string, refresh = false) {
+export function adminPage(title: string, content: string, scriptPath?: string) {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${refresh ? '<meta http-equiv="refresh" content="3">' : ""}
+  ${scriptPath ? `<script src="${escapeHtml(scriptPath)}" defer></script>` : ""}
   <title>${title} · OpenSkyframe</title>
   <style>
     :root { color: #142638; background: #e5eff8; font: 17px/1.5 system-ui, sans-serif; }
@@ -49,7 +49,7 @@ export function adminPage(title: string, content: string, refresh = false) {
 </html>`;
 }
 
-function errorMessage(error?: string) {
+export function errorMessage(error?: string) {
   return error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : "";
 }
 
@@ -83,7 +83,7 @@ export function householdPage(timezone: string, displays: number[], error?: stri
   return adminPage("Household administration", `
     <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
     <h2>Wall displays</h2>
-    <p>Open <a href="/wall">the wall display page</a> on the display browser and enter the code it shows below.</p>
+    <p>Open <a href="/wall">the wall display page</a> on the display browser, then enter its pairing code here.</p>
     ${errorMessage(error)}
     ${approved ? '<p role="status">Wall display approved.</p>' : ""}
     <form method="post" action="/admin/displays">
@@ -98,23 +98,4 @@ export function householdPage(timezone: string, displays: number[], error?: stri
         </form>
       </li>`).join("")}</ul>` : ""}
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
-}
-
-export function connectDisplayPage(error?: string) {
-  return adminPage("Connect this wall display", `
-    <p>Enter the HTTPS server address for this installation.</p>
-    ${errorMessage(error)}
-    <form method="post" action="/wall/connect">
-      <label>Server URL<input name="serverUrl" type="url" required autocomplete="url" spellcheck="false" inputmode="url"></label>
-      <button type="submit">Connect display</button>
-    </form>`);
-}
-
-export function waitingForDisplayApprovalPage(code: string) {
-  const formatted = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
-  return adminPage("Pair this wall display", `
-    <p>Enter this code in Household administration within 5 minutes.</p>
-    <output><code>${escapeHtml(formatted)}</code></output>
-    <p>This page opens the calendar when the administrator approves the display.</p>
-    <a href="/wall">Check approval</a>`, true);
 }

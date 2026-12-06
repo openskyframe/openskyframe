@@ -44,7 +44,7 @@ The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different po
 
 Use a separate browser profile or device on the same trusted HTTPS server. On the wall browser, open the server's `/wall` page. Enter the server's HTTPS URL and choose **Connect display**. In the signed-in administrator browser, enter the displayed pairing code under **Wall displays** and choose **Approve display**. The code expires after five minutes and can be used once.
 
-Bookmark `/wall` or set it as the wall browser's startup page. Use a regular browser profile that keeps cookies so it can reopen the current month after restarting. To remove a display's access, choose **Revoke** beside it in Household administration.
+Use a regular browser profile that keeps cookies and site data. When that profile reopens the server address, it goes directly to the current month and retains the server address for future pairing. For automatic launch, set that address as the wall browser's startup page. To remove a display's access, choose **Revoke** beside it in Household administration.
 
 ## Check setup and pairing
 

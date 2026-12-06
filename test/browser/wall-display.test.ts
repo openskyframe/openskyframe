@@ -38,6 +38,7 @@ test("separate trusted browsers pair a display and the wall reopens the calendar
   await admin.getByLabel("Administrator password").fill(password);
   await admin.getByLabel("Household timezone").selectOption("America/Chicago");
   await admin.getByRole("button", { name: "Create administrator" }).click();
+  await admin.getByRole("heading", { name: "Administrator sign-in" }).waitFor();
   await admin.getByLabel("Administrator password").fill(password);
   await admin.getByRole("button", { name: "Sign in" }).click();
 
@@ -66,12 +67,17 @@ test("separate trusted browsers pair a display and the wall reopens the calendar
   display = undefined;
   display = await firefox.launchPersistentContext(wallProfile, { ignoreHTTPSErrors: false });
   const restartedWall = await display.newPage();
-  await restartedWall.goto(wallUrl);
+  await restartedWall.goto(origin);
   await restartedWall.getByRole("heading", { name: currentMonth }).waitFor();
   assert.equal(await restartedWall.getByLabel("Server URL").count(), 0);
 
   await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
   assert.equal((await restartedWall.reload())?.status(), 403);
   await restartedWall.getByRole("link", { name: "Connect a wall display" }).click();
-  await restartedWall.getByLabel("Server URL").waitFor();
+  const savedAddress = restartedWall.getByLabel("Server URL");
+  await restartedWall.waitForFunction(
+    (expected) => document.querySelector<HTMLInputElement>('input[name="serverUrl"]')?.value === expected,
+    origin,
+  );
+  assert.equal(await savedAddress.inputValue(), origin);
 });

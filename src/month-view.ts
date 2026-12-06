@@ -1,10 +1,13 @@
+import { wallScriptPath } from "./wall-view.ts";
+
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
 const calendarPath = "/wall/calendar";
+const monthPattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
 
 function monthLink(date: Date, label: string) {
   const month = date.toISOString().slice(0, 7);
-  return /^\d{4}-\d{2}$/.test(month) ? `<a href="${calendarPath}?month=${month}">${label}</a>` : "";
+  return monthPattern.test(month) ? `<a href="${calendarPath}?month=${month}">${label}</a>` : "";
 }
 
 function dayCell(date: Date, month: number, today: string) {
@@ -18,7 +21,7 @@ export function monthPage(timezone: string, requestedMonth: string | null) {
   const today = new Intl.DateTimeFormat("sv-SE", {
     timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date());
-  const period = requestedMonth && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(requestedMonth)
+  const period = requestedMonth && monthPattern.test(requestedMonth)
     ? requestedMonth : today.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
   const firstDay = new Date(`${period}-01T00:00:00Z`);
@@ -40,6 +43,7 @@ export function monthPage(timezone: string, requestedMonth: string | null) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="${wallScriptPath}" defer></script>
   <title>${title} · OpenSkyframe</title>
   <style>
     :root { color: #142638; background: #e5eff8; font: 16px/1.4 system-ui, sans-serif; }
@@ -62,6 +66,7 @@ export function monthPage(timezone: string, requestedMonth: string | null) {
     .calendar { overflow: hidden; margin-top: 16px; border: 1px solid #a9bacb; border-radius: 18px; background: #fcfdff; }
     table { width: 100%; table-layout: fixed; border-collapse: collapse; }
     th { padding: 10px 2px; color: #334f69; background: #edf3f9; font-size: .875rem; }
+    th:first-child, th:last-child { text-decoration: underline; text-underline-offset: .25em; }
     td { height: clamp(45px, 11vh, 132px); padding: clamp(2px, 1vw, 12px); vertical-align: top; border-top: 1px solid #c3d1df; }
     td + td { border-left: 1px solid #c3d1df; }
     .outside { background: #eef3f8; }
@@ -81,7 +86,7 @@ export function monthPage(timezone: string, requestedMonth: string | null) {
         ${monthLink(new Date(Date.UTC(year, month + 1, 1)), "Next month")}
       </nav>
     </header>
-    <div class="calendar">
+    <div class="calendar" data-paired-calendar>
       <table aria-label="${title} calendar">
         <thead><tr>${weekdays.map((day) => `<th scope="col" abbr="${day}">${day.slice(0, 3)}</th>`).join("")}</tr></thead>
         <tbody>${weeks.join("")}</tbody>

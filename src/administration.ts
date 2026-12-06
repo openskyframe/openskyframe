@@ -1,10 +1,9 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import {
-  adminPage, connectDisplayPage, householdPage, setupPage, signInPage, waitingForDisplayApprovalPage,
-} from "./admin-view.ts";
+import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { monthPage } from "./month-view.ts";
+import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript, wallScriptPath } from "./wall-view.ts";
 
 const headers = {
   "Cache-Control": "no-store",
@@ -13,8 +12,14 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
 };
 
-function html(body: string, status = 200) {
-  return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+function html(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
+  return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8", ...pageHeaders } });
+}
+
+function wallHtml(body: string, status = 200) {
+  return html(body, status, {
+    "Content-Security-Policy": headers["Content-Security-Policy"] + "; script-src 'self'; connect-src 'self'",
+  });
 }
 
 function redirect(path: string, cookie?: string) {
@@ -130,14 +135,21 @@ export function openAdministration({ directory, origin }: { directory: string; o
 
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
+    if (request.method === "GET" && path === wallScriptPath) {
+      return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
+    }
     const household = store.household();
     const display = credentialHash(request, displayCookie);
     const paired = display !== undefined && store.displays.paired(display);
+    if (request.method === "GET" && path === "/wall/pairing-status") {
+      const status = paired ? 200 : display && store.displays.pendingCode(display) ? 204 : 410;
+      return new Response(null, { status, headers });
+    }
     if (request.method === "GET" && path === "/wall/calendar") {
       if (!household || !paired) {
         return html(adminPage("Display access required", '<p><a href="/wall">Connect a wall display</a></p>'), 403);
       }
-      return html(monthPage(household.timezone, url.searchParams.get("month")));
+      return wallHtml(monthPage(household.timezone, url.searchParams.get("month")));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
@@ -145,12 +157,12 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (request.method === "GET" && path === "/wall") {
       if (paired) return redirect("/wall/calendar");
       const code = display && store.displays.pendingCode(display);
-      return html(code ? waitingForDisplayApprovalPage(code) : connectDisplayPage());
+      return wallHtml(code ? waitingForDisplayApprovalPage(code) : connectDisplayPage());
     }
     if (request.method === "POST" && path === "/wall/connect") {
       const form = new URLSearchParams(await request.text());
       if (!matchesServerAddress(form.get("serverUrl") ?? "", origin)) {
-        return html(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
+        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
       }
       if (paired || (display && store.displays.pendingCode(display))) return redirect("/wall");
       const token = randomBytes(32).toString("base64url");
@@ -193,7 +205,9 @@ export function openAdministration({ directory, origin }: { directory: string; o
       }
       if (request.method === "GET" && url.pathname === "/") {
         if (!store.household()) return redirect("/setup");
-        return redirect(activeSession(request) ? "/admin" : "/sign-in");
+        if (activeSession(request)) return redirect("/admin");
+        const display = credentialHash(request, displayCookie);
+        return redirect(display && store.displays.paired(display) ? "/wall/calendar" : "/sign-in");
       }
       if (request.method === "GET" && url.pathname === "/setup") {
         return store.household() ? redirect("/sign-in") : html(setupPage());
