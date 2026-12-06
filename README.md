@@ -96,7 +96,9 @@ npx playwright-core install firefox
 npm run test:browser
 ```
 
-The browser tests use loopback and require no touchscreen. To verify direct LAN access, use the server's configured HTTPS address from another device. After claiming the administrator, restart the server and confirm that the same password opens the saved household timezone.
+The browser tests use loopback by default. CI runs the reconnect checkpoint on a private test address in an isolated network namespace without WAN access.
+
+For the native calendar checkpoint sign-off, use a separate wall device on the private LAN. Verify that it trusts the server's HTTPS certificate, that a native event survives a server restart, and that loss of the server shows the read-only snapshot. Record the separate-device result on [the native calendar checkpoint issue](https://github.com/openskyframe/openskyframe/issues/1).
 
 ## License
 
