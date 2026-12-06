@@ -146,6 +146,10 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
     database.close();
   }
 
+  const snapshotPath = "/wall/snapshot?month=2027-05";
+  assert.equal((await send(snapshotPath, admin)).status, 403);
+  assert.equal((await send(snapshotPath, "")).status, 403);
+
   await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
   const response = await send("/wall/calendar?month=2027-05", wall);
   const busy = await response.text();
@@ -154,10 +158,22 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   assert.match(busy, /May 16, 1:00 AM/);
   assert.doesNotMatch(busy, /private-id|Private event|Private notes|Private place|Malformed event|datetime="a"/);
 
+  const snapshotResponse = await send(snapshotPath, wall);
+  assert.equal(snapshotResponse.status, 200);
+  assert.equal(snapshotResponse.headers.get("cache-control"), "no-store");
+  const snapshot = await snapshotResponse.json();
+  assert.equal(snapshot.expiresAt - snapshot.refreshedAt, 24 * 60 * 60 * 1000);
+  assert.match(snapshot.calendarHtml, /Busy/);
+  assert.match(snapshot.calendarHtml, /2027-05-15T04:00:00.000Z/);
+  assert.doesNotMatch(snapshot.calendarHtml, /private-id|Private event|Private notes|Private place|Add event/);
+
   await post("/admin/calendar", { visibility: "hidden", wallEditing: "on" }, admin);
   const hidden = await (await send("/wall/calendar?month=2027-05", wall)).text();
   assert.match(hidden, /Read-only/);
   assert.doesNotMatch(hidden, /Busy|Private event|2027-05-15T04:00:00.000Z/);
+
+  const concealed = await (await send(snapshotPath, wall)).json();
+  assert.doesNotMatch(concealed.calendarHtml, /Busy|Private event|2027-05-15T04:00:00.000Z/);
 
   await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin);
   const full = await (await send("/wall/calendar?month=2027-05", wall)).text();

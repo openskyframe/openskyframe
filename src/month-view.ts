@@ -25,7 +25,7 @@ function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat) {
     <div class="event-timing">${timing}</div></li>`;
 }
 
-export function monthPage(timezone: string, requestedMonth: string | null, calendar: WallCalendar, saved = false) {
+export function wallMonth(timezone: string, requestedMonth: string | null, wallEvents: WallCalendarEvent[]) {
   const householdDate = calendarDateFormat(timezone);
   const clock = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
   const dateAndClock = new Intl.DateTimeFormat("en-US", {
@@ -41,7 +41,7 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
   const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const firstDate = firstDay.toISOString().slice(0, 10);
   const lastDate = new Date(Date.UTC(year, month, dayCount)).toISOString().slice(0, 10);
-  const events = calendar.events.flatMap((event) => {
+  const events = wallEvents.flatMap((event) => {
     // Convert each exclusive end to the last occupied calendar date.
     const allDay = event.kind === "all-day";
     const start = allDay ? event.startsAt : householdDate.format(new Date(event.startsAt));
@@ -64,13 +64,21 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
     return `<tr>${days.join("")}</tr>`;
   });
   const title = monthLabel.format(firstDay);
+  const calendarHtml = `
+      <table aria-label="${title} calendar">
+        <thead><tr>${weekdays.map((day) => `<th scope="col" abbr="${day}">${day.slice(0, 3)}</th>`).join("")}</tr></thead>
+        <tbody>${weeks.join("")}</tbody>
+      </table>
+      ${events.length ? "" : '<p class="empty">No events this month.</p>'}`;
+  return { title, period, year, month, calendarHtml };
+}
 
+function calendarDocument(title: string, content: string, script: string) {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="${wallScriptPath}" defer></script>
   <title>${title} · OpenSkyframe</title>
   <style>
     :root { color: #142638; background: #e5eff8; font: 16px/1.4 system-ui, sans-serif; }
@@ -85,14 +93,15 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
       box-shadow: inset 0 1px #fff, 0 10px 34px #28466d24; }
     h1 { margin: 0; font-size: clamp(24px, 4vw, 46px); letter-spacing: -.035em; line-height: 1.1; }
     nav { display: flex; flex-wrap: wrap; gap: 6px; }
-    nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px;
+    nav a, .retry { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px;
       border: 1px solid #7c98b8; border-radius: 100px; background: #fcfdffe6; color: #173e68;
       font-weight: 650; text-decoration: none; box-shadow: inset 0 1px #fff, 0 3px 8px #28466d1a; }
     nav .add-event { color: #fff; background: #1e4e83; }
     nav .add-event:hover { background: #153f6e; }
     .saved { margin: 4px 0 0; color: #205535; font-weight: 650; }
-    nav a:hover { background: #ecf5ff; }
-    nav a:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
+    nav a:hover, .retry:hover { background: #ecf5ff; }
+    nav a:focus-visible, .retry:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
+    .connection { margin: 4px 0 0; color: #405a72; }
     .calendar { overflow: hidden; margin-top: 16px; border: 1px solid #a9bacb; border-radius: 18px; background: #fcfdff; }
     table { width: 100%; table-layout: fixed; border-collapse: collapse; }
     th { padding: 10px 2px; color: #334f69; background: #edf3f9; font-size: .875rem; }
@@ -114,7 +123,15 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
   </style>
 </head>
 <body>
-  <main>
+  <main>${content}</main>
+  ${script}
+</body>
+</html>`;
+}
+
+export function monthPage(timezone: string, requestedMonth: string | null, calendar: WallCalendar, saved = false) {
+  const { title, period, year, month, calendarHtml } = wallMonth(timezone, requestedMonth, calendar.events);
+  return calendarDocument(title, `
     <header>
       <div>
         <h1>${title}</h1>
@@ -128,14 +145,20 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${period}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" data-paired-calendar>
-      <table aria-label="${title} calendar">
-        <thead><tr>${weekdays.map((day) => `<th scope="col" abbr="${day}">${day.slice(0, 3)}</th>`).join("")}</tr></thead>
-        <tbody>${weeks.join("")}</tbody>
-      </table>
-      ${events.length ? "" : '<p class="empty">No events this month.</p>'}
-    </div>
-  </main>
-</body>
-</html>`;
+    <div class="calendar" data-paired-calendar="${period}">${calendarHtml}</div>`,
+    `<script src="${wallScriptPath}" defer></script>`);
+}
+
+export function disconnectedMonthPage(script: string) {
+  return calendarDocument("Connection lost", `
+    <header>
+      <div>
+        <h1>Connection lost</h1>
+        <p class="connection" data-connection-message role="status">The local server is unreachable.</p>
+        <p class="connection" data-refresh hidden>Last refreshed <time></time></p>
+      </div>
+      <a class="retry" href="${wallCalendarPath}">Try again</a>
+    </header>
+    <div class="calendar" data-snapshot-calendar hidden></div>`,
+    `<script>${script}</script>`);
 }
