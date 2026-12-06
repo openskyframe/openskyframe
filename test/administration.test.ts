@@ -365,16 +365,17 @@ async function nativeEventFixture(t: TestContext) {
     assert.equal((await post("/admin/calendar", { visibility, ...(wallEditing ? { wallEditing: "on" } : {}) }, admin)).status, 303);
   };
   await setAccess("public", true);
-  const saved = await post("/wall/events", {
+  const original = {
     requestId: "a84ad401-58aa-41b4-9834-df55a84ca64e",
     title: "Family picnic",
     notes: "Bring a blanket",
     kind: "all-day",
     date: "2027-05-14",
     month: "2027-05",
-  }, wall);
+  };
+  const saved = await post("/wall/events", original, wall);
   assert.equal(saved.status, 303);
-  return { ...fixture, send, post, admin, wall, pairWall, setAccess };
+  return { ...fixture, send, post, admin, wall, pairWall, setAccess, original };
 }
 
 function linkTo(page: string, name: string) {
@@ -475,4 +476,55 @@ test("editing keeps the native event identity, rejects stale writes, and moves t
   const reopened = await (await send(edit, wall)).text();
   assert.match(reopened, /value="2027-06-03T16:00"/);
   assert.match(reopened, /<option selected>America\/New_York<\/option>/);
+});
+
+test("deleting requires current wall permission and a current confirmation and survives restart", async (t) => {
+  const { send, post, wall, admin, pairWall, setAccess, restart, original } = await nativeEventFixture(t);
+  const otherWall = await pairWall();
+  const month = "/wall/calendar?month=2027-05";
+  const details = linkTo(await (await send(month, wall)).text(), "Family picnic");
+  const page = await (await send(details, wall)).text();
+  const deletePath = linkTo(page, "Delete");
+  const confirm = await (await send(deletePath, wall)).text();
+  assert.match(confirm, /Family picnic/);
+  assert.match(confirm, /Native calendar/);
+  assert.match(confirm, /only this event/);
+  assert.match(await (await send(linkTo(confirm, "Cancel"), wall)).text(), /Family picnic/);
+  const { path, revision } = eventForm(confirm);
+
+  await setAccess("public", false);
+  assert.equal((await post(path, { revision }, wall)).status, 403);
+  assert.doesNotMatch(await (await send(details, wall)).text(), />Delete</);
+  await setAccess("hidden", true);
+  const hidden = await post(path, { revision }, wall);
+  assert.equal(hidden.status, 403);
+  assert.doesNotMatch(await hidden.text(), /Family picnic/);
+  await setAccess("public", true);
+
+  const edit = eventForm(await (await send(linkTo(page, "Edit"), otherWall)).text());
+  assert.equal((await post(edit.path, { ...original, title: "Updated picnic", revision: edit.revision }, otherWall)).status, 303);
+  const stale = await post(path, { revision }, wall);
+  assert.equal(stale.status, 409);
+  const reviewed = await stale.text();
+  assert.match(reviewed, /Review the current event/);
+  assert.match(reviewed, /Updated picnic/);
+  const current = eventForm(reviewed);
+  assert.notEqual(current.revision, revision);
+
+  assert.equal((await post("/admin/displays/revoke", { displayId: "2" }, admin)).status, 303);
+  assert.equal((await post(current.path, { revision: current.revision }, otherWall)).status, 403);
+  const deleted = await post(current.path, { revision: current.revision }, wall);
+  assert.equal(deleted.status, 303);
+  const returned = deleted.headers.get("location");
+  assert.ok(returned);
+  assert.match(await (await send(returned, wall)).text(), /Event deleted/);
+  assert.doesNotMatch(await (await send(returned, wall)).text(), /Event deleted/);
+  assert.equal((await post(current.path, { revision: current.revision }, wall)).status, 404);
+
+  restart();
+  assert.equal((await post("/wall/events", original, wall)).status, 409);
+  assert.doesNotMatch(await (await send(month, wall)).text(), /Updated picnic|Family picnic/);
+  const removed = await send(details, wall);
+  assert.equal(removed.status, 404);
+  assert.match(await removed.text(), /Event no longer available/);
 });

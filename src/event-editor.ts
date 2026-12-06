@@ -2,7 +2,9 @@ import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
 import { calendarDateFormat, eventLocalTime, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
 import { householdTimezones } from "./household.ts";
 import type { NativeEvent, SavedNativeEvent } from "./native-calendar.ts";
-import { wallCalendarPath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath } from "./wall-view.ts";
+import {
+  wallCalendarPath, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
+} from "./wall-view.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;
@@ -88,13 +90,43 @@ function eventDetails(event: NativeEvent, householdTimezone: string) {
 
 export function wallEventDetailsPage(event: SavedNativeEvent, householdTimezone: string, month: string, canEdit: boolean) {
   const edit = wallEventUrl(wallEventEditPath, event.id, month);
+  const deletion = wallEventUrl(wallEventDeletePath, event.id, month);
   return adminPage(escapeHtml(event.title), `
     <div data-event-details data-event="${escapeHtml(event.id)}" data-revision="${escapeHtml(event.revision)}"
       data-month="${month}" data-can-edit="${canEdit}">
       ${eventDetails(event, householdTimezone)}
-      ${canEdit ? `<p><a href="${escapeHtml(edit)}">Edit</a></p>` : ""}
+      ${canEdit ? `<p><a href="${escapeHtml(edit)}">Edit</a> · <a href="${escapeHtml(deletion)}">Delete</a></p>` : ""}
       <a href="${wallCalendarPath}?month=${month}">Return to calendar</a>
     </div>`, wallScriptPath);
+}
+
+function mutationStatus(month: string) {
+  return `<p data-editor-disconnected role="status" hidden><span></span>
+      <a href="${wallCalendarPath}?month=${month}" target="_blank" rel="noopener">View calendar in another tab</a>
+    </p>
+    <noscript><style>form[data-event-mutation][hidden]{display:grid}</style></noscript>`;
+}
+
+function mutationFields(month: string, event?: SavedNativeEvent) {
+  return `<input type="hidden" name="month" value="${month}">
+    ${event ? `<input type="hidden" name="revision" value="${escapeHtml(event.revision)}">
+    <input type="hidden" name="event" value="${escapeHtml(event.id)}">` : ""}`;
+}
+
+export function wallEventDeletionPage(event: SavedNativeEvent, householdTimezone: string, month: string, changed = false) {
+  const back = wallEventUrl(wallEventDetailsPath, event.id, month);
+  const action = wallEventUrl(wallEventDeletePath, event.id, month);
+  return adminPage("Delete event", `
+    ${errorMessage(changed ? "Another wall changed this event. Review the current event before confirming deletion." : undefined)}
+    <h2>${escapeHtml(event.title)}</h2>
+    ${eventDetails(event, householdTimezone)}
+    <p>This removes only this event.</p>
+    ${mutationStatus(month)}
+    <form method="post" action="${escapeHtml(action)}" data-event-mutation="Deleting" hidden>
+      ${mutationFields(month, event)}
+      <button class="delete-event" type="submit">Delete event</button>
+      <a class="cancel" href="${escapeHtml(back)}">Cancel</a>
+    </form>`, wallScriptPath);
 }
 
 export function savedEventFields(event: NativeEvent, householdTimezone: string): EventFields {
@@ -130,15 +162,10 @@ export function eventEditorPage(fields: EventFields, month: string, { error, edi
       <p><strong>${escapeHtml(editing.event.title)}</strong></p>
       ${eventDetails(editing.event, editing.householdTimezone)}
     </div>` : ""}
-    <p data-editor-disconnected role="status" hidden><span>Calendar connection lost. Saving is unavailable.</span>
-      <a href="${wallCalendarPath}?month=${month}" target="_blank" rel="noopener">View calendar in another tab</a>
-    </p>
-    <noscript><style>form[data-event-mutation][hidden]{display:grid}</style></noscript>
+    ${mutationStatus(month)}
     <form method="post" action="${escapeHtml(action)}" data-event-editor data-event-mutation="Saving" hidden>
-      ${editing ? `<input type="hidden" name="revision" value="${escapeHtml(editing.event.revision)}">
-      <input type="hidden" name="event" value="${escapeHtml(editing.event.id)}">`
-        : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
-      <input type="hidden" name="month" value="${month}">
+      ${mutationFields(month, editing?.event)}
+      ${editing ? "" : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
       <label>Event type<select name="kind">
         <option value="timed">Timed</option>

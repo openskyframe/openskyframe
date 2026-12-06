@@ -42,6 +42,8 @@ export function adminPage(title: string, content: string, scriptPath?: string) {
     button { color: white; border: 1px solid #214f81; border-radius: 100px;
       background: linear-gradient(155deg, #366ca0, #1c4e81); box-shadow: inset 0 1px 0 #b4d8ff80;
       font-weight: 650; cursor: pointer; }
+    button.delete-event { background: #8a2529; border-color: #6c1720; }
+    button:disabled { opacity: .65; cursor: default; }
     :focus-visible { outline: 3px solid #2973af; outline-offset: 3px; }
     .help { color: #445d73; font-size: .9rem; }
     .error { padding: 8px 12px; border-radius: 8px; background: #fceaea; color: #7d242a; }

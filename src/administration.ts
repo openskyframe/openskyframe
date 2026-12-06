@@ -2,14 +2,14 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import {
-  eventEditorPage, isEventRequestId, readEventFields, savedEventFields, validateEvent, wallEventDetailsPage,
+  eventEditorPage, isEventRequestId, readEventFields, savedEventFields, validateEvent, wallEventDeletionPage, wallEventDetailsPage,
 } from "./event-editor.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, wallMonth } from "./month-view.ts";
 import { isCalendarVisibility } from "./native-calendar.ts";
 import {
-  connectDisplayPage, newWallEventPath, waitingForDisplayApprovalPage, wallCalendarPath, wallEventDetailsPath,
+  connectDisplayPage, newWallEventPath, waitingForDisplayApprovalPage, wallCalendarPath, wallEventDeletePath, wallEventDetailsPath,
   wallEventEditPath, wallEventsPath, wallScript, wallScriptPath,
 } from "./wall-view.ts";
 
@@ -18,7 +18,7 @@ import {
 } from "./wall-snapshot.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
-  "/", "/wall", wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath,
+  "/", "/wall", wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
 ]);
 
 const headers = {
@@ -85,7 +85,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   let checkingPassword = false;
   const sessions = new Map<string, number>();
-  const saveReceipts = new Map<string, { display: string; expires: number }>();
+  const eventReceipts = new Map<string, { display: string; expires: number; change: "saved" | "deleted" }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
   const sessionDuration = 8 * 60 * 60;
@@ -166,13 +166,13 @@ export function openAdministration({ directory, origin }: { directory: string; o
     return html(adminPage("Calendar is read-only", `<p><a href="${calendarReturn(month)}">Return to calendar</a></p>`), 403);
   }
 
-  function eventSaved(display: string, month: string) {
+  function eventChanged(display: string, month: string, change: "saved" | "deleted") {
     const now = Date.now();
-    for (const [token, receipt] of saveReceipts) {
-      if (receipt.expires <= now) saveReceipts.delete(token);
+    for (const [token, receipt] of eventReceipts) {
+      if (receipt.expires <= now) eventReceipts.delete(token);
     }
     const token = randomUUID();
-    saveReceipts.set(token, { display, expires: now + 60_000 });
+    eventReceipts.set(token, { display, expires: now + 60_000, change });
     return redirect(`${calendarReturn(month)}&saved=${token}`);
   }
 
@@ -207,7 +207,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
         error: "This form already saved a different event. Review the details before saving again.",
       }), 409);
     }
-    return eventSaved(display, calendarDate.slice(0, 7));
+    return eventChanged(display, calendarDate.slice(0, 7), "saved");
   }
 
   async function handleSavedWallEvent(request: Request, url: URL, display: string, timezone: string) {
@@ -224,6 +224,14 @@ export function openAdministration({ directory, origin }: { directory: string; o
     }
     if (!access.canEdit) return readOnlyCalendar(month);
     if (access.status === "missing") return unavailableEvent(true, month);
+    if (url.pathname === wallEventDeletePath) {
+      if (!form) return wallHtml(wallEventDeletionPage(access.event, timezone, month));
+      const result = store.deleteWallEvent(display, id, form.get("revision") ?? "");
+      if (result.status === "denied") return readOnlyCalendar(month);
+      if (result.status === "missing") return unavailableEvent(true, month);
+      if (result.status === "changed") return wallHtml(wallEventDeletionPage(result.event, timezone, month, true), 409);
+      return eventChanged(display, month, "deleted");
+    }
     if (!form) {
       return wallHtml(eventEditorPage(savedEventFields(access.event, timezone), month, {
         editing: { event: access.event, householdTimezone: timezone },
@@ -247,7 +255,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (result.status === "denied") return readOnlyCalendar(month);
     if (result.status === "missing") return unavailableEvent(true, month);
     if (result.status === "changed") return changed(result.event);
-    return eventSaved(display, validated.calendarDate.slice(0, 7));
+    return eventChanged(display, validated.calendarDate.slice(0, 7), "saved");
   }
 
   async function handleWall(request: Request, url: URL) {
@@ -275,7 +283,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const openingCalendar = request.method === "GET" && path === wallCalendarPath;
     const refreshingSnapshot = request.method === "GET" && path === wallSnapshotPath;
     const savedEvent = (request.method === "GET" && path === wallEventDetailsPath)
-      || (path === wallEventEditPath && (request.method === "GET" || request.method === "POST"));
+      || ((path === wallEventEditPath || path === wallEventDeletePath) && (request.method === "GET" || request.method === "POST"));
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEvent) {
@@ -303,11 +311,11 @@ export function openAdministration({ directory, origin }: { directory: string; o
         }, { headers });
       }
       const token = url.searchParams.get("saved") ?? "";
-      const receipt = saveReceipts.get(token);
+      const receipt = eventReceipts.get(token);
       const matches = receipt?.display === display;
-      if (matches) saveReceipts.delete(token);
-      const saved = calendar.canEdit && matches && Date.now() < receipt.expires;
-      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), calendar, refreshedAt, saved));
+      if (matches) eventReceipts.delete(token);
+      const change = calendar.canEdit && matches && Date.now() < receipt.expires ? receipt.change : undefined;
+      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), calendar, refreshedAt, change));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);

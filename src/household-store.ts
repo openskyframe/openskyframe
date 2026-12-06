@@ -71,6 +71,16 @@ export function openHouseholdStore(directory: string) {
         : { status: "missing", canEdit } as const;
     }
 
+    function changeWallEvent(display: string, id: string, applyChange: () => boolean) {
+      // Pairing, permissions and the revision check stay in the same transaction as the change.
+      return transaction("IMMEDIATE", () => {
+        const access = readWallEvent(display, id);
+        if (!("canEdit" in access) || !access.canEdit) return { status: "denied" } as const;
+        if (access.status === "missing") return access;
+        return applyChange() ? { status: "applied" } as const : { status: "changed", event: access.event } as const;
+      });
+    }
+
     return {
       displays,
       nativeCalendar,
@@ -86,14 +96,10 @@ export function openHouseholdStore(directory: string) {
         );
       },
       updateWallEvent(display: string, event: NativeEvent, revision: string) {
-        return transaction("IMMEDIATE", () => {
-          const access = readWallEvent(display, event.id);
-          if (!("canEdit" in access) || !access.canEdit) return { status: "denied" } as const;
-          if (access.status === "missing") return access;
-          return nativeCalendar.updateEvent(event, revision)
-            ? { status: "saved" } as const
-            : { status: "changed", event: access.event } as const;
-        });
+        return changeWallEvent(display, event.id, () => nativeCalendar.updateEvent(event, revision));
+      },
+      deleteWallEvent(display: string, id: string, revision: string) {
+        return changeWallEvent(display, id, () => nativeCalendar.deleteEvent(id, revision));
       },
       household(): Household | undefined {
         const row = read.get();

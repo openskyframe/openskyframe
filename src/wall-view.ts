@@ -7,6 +7,7 @@ export const wallEventsPath = "/wall/events";
 export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
 export const wallEventEditPath = wallEventsPath + "/edit";
+export const wallEventDeletePath = wallEventsPath + "/delete";
 
 export function wallEventUrl(path: string, id: string, month: string) {
   return `${path}?${new URLSearchParams({ event: id, month })}`;

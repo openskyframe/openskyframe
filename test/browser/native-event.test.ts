@@ -86,7 +86,7 @@ test("a paired wall creates timed and all-day events that persist across a serve
   assert.equal(await saved.count(), 0);
 });
 
-test("a wall keeps an edit draft through LAN loss and reviews the other wall's changes before saving", { timeout: 90_000 }, async (t) => {
+test("paired walls review stale edits and deletions and save native changes after reconnecting", { timeout: 90_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-edit-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
@@ -165,8 +165,44 @@ test("a wall keeps an edit draft through LAN loss and reviews the other wall's c
   await server.close();
   server = undefined;
   server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
-  await wall.goto(origin + "/wall/calendar?month=2027-07");
+  const july = origin + "/wall/calendar?month=2027-07";
+  await wall.goto(july);
   assert.equal(await wall.getByRole("link", { name: "July picnic" }).count(), 1);
   await wall.goto(june);
   assert.equal(await wall.getByRole("link", { name: "June picnic" }).count(), 0);
+  await wall.goto(july);
+  await other.goto(july);
+
+  await wall.getByRole("link", { name: "July picnic" }).click();
+  const deleteLink = wall.getByRole("link", { name: "Delete", exact: true });
+  await deleteLink.focus();
+  await deleteLink.press("Enter");
+  await wall.getByRole("heading", { name: "Delete event" }).waitFor();
+  await wall.getByRole("heading", { name: "July picnic" }).waitFor();
+  await wall.getByText("Native calendar", { exact: true }).waitFor();
+  await wall.getByRole("link", { name: "Cancel", exact: true }).click();
+  await wall.getByRole("heading", { name: "July picnic" }).waitFor();
+  await deleteLink.click();
+
+  await display.setOffline(true);
+  await wall.getByText("Calendar connection lost. Deleting is unavailable.").waitFor({ timeout: 25_000 });
+  assert.equal(await wall.getByRole("button", { name: "Delete event" }).isDisabled(), true);
+  await other.getByRole("link", { name: "July picnic" }).click();
+  await other.getByRole("link", { name: "Edit", exact: true }).click();
+  await other.getByLabel("Notes").fill("Moved near the playground");
+  await other.getByRole("button", { name: "Save event" }).click();
+  await other.getByText("Event saved.", { exact: true }).waitFor();
+  await display.setOffline(false);
+  await wall.getByRole("button", { name: "Review current event" }).click();
+  await wall.getByRole("alert").filter({ hasText: "Review the current event" }).waitFor();
+  await wall.getByText("Moved near the playground", { exact: true }).waitFor();
+  await wall.getByRole("button", { name: "Delete event" }).click();
+  await wall.getByText("Event deleted.", { exact: true }).waitFor();
+  assert.equal(await wall.getByRole("link", { name: "July picnic" }).count(), 0);
+
+  await server.close();
+  server = undefined;
+  server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
+  await wall.goto(july);
+  await wall.getByText("No events this month.", { exact: true }).waitFor();
 });

@@ -74,6 +74,9 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       timezone TEXT,
       revision TEXT NOT NULL DEFAULT 'initial'
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS native_calendar_deleted_events (
+      id TEXT PRIMARY KEY
+    ) STRICT;
   `);
   const eventColumn = database.prepare("SELECT 1 FROM pragma_table_info('native_calendar_events') WHERE name = ?");
   if (!eventColumn.get("timezone")) database.exec("ALTER TABLE native_calendar_events ADD COLUMN timezone TEXT");
@@ -98,13 +101,17 @@ export function prepareNativeCalendar(database: DatabaseSync) {
 
   const insertEvent = database.prepare(`
     INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM native_calendar_deleted_events WHERE id = ?)
+    ON CONFLICT (id) DO NOTHING
   `);
   const updateEvent = database.prepare(`
     UPDATE native_calendar_events
     SET kind = ?, starts_at = ?, ends_at = ?, title = ?, notes = ?, location = ?, timezone = ?, revision = ?
     WHERE id = ? AND revision = ?
   `);
+  const deleteEvent = database.prepare("DELETE FROM native_calendar_events WHERE id = ? AND revision = ?");
+  const rememberDeletedEvent = database.prepare("INSERT INTO native_calendar_deleted_events (id) VALUES (?)");
   const matchingEvent = database.prepare(`
     SELECT 1 FROM native_calendar_events
     WHERE id = ? AND kind = ? AND starts_at = ? AND ends_at = ? AND title = ? AND notes = ? AND location = ? AND timezone IS ?
@@ -137,10 +144,16 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     },
     createEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent) {
       const values = [id, kind, startsAt, endsAt, title, notes, location, timezone];
-      return insertEvent.run(...values, randomUUID()).changes === 1 || matchingEvent.get(...values) !== undefined;
+      return insertEvent.run(...values, randomUUID(), id).changes === 1 || matchingEvent.get(...values) !== undefined;
     },
     updateEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent, revision: string) {
       return updateEvent.run(kind, startsAt, endsAt, title, notes, location, timezone, randomUUID(), id, revision).changes === 1;
+    },
+    deleteEvent(id: string, revision: string) {
+      if (deleteEvent.run(id, revision).changes !== 1) return false;
+      // A delayed retry of the original create request must not recreate a deleted event.
+      rememberDeletedEvent.run(id);
+      return true;
     },
     wallView(): WallCalendar {
       const policy = settings();

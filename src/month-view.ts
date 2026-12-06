@@ -136,7 +136,7 @@ function calendarDocument(title: string, content: string, script: string, guardL
 }
 
 export function monthPage(
-  timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, saved = false,
+  timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, change?: "saved" | "deleted",
 ) {
   const { title, period, year, month, calendarHtml, revision } = wallMonth(timezone, requestedMonth, calendar);
   return calendarDocument(title, `
@@ -144,7 +144,7 @@ export function monthPage(
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
-        ${saved ? '<p class="saved" role="status">Event saved.</p>' : ""}
+        ${change ? `<p class="saved" role="status">Event ${change}.</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
