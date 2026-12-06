@@ -1,5 +1,6 @@
 import { adminPage, errorMessage } from "./admin-view.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
+import { wallSnapshotRefreshScript } from "./wall-snapshot.ts";
 
 export const wallCalendarPath = "/wall/calendar";
 export const wallEventsPath = "/wall/events";
@@ -9,7 +10,7 @@ export const wallScriptPath = "/wall/client.js";
 
 export function connectDisplayPage(error?: string) {
   return adminPage("Connect this wall display", `
-    <p>Enter the HTTPS server address for this installation.</p>
+    <p data-clear-calendar-snapshot>Enter the HTTPS server address for this installation.</p>
     ${errorMessage(error)}
     <form method="post" action="/wall/connect">
       <label>Server URL<input name="serverUrl" type="url" required autocomplete="url" spellcheck="false" inputmode="url"></label>
@@ -20,7 +21,7 @@ export function connectDisplayPage(error?: string) {
 export function waitingForDisplayApprovalPage(code: string) {
   const formatted = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
   return adminPage("Pair this wall display", `
-    <p>Enter this code in Household administration within ${pairingDurationMinutes} minutes.</p>
+    <p data-clear-calendar-snapshot>Enter this code in Household administration within ${pairingDurationMinutes} minutes.</p>
     <output data-pairing-code><code>${formatted}</code></output>
     <p>This page opens the calendar when the administrator approves the display.</p>
     <a href="/wall">Check approval</a>`, wallScriptPath);
@@ -72,4 +73,4 @@ if (eventEditor) {
   window.addEventListener("pageshow", showTimingFields);
   showTimingFields();
 }
-`;
+` + wallSnapshotRefreshScript;

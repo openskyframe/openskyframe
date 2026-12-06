@@ -4,11 +4,19 @@ import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { eventEditorPage, isEventRequestId, readEventFields, validateEvent } from "./event-editor.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
-import { monthPage } from "./month-view.ts";
+import { disconnectedMonthPage, monthPage, wallMonth } from "./month-view.ts";
 import { isCalendarVisibility } from "./native-calendar.ts";
 import {
   connectDisplayPage, newWallEventPath, waitingForDisplayApprovalPage, wallCalendarPath, wallEventsPath, wallScript, wallScriptPath,
 } from "./wall-view.ts";
+
+import {
+  snapshotLifetime, wallSnapshotPath, wallSnapshotWorker, wallSnapshotWorkerPath,
+} from "./wall-snapshot.ts";
+
+const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
+  "/", "/wall", wallCalendarPath, newWallEventPath,
+]);
 
 const headers = {
   "Cache-Control": "no-store",
@@ -21,9 +29,11 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
   return new Response(body, { status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8", ...pageHeaders } });
 }
 
+const wallScriptHash = createHash("sha256").update(wallScript).digest("base64");
+
 function wallHtml(body: string, status = 200) {
   return html(body, status, {
-    "Content-Security-Policy": headers["Content-Security-Policy"] + "; script-src 'self'; connect-src 'self'",
+    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' 'sha256-${wallScriptHash}'; connect-src 'self'; worker-src 'self'`,
   });
 }
 
@@ -184,6 +194,16 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (request.method === "GET" && path === wallScriptPath) {
       return new Response(wallScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
     }
+    if (request.method === "GET" && path === wallSnapshotWorkerPath) {
+      return new Response(snapshotWorker, {
+        headers: {
+          ...headers,
+          "Content-Type": "text/javascript; charset=utf-8",
+          "Content-Security-Policy": "default-src 'none'; connect-src 'self'",
+          "Service-Worker-Allowed": "/",
+        },
+      });
+    }
     const household = store.household();
     const display = credentialHash(request, displayCookie);
     const paired = display !== undefined && store.displays.paired(display);
@@ -192,20 +212,29 @@ export function openAdministration({ directory, origin }: { directory: string; o
       return new Response(null, { status, headers });
     }
     const openingCalendar = request.method === "GET" && path === wallCalendarPath;
+    const refreshingSnapshot = request.method === "GET" && path === wallSnapshotPath;
     const editingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
-    if (openingCalendar || editingEvent) {
+    if (openingCalendar || refreshingSnapshot || editingEvent) {
       if (!household || !paired) {
-        return html(adminPage("Display access required", '<p><a href="/wall">Connect a wall display</a></p>'), 403);
+        return wallHtml(adminPage("Display access required",
+          '<p data-clear-calendar-snapshot><a href="/wall">Connect a wall display</a></p>', wallScriptPath), 403);
       }
       if (editingEvent) return editWallEvent(request, url, display, household.timezone);
+      const refreshedAt = Date.now();
       const calendar = store.nativeCalendar.wallView();
+      if (refreshingSnapshot) {
+        const { title, calendarHtml } = wallMonth(household.timezone, url.searchParams.get("month"), calendar.events);
+        return Response.json({
+          version: 1, title, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
+        }, { headers });
+      }
       const token = url.searchParams.get("saved") ?? "";
       const receipt = saveReceipts.get(token);
       const matches = receipt?.display === display;
       if (matches) saveReceipts.delete(token);
       const saved = calendar.canEdit && matches && Date.now() < receipt.expires;
-      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), calendar, saved));
+      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), calendar, refreshedAt, saved));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
