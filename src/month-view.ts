@@ -73,7 +73,7 @@ export function wallMonth(timezone: string, requestedMonth: string | null, wallE
   return { title, period, year, month, calendarHtml };
 }
 
-function calendarDocument(title: string, content: string, script: string) {
+function calendarDocument(title: string, content: string, script: string, guardLiveView = false) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -121,9 +121,10 @@ function calendarDocument(title: string, content: string, script: string) {
     .empty { margin: 0; padding: 12px 16px; border-top: 1px solid #c3d1df; color: #405a72; }
     @media (prefers-reduced-transparency: reduce) { header { background: #f8fbff; backdrop-filter: none; } }
   </style>
+  ${guardLiveView ? "<noscript><style>main[hidden]{display:block}</style></noscript>" : ""}
 </head>
 <body>
-  <main>${content}</main>
+  <main${guardLiveView ? " hidden" : ""}>${content}</main>
   ${script}
 </body>
 </html>`;
@@ -148,7 +149,7 @@ export function monthPage(
       </nav>
     </header>
     <div class="calendar" data-paired-calendar="${period}" data-refreshed-at="${refreshedAt}">${calendarHtml}</div>`,
-    `<script>${wallScript}</script>`);
+    `<script>${wallScript}</script>`, true);
 }
 
 export function disconnectedMonthPage(script: string) {
@@ -159,7 +160,7 @@ export function disconnectedMonthPage(script: string) {
         <p class="connection" data-connection-message role="status">The local server is unreachable.</p>
         <p class="connection" data-refresh hidden>Last refreshed <time></time></p>
       </div>
-      <a class="retry" href="${wallCalendarPath}">Try again</a>
+      <a class="retry" href="${wallCalendarPath}" data-retry-wall>Try again</a>
     </header>
     <div class="calendar" data-snapshot-calendar hidden></div>`,
     `<script>${script}</script>`);
