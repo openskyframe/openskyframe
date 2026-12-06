@@ -168,6 +168,59 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   assert.doesNotMatch(full, /Malformed event/);
 });
 
+test("a paired wall can save a native event exactly once while both permissions are granted", async (t) => {
+  const fixture = householdFixture(t);
+  let { app } = fixture;
+  const send = (path: string, cookie: string) => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const post = (path: string, fields: Record<string, string>, cookie = "", formOrigin = origin) =>
+    app.handle(form(path, fields, formOrigin, cookie));
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const admin = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+  const wall = (await post("/wall/connect", { serverUrl: origin })).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(admin);
+  assert.ok(wall);
+  const waiting = await (await send("/wall", wall)).text();
+  const code = waiting.match(/<code>([A-F0-9-]+)<\/code>/)?.[1];
+  assert.ok(code);
+  assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
+
+  const event = {
+    requestId: "0ab4a840-193a-4a96-b24a-6b861207cd20",
+    title: "Family picnic", kind: "all-day", date: "2027-05-14", month: "2027-05",
+  };
+  assert.equal((await post("/wall/events", event, wall)).status, 403);
+  for (const visibility of ["busy-only", "hidden"]) {
+    assert.equal((await post("/admin/calendar", { visibility, wallEditing: "on" }, admin)).status, 303);
+    assert.equal((await post("/wall/events", event, wall)).status, 403);
+  }
+  assert.equal((await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin)).status, 303);
+  assert.equal((await post("/wall/events", event, admin)).status, 403);
+  assert.equal((await post("/wall/events", event, wall, "https://other.example")).status, 403);
+
+  const nonexistentTime = await post("/wall/events", {
+    ...event, kind: "timed", month: "2027-03", startsAt: "2027-03-14T02:30", endsAt: "2027-03-14T03:30",
+  }, wall);
+  assert.equal(nonexistentTime.status, 400);
+  const invalid = await nonexistentTime.text();
+  assert.match(invalid, /Choose a valid start and end/);
+  assert.doesNotMatch(invalid, /Event saved/);
+
+  const before = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  assert.doesNotMatch(before, /Family picnic|Event saved/);
+  const saved = await post("/wall/events", event, wall);
+  assert.equal(saved.status, 303);
+  const location = saved.headers.get("location");
+  assert.ok(location);
+  assert.match(await (await send(location, wall)).text(), /Event saved/);
+  assert.equal((await post("/wall/events", event, wall)).headers.get("location"), location);
+  assert.equal((await post("/wall/events", { ...event, title: "Different event" }, wall)).status, 409);
+
+  app = fixture.restart();
+  const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  assert.equal(month.match(/Family picnic/g)?.length, 1);
+  assert.doesNotMatch(month, /Different event|Event saved/);
+});
+
 test("a pairing code expires and the month view follows the household date across a year boundary", async (t) => {
   const { app } = householdFixture(t);
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-01-01T03:00:00Z") });

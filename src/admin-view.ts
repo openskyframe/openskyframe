@@ -30,10 +30,14 @@ export function adminPage(title: string, content: string, scriptPath?: string) {
     form, label { display: grid; gap: 7px; }
     form { gap: 15px; }
     label { font-weight: 650; }
-    input, select, button { padding: 8px 12px; min-height: 44px; border-radius: 10px; font: inherit; }
+    input, select, textarea, button { padding: 8px 12px; min-height: 44px; border-radius: 10px; font: inherit; }
     label.checkbox { display: flex; align-items: center; gap: 8px; min-height: 44px; }
     input[type="checkbox"] { width: 20px; min-height: 20px; margin: 0; }
-    input, select { width: 100%; border: 1px solid #869db2; color: inherit; background: white; }
+    input, select, textarea { width: 100%; border: 1px solid #869db2; color: inherit; background: white; }
+    fieldset { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid #869db2; border-radius: 10px; }
+    fieldset label + label { margin-top: 10px; }
+    textarea { resize: vertical; }
+    .cancel { display: grid; place-items: center; min-height: 44px; }
     button { color: white; border: 1px solid #214f81; border-radius: 100px;
       background: linear-gradient(155deg, #366ca0, #1c4e81); box-shadow: inset 0 1px 0 #b4d8ff80;
       font-weight: 650; cursor: pointer; }

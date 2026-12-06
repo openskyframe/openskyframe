@@ -23,9 +23,17 @@ interface EventTiming {
   endsAt: string;
 }
 
+interface EventDetails {
+  title: string;
+  notes: string;
+  location: string;
+}
+
+export type NativeEvent = EventTiming & EventDetails & { id: string };
+
 export type WallCalendarEvent = EventTiming & (
   | { visibility: "busy-only" }
-  | { visibility: "public"; title: string; notes: string; location: string }
+  | ({ visibility: "public" } & EventDetails)
 );
 
 export interface WallCalendar {
@@ -73,6 +81,16 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     ORDER BY starts_at, id
   `);
 
+  const insertEvent = database.prepare(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
+  `);
+  const matchingEvent = database.prepare(`
+    SELECT 1 FROM native_calendar_events
+    WHERE id = ? AND kind = ? AND starts_at = ? AND ends_at = ? AND title = ? AND notes = ? AND location = ?
+  `);
+  const eventById = database.prepare("SELECT 1 FROM native_calendar_events WHERE id = ?");
+
   function settings(): CalendarSettings {
     const row = readSettings.get();
     if (typeof row?.visibility !== "string" || !isCalendarVisibility(row.visibility)) {
@@ -81,10 +99,23 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     return { visibility: row.visibility, wallEditing: row.wall_editing === 1 };
   }
 
+  function wallCanEdit({ visibility, wallEditing } = settings()) {
+    return visibility === "public" && wallEditing;
+  }
+
   return {
     settings,
+    wallCanEdit,
+    hasEvent(id: string) {
+      return eventById.get(id) !== undefined;
+    },
+    createEvent({ id, kind, startsAt, endsAt, title, notes, location }: NativeEvent) {
+      const values = [id, kind, startsAt, endsAt, title, notes, location];
+      return insertEvent.run(...values).changes === 1 || matchingEvent.get(...values) !== undefined;
+    },
     wallView(): WallCalendar {
-      const { visibility, wallEditing } = settings();
+      const policy = settings();
+      const { visibility } = policy;
       if (visibility === "hidden") return { canEdit: false, events: [] };
       const events: WallCalendarEvent[] = [];
       for (const { kind, starts_at: startsAt, ends_at: endsAt, title, notes, location } of readEvents.all()) {
@@ -96,7 +127,7 @@ export function prepareNativeCalendar(database: DatabaseSync) {
           events.push({ visibility, ...timing, title, notes, location });
         }
       }
-      return { canEdit: visibility === "public" && wallEditing, events };
+      return { canEdit: wallCanEdit(policy), events };
     },
     saveSettings({ visibility, wallEditing }: CalendarSettings) {
       saveSettings.run(visibility, Number(wallEditing));

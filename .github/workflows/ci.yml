@@ -29,5 +29,9 @@ jobs:
         run: |
           npx --no-install playwright-core install --with-deps firefox
           sudo apt-get install -y --no-install-recommends libnss3-tools openssl
-      - name: Browser tests
-        run: npm run test:browser
+      - name: Browser tests without WAN access
+        run: |
+          sudo unshare --net -- sh -c '
+            ip link set lo up || exit
+            exec runuser -u "$SUDO_USER" -- env "PATH=$1" "HOME=$2" npm run test:browser
+          ' _ "$PATH" "$HOME"

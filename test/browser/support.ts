@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { firefox } from "playwright-core";
+import { firefox, type Page } from "playwright-core";
 
 export function testCertificates(directory: string) {
   const openssl = (...args: string[]) => execFileSync("openssl", args, { cwd: directory, stdio: "ignore" });
@@ -22,4 +22,27 @@ export function launchTrustedFirefox(profile: string, caPath: string) {
   execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false });
+}
+
+
+export async function claimAndPairWall(admin: Page, wall: Page, origin: string, setupCode: string) {
+  const password = "window garden night lamp";
+  await admin.goto(origin);
+  await admin.getByLabel("Setup code").fill(setupCode);
+  await admin.getByLabel("Administrator password").fill(password);
+  await admin.getByLabel("Household timezone").selectOption("America/Chicago");
+  await admin.getByRole("button", { name: "Create administrator" }).click();
+  await admin.getByRole("heading", { name: "Administrator sign-in" }).waitFor();
+  await admin.getByLabel("Administrator password").fill(password);
+  await admin.getByRole("button", { name: "Sign in" }).click();
+
+  await wall.goto(origin + "/wall");
+  await wall.getByLabel("Server URL").fill(origin);
+  await wall.getByRole("button", { name: "Connect display" }).click();
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  const code = (await wall.locator("code").innerText()).trim();
+  await admin.getByLabel("Pairing code").fill(code);
+  await admin.getByRole("button", { name: "Approve display" }).click();
+  await admin.getByRole("status").filter({ hasText: "Wall display approved" }).waitFor();
+  await wall.locator("[data-paired-calendar]").waitFor();
 }
