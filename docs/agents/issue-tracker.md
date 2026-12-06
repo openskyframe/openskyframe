@@ -16,6 +16,10 @@ Issues and specs live in [openskyframe/openskyframe](https://github.com/openskyf
 
 Target `openskyframe/openskyframe` explicitly in connector calls. When using `gh` outside a configured checkout, pass `--repo openskyframe/openskyframe` to issue commands and use the full repository path in `gh api` requests.
 
+## Restricted Git checkouts
+
+Check `git status --short --branch` before editing. Use a Git checkout with writable metadata for commits and reviews. If the workspace presents an empty or read-only `.git`, use a writable checkout under the temporary directory and compare its base tree with the target GitHub branch before copying the scoped changes. When shell Git cannot reach GitHub, use the connector to publish the reviewed changes from the verified base.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

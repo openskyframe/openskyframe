@@ -13,6 +13,9 @@ export function testCertificates(directory: string, serverHost = "127.0.0.1") {
   writeFileSync(join(directory, "server.ext"), `subjectAltName=IP:${serverHost}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n`);
   openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
     "-days", "1", "-extfile", "server.ext", "-out", "server.pem");
+  execFileSync("openssl", ["verify", "-CAfile", "ca.pem", "-verify_ip", serverHost, "server.pem"], {
+    cwd: directory, stdio: ["ignore", "ignore", "inherit"],
+  });
   return { certPath: join(directory, "server.pem"), keyPath: join(directory, "server.key"), caPath: join(directory, "ca.pem") };
 }
 
