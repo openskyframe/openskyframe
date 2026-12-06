@@ -31,6 +31,9 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
     timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
   });
   const clock = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
+  const dateAndClock = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
   const today = householdDate.format(new Date());
   const period = requestedMonth && monthPattern.test(requestedMonth)
     ? requestedMonth : today.slice(0, 7);
@@ -49,7 +52,8 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
     const lastInstant = new Date(Date.parse(event.endsAt) - 1);
     const end = allDay ? lastInstant.toISOString().slice(0, 10) : householdDate.format(lastInstant);
     if (start > lastDate || end < firstDate) return [];
-    return [{ start, end, card: eventCard(event, clock) }];
+    const crossesMidnight = !allDay && start !== householdDate.format(new Date(event.endsAt));
+    return [{ start, end, card: eventCard(event, crossesMidnight ? dateAndClock : clock) }];
   });
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {

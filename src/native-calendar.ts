@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 export const calendarVisibilityLabels = {
-  "full-details": "Full details",
+  public: "Full details",
   "busy-only": "Busy only",
   hidden: "Hidden",
 } as const;
@@ -25,7 +25,7 @@ interface EventTiming {
 
 export type WallCalendarEvent = EventTiming & (
   | { visibility: "busy-only" }
-  | { visibility: "full-details"; title: string; notes: string; location: string }
+  | { visibility: "public"; title: string; notes: string; location: string }
 );
 
 export interface WallCalendar {
@@ -33,15 +33,23 @@ export interface WallCalendar {
   events: WallCalendarEvent[];
 }
 
+function validEndpoint(value: unknown, kind: EventTiming["kind"]): value is string {
+  if (typeof value !== "string") return false;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return false;
+  const iso = date.toISOString();
+  return kind === "all-day" ? value === iso.slice(0, 10) : value === iso;
+}
+
 export function prepareNativeCalendar(database: DatabaseSync) {
   database.exec(`
     CREATE TABLE IF NOT EXISTS native_calendar (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-      visibility TEXT NOT NULL CHECK (visibility IN ('full-details', 'busy-only', 'hidden')),
+      visibility TEXT NOT NULL CHECK (visibility IN ('public', 'busy-only', 'hidden')),
       wall_editing INTEGER NOT NULL CHECK (wall_editing IN (0, 1))
     ) STRICT;
     INSERT INTO native_calendar (singleton, visibility, wall_editing)
-    VALUES (1, 'full-details', 0)
+    VALUES (1, 'public', 0)
     ON CONFLICT (singleton) DO NOTHING;
 
     CREATE TABLE IF NOT EXISTS native_calendar_events (
@@ -78,18 +86,17 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     wallView(): WallCalendar {
       const { visibility, wallEditing } = settings();
       if (visibility === "hidden") return { canEdit: false, events: [] };
-      const events = readEvents.all().map((row): WallCalendarEvent => {
-        const { kind, starts_at: startsAt, ends_at: endsAt, title, notes, location } = row;
-        if ((kind !== "timed" && kind !== "all-day") || typeof startsAt !== "string" || typeof endsAt !== "string") {
-          throw new Error("Native calendar event timing is invalid.");
+      const events: WallCalendarEvent[] = [];
+      for (const { kind, starts_at: startsAt, ends_at: endsAt, title, notes, location } of readEvents.all()) {
+        if ((kind !== "timed" && kind !== "all-day") || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind)) continue;
+        const timing: EventTiming = { kind, startsAt, endsAt };
+        if (visibility === "busy-only") {
+          events.push({ visibility, ...timing });
+        } else if (typeof title === "string" && typeof notes === "string" && typeof location === "string") {
+          events.push({ visibility, ...timing, title, notes, location });
         }
-        if (visibility === "busy-only") return { visibility, kind, startsAt, endsAt };
-        if (typeof title !== "string" || typeof notes !== "string" || typeof location !== "string") {
-          throw new Error("Native calendar event details are invalid.");
-        }
-        return { visibility, kind, startsAt, endsAt, title, notes, location };
-      });
-      return { canEdit: visibility === "full-details" && wallEditing, events };
+      }
+      return { canEdit: visibility === "public" && wallEditing, events };
     },
     saveSettings({ visibility, wallEditing }: CalendarSettings) {
       saveSettings.run(visibility, Number(wallEditing));
