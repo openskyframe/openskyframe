@@ -86,8 +86,17 @@ if (calendarPage && "serviceWorker" in navigator) {
   }, Math.floor(Date.now() - performance.now()));
 }
 
+function registerSnapshotWorker() {
+  return navigator.serviceWorker.register(${JSON.stringify(wallSnapshotWorkerPath)}, { scope: "/" });
+}
+
+if ("serviceWorker" in navigator && document.querySelector("[data-pairing-code]")) {
+  registerSnapshotWorker().catch(() => {
+    // Pairing does not depend on offline support.
+  });
+}
 if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
-  const registration = navigator.serviceWorker.register(${JSON.stringify(wallSnapshotWorkerPath)}, { scope: "/" });
+  const registration = registerSnapshotWorker();
   let refreshing = false;
   let refreshTimer;
 
@@ -101,24 +110,26 @@ if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
     }
   }
 
+  async function requestSnapshot() {
+    const month = calendarPage?.dataset.pairedCalendar ?? wallEditor.elements.month.value;
+    const requestedAt = Date.now();
+    const response = await fetch(${JSON.stringify(wallSnapshotPath)} + "?month=" + month, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(${networkTimeout}),
+    });
+    if (response.ok) await keepSnapshot(await response.json(), requestedAt);
+    else await invalidateSnapshot();
+    return response.status;
+  }
+
   async function refreshSnapshot() {
     if (refreshing) return;
     clearTimeout(refreshTimer);
     refreshing = true;
-    const requestedAt = Date.now();
     try {
-      const month = calendarPage?.dataset.pairedCalendar ?? wallEditor.elements.month.value;
-      const response = await fetch(${JSON.stringify(wallSnapshotPath)} + "?month=" + month, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(${networkTimeout}),
-      });
-      if (!response.ok) {
-        await invalidateSnapshot();
-        if (calendarPage && response.status === 403) location.reload();
-        else if (wallEditor) signalConnectionLoss();
-        return;
-      }
-      await keepSnapshot(await response.json(), requestedAt);
+      const status = await requestSnapshot();
+      if (calendarPage && status === 403) location.reload();
+      else if (wallEditor && status !== 200) signalConnectionLoss();
     } catch (error) {
       if (error instanceof TypeError || error.name === "TimeoutError") signalConnectionLoss();
     } finally {
@@ -127,6 +138,30 @@ if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
         refreshTimer = setTimeout(refreshSnapshot, 15_000);
       }
     }
+  }
+
+  if (wallEditor) {
+    const saveButton = wallEditor.querySelector('[type="submit"]');
+    let checkingSave = false;
+    let confirmedOnline = false;
+    wallEditor.addEventListener("submit", async (event) => {
+      if (confirmedOnline) return;
+      event.preventDefault();
+      if (saveButton.disabled || checkingSave) return;
+      checkingSave = true;
+      try {
+        if (await requestSnapshot() !== 200) {
+          signalConnectionLoss();
+        } else if (!saveButton.disabled) {
+          confirmedOnline = true;
+          wallEditor.requestSubmit(saveButton);
+        }
+      } catch {
+        signalConnectionLoss();
+      } finally {
+        confirmedOnline = checkingSave = false;
+      }
+    });
   }
 
   registration.then(() => navigator.serviceWorker.ready).then(() => {

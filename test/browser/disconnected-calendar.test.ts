@@ -98,6 +98,7 @@ test("a paired display retains only the authorized snapshot through loss, restar
   await editor.getByLabel("Title").fill("An unsaved event");
   await server.close();
   server = undefined;
+  await editor.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await editor.getByText("Calendar connection lost. Saving is unavailable.").waitFor({ timeout: 25_000 });
   assert.equal(await editor.getByRole("button", { name: "Save event" }).isDisabled(), true);
