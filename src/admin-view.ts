@@ -1,6 +1,7 @@
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
+import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
 
-function escapeHtml(value: string) {
+export function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
@@ -30,6 +31,8 @@ export function adminPage(title: string, content: string, scriptPath?: string) {
     form { gap: 15px; }
     label { font-weight: 650; }
     input, select, button { padding: 8px 12px; min-height: 44px; border-radius: 10px; font: inherit; }
+    label.checkbox { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+    input[type="checkbox"] { width: 20px; min-height: 20px; margin: 0; }
     input, select { width: 100%; border: 1px solid #869db2; color: inherit; background: white; }
     button { color: white; border: 1px solid #214f81; border-radius: 100px;
       background: linear-gradient(155deg, #366ca0, #1c4e81); box-shadow: inset 0 1px 0 #b4d8ff80;
@@ -79,12 +82,28 @@ export function signInPage(error?: string) {
     <p class="actions"><a href="/wall">Set up a wall display</a></p>`);
 }
 
-export function householdPage(timezone: string, displays: number[], error?: string, approved = false) {
+export function householdPage(
+  timezone: string,
+  displays: number[],
+  calendar: CalendarSettings,
+  { error, approved, calendarSaved }: { error?: string; approved?: boolean; calendarSaved?: boolean } = {},
+) {
   return adminPage("Household administration", `
     <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
+    ${errorMessage(error)}
+    <h2>Native calendar</h2>
+    ${calendarSaved ? '<p role="status">Calendar settings saved.</p>' : ""}
+    <form method="post" action="/admin/calendar">
+      <label>Calendar visibility<select name="visibility">
+        ${Object.entries(calendarVisibilityLabels).map(([value, label]) =>
+          `<option value="${value}"${value === calendar.visibility ? " selected" : ""}>${label}</option>`).join("")}
+      </select></label>
+      <label class="checkbox"><input type="checkbox" name="wallEditing"${calendar.wallEditing ? " checked" : ""}>Allow wall editing</label>
+      <div class="help">Wall editing requires full details and this permission.</div>
+      <button type="submit">Save calendar settings</button>
+    </form>
     <h2>Wall displays</h2>
     <p>Open <a href="/wall">the wall display page</a> on the display browser, then enter its pairing code here.</p>
-    ${errorMessage(error)}
     ${approved ? '<p role="status">Wall display approved.</p>' : ""}
     <form method="post" action="/admin/displays">
       <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>

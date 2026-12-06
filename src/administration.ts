@@ -3,6 +3,7 @@ import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { monthPage } from "./month-view.ts";
+import { isCalendarVisibility } from "./native-calendar.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript, wallScriptPath } from "./wall-view.ts";
 
 const headers = {
@@ -149,7 +150,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
       if (!household || !paired) {
         return html(adminPage("Display access required", '<p><a href="/wall">Connect a wall display</a></p>'), 403);
       }
-      return wallHtml(monthPage(household.timezone, url.searchParams.get("month")));
+      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), store.nativeCalendar.wallView()));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
@@ -178,7 +179,9 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const form = new URLSearchParams(await request.text());
     if (path === "/admin/displays") {
       if (!store.displays.approve(form.get("code") ?? "")) {
-        return html(householdPage(household.timezone, store.displays.list(), "That pairing code is invalid, expired, or already used."), 400);
+        return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
+          error: "That pairing code is invalid, expired, or already used.",
+        }), 400);
       }
       return redirect("/admin?display=approved");
     }
@@ -186,6 +189,21 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
     store.displays.revoke(id);
     return redirect("/admin");
+  }
+
+  async function updateCalendarSettings(request: Request) {
+    const form = new URLSearchParams(await request.text());
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const visibility = form.get("visibility");
+    const wallEditing = form.get("wallEditing");
+    if (!isCalendarVisibility(visibility) || (wallEditing !== null && wallEditing !== "on")) {
+      return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
+        error: "Choose a valid calendar visibility and wall editing setting.",
+      }), 400);
+    }
+    store.nativeCalendar.saveSettings({ visibility, wallEditing: wallEditing === "on" });
+    return redirect("/admin?calendar=saved");
   }
 
   return {
@@ -200,6 +218,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
         return html(adminPage("Form unavailable", "<p>Submit the form from OpenSkyframe.</p>"), 415);
       }
       if (url.pathname === "/wall" || url.pathname.startsWith("/wall/")) return handleWall(request, url);
+      if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
         return manageDisplay(request, url.pathname);
       }
@@ -221,7 +240,10 @@ export function openAdministration({ directory, origin }: { directory: string; o
         const household = store.household();
         if (!household) return redirect("/setup");
         return activeSession(request)
-          ? html(householdPage(household.timezone, store.displays.list(), undefined, url.searchParams.get("display") === "approved"))
+          ? html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
+            approved: url.searchParams.get("display") === "approved",
+            calendarSaved: url.searchParams.get("calendar") === "saved",
+          }))
           : redirect("/sign-in");
       }
       if (request.method === "POST" && url.pathname === "/sign-out") {

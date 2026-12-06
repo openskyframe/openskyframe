@@ -92,6 +92,32 @@ test("only a signed-in administrator can pair a wall display, and its access sur
   assert.match(await (await send("/wall", wall)).text(), /Server URL/);
 });
 
+test("only a signed-in administrator can save calendar visibility and wall editing permission", async (t) => {
+  const fixture = householdFixture(t);
+  let { app } = fixture;
+  const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const post = (path: string, fields: Record<string, string>, cookie = "", formOrigin = origin) =>
+    app.handle(form(path, fields, formOrigin, cookie));
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const signIn = async () => {
+    const cookie = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie);
+    return cookie;
+  };
+  let admin = await signIn();
+  assert.equal((await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" })).status, 403);
+  assert.equal((await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin, "https://other.example")).status, 403);
+  assert.equal((await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin)).status, 303);
+  assert.equal((await post("/admin/calendar", { visibility: "unknown" }, admin)).status, 400);
+
+  app = fixture.restart();
+  assert.equal((await post("/admin/calendar", { visibility: "hidden" }, admin)).status, 403);
+  admin = await signIn();
+  const settings = await (await send("/admin", admin)).text();
+  assert.match(settings, /value="busy-only" selected/);
+  assert.match(settings, /name="wallEditing" checked/);
+});
+
 test("a pairing code expires and the month view follows the household date across a year boundary", async (t) => {
   const { app } = householdFixture(t);
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-01-01T03:00:00Z") });
