@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from 
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { prepareDisplayPairing } from "./display-pairing.ts";
+import { prepareNativeCalendar } from "./native-calendar.ts";
 
 interface Household {
   administrator: { passwordHash: string; salt: string };
@@ -44,9 +45,9 @@ export function openHouseholdStore(directory: string) {
       ON CONFLICT (singleton) DO NOTHING
     `);
 
-    const displays = prepareDisplayPairing(database);
     return {
-      displays,
+      displays: prepareDisplayPairing(database),
+      nativeCalendar: prepareNativeCalendar(database),
       household(): Household | undefined {
         const row = read.get();
         if (!row) return undefined;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 
@@ -25,6 +26,7 @@ function householdFixture(t: TestContext) {
   });
   return {
     get app() { return app; },
+    directory,
     restart() {
       app.close();
       app = openAdministration({ directory, origin });
@@ -90,6 +92,80 @@ test("only a signed-in administrator can pair a wall display, and its access sur
   assert.equal((await send("/wall/calendar", wall)).status, 403);
   assert.equal((await send("/wall/pairing-status", wall)).status, 410);
   assert.match(await (await send("/wall", wall)).text(), /Server URL/);
+});
+
+test("only a signed-in administrator can save calendar visibility and wall editing permission", async (t) => {
+  const fixture = householdFixture(t);
+  let { app } = fixture;
+  const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const post = (path: string, fields: Record<string, string>, cookie = "", formOrigin = origin) =>
+    app.handle(form(path, fields, formOrigin, cookie));
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const signIn = async () => {
+    const cookie = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie);
+    return cookie;
+  };
+  let admin = await signIn();
+  assert.equal((await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" })).status, 403);
+  assert.equal((await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin, "https://other.example")).status, 403);
+  assert.equal((await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin)).status, 303);
+  assert.equal((await post("/admin/calendar", { visibility: "unknown" }, admin)).status, 400);
+
+  app = fixture.restart();
+  assert.equal((await post("/admin/calendar", { visibility: "hidden" }, admin)).status, 403);
+  admin = await signIn();
+  const settings = await (await send("/admin", admin)).text();
+  assert.match(settings, /value="busy-only" selected/);
+  assert.match(settings, /name="wallEditing" checked/);
+});
+
+test("busy-only wall reads include both endpoint dates for events across midnight", async (t) => {
+  const { app, directory } = householdFixture(t);
+  const send = (path: string, cookie: string) => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const post = (path: string, fields: Record<string, string>, cookie = "") => app.handle(form(path, fields, origin, cookie));
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const admin = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+  const wall = (await post("/wall/connect", { serverUrl: origin })).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(admin);
+  assert.ok(wall);
+  const waiting = await (await send("/wall", wall)).text();
+  const code = waiting.match(/<code>([A-F0-9-]+)<\/code>/)?.[1];
+  assert.ok(code);
+  assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
+
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  try {
+    database.exec(`
+      INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location)
+      VALUES ('private-id', 'timed', '2027-05-15T04:00:00.000Z', '2027-05-16T06:00:00.000Z',
+              'Private event', 'Private notes', 'Private place'),
+             ('bad-id', 'timed', 'a', 'b', 'Malformed event', '', '');
+    `);
+  } finally {
+    database.close();
+  }
+
+  await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
+  const response = await send("/wall/calendar?month=2027-05", wall);
+  const busy = await response.text();
+  assert.match(busy, /Read-only/);
+  assert.match(busy, /May 14, 11:00 PM/);
+  assert.match(busy, /May 16, 1:00 AM/);
+  assert.doesNotMatch(busy, /private-id|Private event|Private notes|Private place|Malformed event|datetime="a"/);
+
+  await post("/admin/calendar", { visibility: "hidden", wallEditing: "on" }, admin);
+  const hidden = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  assert.match(hidden, /Read-only/);
+  assert.doesNotMatch(hidden, /Busy|Private event|2027-05-15T04:00:00.000Z/);
+
+  await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin);
+  const full = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  assert.match(full, /Wall editing permitted/);
+  assert.match(full, /Private event/);
+  assert.match(full, /Private notes/);
+  assert.match(full, /Private place/);
+  assert.doesNotMatch(full, /Malformed event/);
 });
 
 test("a pairing code expires and the month view follows the household date across a year boundary", async (t) => {

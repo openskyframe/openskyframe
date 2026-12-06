@@ -1,3 +1,5 @@
+import { escapeHtml } from "./admin-view.ts";
+import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { wallScriptPath } from "./wall-view.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -10,17 +12,29 @@ function monthLink(date: Date, label: string) {
   return monthPattern.test(month) ? `<a href="${calendarPath}?month=${month}">${label}</a>` : "";
 }
 
-function dayCell(date: Date, month: number, today: string) {
-  if (date.getUTCMonth() !== month) return '<td class="outside"></td>';
-  const isoDate = date.toISOString().slice(0, 10);
-  const current = isoDate === today ? ' aria-current="date"' : "";
-  return `<td><time${current} datetime="${isoDate}">${date.getUTCDate()}</time></td>`;
+function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat) {
+  const timing = event.kind === "all-day" ? "All day" : `
+    <time datetime="${escapeHtml(event.startsAt)}">${clock.format(new Date(event.startsAt))}</time>
+    <span aria-hidden="true">–</span>
+    <time datetime="${escapeHtml(event.endsAt)}">${clock.format(new Date(event.endsAt))}</time>`;
+  if (event.visibility === "busy-only") {
+    return `<li><strong>Busy</strong><div class="event-timing">${timing}</div></li>`;
+  }
+  const title = escapeHtml(event.title);
+  const details = [event.location, event.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
+  return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
+    <div class="event-timing">${timing}</div></li>`;
 }
 
-export function monthPage(timezone: string, requestedMonth: string | null) {
-  const today = new Intl.DateTimeFormat("sv-SE", {
+export function monthPage(timezone: string, requestedMonth: string | null, calendar: WallCalendar) {
+  const householdDate = new Intl.DateTimeFormat("sv-SE", {
     timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(new Date());
+  });
+  const clock = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
+  const dateAndClock = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  const today = householdDate.format(new Date());
   const period = requestedMonth && monthPattern.test(requestedMonth)
     ? requestedMonth : today.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
@@ -29,10 +43,27 @@ export function monthPage(timezone: string, requestedMonth: string | null) {
   const month = firstDay.getUTCMonth();
   const offset = firstDay.getUTCDay();
   const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const firstDate = firstDay.toISOString().slice(0, 10);
+  const lastDate = new Date(Date.UTC(year, month, dayCount)).toISOString().slice(0, 10);
+  const events = calendar.events.flatMap((event) => {
+    // Convert each exclusive end to the last occupied calendar date.
+    const allDay = event.kind === "all-day";
+    const start = allDay ? event.startsAt : householdDate.format(new Date(event.startsAt));
+    const lastInstant = new Date(Date.parse(event.endsAt) - 1);
+    const end = allDay ? lastInstant.toISOString().slice(0, 10) : householdDate.format(lastInstant);
+    if (start > lastDate || end < firstDate) return [];
+    const crossesMidnight = !allDay && start !== householdDate.format(new Date(event.endsAt));
+    return [{ start, end, card: eventCard(event, crossesMidnight ? dateAndClock : clock) }];
+  });
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
       const date = new Date(Date.UTC(year, month, week * 7 + weekday - offset + 1));
-      return dayCell(date, month, today);
+      if (date.getUTCMonth() !== month) return '<td class="outside"></td>';
+      const isoDate = date.toISOString().slice(0, 10);
+      const current = isoDate === today ? ' aria-current="date"' : "";
+      const cards = events.filter(({ start, end }) => start <= isoDate && isoDate <= end).map(({ card }) => card);
+      return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
+        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
     return `<tr>${days.join("")}</tr>`;
   });
@@ -70,8 +101,15 @@ export function monthPage(timezone: string, requestedMonth: string | null) {
     td { height: clamp(45px, 11vh, 132px); padding: clamp(2px, 1vw, 12px); vertical-align: top; border-top: 1px solid #c3d1df; }
     td + td { border-left: 1px solid #c3d1df; }
     .outside { background: #eef3f8; }
-    time { display: grid; place-items: center; width: 1.75em; aspect-ratio: 1; font-variant-numeric: tabular-nums; }
+    .day-number { display: grid; place-items: center; width: 1.75em; aspect-ratio: 1; font-variant-numeric: tabular-nums; }
     time[aria-current] { border-radius: 50%; background: #1e4e83; color: #fff; font-weight: 750; }
+    .access { margin: 0; color: #405a72; font-weight: 650; }
+    .events { margin: 4px 0 0; padding: 0; list-style: none; font-size: .84rem; overflow-wrap: anywhere; }
+    .events li { padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; background: #e7eff8; }
+    .events summary { cursor: pointer; font-weight: 650; }
+    .events p { margin: 4px 0; white-space: pre-wrap; }
+    .event-timing { color: #334f69; }
+    .event-timing time { white-space: nowrap; }
     .empty { margin: 0; padding: 12px 16px; border-top: 1px solid #c3d1df; color: #405a72; }
     @media (prefers-reduced-transparency: reduce) { header { background: #f8fbff; backdrop-filter: none; } }
   </style>
@@ -79,7 +117,10 @@ export function monthPage(timezone: string, requestedMonth: string | null) {
 <body>
   <main>
     <header>
-      <h1>${title}</h1>
+      <div>
+        <h1>${title}</h1>
+        <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
+      </div>
       <nav aria-label="Calendar navigation">
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
         <a href="${calendarPath}">Today</a>
@@ -91,7 +132,7 @@ export function monthPage(timezone: string, requestedMonth: string | null) {
         <thead><tr>${weekdays.map((day) => `<th scope="col" abbr="${day}">${day.slice(0, 3)}</th>`).join("")}</tr></thead>
         <tbody>${weeks.join("")}</tbody>
       </table>
-      <p class="empty">No events this month.</p>
+      ${events.length ? "" : '<p class="empty">No events this month.</p>'}
     </div>
   </main>
 </body>
