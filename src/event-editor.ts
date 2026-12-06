@@ -1,5 +1,5 @@
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
-import { isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
+import { calendarDateFormat, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
 import { householdTimezones } from "./household.ts";
 import type { NativeEvent } from "./native-calendar.ts";
 import { wallCalendarPath, wallEventsPath, wallScriptPath } from "./wall-view.ts";
@@ -28,7 +28,9 @@ export function readEventFields(form: URLSearchParams, householdTimezone: string
 
 type EventFields = ReturnType<typeof readEventFields>;
 
-export function validateEvent(fields: EventFields): { event: NativeEvent } | { error: string } {
+export function validateEvent(
+  fields: EventFields, householdTimezone: string,
+): { event: NativeEvent; calendarDate: string } | { error: string } {
   const { requestId, kind, timezone, date } = fields;
   const title = fields.title.trim();
   const notes = fields.notes.trim();
@@ -46,7 +48,9 @@ export function validateEvent(fields: EventFields): { event: NativeEvent } | { e
   if (kind === "all-day") {
     if (isCalendarDate(date)) {
       const end = nextCalendarDate(date);
-      if (isCalendarDate(end)) return { event: { ...details, kind, startsAt: date, endsAt: end, timezone: null } };
+      if (isCalendarDate(end)) {
+        return { event: { ...details, kind, startsAt: date, endsAt: end, timezone: null }, calendarDate: date };
+      }
     }
     return { error: "Choose a valid date for the all-day event." };
   }
@@ -57,7 +61,13 @@ export function validateEvent(fields: EventFields): { event: NativeEvent } | { e
     return { error: "Choose a valid start and end in the selected timezone." };
   }
   if (Date.parse(endsAt) <= Date.parse(startsAt)) return { error: "The end must be after the start." };
-  return { event: { ...details, kind, startsAt, endsAt, timezone } };
+  const householdDate = calendarDateFormat(householdTimezone);
+  const calendarDate = householdDate.format(new Date(startsAt));
+  const lastDate = householdDate.format(new Date(Date.parse(endsAt) - 1));
+  if (!isCalendarDate(calendarDate) || !isCalendarDate(lastDate)) {
+    return { error: "Choose a time within the household calendar's date range." };
+  }
+  return { event: { ...details, kind, startsAt, endsAt, timezone }, calendarDate };
 }
 
 export function eventEditorPage(fields: EventFields, month: string, error?: string) {

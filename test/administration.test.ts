@@ -208,6 +208,7 @@ test("a paired wall can save a native event exactly once while both permissions 
   for (const [fields, error] of [
     [{ title: "Family\0picnic" }, /Remove null characters/],
     [{ kind: "timed", startsAt: "9999-12-31T17:00", endsAt: "9999-12-31T19:00" }, /Choose a valid start and end/],
+    [{ kind: "timed", timezone: "UTC", startsAt: "1000-01-01T01:00", endsAt: "1000-01-01T02:00" }, /household calendar's date range/],
   ] as const) {
     const response = await post("/wall/events", { ...event, ...fields }, wall);
     assert.equal(response.status, 400);

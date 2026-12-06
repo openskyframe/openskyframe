@@ -157,27 +157,26 @@ export function openAdministration({ directory, origin }: { directory: string; o
     }
 
     const fields = readEventFields(form, timezone);
-    const validated = validateEvent(fields);
+    const validated = validateEvent(fields, timezone);
     if ("error" in validated) {
       if (!isEventRequestId(fields.requestId)) fields.requestId = randomUUID();
       return wallHtml(eventEditorPage(fields, month, validated.error), 400);
     }
 
-    const { event } = validated;
+    const { event, calendarDate } = validated;
     const result = store.createWallEvent(display, event);
     if (result === "denied") return denyEditing();
     if (result === "conflict") {
       fields.requestId = randomUUID();
       return wallHtml(eventEditorPage(fields, month, "This form already saved a different event. Review the details before saving again."), 409);
     }
-    const date = event.kind === "all-day" ? event.startsAt : calendarDateFormat(timezone).format(new Date(event.startsAt));
     const now = Date.now();
     for (const [token, receipt] of saveReceipts) {
       if (receipt.expires <= now) saveReceipts.delete(token);
     }
     const token = randomUUID();
     saveReceipts.set(token, { display, expires: now + 60_000 });
-    return redirect(`${wallCalendarPath}?month=${date.slice(0, 7)}&saved=${token}`);
+    return redirect(`${wallCalendarPath}?month=${calendarDate.slice(0, 7)}&saved=${token}`);
   }
 
   async function handleWall(request: Request, url: URL) {
