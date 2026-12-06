@@ -1,7 +1,7 @@
 import { escapeHtml } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth, isCalendarMonth } from "./calendar-date.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { newWallEventPath, wallCalendarPath, wallScriptPath } from "./wall-view.ts";
+import { newWallEventPath, wallCalendarPath, wallScript } from "./wall-view.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
@@ -129,7 +129,9 @@ function calendarDocument(title: string, content: string, script: string) {
 </html>`;
 }
 
-export function monthPage(timezone: string, requestedMonth: string | null, calendar: WallCalendar, saved = false) {
+export function monthPage(
+  timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, saved = false,
+) {
   const { title, period, year, month, calendarHtml } = wallMonth(timezone, requestedMonth, calendar.events);
   return calendarDocument(title, `
     <header>
@@ -145,8 +147,8 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${period}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" data-paired-calendar="${period}">${calendarHtml}</div>`,
-    `<script src="${wallScriptPath}" defer></script>`);
+    <div class="calendar" data-paired-calendar="${period}" data-refreshed-at="${refreshedAt}">${calendarHtml}</div>`,
+    `<script>${wallScript}</script>`);
 }
 
 export function disconnectedMonthPage(script: string) {

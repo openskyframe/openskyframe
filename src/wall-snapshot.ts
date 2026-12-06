@@ -8,6 +8,11 @@ const networkTimeout = 4000;
 const snapshotStorage = `
 const snapshotKey = "openskyframe.disconnectedCalendar";
 const snapshotLifetime = ${snapshotLifetime};
+const invalidationKey = snapshotKey + ".invalidatedAt";
+
+function withSnapshotLock(action) {
+  return navigator.locks ? navigator.locks.request(snapshotKey, action) : Promise.resolve().then(action);
+}
 
 function validSnapshot(value) {
   return value?.version === 1 && typeof value.title === "string" && typeof value.calendarHtml === "string"
@@ -18,8 +23,10 @@ function validSnapshot(value) {
 function readSnapshot() {
   try {
     const value = JSON.parse(localStorage.getItem(snapshotKey));
-    if (validSnapshot(value) && Number.isSafeInteger(value.checkedAt)
-      && value.checkedAt >= value.refreshedAt && value.checkedAt < value.expiresAt) return value;
+    const invalidatedAt = Number(localStorage.getItem(invalidationKey)) || 0;
+    if (validSnapshot(value) && Number.isSafeInteger(value.requestedAt) && value.requestedAt > invalidatedAt
+      && Number.isSafeInteger(value.checkedAt) && value.checkedAt >= value.requestedAt
+      && value.checkedAt - value.requestedAt < snapshotLifetime) return value;
   } catch {
     // A display with unavailable or corrupt storage has no usable snapshot.
   }
@@ -32,45 +39,93 @@ function clearSnapshot() {
 `;
 
 export const wallSnapshotRefreshScript = snapshotStorage + `
-if (document.querySelector("[data-clear-calendar-snapshot]")) clearSnapshot();
+function invalidateSnapshot() {
+  return withSnapshotLock(() => {
+    try {
+      const invalidatedAt = Number(localStorage.getItem(invalidationKey)) || 0;
+      localStorage.setItem(invalidationKey, String(Math.max(Date.now(), invalidatedAt)));
+    } catch { /* Storage can be disabled. */ }
+    clearSnapshot();
+  });
+}
+
+function keepSnapshot(snapshot, requestedAt) {
+  return withSnapshotLock(() => {
+    try {
+      const now = Date.now();
+      if (!validSnapshot(snapshot) || now < requestedAt || now - requestedAt >= snapshotLifetime) return;
+      const invalidatedAt = Number(localStorage.getItem(invalidationKey)) || 0;
+      if (requestedAt <= invalidatedAt) return;
+      const previous = readSnapshot();
+      if (previous && now < previous.checkedAt) {
+        clearSnapshot();
+        return;
+      }
+      if (previous && requestedAt < previous.requestedAt) return;
+
+      // The server's clock labels the refresh. The browser measures its lifetime from request start.
+      const { version, title, calendarHtml, refreshedAt, expiresAt } = snapshot;
+      localStorage.setItem(snapshotKey, JSON.stringify({
+        version, title, calendarHtml, refreshedAt, expiresAt, requestedAt, checkedAt: now,
+      }));
+    } catch { /* The live calendar remains usable if snapshots cannot be stored. */ }
+  });
+}
+
+if (document.querySelector("[data-clear-calendar-snapshot]")) invalidateSnapshot();
 const calendarPage = document.querySelector("[data-paired-calendar]");
+const wallEditor = document.querySelector("[data-event-editor]");
 if (calendarPage && "serviceWorker" in navigator) {
+  const refreshedAt = Number(calendarPage.dataset.refreshedAt);
+  keepSnapshot({
+    version: 1,
+    title: document.querySelector("h1").textContent,
+    calendarHtml: calendarPage.innerHTML,
+    refreshedAt,
+    expiresAt: refreshedAt + snapshotLifetime,
+  }, Math.floor(Date.now() - performance.now()));
+}
+
+if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
   const registration = navigator.serviceWorker.register(${JSON.stringify(wallSnapshotWorkerPath)}, { scope: "/" });
   let refreshing = false;
   let refreshTimer;
+
+  function signalConnectionLoss() {
+    if (wallEditor) {
+      // Keep the open draft in the editor and prevent a save while the server is unavailable.
+      wallEditor.querySelector('[type="submit"]').disabled = true;
+      document.querySelector("[data-editor-disconnected]").hidden = false;
+    } else {
+      location.reload();
+    }
+  }
 
   async function refreshSnapshot() {
     if (refreshing) return;
     clearTimeout(refreshTimer);
     refreshing = true;
+    const requestedAt = Date.now();
     try {
-      const month = calendarPage.dataset.pairedCalendar;
+      const month = calendarPage?.dataset.pairedCalendar ?? wallEditor.elements.month.value;
       const response = await fetch(${JSON.stringify(wallSnapshotPath)} + "?month=" + month, {
         cache: "no-store",
         signal: AbortSignal.timeout(${networkTimeout}),
       });
       if (!response.ok) {
-        clearSnapshot();
-        if (response.status === 403) location.reload();
+        await invalidateSnapshot();
+        if (calendarPage && response.status === 403) location.reload();
+        else if (wallEditor) signalConnectionLoss();
         return;
       }
-      const snapshot = await response.json();
-      const now = Date.now();
-      if (!validSnapshot(snapshot) || now < snapshot.refreshedAt || now >= snapshot.expiresAt) {
-        clearSnapshot();
-        return;
-      }
-      const previous = readSnapshot();
-      if (!previous || snapshot.refreshedAt >= previous.refreshedAt) {
-        const { version, title, calendarHtml, refreshedAt, expiresAt } = snapshot;
-        localStorage.setItem(snapshotKey, JSON.stringify({ version, title, calendarHtml, refreshedAt, expiresAt, checkedAt: now }));
-      }
+      await keepSnapshot(await response.json(), requestedAt);
     } catch (error) {
-      if (error instanceof TypeError || error.name === "TimeoutError") location.reload();
-      else clearSnapshot();
+      if (error instanceof TypeError || error.name === "TimeoutError") signalConnectionLoss();
     } finally {
       refreshing = false;
-      refreshTimer = setTimeout(refreshSnapshot, 15_000);
+      if (!wallEditor || !wallEditor.querySelector('[type="submit"]').disabled) {
+        refreshTimer = setTimeout(refreshSnapshot, 15_000);
+      }
     }
   }
 
@@ -83,7 +138,7 @@ if (calendarPage && "serviceWorker" in navigator) {
 }
 `;
 
-export const disconnectedMonthScript = snapshotStorage + `
+const disconnectedMonthScript = snapshotStorage + `
 const title = document.querySelector("h1");
 const status = document.querySelector("[data-connection-message]");
 const calendar = document.querySelector("[data-snapshot-calendar]");
@@ -91,6 +146,8 @@ const refresh = document.querySelector("[data-refresh]");
 const refreshTime = refresh.querySelector("time");
 let shownRefresh;
 let expiryTimer;
+const firstWallTime = Date.now();
+const firstMonotonicTime = performance.now();
 
 function showConnectionLoss() {
   clearSnapshot();
@@ -105,10 +162,15 @@ function showConnectionLoss() {
 }
 
 function checkSnapshot() {
+  return withSnapshotLock(updateDisconnectedView);
+}
+
+function updateDisconnectedView() {
   clearTimeout(expiryTimer);
   const snapshot = readSnapshot();
   const now = Date.now();
-  if (!snapshot || now < snapshot.checkedAt || now >= snapshot.expiresAt) {
+  const clockWentBack = now - firstWallTime + 1000 < performance.now() - firstMonotonicTime;
+  if (!snapshot || clockWentBack || now < snapshot.checkedAt || now - snapshot.requestedAt >= snapshotLifetime) {
     showConnectionLoss();
     return;
   }
@@ -132,15 +194,20 @@ function checkSnapshot() {
     refresh.hidden = calendar.hidden = false;
     shownRefresh = snapshot.refreshedAt;
   }
-  expiryTimer = setTimeout(checkSnapshot, Math.min(60_000, snapshot.expiresAt - now));
+  const remaining = snapshotLifetime - (now - snapshot.requestedAt);
+  expiryTimer = setTimeout(checkSnapshot, Math.min(60_000, remaining));
 }
 
 addEventListener("pageshow", checkSnapshot);
+addEventListener("storage", (event) => {
+  if (event.key === invalidationKey || (event.key === snapshotKey && event.newValue === null)) checkSnapshot();
+});
 document.addEventListener("visibilitychange", checkSnapshot);
 checkSnapshot();
 `;
 
-export function wallSnapshotWorker(offlinePage: string, wallPaths: string[]) {
+export function wallSnapshotWorker(renderOfflinePage: (script: string) => string, wallPaths: string[]) {
+  const offlinePage = renderOfflinePage(disconnectedMonthScript);
   const scriptHash = createHash("sha256").update(disconnectedMonthScript).digest("base64");
   const offlineHeaders = {
     "Content-Type": "text/html; charset=utf-8",
