@@ -54,9 +54,13 @@ function markDisconnected() {
   try { localStorage.setItem(disconnectedKey, String(Date.now())); } catch { /* Storage can be disabled. */ }
 }
 
+function wasDisconnected() {
+  try { return localStorage.getItem(disconnectedKey) !== null; } catch { return false; }
+}
+
 function clearDisconnectedSnapshot(always = false) {
   return withSnapshotLock(() => {
-    if (!always && localStorage.getItem(disconnectedKey) === null) return false;
+    if (!always && !wasDisconnected()) return false;
     invalidateSnapshot();
     return true;
   }).catch(() => false);
@@ -98,23 +102,36 @@ if (document.querySelector("[data-clear-calendar-snapshot]")) clearDisconnectedS
 const calendarPage = document.querySelector("[data-paired-calendar]");
 const wallEditor = document.querySelector("[data-event-editor]");
 const liveView = calendarPage ? calendarPage.closest("main") : wallEditor;
-let connectedViewReady = Promise.resolve();
+let connectedViewReady = Promise.resolve(true);
+
+function disconnectedCalendarUrl(month) {
+  return "/wall/calendar?disconnected=1&month=" + month;
+}
+
 if (liveView) {
   const navigationStartedAt = Math.floor(Date.now() - performance.now());
-  connectedViewReady = clearDisconnectedSnapshot().then((wasReconnecting) => {
-    if (calendarPage && "serviceWorker" in navigator && !wasReconnecting) {
+  connectedViewReady = (async () => {
+    if (calendarPage && "serviceWorker" in navigator) {
       const refreshedAt = Number(calendarPage.dataset.refreshedAt);
-      keepSnapshot({
+      const month = calendarPage.dataset.pairedCalendar;
+      const retained = await keepSnapshot({
         version: 1,
         title: document.querySelector("h1").textContent,
-        month: calendarPage.dataset.pairedCalendar,
+        month,
         calendarHtml: calendarPage.innerHTML,
         refreshedAt,
         expiresAt: refreshedAt + snapshotLifetime,
-      }, navigationStartedAt);
+      }, navigationStartedAt, true);
+      if (!retained && wasDisconnected()) {
+        location.replace(disconnectedCalendarUrl(month));
+        return false;
+      }
+    } else {
+      await clearDisconnectedSnapshot();
     }
     liveView.hidden = false;
-  });
+    return true;
+  })();
   addEventListener("pagehide", () => { liveView.hidden = true; });
   addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
 }
@@ -157,7 +174,7 @@ if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
     if (wallEditor) {
       showEditorStatus("Calendar connection lost. Saving is unavailable.");
     } else {
-      leaveLiveView("/wall/calendar?disconnected=1&month=" + calendarPage.dataset.pairedCalendar);
+      leaveLiveView(disconnectedCalendarUrl(calendarPage.dataset.pairedCalendar));
     }
   }
 
@@ -231,7 +248,8 @@ if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
     });
   }
 
-  Promise.all([registration.then(() => navigator.serviceWorker.ready), connectedViewReady]).then(() => {
+  Promise.all([registration.then(() => navigator.serviceWorker.ready), connectedViewReady]).then(([, ready]) => {
+    if (!ready) return;
     addEventListener("offline", refreshSnapshot);
     addEventListener("online", refreshSnapshot);
     refreshSnapshot();
