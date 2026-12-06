@@ -157,7 +157,7 @@ if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
     if (wallEditor) {
       showEditorStatus("Calendar connection lost. Saving is unavailable.");
     } else {
-      leaveLiveView();
+      leaveLiveView("/wall/calendar?disconnected=1&month=" + calendarPage.dataset.pairedCalendar);
     }
   }
 
@@ -372,19 +372,20 @@ self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()))
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 const wallPaths = new Set(${JSON.stringify(wallPaths)});
 
+function disconnectedResponse() {
+  return new Response(${JSON.stringify(offlinePage)}, { headers: ${JSON.stringify(offlineHeaders)} });
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.mode !== "navigate" || request.method !== "GET" || url.origin !== self.location.origin
     || !wallPaths.has(url.pathname)) return;
-
-  event.respondWith((async () => {
-    try {
-      return await fetch(request, { signal: AbortSignal.timeout(${networkTimeout}) });
-    } catch {
-      return new Response(${JSON.stringify(offlinePage)}, { headers: ${JSON.stringify(offlineHeaders)} });
-    }
-  })());
+  if (url.pathname === "/wall/calendar" && url.searchParams.get("disconnected") === "1") {
+    event.respondWith(Promise.resolve(disconnectedResponse()));
+  } else {
+    event.respondWith(fetch(request, { signal: AbortSignal.timeout(${networkTimeout}) }).catch(disconnectedResponse));
+  }
 });
 `;
 }
