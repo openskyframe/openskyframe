@@ -66,6 +66,7 @@ function openWallPage(
     setTimeout: () => 0,
     clearTimeout: () => {},
     AbortSignal,
+    URLSearchParams,
     fetch: fetchSnapshot,
   });
   return visibleCalendarWrites;

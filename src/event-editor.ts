@@ -1,8 +1,8 @@
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
-import { calendarDateFormat, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
+import { calendarDateFormat, eventLocalTime, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
 import { householdTimezones } from "./household.ts";
-import type { NativeEvent } from "./native-calendar.ts";
-import { wallCalendarPath, wallEventsPath, wallScriptPath } from "./wall-view.ts";
+import type { NativeEvent, SavedNativeEvent } from "./native-calendar.ts";
+import { wallCalendarPath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath } from "./wall-view.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;
@@ -29,13 +29,15 @@ export function readEventFields(form: URLSearchParams, householdTimezone: string
 type EventFields = ReturnType<typeof readEventFields>;
 
 export function validateEvent(
-  fields: EventFields, householdTimezone: string,
+  fields: EventFields, householdTimezone: string, existingId?: string,
 ): { event: NativeEvent; calendarDate: string } | { error: string } {
   const { requestId, kind, timezone, date } = fields;
   const title = fields.title.trim();
   const notes = fields.notes.trim();
   const location = fields.location.trim();
-  if (!isEventRequestId(requestId)) return { error: "The save request is invalid. Try saving again." };
+  if (existingId === undefined && !isEventRequestId(requestId)) {
+    return { error: "The save request is invalid. Try saving again." };
+  }
   if (!title || title.length > titleLimit || notes.length > notesLimit || location.length > locationLimit) {
     return { error: "Enter a title and keep the event details within the field limits." };
   }
@@ -44,7 +46,7 @@ export function validateEvent(
     return { error: "Remove null characters from the event details." };
   }
 
-  const details = { id: requestId, title, notes, location };
+  const details = { id: existingId ?? requestId, title, notes, location };
   if (kind === "all-day") {
     if (isCalendarDate(date)) {
       const end = nextCalendarDate(date);
@@ -70,17 +72,72 @@ export function validateEvent(
   return { event: { ...details, kind, startsAt, endsAt, timezone }, calendarDate };
 }
 
-export function eventEditorPage(fields: EventFields, month: string, error?: string) {
+function eventDetails(event: NativeEvent, householdTimezone: string) {
+  const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
+  const time = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium", timeStyle: "short", timeZone: householdTimezone,
+  });
+  const when = event.kind === "all-day"
+    ? `${date.format(new Date(event.startsAt))} · All day`
+    : `${time.formatRange(new Date(event.startsAt), new Date(event.endsAt))} (${householdTimezone})`;
+  return `<p>Native calendar</p>
+    <p>${escapeHtml(when)}</p>
+    ${event.location ? `<p>Location: ${escapeHtml(event.location)}</p>` : ""}
+    ${event.notes ? `<p style="white-space:pre-wrap">${escapeHtml(event.notes)}</p>` : ""}`;
+}
+
+export function wallEventDetailsPage(event: SavedNativeEvent, householdTimezone: string, month: string, canEdit: boolean) {
+  const edit = wallEventUrl(wallEventEditPath, event.id, month);
+  return adminPage(escapeHtml(event.title), `
+    <div data-event-details data-event="${escapeHtml(event.id)}" data-revision="${escapeHtml(event.revision)}"
+      data-month="${month}" data-can-edit="${canEdit}">
+      ${eventDetails(event, householdTimezone)}
+      ${canEdit ? `<p><a href="${escapeHtml(edit)}">Edit</a></p>` : ""}
+      <a href="${wallCalendarPath}?month=${month}">Return to calendar</a>
+    </div>`, wallScriptPath);
+}
+
+export function savedEventFields(event: NativeEvent, householdTimezone: string): EventFields {
+  const { title, location, notes, kind } = event;
+  const timezone = event.timezone && householdTimezones.includes(event.timezone) ? event.timezone : householdTimezone;
+  if (kind === "all-day") {
+    return {
+      requestId: "", kind, title, location, notes, timezone, date: event.startsAt,
+      startsAt: `${event.startsAt}T09:00`, endsAt: `${event.startsAt}T10:00`,
+    };
+  }
+  const startsAt = eventLocalTime(event.startsAt, timezone);
+  return {
+    requestId: "", kind, title, location, notes, timezone, date: startsAt.slice(0, 10),
+    startsAt, endsAt: eventLocalTime(event.endsAt, timezone),
+  };
+}
+
+interface EventEditorOptions {
+  error?: string;
+  editing?: { event: SavedNativeEvent; householdTimezone: string; showCurrent?: boolean };
+}
+
+export function eventEditorPage(fields: EventFields, month: string, { error, editing }: EventEditorOptions = {}) {
   const allDay = fields.kind === "all-day";
-  return adminPage("Add event", `
+  const back = editing ? wallEventUrl(wallEventDetailsPath, editing.event.id, month) : `${wallCalendarPath}?month=${month}`;
+  const action = editing ? wallEventUrl(wallEventEditPath, editing.event.id, month) : wallEventsPath;
+  return adminPage(editing ? "Edit event" : "Add event", `
     <p>Native calendar</p>
     ${errorMessage(error)}
+    ${editing?.showCurrent ? `<div>
+      <h2>Current event</h2>
+      <p><strong>${escapeHtml(editing.event.title)}</strong></p>
+      ${eventDetails(editing.event, editing.householdTimezone)}
+    </div>` : ""}
     <p data-editor-disconnected role="status" hidden><span>Calendar connection lost. Saving is unavailable.</span>
       <a href="${wallCalendarPath}?month=${month}" target="_blank" rel="noopener">View calendar in another tab</a>
     </p>
-    <noscript><style>form[data-event-editor][hidden]{display:grid}</style></noscript>
-    <form method="post" action="${wallEventsPath}" data-event-editor hidden>
-      <input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">
+    <noscript><style>form[data-event-mutation][hidden]{display:grid}</style></noscript>
+    <form method="post" action="${escapeHtml(action)}" data-event-editor data-event-mutation="Saving" hidden>
+      ${editing ? `<input type="hidden" name="revision" value="${escapeHtml(editing.event.revision)}">
+      <input type="hidden" name="event" value="${escapeHtml(editing.event.id)}">`
+        : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
       <input type="hidden" name="month" value="${month}">
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
       <label>Event type<select name="kind">
@@ -103,6 +160,6 @@ export function eventEditorPage(fields: EventFields, month: string, error?: stri
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>
       <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>
       <button type="submit">Save event</button>
-      <a class="cancel" href="${wallCalendarPath}?month=${month}">Cancel</a>
+      <a class="cancel" href="${escapeHtml(back)}">Cancel</a>
     </form>`, wallScriptPath);
 }

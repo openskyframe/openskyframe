@@ -342,3 +342,137 @@ test("the administrator signs in with the saved password after the server restar
   assert.equal(signOut.headers.get("location"), "/sign-in");
   assert.equal((await workspace()).headers.get("location"), "/sign-in");
 });
+
+async function nativeEventFixture(t: TestContext) {
+  const fixture = householdFixture(t);
+  const send = (path: string, cookie = "") =>
+    fixture.app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const post = (path: string, fields: Record<string, string>, cookie = "", formOrigin = origin) =>
+    fixture.app.handle(form(path, fields, formOrigin, cookie));
+  await post("/setup", { setupCode: fixture.app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const admin = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(admin);
+  async function pairWall() {
+    const wall = (await post("/wall/connect", { serverUrl: origin })).headers.get("set-cookie")?.split(";")[0];
+    assert.ok(wall);
+    const code = (await (await send("/wall", wall)).text()).match(/<code>([A-F0-9-]+)<\/code>/)?.[1];
+    assert.ok(code);
+    assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
+    return wall;
+  }
+  const wall = await pairWall();
+  const setAccess = async (visibility: string, wallEditing: boolean) => {
+    assert.equal((await post("/admin/calendar", { visibility, ...(wallEditing ? { wallEditing: "on" } : {}) }, admin)).status, 303);
+  };
+  await setAccess("public", true);
+  const saved = await post("/wall/events", {
+    requestId: "a84ad401-58aa-41b4-9834-df55a84ca64e",
+    title: "Family picnic",
+    notes: "Bring a blanket",
+    kind: "all-day",
+    date: "2027-05-14",
+    month: "2027-05",
+  }, wall);
+  assert.equal(saved.status, 303);
+  return { ...fixture, send, post, admin, wall, pairWall, setAccess };
+}
+
+function linkTo(page: string, name: string) {
+  const link = Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>/g))
+    .find((match) => match[2] === name)?.[1];
+  assert.ok(link, `Expected a link to ${name}`);
+  return link.replaceAll("&amp;", "&");
+}
+
+test("a wall can inspect a native event when it has full-detail visibility", async (t) => {
+  const { send, wall, setAccess } = await nativeEventFixture(t);
+  await setAccess("public", false);
+  const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  const eventPath = linkTo(month, "Family picnic");
+  const details = await send(eventPath, wall);
+  assert.equal(details.status, 200);
+  const page = await details.text();
+  assert.match(page, /Family picnic/);
+  assert.match(page, /Bring a blanket/);
+  assert.doesNotMatch(page, />Edit</);
+  assert.equal((await send(eventPath)).status, 403);
+
+  for (const visibility of ["busy-only", "hidden"]) {
+    await setAccess(visibility, true);
+    const denied = await send(eventPath, wall);
+    assert.equal(denied.status, 403);
+    assert.doesNotMatch(await denied.text(), /Family picnic|Bring a blanket/);
+    const snapshot = await (await send("/wall/snapshot?month=2027-05", wall)).text();
+    assert.doesNotMatch(snapshot, /Family picnic|Bring a blanket|a84ad401/);
+  }
+});
+
+function eventForm(page: string) {
+  const path = page.match(/<form method="post" action="([^"]+)"/)?.[1];
+  const revision = page.match(/<input type="hidden" name="revision" value="([^"]+)"/)?.[1];
+  assert.ok(path);
+  assert.ok(revision);
+  return { path: path.replaceAll("&amp;", "&"), revision };
+}
+
+test("editing keeps the native event identity, rejects stale writes, and moves the event after a restart", async (t) => {
+  const { send, post, wall, pairWall, setAccess, restart } = await nativeEventFixture(t);
+  const otherWall = await pairWall();
+  const may = "/wall/calendar?month=2027-05";
+  const details = linkTo(await (await send(may, wall)).text(), "Family picnic");
+  const edit = linkTo(await (await send(details, wall)).text(), "Edit");
+  const first = await (await send(edit, wall)).text();
+  assert.match(first, /value="Family picnic"/);
+  assert.match(first, /value="2027-05-14"/);
+  const { path, revision } = eventForm(first);
+  assert.equal(eventForm(await (await send(edit, otherWall)).text()).revision, revision);
+  const valid = {
+    revision, title: "Summer picnic", kind: "timed", startsAt: "2027-06-03T16:00",
+    endsAt: "2027-06-03T17:00", timezone: "America/New_York", location: "Garden", notes: "Bring a picnic basket",
+  };
+
+  const invalid = await post(path, { ...valid, endsAt: "2027-06-03T15:00" }, wall);
+  assert.equal(invalid.status, 400);
+  const invalidPage = await invalid.text();
+  assert.match(invalidPage, /The end must be after the start/);
+  assert.match(invalidPage, /value="Summer picnic"/);
+  assert.match(await (await send(details, wall)).text(), /Family picnic/);
+
+  await setAccess("public", false);
+  assert.equal((await post(path, valid, wall)).status, 403);
+  await setAccess("busy-only", true);
+  const denied = await post(path, valid, wall);
+  assert.equal(denied.status, 403);
+  assert.doesNotMatch(await denied.text(), /Summer picnic|Family picnic/);
+  await setAccess("public", true);
+  assert.equal((await post(path, valid, "", origin)).status, 403);
+  assert.equal((await post(path, valid, wall, "https://another.example")).status, 403);
+
+  const saved = await post(path, valid, wall);
+  assert.equal(saved.status, 303);
+  const afterSave = saved.headers.get("location");
+  assert.ok(afterSave);
+  assert.match(afterSave, /month=2027-06/);
+  assert.match(await (await send(afterSave, wall)).text(), /Event saved/);
+  assert.doesNotMatch(await (await send(may, wall)).text(), /Family picnic|Summer picnic/);
+
+  const stale = await post(path, { ...valid, title: "My stale draft" }, otherWall);
+  assert.equal(stale.status, 409);
+  const conflict = await stale.text();
+  assert.match(conflict, /Review the current event/);
+  assert.match(conflict, /Summer picnic/);
+  assert.match(conflict, /value="My stale draft"/);
+  assert.notEqual(eventForm(conflict).revision, revision);
+
+  restart();
+  const june = await (await send("/wall/calendar?month=2027-06", wall)).text();
+  assert.equal(june.match(/Summer picnic/g)?.length, 1);
+  assert.doesNotMatch(june, /My stale draft/);
+  assert.match(june, /3:00 PM/);
+  const revisedDetails = await (await send(details, wall)).text();
+  assert.match(revisedDetails, /Summer picnic/);
+  assert.match(revisedDetails, /Bring a picnic basket/);
+  const reopened = await (await send(edit, wall)).text();
+  assert.match(reopened, /value="2027-06-03T16:00"/);
+  assert.match(reopened, /<option selected>America\/New_York<\/option>/);
+});

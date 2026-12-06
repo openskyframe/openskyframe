@@ -100,8 +100,9 @@ function keepSnapshot(snapshot, requestedAt, authorizedRefresh = false) {
 
 if (document.querySelector("[data-clear-calendar-snapshot]")) clearDisconnectedSnapshot(true);
 const calendarPage = document.querySelector("[data-paired-calendar]");
-const wallEditor = document.querySelector("[data-event-editor]");
-const liveView = calendarPage ? calendarPage.closest("main") : wallEditor;
+const wallMutation = document.querySelector("[data-event-mutation]");
+const eventDetails = document.querySelector("[data-event-details]");
+const liveView = wallMutation ?? (calendarPage ?? eventDetails)?.closest("main");
 let connectedViewReady = Promise.resolve(true);
 
 function disconnectedCalendarUrl(month) {
@@ -145,10 +146,15 @@ if ("serviceWorker" in navigator && document.querySelector("[data-pairing-code]"
     // Pairing does not depend on offline support.
   });
 }
-if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
+if (liveView && "serviceWorker" in navigator) {
   const registration = registerSnapshotWorker();
-  const saveButton = wallEditor?.querySelector('[type="submit"]');
+  const saveButton = wallMutation?.querySelector('[type="submit"]');
   const editorStatus = document.querySelector("[data-editor-disconnected]");
+  const submitLabel = saveButton?.textContent;
+  const action = wallMutation?.dataset.eventMutation;
+  const month = calendarPage?.dataset.pairedCalendar ?? wallMutation?.elements.month.value ?? eventDetails?.dataset.month;
+  const event = wallMutation?.elements.event?.value ?? eventDetails?.dataset.event;
+  const revision = wallMutation?.elements.revision?.value ?? eventDetails?.dataset.revision;
   let refreshing = false;
   let checkingSave = false;
   let refreshTimer;
@@ -157,55 +163,72 @@ if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
 
   function leaveLiveView(url) {
     leaving = true;
-    liveView.hidden = true;
+    liveView.closest("main").hidden = true;
     if (url) location.replace(url);
     else location.reload();
   }
 
-  function showEditorStatus(message) {
+  function showEditorStatus(message, blocked = message !== "", label = submitLabel) {
     if (!saveButton) return;
-    saveButton.disabled = message !== "";
+    saveButton.disabled = blocked;
+    saveButton.textContent = label;
     editorStatus.querySelector("span").textContent = message;
     editorStatus.hidden = message === "";
   }
 
   function signalConnectionLoss() {
     markDisconnected();
-    if (wallEditor) {
-      showEditorStatus("Calendar connection lost. Saving is unavailable.");
+    if (wallMutation) {
+      showEditorStatus("Calendar connection lost. " + action + " is unavailable.");
     } else {
-      leaveLiveView(disconnectedCalendarUrl(calendarPage.dataset.pairedCalendar));
+      leaveLiveView(disconnectedCalendarUrl(month));
     }
   }
 
   async function requestSnapshot() {
-    const month = calendarPage?.dataset.pairedCalendar ?? wallEditor.elements.month.value;
+    const params = new URLSearchParams({ month });
+    if (event) {
+      params.set("event", event);
+      params.set("revision", revision);
+    }
     const requestedAt = Date.now();
     const request = ++latestRequest;
     const isCurrent = () => request === latestRequest && !leaving;
     try {
-      const response = await fetch(${JSON.stringify(wallSnapshotPath)} + "?month=" + month, {
+      const response = await fetch(${JSON.stringify(wallSnapshotPath)} + "?" + params, {
         cache: "no-store",
         signal: AbortSignal.timeout(${networkTimeout}),
       });
       if (!isCurrent()) return false;
       if (response.status === 403) {
         leaving = true;
-        liveView.hidden = true;
+        liveView.closest("main").hidden = true;
         await clearDisconnectedSnapshot(true);
         location.replace("/wall");
         return false;
       }
       if (!response.ok) {
-        showEditorStatus("The calendar server is unavailable. Saving is paused.");
+        showEditorStatus("The calendar server is unavailable. " + action + " is paused.");
         return false;
       }
       const snapshot = await response.json();
       if (!isCurrent() || !await keepSnapshot(snapshot, requestedAt, true) || !isCurrent()) return false;
-      if (calendarPage && snapshot.revision !== calendarPage.dataset.calendarRevision) {
+      if (snapshot.eventState === "restricted") {
+        leaveLiveView("/wall/calendar?month=" + month);
+      } else if (calendarPage && snapshot.revision !== calendarPage.dataset.calendarRevision) {
         leaveLiveView();
-      } else if (wallEditor) {
-        showEditorStatus(snapshot.canEdit === true ? "" : "Calendar is read-only. Saving is unavailable.");
+      } else if (eventDetails && (snapshot.eventState !== "current" || String(snapshot.canEdit) !== eventDetails.dataset.canEdit)) {
+        leaveLiveView();
+      } else if (wallMutation) {
+        if (snapshot.eventState === "missing") {
+          showEditorStatus("Event no longer available. Return to the calendar.");
+        } else if (snapshot.canEdit !== true) {
+          showEditorStatus("Calendar is read-only. " + action + " is unavailable.");
+        } else if (snapshot.eventState === "changed") {
+          showEditorStatus("Another wall changed this event.", false, "Review current event");
+        } else {
+          showEditorStatus("");
+        }
       }
       return snapshot.canEdit === true;
     } catch {
@@ -232,7 +255,7 @@ if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
 
   if (saveButton) {
     let confirmedOnline = false;
-    wallEditor.addEventListener("submit", async (event) => {
+    wallMutation.addEventListener("submit", async (event) => {
       if (confirmedOnline) return;
       event.preventDefault();
       if (saveButton.disabled || checkingSave || leaving) return;
@@ -240,7 +263,7 @@ if ((calendarPage || wallEditor) && "serviceWorker" in navigator) {
       try {
         if (await requestSnapshot() && !saveButton.disabled && !leaving) {
           confirmedOnline = true;
-          wallEditor.requestSubmit(saveButton);
+          wallMutation.requestSubmit(saveButton);
         }
       } finally {
         confirmedOnline = checkingSave = false;
@@ -349,6 +372,7 @@ function updateDisconnectedView() {
       dateStyle: "medium", timeStyle: "short",
     }).format(refreshedAt);
     calendar.innerHTML = snapshot.calendarHtml;
+    for (const link of calendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
     refresh.hidden = calendar.hidden = false;
     shownRefresh = snapshot.refreshedAt;
   }

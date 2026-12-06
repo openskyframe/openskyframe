@@ -47,22 +47,53 @@ export function openHouseholdStore(directory: string) {
 
     const displays = prepareDisplayPairing(database);
     const nativeCalendar = prepareNativeCalendar(database);
+
+    function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
+      database.exec(`BEGIN ${mode}`);
+      try {
+        const result = operation();
+        database.exec("COMMIT");
+        return result;
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    }
+
+    function readWallEvent(display: string, id: string) {
+      if (!displays.paired(display)) return { status: "unpaired" } as const;
+      const policy = nativeCalendar.settings();
+      if (policy.visibility !== "public") return { status: "restricted" } as const;
+      const canEdit = nativeCalendar.wallCanEdit(policy);
+      const event = nativeCalendar.findEvent(id);
+      return event
+        ? { status: "visible", event, canEdit } as const
+        : { status: "missing", canEdit } as const;
+    }
+
     return {
       displays,
       nativeCalendar,
+      readWallEvent(display: string, id: string) {
+        return transaction("DEFERRED", () => readWallEvent(display, id));
+      },
       createWallEvent(display: string, event: NativeEvent) {
         // Keep permission checks and insertion together if another server uses this datastore.
-        database.exec("BEGIN IMMEDIATE");
-        try {
-          const result = !displays.paired(display) || !nativeCalendar.wallCanEdit()
+        return transaction("IMMEDIATE", () =>
+          !displays.paired(display) || !nativeCalendar.wallCanEdit()
             ? "denied"
-            : nativeCalendar.createEvent(event) ? "saved" : "conflict";
-          database.exec("COMMIT");
-          return result;
-        } catch (error) {
-          database.exec("ROLLBACK");
-          throw error;
-        }
+            : nativeCalendar.createEvent(event) ? "saved" : "conflict",
+        );
+      },
+      updateWallEvent(display: string, event: NativeEvent, revision: string) {
+        return transaction("IMMEDIATE", () => {
+          const access = readWallEvent(display, event.id);
+          if (!("canEdit" in access) || !access.canEdit) return { status: "denied" } as const;
+          if (access.status === "missing") return access;
+          return nativeCalendar.updateEvent(event, revision)
+            ? { status: "saved" } as const
+            : { status: "changed", event: access.event } as const;
+        });
       },
       household(): Household | undefined {
         const row = read.get();

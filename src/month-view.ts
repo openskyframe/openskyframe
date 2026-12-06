@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth, isCalendarMonth } from "./calendar-date.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { newWallEventPath, wallCalendarPath, wallScript } from "./wall-view.ts";
+import { newWallEventPath, wallCalendarPath, wallEventDetailsPath, wallEventUrl, wallScript } from "./wall-view.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
@@ -12,7 +12,7 @@ function monthLink(date: Date, label: string) {
   return isCalendarMonth(month) ? `<a href="${wallCalendarPath}?month=${month}">${label}</a>` : "";
 }
 
-function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat) {
+function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, month: string) {
   const timing = event.kind === "all-day" ? "All day" : `
     <time datetime="${escapeHtml(event.startsAt)}">${clock.format(new Date(event.startsAt))}</time>
     <span aria-hidden="true">–</span>
@@ -21,8 +21,9 @@ function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat) {
     return `<li><strong>Busy</strong><div class="event-timing">${timing}</div></li>`;
   }
   const title = escapeHtml(event.title);
+  const link = `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, month))}">${title}</a>`;
   const details = [event.location, event.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
+  return `<li>${details ? `<details><summary>${link}</summary>${details}</details>` : `<strong>${link}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
 }
 
@@ -50,7 +51,7 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
     const end = allDay ? lastInstant.toISOString().slice(0, 10) : householdDate.format(lastInstant);
     if (start > lastDate || end < firstDate) return [];
     const crossesMidnight = !allDay && start !== householdDate.format(new Date(event.endsAt));
-    return [{ start, end, card: eventCard(event, crossesMidnight ? dateAndClock : clock) }];
+    return [{ start, end, card: eventCard(event, crossesMidnight ? dateAndClock : clock, period) }];
   });
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
@@ -117,6 +118,8 @@ function calendarDocument(title: string, content: string, script: string, guardL
     .events { margin: 4px 0 0; padding: 0; list-style: none; font-size: .84rem; overflow-wrap: anywhere; }
     .events li { padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; background: #e7eff8; }
     .events summary { cursor: pointer; font-weight: 650; }
+    .events a { color: #173e68; text-underline-offset: .15em; }
+    .events a:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
     .events p { margin: 4px 0; white-space: pre-wrap; }
     .event-timing { color: #334f69; }
     .event-timing time { white-space: nowrap; }

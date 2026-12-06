@@ -5,6 +5,12 @@ import { wallSnapshotRefreshScript } from "./wall-snapshot.ts";
 export const wallCalendarPath = "/wall/calendar";
 export const wallEventsPath = "/wall/events";
 export const newWallEventPath = wallEventsPath + "/new";
+export const wallEventDetailsPath = wallEventsPath + "/view";
+export const wallEventEditPath = wallEventsPath + "/edit";
+
+export function wallEventUrl(path: string, id: string, month: string) {
+  return `${path}?${new URLSearchParams({ event: id, month })}`;
+}
 
 export const wallScriptPath = "/wall/client.js";
 

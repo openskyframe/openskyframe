@@ -44,7 +44,10 @@ export async function claimAndPairWall(admin: Page, wall: Page, origin: string, 
   await admin.getByLabel("Household timezone").selectOption("America/Chicago");
   await admin.getByRole("button", { name: "Create administrator" }).click();
   await signInTestAdministrator(admin);
+  await pairWall(admin, wall, origin);
+}
 
+export async function pairWall(admin: Page, wall: Page, origin: string) {
   await wall.goto(origin + "/wall");
   await wall.getByLabel("Server URL").fill(origin);
   await wall.getByRole("button", { name: "Connect display" }).click();

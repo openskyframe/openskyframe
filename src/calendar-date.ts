@@ -7,6 +7,14 @@ export function calendarDateFormat(timeZone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
 }
 
+export function eventLocalTime(instant: string, timeZone: string) {
+  const formatter = new Intl.DateTimeFormat("sv-SE", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  return formatter.format(new Date(instant)).replace(" ", "T");
+}
+
 export function isCalendarMonth(value: string | null): value is string {
   return value !== null && calendarMonthPattern.test(value);
 }
