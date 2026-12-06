@@ -1,0 +1,13 @@
+## Agent skills
+
+### Issue tracker
+
+For specs, tickets, and GitHub issue operations, read [issue tracker](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+When reading or applying triage labels, use the [default label mapping](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Before exploring domain behavior or terminology, read the [domain docs guide](docs/agents/domain.md).

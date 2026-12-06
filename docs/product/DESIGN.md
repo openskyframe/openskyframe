@@ -1,0 +1,162 @@
+# OpenSkyframe | Design system and UX direction
+
+**Status:** Working product draft  
+**Date:** 2026-12-05  
+**Reference:** ERCGWOP 27-inch touchscreen, 1920 x 1080 landscape, Intel NUC.
+
+## 1. Design intent
+
+OpenSkyframe should feel like a premium household appliance: calm, glanceable, touch-friendly, adaptable and visually cohesive. Its central experience is a monthly calendar; the secondary Home Assistant application uses the same component vocabulary. Apple Liquid Glass inspires the functional surfaces, while Skylight inspires family scheduling outcomes. Develop an original visual identity, not a clone of either product.
+
+Confirmed: monthly default; widget regions configurable on all four sides; landscape first, portrait later; no mobile experience initially; calendar, family organization and optional Home in MVP; constrained widget grid with configurable sizes; configurable top or bottom navigation; seven initial widget types; camera and doorbell overlays; read-only disconnected calendar. Other details below are proposed for prototype evaluation.
+
+## 2. Information architecture
+
+| Surface | MVP / later | Purpose |
+| --- | --- | --- |
+| Calendar | MVP | Default landing; month, week, day, agenda; event creation and details. |
+| Layout editor | MVP | Add, remove, arrange and configure widgets without accidental changes. |
+| Settings | MVP | Profiles, Google connection, display, theme, access and diagnostics. |
+| Tasks, Lists, Meals | MVP | Family management; optional widget representations. |
+| Home | MVP | Optional standalone Home Assistant dashboard. |
+| Photos, Rewards, AI | Later | Optional features, not permanent navigation clutter. |
+
+Only show enabled modules in normal navigation. Keep administrative settings accessible but protected. Navigation location is configurable (O-19 confirmed). Confirmed locations are top or bottom; floating bottom dock and compact top navigation are proposed presentations. Default and exact interaction rules remain prototype decisions. Display one primary navigation surface at a time.
+
+## 3. Reference screen layout
+
+```text
++--------------------------------------------------------------------------+
+| Clock/date    Navigation / status / primary actions                      |
+| +----------------------------------------------------------------------+ |
+| | Optional TOP widget region                                            | |
+| +----------------------------------------------------------------------+ |
+| +----------+ +-------------------------------------------+ +-----------+ |
+| | LEFT     | | Month/year   Today   < >   View   + Event  | | RIGHT     | |
+| | widgets  | | Family member filters                     | | widgets   | |
+| | optional | |                                           | | optional  | |
+| |          | |       PRIMARY CALENDAR                    | |           | |
+| |          | |       MONTH GRID                          | |           | |
+| |          | |                                           | |           | |
+| +----------+ +-------------------------------------------+ +-----------+ |
+| +----------------------------------------------------------------------+ |
+| | Optional BOTTOM widget region                                         | |
+| +----------------------------------------------------------------------+ |
+|                   Navigation dock (candidate)                            |
++--------------------------------------------------------------------------+
+```
+
+The diagram is conceptual, not to scale. Regions can be independently enabled. The top and bottom region span the available frame width in this candidate layout; left and right span the center height. Navigation must not overlap widget controls or calendar events.
+
+### Layout rules (confirmed constrained grid; dimensions proposed)
+
+- Offer all three layout presets from the first prototype: a right widget rail with a centered editor, a top widget strip with a side editor, and a left day agenda with a bottom-sheet editor. Each preset uses the same calendar and editing behavior. Switching presets keeps the current date and data, and rails remain configurable. The final labels and default preset are open for review.
+- Open the prototype with a modest right rail of built-in widgets, with the other regions disabled. The prototype allows all four regions to be configured independently.
+- Initial 1920 x 1080 design targets: 24 px outer margin, 16 px inter-region gaps, 240-320 px side rails, 100-144 px top/bottom rails. Reserve a minimum central calendar width of 1,120 px and height of 620 px as initial test values. Resolve combined rail sizes against those constraints, rather than forcing every widget to fit simultaneously.
+- If a proposed arrangement exceeds capacity, prevent the change or offer removal/collapse/resizing with a clear explanation. Never shrink calendar labels below the tested legibility threshold. Smaller viewport behavior is a separate design task.
+- Calendar-only mode hides regions but keeps saved arrangements. Navigation remains available. A future clean presentation mode may additionally hide navigation.
+- Each widget declares discrete supported size variants and snaps to the region grid; no free-form pixel positioning. Reflow on navigation relocation; enforce calendar minimums and reject incompatible placements.
+- Layout editor provides visible drag handles, explicit add/remove/configure actions, keyboard equivalents, save/cancel and recovery to defaults. No mandatory gesture-only editing.
+- Widget choices should prioritize household usefulness; do not duplicate clock or navigation controls unnecessarily.
+
+## 4. Calendar UX
+
+Monthly layout displays seven weekday columns and the correct number of visible weeks (four to six as appropriate; a fixed six-week layout is a prototype option). Clearly distinguish current date, selected date, out-of-month dates and weekends without color alone. Week start, locale, time format and timezone need configuration. Preserve correct all-day/multi-day rendering and visually differentiate time-specific events.
+
+Authorized full-detail event cards show title, time where applicable, member association and a recognizable status when sync is pending or failed. Busy-only cards show availability and time. Hidden events are omitted from the display and its data. A private or confidential Google event is at most busy-only on the wall, including on a full-detail calendar. For overcrowded days, show a readable subset and a labelled overflow control (e.g. +3 more). Tapping the overflow opens a day agenda. Week/day views provide clear all-day and timed regions. Agenda presents a chronological list. Keep Today, next/previous and view selector in predictable locations.
+
+Proposed editing flow: tap a day or **Add event**, open an editor, choose time/date, members, details, and recurrence, then show local save confirmation and separate sync status. The native calendar is the default destination. The person creating an event can choose another permitted calendar. The destination stays fixed after creation. Show read-only state before editing. Confirm deletion with the calendar and scope. Offer **This occurrence** and **Entire series** with administrator authorization for a series edit or deletion. Preserve work in progress and show when an edit needs review. Protected administration shows conflicting versions and resolution controls. In disconnected mode, show the authorized snapshot, last refresh time and read-only indicator until expiry. Drag-to-reschedule remains deferred pending touch and keyboard testing. See [wall editing](../adr/0002-wall-calendar-editing-permissions.md), [edit review](../adr/0004-administrator-review-for-google-calendar-edits.md), and [snapshot expiry](../adr/0003-disconnected-calendar-snapshot-expiration.md).
+
+## 5. Visual material system
+
+Use glass primarily for floating functional layers, consistent with Apple's guidance about separating navigation and content. Use rounded translucent surfaces, soft background color, and fine edge highlights to make those layers visibly distinct. The calendar grid uses a stable opaque or near-opaque surface. Widgets use a thicker frosted material with contrast-preserving fallbacks. Use opaque surfaces when reduced transparency is enabled.
+
+The first calendar prototype review approved this visual direction across all three layout presets. Contrast, effects performance, and touch targets still require validation on the reference hardware.
+
+| Material | Usage | Behavior |
+| --- | --- | --- |
+| Glass | Navigation, compact toolbar, transient controls | Subtle blur and specular edge; adjusts to light/dark; fallback opaque. |
+| Frosted | Widget surfaces, popovers, secondary panels | More opacity and legibility; text contrast independent of wallpaper. |
+| Solid | Calendar grid, forms, dense information and dialogs | Stable reading surface; crisp typography, quiet dividers. |
+
+Reference: [Apple HIG: Materials](https://developer.apple.com/design/human-interface-guidelines/materials). This is inspiration for original web UI, not a requirement to use Apple platform APIs or assets.
+
+## 6. Proposed design tokens
+
+Values below are starting points for the prototype, not finalized branding. Use semantic roles and test actual rendered combinations rather than relying on nominal hex values for contrast.
+
+| Token | Light | Dark |
+| --- | --- | --- |
+| color.background | #E7EEF5 | #111827 |
+| color.surface.calendar | #FAFCFF | #1C2636 |
+| color.text.primary | #172337 | #F0F4FA |
+| color.text.secondary | #46576B | #B7C4D5 |
+| color.border | #CBD6E2 | #435268 |
+| color.accent | #285E9F | #90BDF4 |
+| color.success | #23664B | #88D4AA |
+| color.warning | #815400 | #F4CB78 |
+| color.error | #AA303A | #FFAAA9 |
+
+| Token group | Initial values |
+| --- | --- |
+| Spacing | 4, 8, 12, 16, 24, 32 px |
+| Radius | 8 px compact, 16 px card, 24 px panel, pill for segmented controls |
+| Type | Candidate Inter or system sans; 16-18 px body/event text, 14-16 px secondary labels, 24-32 px headings, 36-48 px clock |
+| Touch | 48 x 48 CSS px preferred for frequent controls; actual physical size and browser zoom must be checked on reference screen |
+| Motion | 120-220 ms feedback/transitions, no continuous decorative motion; reduced motion alternative |
+| Glass | Candidate 12-24 px backdrop blur on limited surfaces, thin highlight, low elevation; profile performance before committing |
+| Layering | Wallpaper < content < floating controls < popovers < modal/critical alert |
+
+Support family colors using a distinct accessible palette with text, avatar/initials or labels as redundant identifiers. Do not use semantic warning colors to imply a family member is in error. Color palette, typeface, icon set, logo and wallpaper direction remain unapproved.
+
+## 7. Widget contract (UX level)
+
+Every widget should declare a stable type, display title, supported region/orientation, minimum dimensions, supported size variants, configurable options, data freshness, and required capabilities. A compact widget can open a larger detail surface where relevant. The technical API is deferred to architecture.
+
+| Confirmed initial widget | Compact information | Interaction |
+| --- | --- | --- |
+| Up next | Event title, time, member | Open event detail. |
+| Today agenda | Next few household events | Open day view. |
+| Clock/date | Time and date | Return to Today if enabled. |
+| Home state (MVP) | Allowlisted entity status | Open Home; stale/disconnected status explicit. |
+| Chores (MVP) | Assigned tasks and completion progress | Open task list or complete authorized task. |
+| Lists (MVP) | Selected list and unchecked count | Open list; quick check-off if authorized. |
+| Meals (MVP) | Next meal or today plan | Open weekly meal plan. |
+
+Sync health is application chrome/settings, not an eighth MVP widget. Weather, timers and announcements are deferred. Widgets have loading, empty, ready, stale, disconnected, permission-denied and error states. Missing data must not cause blank panels or obstruct the calendar. Built-in widgets first; community extension UX later.
+
+## 8. Family organization and Home Assistant (MVP)
+
+### Family organization
+
+Use the same materials and navigation as the calendar. All native flows remain usable when the WAN is disconnected and the local server is reachable. Tasks show member filters and distinguish due, overdue, skipped, and completed occurrences without relying on color alone. The wall can complete or undo a chore. An administrator manages definitions and can mark an overdue occurrence skipped. Shared lists keep checked items in a separate section and restore manual order on uncheck. Deleting an entire list requires administrator sign-in. The weekly meal plan uses editable text slots and has a wall toggle for its local calendar overlay. Password and PIN prompts have accessible, masked entry and clear failure feedback. See [chore behavior](../adr/0007-recurring-chores-have-dated-occurrences.md) and [family wall access](../adr/0008-wall-access-to-household-organization.md).
+
+### Home Assistant
+
+Dedicated Home navigation uses the same material, typography, color and controls. Organize by overview/favorites and room; support only configured entities. Cards communicate state before action; climate and lighting controls need accessible labels, consistent units and visible feedback. A device with uncertain or stale state must not look safely off or secure.
+
+Provide an allowlisted camera gallery and an opt-in overlay from an administrator-mapped doorbell press. Use a tappable notice during editing and on protected screens. A sleeping or disconnected display does not open a feed, and missed rings do not replay on reconnect. Two feeds can appear side by side with independent dismiss controls and timeouts. The default is 30 seconds per feed. The remaining feed expands when one closes. A third ring offers a notice to replace a feed. Each feed starts muted and only one plays audio at a time. Show a brief camera-unavailable notice if the stream fails. Validate the mapping, playback and two-feed layout in the prototype and integration tests. Sensitive home actions remain server-authorized. See [doorbell overlays](../adr/0010-doorbell-overlays-preserve-work-in-progress.md).
+
+## 9. Touch, accessibility and ambient behavior
+
+Support touch, mouse and keyboard; never rely solely on hover or swipe. Provide focus visibility, accessible names, logical focus order, escape/dismiss behavior, labeled controls, contrast and reduced motion/transparency. Aim for WCAG 2.2 AA where applicable; preferred touch targets exceed the minimum. Check actual physical reach and glanceability at the installed height. Provide an on-screen text-entry path, whether via OS keyboard or in-app solution (O-21).
+
+Light/dark theme and a reduced-effects mode are proposed MVP. Wallpaper customization and auto theme switching are candidates. Idle return to calendar, dimming, sleep/wake schedules and photo ambient mode require separate configuration; avoid waking users by bright nighttime transitions. Preserve unsaved work when idle. Physical display wake behavior is unverified.
+
+## 10. Prototype review and acceptance
+
+Create an original interactive mock-data prototype before choosing production UI libraries. Start with month-view density, widget rail sizing, and event editing at 1920 × 1080. Use the actual touchscreen later to verify reach, text entry, and wake. Measure clipping, contrast and response time in the prototype.
+
+Expand the review to view switching, family filters, privacy, read-only and sync states, all four rails, all seven widget types, calendar-only mode, top/bottom navigation, keyboard navigation and light/dark/reduced effects. Include family workflows, Home dashboard states, camera playback and overlays, recurrence scope, protected conflict review, disconnection and protected-action feedback. Browser and native Linux clients share the same interaction model. Test server-filtered visibility consistently in calendar views and widgets.
+
+| ID | Remaining decision | Suggested starting direction |
+| --- | --- | --- |
+| O-08b | Widget sizing, per-region behavior and defaults | Right rail by default; discrete configurable sizes; constrained layout editor; seven types confirmed |
+| O-19b | Default navigation location and presentation | Top/bottom confirmed; prototype floating bottom dock default and top alternative |
+| O-20 | Event detail and editor presentation | Keep the three preset editor placements and refine the shared fields, labels, and keyboard behavior. The native default destination and recurrence scope are confirmed. |
+| O-21 | Text entry and idle behavior | Prototype OS keyboard vs in-app input; configurable idle return/sleep |
+| O-22 | Branding and visual identity | Original logo, restrained blue-neutral palette; font/icon licenses to review |
+| O-23 | Calendar density, locale and first-day convention | Locale-aware, configurable week start and time format; test 5/6-week layouts |
+| O-24 | Accessibility and effects performance | Approve contrast, touch target and reduced-effects targets after hardware test |
+
+See [PRD.md](PRD.md) for functional and nonfunctional requirements, [FEATURES.md](FEATURES.md) for feature IDs and prioritization, [VISION.md](VISION.md) for product direction.

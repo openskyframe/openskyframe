@@ -1,0 +1,19 @@
+{
+  "name": "openskyframe",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "engines": { "node": ">=22.18.0" },
+  "scripts": {
+    "start": "node src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-test-isolation=none test/*.test.ts",
+    "test:browser": "node --test --experimental-test-isolation=none test/browser/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "playwright-core": "1.62.1",
+    "typescript": "5.9.3"
+  }
+}

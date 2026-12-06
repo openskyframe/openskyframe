@@ -1,0 +1,142 @@
+import { readFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer } from "node:https";
+import { pathToFileURL } from "node:url";
+import { openAdministration } from "./administration.ts";
+
+interface ServerOptions {
+  directory: string;
+  host: string;
+  port: number;
+  certPath: string;
+  keyPath: string;
+  origin?: string;
+}
+
+const maxFormBytes = 8 * 1024;
+
+async function readForm(request: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxFormBytes) return undefined;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function reject(response: ServerResponse, status: number, message: string) {
+  response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" });
+  response.end(message);
+}
+
+export async function startAdministrationServer(options: ServerOptions) {
+  const server = createServer({
+    cert: readFileSync(options.certPath),
+    key: readFileSync(options.keyPath),
+    minVersion: "TLSv1.2",
+    requestTimeout: 15_000,
+    headersTimeout: 10_000,
+  });
+  server.setTimeout(30_000);
+
+  await new Promise<void>((resolve, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(options.port, options.host, () => {
+      server.off("error", rejectListen);
+      resolve();
+    });
+  });
+
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("The HTTPS listener has no IP address.");
+    const host = options.host.includes(":") ? `[${options.host}]` : options.host;
+    const requestedOrigin = options.origin ?? `https://${host}:${address.port}`;
+    const parsed = new URL(requestedOrigin);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.pathname !== "/"
+      || parsed.search || parsed.hash || parsed.hostname === "0.0.0.0" || parsed.hostname === "[::]") {
+      throw new Error("Set OPENSKYFRAME_ORIGIN to the HTTPS address that browsers use to reach this server.");
+    }
+    const origin = parsed.origin;
+    const application = openAdministration({ directory: options.directory, origin });
+
+    async function serve(request: IncomingMessage, response: ServerResponse) {
+      if (request.headers.host?.toLowerCase() !== parsed.host || !request.url?.startsWith("/") || request.url.startsWith("//")) {
+        return reject(response, 400, "Open the configured OpenSkyframe server address.");
+      }
+      if (request.method !== "GET" && request.method !== "POST") {
+        return reject(response, 405, "Method unavailable.");
+      }
+      let body: string | undefined;
+      if (request.method === "POST") {
+        body = await readForm(request);
+        if (body === undefined) return reject(response, 413, "The form submission is too large.");
+      }
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(request.headers)) {
+        if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+      }
+      const result = await application.handle(new Request(origin + request.url, { method: request.method, headers, body }));
+      const content = await result.text();
+      response.writeHead(result.status, Object.fromEntries(result.headers));
+      response.end(content);
+    }
+
+    server.on("request", (request, response) => {
+      void serve(request, response).catch(() => {
+        if (!response.headersSent) reject(response, 500, "OpenSkyframe could not complete the request.");
+        else response.destroy();
+      });
+    });
+
+    return {
+      origin,
+      get setupCode() { return application.setupCode; },
+      async close() {
+        await new Promise<void>((resolve, rejectClose) => {
+          server.close((error) => error ? rejectClose(error) : resolve());
+        });
+        application.close();
+      },
+    };
+  } catch (error) {
+    server.close();
+    throw error;
+  }
+}
+
+async function main() {
+  const {
+    OPENSKYFRAME_DATA_DIR: directory = ".openskyframe",
+    OPENSKYFRAME_HOST: host = "127.0.0.1",
+    OPENSKYFRAME_PORT: portText = "8443",
+    OPENSKYFRAME_TLS_CERT: certPath,
+    OPENSKYFRAME_TLS_KEY: keyPath,
+    OPENSKYFRAME_ORIGIN: origin,
+  } = process.env;
+  const port = Number(portText);
+  if (!certPath || !keyPath || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY and use a valid OPENSKYFRAME_PORT.");
+  }
+  const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin });
+  console.log(`OpenSkyframe is available at ${running.origin}/`);
+  if (running.setupCode) console.log(`One-time administrator setup code: ${running.setupCode}`);
+  const stop = () => {
+    process.removeListener("SIGINT", stop);
+    process.removeListener("SIGTERM", stop);
+    void running.close().catch(() => { process.exitCode = 1; });
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "OpenSkyframe could not start.");
+    process.exitCode = 1;
+  }
+}
