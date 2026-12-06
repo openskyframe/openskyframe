@@ -4,7 +4,7 @@ OpenSkyframe is a self-hosted family calendar for a shared wall display. The fir
 
 ## Claim the first administrator
 
-Use Node.js 22.18 or later on the server. The server uses Node's built-in HTTPS and SQLite support. It runs without installing npm packages.
+Use Node.js 24 LTS for new installations. Node.js 22.18 remains the minimum for native installs. The server uses Node's built-in HTTPS and SQLite support and runs without installing npm packages.
 
 Provide a TLS certificate and key for the LAN address that a browser will open. If you already have a trusted certificate for that address, use it in the start command below. Otherwise, run this on the server to issue a certificate from a private CA. Substitute the server's actual LAN address in `server_ip`.
 
