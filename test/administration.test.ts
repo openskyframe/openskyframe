@@ -89,7 +89,11 @@ test("only a signed-in administrator can pair a wall display, and its access sur
   assert.ok(displayId);
   assert.equal((await post("/admin/displays/revoke", { displayId }, wall)).status, 403);
   assert.equal((await post("/admin/displays/revoke", { displayId }, admin)).status, 303);
-  assert.equal((await send("/wall/calendar", wall)).status, 403);
+  const revokedCalendar = await send("/wall/calendar", wall);
+  assert.equal(revokedCalendar.status, 303);
+  assert.equal(revokedCalendar.headers.get("location"), "/wall");
+  assert.equal((await send("/", wall)).headers.get("location"), "/wall");
+  assert.equal((await send("/wall/snapshot", wall)).status, 403);
   assert.equal((await send("/wall/pairing-status", wall)).status, 410);
   assert.match(await (await send("/wall", wall)).text(), /Server URL/);
 });

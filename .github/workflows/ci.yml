@@ -33,5 +33,6 @@ jobs:
         run: |
           sudo unshare --net -- sh -c '
             ip link set lo up || exit
-            exec runuser -u "$SUDO_USER" -- env "PATH=$1" "HOME=$2" npm run test:browser
+            ip address add 192.168.50.20/32 dev lo || exit
+            exec runuser -u "$SUDO_USER" -- env "PATH=$1" "HOME=$2" OPENSKYFRAME_TEST_LAN_HOST=192.168.50.20 npm run test:browser
           ' _ "$PATH" "$HOME"

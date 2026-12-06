@@ -75,10 +75,11 @@ export function eventEditorPage(fields: EventFields, month: string, error?: stri
   return adminPage("Add event", `
     <p>Native calendar</p>
     ${errorMessage(error)}
-    <p data-editor-disconnected role="status" hidden>Calendar connection lost. Saving is unavailable.
+    <p data-editor-disconnected role="status" hidden><span>Calendar connection lost. Saving is unavailable.</span>
       <a href="${wallCalendarPath}?month=${month}" target="_blank" rel="noopener">View calendar in another tab</a>
     </p>
-    <form method="post" action="${wallEventsPath}" data-event-editor>
+    <noscript><style>form[data-event-editor][hidden]{display:grid}</style></noscript>
+    <form method="post" action="${wallEventsPath}" data-event-editor hidden>
       <input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">
       <input type="hidden" name="month" value="${month}">
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>

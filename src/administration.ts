@@ -217,6 +217,8 @@ export function openAdministration({ directory, origin }: { directory: string; o
       || (request.method === "POST" && path === wallEventsPath);
     if (openingCalendar || refreshingSnapshot || editingEvent) {
       if (!household || !paired) {
+        if (household && display && !store.displays.pendingCode(display)
+          && request.method === "GET" && !refreshingSnapshot) return redirect("/wall");
         return wallHtml(adminPage("Display access required",
           '<p data-clear-calendar-snapshot><a href="/wall">Connect a wall display</a></p>', wallScriptPath), 403);
       }
@@ -224,9 +226,10 @@ export function openAdministration({ directory, origin }: { directory: string; o
       const refreshedAt = Date.now();
       const calendar = store.nativeCalendar.wallView();
       if (refreshingSnapshot) {
-        const { title, calendarHtml } = wallMonth(household.timezone, url.searchParams.get("month"), calendar.events);
+        const { title, period, calendarHtml, revision } = wallMonth(household.timezone, url.searchParams.get("month"), calendar);
         return Response.json({
-          version: 1, title, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
+          version: 1, title, month: period, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
+          canEdit: calendar.canEdit, revision,
         }, { headers });
       }
       const token = url.searchParams.get("saved") ?? "";
@@ -310,7 +313,8 @@ export function openAdministration({ directory, origin }: { directory: string; o
         if (!store.household()) return redirect("/setup");
         if (activeSession(request)) return redirect("/admin");
         const display = credentialHash(request, displayCookie);
-        return redirect(display && store.displays.paired(display) ? wallCalendarPath : "/sign-in");
+        if (!display) return redirect("/sign-in");
+        return redirect(store.displays.paired(display) ? wallCalendarPath : "/wall");
       }
       if (request.method === "GET" && url.pathname === "/setup") {
         return store.household() ? redirect("/sign-in") : html(setupPage());

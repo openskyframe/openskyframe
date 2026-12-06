@@ -140,8 +140,8 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   assert.equal(await restartedWall.getByLabel("Server URL").count(), 0);
 
   await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
-  assert.equal((await restartedWall.reload())?.status(), 403);
-  await restartedWall.getByRole("link", { name: "Connect a wall display" }).click();
+  await restartedWall.reload();
+  await restartedWall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
   const savedAddress = restartedWall.getByLabel("Server URL");
   await restartedWall.waitForFunction(
     (expected) => document.querySelector<HTMLInputElement>('input[name="serverUrl"]')?.value === expected,
