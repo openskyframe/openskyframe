@@ -40,6 +40,41 @@ On the administrator's browser, open the HTTPS URL printed on the server console
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 
+## Deploy a hosted preview with Coolify
+
+Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can build the application from `src/`. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
+
+On the deployment host, provide `server.pem`, `server.key`, and `ca.pem` in `/srv/openskyframe/tls`. The server certificate must cover the public hostname. Make the server key readable by the container's Node user (UID 1000) and keep the CA private key outside that directory.
+
+In the application's Environment Variables, set `OPENSKYFRAME_ORIGIN` to the exact public HTTPS origin and set `CLOUDFLARE_TUNNEL_TOKEN` to the tunnel token. In Cloudflare, route the public hostname to `https://openskyframe:8443`. Set **Origin Server Name** and **HTTP Host Header** to the public hostname, **Certificate Authority Pool** to `/etc/cloudflared/openskyframe-ca.pem`, and keep origin certificate verification enabled. The tunnel reaches OpenSkyframe through the Compose network. [Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/)
+
+### Move an existing Compose service without losing its household
+
+Create the Git-backed application on the same Docker host. On that host, identify the existing OpenSkyframe app container, then read its attached household volume name:
+
+```bash
+docker ps -a --filter name=openskyframe --format '{{.Names}}'
+read -r -p 'Existing OpenSkyframe container name: ' openskyframe_container
+openskyframe_volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/openskyframe"}}{{.Name}}{{end}}{{end}}' "$openskyframe_container")
+printf '%s\n' "$openskyframe_volume"
+```
+
+Set `OPENSKYFRAME_DATA_VOLUME` on the new application to that exact volume name and `OPENSKYFRAME_EXTERNAL_VOLUME` to `true`. Confirm that the rendered Compose definition mounts the existing Docker volume as external. If your Coolify version rewrites the storage entry, use **Raw (deploy file as-is)** and confirm the resolved volume name before deploying. Fresh installations can leave both variables unset to use the application-managed volume. [Coolify volume documentation](https://coolify.io/docs/core/persistent-storage/storage-mounts/volume-mounts)
+
+Before deploying the new application, stop the old service in Coolify. Back up the volume from the same shell while the database is stopped:
+
+```bash
+umask 077
+openskyframe_backup="openskyframe-household-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+docker volume inspect "$openskyframe_volume" >/dev/null &&
+  docker run --rm --network none \
+    --mount "type=volume,src=$openskyframe_volume,dst=/household,readonly" \
+    node:22-bookworm-slim tar -C /household -czf - . > "$openskyframe_backup" &&
+  tar -tzf "$openskyframe_backup" | grep -Fx './household/household.sqlite3'
+```
+
+After verifying the backup, start the new application with the same tunnel token and hostname. Sign in with the existing administrator password, verify the household timezone, and check the deployed Git commit in Coolify. Keep the stopped service and backup until the new deployment is verified. To roll back, stop the Git-backed application before restarting the old service.
+
 ## Pair a wall display
 
 Use a separate browser profile or device on the same trusted HTTPS server. On the wall browser, open the server's `/wall` page. Enter the server's HTTPS URL and choose **Connect display**. In the signed-in administrator browser, enter the displayed pairing code under **Wall displays** and choose **Approve display**. The code expires after five minutes and can be used once.
@@ -62,3 +97,7 @@ npm run test:browser
 ```
 
 The browser tests use loopback and require no touchscreen. To verify direct LAN access, use the server's configured HTTPS address from another device. After claiming the administrator, restart the server and confirm that the same password opens the saved household timezone.
+
+## License
+
+OpenSkyframe is licensed under the [GNU Affero General Public License v3.0](LICENSE).

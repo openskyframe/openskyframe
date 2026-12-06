@@ -48,3 +48,5 @@ services:
 
 volumes:
   openskyframe-data:
+    name: "${OPENSKYFRAME_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_openskyframe-data}"
+    external: "${OPENSKYFRAME_EXTERNAL_VOLUME:-false}"
