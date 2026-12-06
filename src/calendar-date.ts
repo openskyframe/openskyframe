@@ -1,4 +1,4 @@
-const monthPattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
+export const calendarMonthPattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
 const datePattern = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 const localTimePattern = /^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const hour = 60 * 60 * 1000;
@@ -8,7 +8,7 @@ export function calendarDateFormat(timeZone: string) {
 }
 
 export function isCalendarMonth(value: string | null): value is string {
-  return value !== null && monthPattern.test(value);
+  return value !== null && calendarMonthPattern.test(value);
 }
 
 export function calendarMonth(value: string | null, today: string) {

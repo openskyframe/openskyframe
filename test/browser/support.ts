@@ -10,7 +10,7 @@ export function testCertificates(directory: string, serverHost = "127.0.0.1") {
     "-addext", "keyUsage=critical,keyCertSign,cRLSign");
   openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=OpenSkyframe browser test",
     "-keyout", "server.key", "-out", "server.csr");
-  writeFileSync(join(directory, "server.ext"), "subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n");
+  writeFileSync(join(directory, "server.ext"), `subjectAltName=IP:${serverHost}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n`);
   openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
     "-days", "1", "-extfile", "server.ext", "-out", "server.pem");
   return { certPath: join(directory, "server.pem"), keyPath: join(directory, "server.key"), caPath: join(directory, "ca.pem") };

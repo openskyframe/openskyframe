@@ -226,10 +226,10 @@ export function openAdministration({ directory, origin }: { directory: string; o
       const refreshedAt = Date.now();
       const calendar = store.nativeCalendar.wallView();
       if (refreshingSnapshot) {
-        const { title, period, calendarHtml } = wallMonth(household.timezone, url.searchParams.get("month"), calendar.events);
+        const { title, period, calendarHtml, revision } = wallMonth(household.timezone, url.searchParams.get("month"), calendar);
         return Response.json({
           version: 1, title, month: period, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
-          canEdit: calendar.canEdit,
+          canEdit: calendar.canEdit, revision,
         }, { headers });
       }
       const token = url.searchParams.get("saved") ?? "";

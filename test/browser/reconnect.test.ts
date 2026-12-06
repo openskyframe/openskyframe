@@ -69,6 +69,11 @@ test("the native calendar checkpoint rechecks display access and editing after t
   await signInTestAdministrator(admin);
   await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
 
+  const editor = await display.newPage();
+  await editor.goto(origin + "/wall/events/new?month=2027-06");
+  await editor.getByLabel("Title").fill("Unsaved follow-up");
+  const saveDraft = editor.getByRole("button", { name: "Save event" });
+
   // Capture what was in storage before the reconnected calendar's own scripts run.
   await wall.addInitScript((key) => {
     if (location.pathname === "/wall/calendar") {
@@ -79,6 +84,8 @@ test("the native calendar checkpoint rechecks display access and editing after t
   await disconnected.waitFor({ timeout: 25_000 });
   await title.waitFor();
   assert.equal(await addEvent.count(), 0);
+  await editor.getByText("Calendar connection lost. Saving is unavailable.").waitFor();
+  assert.equal(await saveDraft.isDisabled(), true);
   await applySettings("Busy only", false);
   await display.setOffline(false);
 
@@ -86,9 +93,15 @@ test("the native calendar checkpoint rechecks display access and editing after t
   await wall.getByText("Busy", { exact: true }).waitFor();
   await wall.getByText("Read-only", { exact: true }).waitFor();
   assert.equal(wall.url(), monthUrl);
-  assert.equal(await wall.evaluate(() => sessionStorage.getItem("snapshot-before-navigation")), "");
+  const beforeNavigation = await wall.evaluate(() => sessionStorage.getItem("snapshot-before-navigation"));
+  assert.notEqual(beforeNavigation, null);
+  assert.doesNotMatch(beforeNavigation ?? "", /Household appointment|private paperwork/);
+  await editor.getByText("Calendar is read-only. Saving is unavailable.").waitFor();
+  assert.equal(await saveDraft.isDisabled(), true);
+  assert.equal(await editor.getByLabel("Title").inputValue(), "Unsaved follow-up");
   assert.equal(await title.count(), 0);
   assert.equal(await addEvent.count(), 0);
+  await wall.waitForFunction((key) => localStorage.getItem(key)?.includes("Busy"), snapshotKey);
   const busySnapshot = await wall.evaluate((key) => localStorage.getItem(key), snapshotKey);
   assert.ok(busySnapshot);
   assert.match(busySnapshot, /Busy/);
@@ -107,9 +120,11 @@ test("the native calendar checkpoint rechecks display access and editing after t
   assert.equal(denied, 403);
 
   await applySettings("Full details", true);
-  await wall.reload();
-  await title.waitFor();
+  await title.waitFor({ timeout: 25_000 });
   assert.equal(await title.count(), 1);
+  assert.equal(await wall.getByText("Denied event", { exact: true }).count(), 0);
+  await editor.locator('button[type="submit"]:enabled').waitFor();
+  assert.equal(await editor.getByLabel("Title").inputValue(), "Unsaved follow-up");
   await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
 
   await display.setOffline(true);
