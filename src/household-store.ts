@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from 
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { prepareDisplayPairing } from "./display-pairing.ts";
-import { prepareNativeCalendar } from "./native-calendar.ts";
+import { prepareNativeCalendar, type NativeEvent } from "./native-calendar.ts";
 
 interface Household {
   administrator: { passwordHash: string; salt: string };
@@ -45,9 +45,25 @@ export function openHouseholdStore(directory: string) {
       ON CONFLICT (singleton) DO NOTHING
     `);
 
+    const displays = prepareDisplayPairing(database);
+    const nativeCalendar = prepareNativeCalendar(database);
     return {
-      displays: prepareDisplayPairing(database),
-      nativeCalendar: prepareNativeCalendar(database),
+      displays,
+      nativeCalendar,
+      createWallEvent(display: string, event: NativeEvent) {
+        // Keep permission checks and insertion together if another server uses this datastore.
+        database.exec("BEGIN IMMEDIATE");
+        try {
+          const result = !displays.paired(display) || !nativeCalendar.wallCanEdit()
+            ? "denied"
+            : nativeCalendar.createEvent(event) ? "saved" : "conflict";
+          database.exec("COMMIT");
+          return result;
+        } catch (error) {
+          database.exec("ROLLBACK");
+          throw error;
+        }
+      },
       household(): Household | undefined {
         const row = read.get();
         if (!row) return undefined;

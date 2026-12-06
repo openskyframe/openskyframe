@@ -1,6 +1,10 @@
 import { adminPage, errorMessage } from "./admin-view.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
 
+export const wallCalendarPath = "/wall/calendar";
+export const wallEventsPath = "/wall/events";
+export const newWallEventPath = wallEventsPath + "/new";
+
 export const wallScriptPath = "/wall/client.js";
 
 export function connectDisplayPage(error?: string) {
@@ -54,4 +58,18 @@ async function checkApproval() {
 }
 
 if (document.querySelector("[data-pairing-code]")) checkApproval();
+
+const eventEditor = document.querySelector("[data-event-editor]");
+if (eventEditor) {
+  const kind = eventEditor.querySelector('select[name="kind"]');
+  const timingFields = eventEditor.querySelectorAll("[data-event-kind]");
+  function showTimingFields() {
+    for (const fields of timingFields) {
+      fields.hidden = fields.disabled = fields.dataset.eventKind !== kind.value;
+    }
+  }
+  kind.addEventListener("change", showTimingFields);
+  window.addEventListener("pageshow", showTimingFields);
+  showTimingFields();
+}
 `;

@@ -1,10 +1,14 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
+import { eventEditorPage, isEventRequestId, readEventFields, validateEvent } from "./event-editor.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { monthPage } from "./month-view.ts";
 import { isCalendarVisibility } from "./native-calendar.ts";
-import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript, wallScriptPath } from "./wall-view.ts";
+import {
+  connectDisplayPage, newWallEventPath, waitingForDisplayApprovalPage, wallCalendarPath, wallEventsPath, wallScript, wallScriptPath,
+} from "./wall-view.ts";
 
 const headers = {
   "Cache-Control": "no-store",
@@ -68,6 +72,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   let checkingPassword = false;
   const sessions = new Map<string, number>();
+  const saveReceipts = new Map<string, { display: string; expires: number }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
   const sessionDuration = 8 * 60 * 60;
@@ -134,6 +139,46 @@ export function openAdministration({ directory, origin }: { directory: string; o
     }
   }
 
+  async function editWallEvent(request: Request, url: URL, display: string, timezone: string) {
+    const today = calendarDateFormat(timezone).format(new Date());
+    const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
+    const month = calendarMonth(form ? form.get("month") : url.searchParams.get("month"), today);
+    const back = `${wallCalendarPath}?month=${month}`;
+    const denyEditing = () => html(adminPage("Calendar is read-only", `<p><a href="${back}">Return to calendar</a></p>`), 403);
+    if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return denyEditing();
+
+    if (!form) {
+      const date = today.startsWith(month) ? today : month + "-01";
+      const fields = readEventFields(new URLSearchParams({
+        requestId: randomUUID(), kind: "timed", date,
+        startsAt: date + "T09:00", endsAt: date + "T10:00",
+      }), timezone);
+      return wallHtml(eventEditorPage(fields, month));
+    }
+
+    const fields = readEventFields(form, timezone);
+    const validated = validateEvent(fields, timezone);
+    if ("error" in validated) {
+      if (!isEventRequestId(fields.requestId)) fields.requestId = randomUUID();
+      return wallHtml(eventEditorPage(fields, month, validated.error), 400);
+    }
+
+    const { event, calendarDate } = validated;
+    const result = store.createWallEvent(display, event);
+    if (result === "denied") return denyEditing();
+    if (result === "conflict") {
+      fields.requestId = randomUUID();
+      return wallHtml(eventEditorPage(fields, month, "This form already saved a different event. Review the details before saving again."), 409);
+    }
+    const now = Date.now();
+    for (const [token, receipt] of saveReceipts) {
+      if (receipt.expires <= now) saveReceipts.delete(token);
+    }
+    const token = randomUUID();
+    saveReceipts.set(token, { display, expires: now + 60_000 });
+    return redirect(`${wallCalendarPath}?month=${calendarDate.slice(0, 7)}&saved=${token}`);
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -146,17 +191,27 @@ export function openAdministration({ directory, origin }: { directory: string; o
       const status = paired ? 200 : display && store.displays.pendingCode(display) ? 204 : 410;
       return new Response(null, { status, headers });
     }
-    if (request.method === "GET" && path === "/wall/calendar") {
+    const openingCalendar = request.method === "GET" && path === wallCalendarPath;
+    const editingEvent = (request.method === "GET" && path === newWallEventPath)
+      || (request.method === "POST" && path === wallEventsPath);
+    if (openingCalendar || editingEvent) {
       if (!household || !paired) {
         return html(adminPage("Display access required", '<p><a href="/wall">Connect a wall display</a></p>'), 403);
       }
-      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), store.nativeCalendar.wallView()));
+      if (editingEvent) return editWallEvent(request, url, display, household.timezone);
+      const calendar = store.nativeCalendar.wallView();
+      const token = url.searchParams.get("saved") ?? "";
+      const receipt = saveReceipts.get(token);
+      const matches = receipt?.display === display;
+      if (matches) saveReceipts.delete(token);
+      const saved = calendar.canEdit && matches && Date.now() < receipt.expires;
+      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), calendar, saved));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
     }
     if (request.method === "GET" && path === "/wall") {
-      if (paired) return redirect("/wall/calendar");
+      if (paired) return redirect(wallCalendarPath);
       const code = display && store.displays.pendingCode(display);
       return wallHtml(code ? waitingForDisplayApprovalPage(code) : connectDisplayPage());
     }
@@ -226,7 +281,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
         if (!store.household()) return redirect("/setup");
         if (activeSession(request)) return redirect("/admin");
         const display = credentialHash(request, displayCookie);
-        return redirect(display && store.displays.paired(display) ? "/wall/calendar" : "/sign-in");
+        return redirect(display && store.displays.paired(display) ? wallCalendarPath : "/sign-in");
       }
       if (request.method === "GET" && url.pathname === "/setup") {
         return store.household() ? redirect("/sign-in") : html(setupPage());

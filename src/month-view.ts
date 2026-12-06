@@ -1,15 +1,14 @@
 import { escapeHtml } from "./admin-view.ts";
+import { calendarDateFormat, calendarMonth, isCalendarMonth } from "./calendar-date.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { wallScriptPath } from "./wall-view.ts";
+import { newWallEventPath, wallCalendarPath, wallScriptPath } from "./wall-view.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
-const calendarPath = "/wall/calendar";
-const monthPattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
 
 function monthLink(date: Date, label: string) {
   const month = date.toISOString().slice(0, 7);
-  return monthPattern.test(month) ? `<a href="${calendarPath}?month=${month}">${label}</a>` : "";
+  return isCalendarMonth(month) ? `<a href="${wallCalendarPath}?month=${month}">${label}</a>` : "";
 }
 
 function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat) {
@@ -26,17 +25,14 @@ function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat) {
     <div class="event-timing">${timing}</div></li>`;
 }
 
-export function monthPage(timezone: string, requestedMonth: string | null, calendar: WallCalendar) {
-  const householdDate = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-  });
+export function monthPage(timezone: string, requestedMonth: string | null, calendar: WallCalendar, saved = false) {
+  const householdDate = calendarDateFormat(timezone);
   const clock = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
   const dateAndClock = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   });
   const today = householdDate.format(new Date());
-  const period = requestedMonth && monthPattern.test(requestedMonth)
-    ? requestedMonth : today.slice(0, 7);
+  const period = calendarMonth(requestedMonth, today);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
   const firstDay = new Date(`${period}-01T00:00:00Z`);
   const year = firstDay.getUTCFullYear();
@@ -92,6 +88,9 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
     nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px;
       border: 1px solid #7c98b8; border-radius: 100px; background: #fcfdffe6; color: #173e68;
       font-weight: 650; text-decoration: none; box-shadow: inset 0 1px #fff, 0 3px 8px #28466d1a; }
+    nav .add-event { color: #fff; background: #1e4e83; }
+    nav .add-event:hover { background: #153f6e; }
+    .saved { margin: 4px 0 0; color: #205535; font-weight: 650; }
     nav a:hover { background: #ecf5ff; }
     nav a:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
     .calendar { overflow: hidden; margin-top: 16px; border: 1px solid #a9bacb; border-radius: 18px; background: #fcfdff; }
@@ -120,11 +119,13 @@ export function monthPage(timezone: string, requestedMonth: string | null, calen
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
+        ${saved ? '<p class="saved" role="status">Event saved.</p>' : ""}
       </div>
       <nav aria-label="Calendar navigation">
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
-        <a href="${calendarPath}">Today</a>
+        <a href="${wallCalendarPath}">Today</a>
         ${monthLink(new Date(Date.UTC(year, month + 1, 1)), "Next month")}
+        ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${period}">Add event</a>` : ""}
       </nav>
     </header>
     <div class="calendar" data-paired-calendar>

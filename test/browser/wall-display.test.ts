@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { firefox, type BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { launchTrustedFirefox, testCertificates } from "./support.ts";
+import { claimAndPairWall, launchTrustedFirefox, testCertificates } from "./support.ts";
 
 test("separate trusted browser profiles pair, enforce calendar visibility and permissions, and reopen the calendar", { timeout: 60_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-wall-browser-"));
@@ -27,32 +27,13 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   });
   const { origin, setupCode } = server;
   assert.ok(setupCode);
-  const wallUrl = origin + "/wall";
   const wallProfile = join(directory, "wall-firefox");
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(wallProfile, certificates.caPath);
   const admin = await administrator.newPage();
   const wall = await display.newPage();
-  const password = "window garden night lamp";
-
-  await admin.goto(origin);
-  await admin.getByLabel("Setup code").fill(setupCode);
-  await admin.getByLabel("Administrator password").fill(password);
-  await admin.getByLabel("Household timezone").selectOption("America/Chicago");
-  await admin.getByRole("button", { name: "Create administrator" }).click();
-  await admin.getByRole("heading", { name: "Administrator sign-in" }).waitFor();
-  await admin.getByLabel("Administrator password").fill(password);
-  await admin.getByRole("button", { name: "Sign in" }).click();
-
   assert.equal((await wall.goto(origin + "/wall/calendar"))?.status(), 403);
-  await wall.goto(wallUrl);
-  await wall.getByLabel("Server URL").fill(origin);
-  await wall.getByRole("button", { name: "Connect display" }).click();
-  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
-  const pairingCode = (await wall.locator("code").innerText()).trim();
-  await admin.getByLabel("Pairing code").fill(pairingCode);
-  await admin.getByRole("button", { name: "Approve display" }).click();
-  await admin.getByRole("status").filter({ hasText: "Wall display approved" }).waitFor();
+  await claimAndPairWall(admin, wall, origin, setupCode);
   await wall.getByText("No events this month.").waitFor();
   const currentMonth = await wall.getByRole("heading", { level: 1 }).innerText();
   await wall.getByRole("link", { name: "Previous month" }).click();
