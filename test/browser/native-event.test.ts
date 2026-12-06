@@ -197,10 +197,12 @@ test("paired walls review stale edits and deletions and save native changes afte
   await wall.getByRole("link", { name: "Cancel", exact: true }).click();
   await wall.getByRole("heading", { name: "July picnic" }).waitFor();
   await deleteLink.click();
+  const confirmDeletion = wall.getByRole("button", { name: "Delete event" });
+  await confirmDeletion.waitFor();
 
   await display.setOffline(true);
   await wall.getByText("Calendar connection lost. Deleting is unavailable.").waitFor({ timeout: 25_000 });
-  assert.equal(await wall.getByRole("button", { name: "Delete event" }).isDisabled(), true);
+  assert.equal(await confirmDeletion.isDisabled(), true);
   assert.equal(await wall.getByRole("heading", { name: "July picnic" }).isVisible(), false);
   await other.getByRole("link", { name: "July picnic" }).click();
   await other.getByRole("link", { name: "Edit", exact: true }).click();
@@ -214,7 +216,7 @@ test("paired walls review stale edits and deletions and save native changes afte
   await wall.getByRole("button", { name: "Review current event" }).click();
   await wall.getByRole("alert").filter({ hasText: "Review the current event" }).waitFor();
   await wall.getByText("Moved near the playground", { exact: true }).waitFor();
-  await wall.getByRole("button", { name: "Delete event" }).click();
+  await confirmDeletion.click();
   await wall.getByText("Event deleted.", { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "July picnic" }).count(), 0);
   await other.getByText("Event no longer available. Return to the calendar.").waitFor({ timeout: 25_000 });

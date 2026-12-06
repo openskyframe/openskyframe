@@ -325,7 +325,11 @@ if (liveView && "serviceWorker" in navigator) {
 
   Promise.all([registration.then(() => navigator.serviceWorker.ready), connectedViewReady]).then(([, ready]) => {
     if (!ready) return;
-    addEventListener("offline", refreshSnapshot);
+    addEventListener("offline", () => {
+      if (leaving) return;
+      latestRequest++;
+      signalConnectionLoss();
+    });
     addEventListener("online", refreshSnapshot);
     refreshSnapshot();
   }).catch(() => {
