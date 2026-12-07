@@ -1,21 +1,21 @@
 import { createHash } from "node:crypto";
 import { linkBrowserScript } from "./browser-script.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
+import { wallSnapshotPath } from "./browser/wall-connection.ts";
+import { wallSnapshotWorkerPath } from "./browser/wall-connection-browser.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { wallCalendarUrl } from "./wall-paths.ts";
 
 // The wall scripts append a month to this: the calendar address of an empty month.
 const monthUrlPrefix = JSON.stringify(wallCalendarUrl(""));
 
-export const wallSnapshotPath = "/wall/snapshot";
-export const wallSnapshotWorkerPath = "/wall/snapshot-worker.js";
-export { snapshotLifetime };
+export { snapshotLifetime, wallSnapshotPath, wallSnapshotWorkerPath };
 
 const networkTimeout = 4000;
 const reconnectDelay = 3000;
 // The snapshot rules are browser source (ADR-0013). What follows hands them the display's storage, lock and clock
 // under the names the rest of these scripts use.
-const snapshotStorage = linkBrowserScript("calendar-snapshot.ts") + `
+const snapshotStorage = `
 const monthPattern = calendarMonthPattern;
 const {
   keep: keepSnapshot, read: readSnapshot, lastKept: lastKeptSnapshot, clear: clearSnapshot,
@@ -36,12 +36,16 @@ function unwrapLinks(root) {
 }
 `;
 
-export const wallSnapshotRefreshScript = snapshotStorage + `
+// The live month view runs on the connection module (src/browser/wall-connection.ts), started by the first line
+// below. The rest of this script is the connection behaviour of the wall pages that have not moved to it yet.
+/** The browser module a live wall page's script is linked from, and the script that follows it. */
+export const wallConnectionEntry = "wall-connection-browser.ts";
+export const wallConnectionStart = snapshotStorage + `
+connectBrowserWallDisplay(globalThis);
 if (document.querySelector("${hookSelector(wallHooks.clearCalendarSnapshot)}")) clearDisconnectedSnapshot(true);
-const calendarPage = document.querySelector("${hookSelector(wallHooks.pairedCalendar)}");
 const wallMutation = document.querySelector("${hookSelector(wallHooks.eventMutation)}");
 const eventDetails = document.querySelector("${hookSelector(wallHooks.eventDetails)}");
-const liveView = wallMutation ?? (calendarPage ?? eventDetails)?.closest("main");
+const liveView = wallMutation ?? eventDetails?.closest("main");
 let connectedViewReady = Promise.resolve(true);
 
 function disconnectedCalendarUrl(month) {
@@ -49,28 +53,8 @@ function disconnectedCalendarUrl(month) {
 }
 
 if (liveView) {
-  const navigationStartedAt = Math.floor(Date.now() - performance.now());
   connectedViewReady = (async () => {
-    if (calendarPage && "serviceWorker" in navigator) {
-      const refreshedAt = Number(calendarPage.dataset.${hookDataKey(wallHooks.refreshedAt)});
-      const month = calendarPage.dataset.${hookDataKey(wallHooks.pairedCalendar)};
-      const snapshotCalendar = calendarPage.cloneNode(true);
-      unwrapLinks(snapshotCalendar);
-      const retained = await keepSnapshot({
-        version: 1,
-        title: document.querySelector("h1").textContent,
-        month,
-        calendarHtml: snapshotCalendar.innerHTML,
-        refreshedAt,
-        expiresAt: refreshedAt + snapshotLifetime,
-      }, navigationStartedAt, true);
-      if (!retained && wasDisconnected()) {
-        location.replace(disconnectedCalendarUrl(month));
-        return false;
-      }
-    } else {
-      await clearDisconnectedSnapshot();
-    }
+    await clearDisconnectedSnapshot();
     liveView.hidden = false;
     return true;
   })();
@@ -96,7 +80,7 @@ if (liveView && "serviceWorker" in navigator) {
   const reviewedEvent = document.querySelector("${hookSelector(wallHooks.reviewedEvent)}");
   const submitLabel = submitButton?.textContent;
   const action = wallMutation?.dataset.${hookDataKey(wallHooks.eventMutation)};
-  const month = calendarPage?.dataset.${hookDataKey(wallHooks.pairedCalendar)} ?? wallMutation?.elements.${wallFormFields.month}.value ?? eventDetails?.dataset.${hookDataKey(wallHooks.detailsMonth)};
+  const month = wallMutation?.elements.${wallFormFields.month}.value ?? eventDetails?.dataset.${hookDataKey(wallHooks.detailsMonth)};
   const event = wallMutation?.elements.${wallFormFields.event}?.value ?? eventDetails?.dataset.${hookDataKey(wallHooks.detailsEvent)};
   let refreshing = false;
   let confirmingSubmit = false;
@@ -165,12 +149,9 @@ if (liveView && "serviceWorker" in navigator) {
         return false;
       }
       const snapshot = await response.json();
-      const calendarRevision = snapshot.revision;
       if (!isCurrent() || !await keepSnapshot(snapshot, requestedAt, true) || !isCurrent()) return false;
       if (snapshot.eventState === "restricted") {
         leaveLiveView(${monthUrlPrefix} + month);
-      } else if (calendarPage && calendarRevision !== calendarPage.dataset.${hookDataKey(wallHooks.calendarRevision)}) {
-        leaveLiveView();
       } else if (eventDetails && (snapshot.eventState !== "current" || String(snapshot.canEdit) !== eventDetails.dataset.${hookDataKey(wallHooks.detailsCanEdit)})) {
         leaveLiveView();
       } else if (wallMutation) {
@@ -280,7 +261,10 @@ if (liveView && "serviceWorker" in navigator) {
 }
 `;
 
-const disconnectedMonthScript = snapshotStorage + `
+/** A live wall page's connection behaviour as one script on its own. */
+export const wallSnapshotRefreshScript = linkBrowserScript(wallConnectionEntry) + wallConnectionStart;
+
+const disconnectedMonthScript = linkBrowserScript("calendar-snapshot.ts") + snapshotStorage + `
 const title = document.querySelector("h1");
 const status = document.querySelector("${hookSelector(wallHooks.connectionMessage)}");
 const calendar = document.querySelector("${hookSelector(wallHooks.snapshotCalendar)}");

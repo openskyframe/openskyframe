@@ -2,7 +2,7 @@ import { adminPage, errorMessage } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { hookSelector, wallHooks } from "./browser/wall-markup.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
-import { wallSnapshotRefreshScript } from "./wall-snapshot.ts";
+import { wallConnectionEntry, wallConnectionStart } from "./wall-snapshot.ts";
 
 export * from "./wall-paths.ts";
 
@@ -27,8 +27,9 @@ export function waitingForDisplayApprovalPage(code: string) {
     <a href="/wall">Check approval</a>`, wallScriptPath);
 }
 
-// These three page behaviours are browser source (ADR-0013). What follows hands each of them its page.
-const wallPageBehaviours = ["server-address.ts", "pairing-approval.ts", "event-type-fields.ts"].map((entry) => linkBrowserScript(entry)).join("\n");
+// These page behaviours and the connection module are browser source (ADR-0013), linked together so that a module
+// they share is in the script once. What follows hands each of them its page.
+const wallPageBehaviours = linkBrowserScript(["server-address.ts", "pairing-approval.ts", "event-type-fields.ts", wallConnectionEntry]);
 
 export const wallScript = wallPageBehaviours + `
 rememberServerAddress({
@@ -54,4 +55,4 @@ if (eventEditor) {
     whenPageShown: (listener) => window.addEventListener("pageshow", listener),
   });
 }
-` + wallSnapshotRefreshScript;
+` + wallConnectionStart;

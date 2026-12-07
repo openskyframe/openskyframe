@@ -20,9 +20,10 @@ function readBrowserSource(file: string) {
 /**
  * Strips the types from a browser module and from every module it imports, and joins them into one
  * classic script with no `import` or `export`, each module after the ones it imports.
+ * Given several entries, a module they share is placed once.
  * Throws on anything it does not understand, so that a mistake stops the server from starting.
  */
-export function linkBrowserScript(entry: string, read: (file: string) => string = readBrowserSource) {
+export function linkBrowserScript(entry: string | string[], read: (file: string) => string = readBrowserSource) {
   const linked = new Map<string, LinkedModule | "linking">();
   const declaredIn = new Map<string, string>();
   const texts: string[] = [];
@@ -79,6 +80,6 @@ export function linkBrowserScript(entry: string, read: (file: string) => string 
     return module;
   }
 
-  link(entry);
+  for (const file of [entry].flat()) link(file);
   return texts.join("\n");
 }
