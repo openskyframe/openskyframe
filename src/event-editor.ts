@@ -124,7 +124,7 @@ export function wallEventDeletionPage(event: SavedNativeEvent, householdTimezone
   const back = wallEventUrl(wallEventDetailsPath, event.id, month);
   const action = wallEventUrl(wallEventDeletePath, event.id, month);
   return adminPage("Delete event", `
-    ${mutationError(changed ? "Another wall changed this event. Review the current event before confirming deletion." : undefined)}
+    ${mutationError(changed ? "Another wall display changed this event. Review the current event before confirming deletion." : undefined)}
     <div data-reviewed-event>
       <h2>${escapeHtml(event.title)}</h2>
       ${eventDetails(event, householdTimezone)}

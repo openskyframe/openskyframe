@@ -248,7 +248,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const fields = readEventFields(form, timezone);
     const revision = form.get("revision") ?? "";
     const changed = (event: typeof access.event) => wallHtml(eventEditorPage(fields, month, {
-      error: "Another wall changed this event. Review the current event before saving your changes.",
+      error: "Another wall display changed this event. Review the current event before saving your changes.",
       editing: { event, householdTimezone: timezone, showCurrent: true },
     }), 409);
     if (revision !== access.event.revision) return changed(access.event);

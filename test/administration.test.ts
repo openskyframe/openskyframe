@@ -482,7 +482,7 @@ test("editing keeps the native event identity, rejects stale writes, and moves t
   const stale = await post(path, { ...valid, title: "My stale draft" }, otherWall);
   assert.equal(stale.status, 409);
   const conflict = await stale.text();
-  assert.match(conflict, /Review the current event/);
+  assert.match(conflict, /Another wall display changed this event\. Review the current event before saving your changes\./);
   assert.match(conflict, /Summer picnic/);
   assert.match(conflict, /value="My stale draft"/);
   assert.notEqual(eventForm(conflict).revision, revision);
@@ -528,7 +528,7 @@ test("deleting requires current wall permission and a current confirmation and s
   const stale = await post(path, { revision }, wall);
   assert.equal(stale.status, 409);
   const reviewed = await stale.text();
-  assert.match(reviewed, /Review the current event/);
+  assert.match(reviewed, /Another wall display changed this event\. Review the current event before confirming deletion\./);
   assert.match(reviewed, /Updated picnic/);
   const current = eventForm(reviewed);
   assert.notEqual(current.revision, revision);

@@ -228,8 +228,9 @@ test("paired walls review stale edits and deletions and save native changes afte
   await other.getByRole("link", { name: "Edit", exact: true }).click();
   await other.getByLabel("Title").fill("Pending edit");
   await display.setOffline(false);
+  await wall.getByText("Another wall display changed this event.", { exact: true }).waitFor();
   await wall.getByRole("button", { name: "Review current event" }).click();
-  await wall.getByRole("alert").filter({ hasText: "Review the current event" }).waitFor();
+  await wall.getByRole("alert").filter({ hasText: "Another wall display changed this event. Review the current event before confirming deletion." }).waitFor();
   await wall.getByText("Moved near the playground", { exact: true }).waitFor();
   await confirmDeletion.click();
   await wall.getByText("Event deleted.", { exact: true }).waitFor();
