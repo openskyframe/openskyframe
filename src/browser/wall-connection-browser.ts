@@ -3,7 +3,7 @@
 import { connectWallDisplay } from "./wall-connection.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type {
-  DisconnectedScreen, FormView, MonthView, WallClock, WallNetwork, WallPage, WallReply, WallStorage, WallView,
+  DisconnectedScreen, EventDetailsView, FormView, MonthView, WallClock, WallNetwork, WallPage, WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
 
 export const wallSnapshotWorkerPath = "/wall/snapshot-worker.js";
@@ -144,6 +144,17 @@ function monthView(browser: BrowserWindow, calendar: PageElement): MonthView {
   };
 }
 
+// #36: the event details page.
+function eventDetailsView(details: PageElement): EventDetailsView {
+  return {
+    kind: "event-details",
+    month: details.dataset[hookDataKey(wallHooks.detailsMonth)] ?? "",
+    event: details.dataset[hookDataKey(wallHooks.detailsEvent)] ?? "",
+    revision: details.dataset[hookDataKey(wallHooks.detailsRevision)] ?? "",
+    canEdit: details.dataset[hookDataKey(wallHooks.detailsCanEdit)] === "true",
+  };
+}
+
 // --- Forms (#35) ---
 
 /** The DOM work of a form page: what the connection module shows on it and reads from it. */
@@ -259,9 +270,11 @@ function browserPage(browser: BrowserWindow): WallPage {
   // #34
   const snapshotCalendar = calendar ? null : browser.document.querySelector(hookSelector(wallHooks.snapshotCalendar));
   const withoutAccess = browser.document.querySelector(hookSelector(wallHooks.clearCalendarSnapshot)) !== null;
-  // Forms (#35): the add and edit forms. The delete confirmation, which is not an editor, joins with #36.
-  const editor = browser.document.querySelector(hookSelector(wallHooks.eventMutation) + hookSelector(wallHooks.eventEditor));
-  const form = editor ? browserForm(browser, editor as FormElement) : undefined;
+  // Forms (#35): the add and edit forms and, with #36, the delete confirmation.
+  const formElement = browser.document.querySelector(hookSelector(wallHooks.eventMutation));
+  const form = formElement ? browserForm(browser, formElement as FormElement) : undefined;
+  // #36
+  const eventDetails = browser.document.querySelector(hookSelector(wallHooks.eventDetails));
   let view: WallView | undefined;
   if (calendar) view = monthView(browser, calendar);
   // #34
@@ -269,14 +282,17 @@ function browserPage(browser: BrowserWindow): WallPage {
   else if (withoutAccess) view = { kind: "without access" };
   // Forms (#35)
   else if (form) view = form.view;
-  // The month view is served hidden as a whole. Of the disconnected calendar page (#34) only the calendar is hidden.
+  // #36
+  else if (eventDetails) view = eventDetailsView(eventDetails);
+  // The month view and event details (#36) are served hidden as a whole. Of the disconnected calendar page (#34)
+  // only the calendar is hidden.
   // A form (#35) is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  const hidden = calendar?.closest("main") ?? snapshotCalendar;
-  const formPage = editor?.closest("main");
+  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main");
+  const formPage = formElement?.closest("main");
   return {
     view,
     reveal() {
-      if (editor) editor.hidden = false;
+      if (formElement) formElement.hidden = false;
       else if (hidden) hidden.hidden = false;
     },
     hide() {

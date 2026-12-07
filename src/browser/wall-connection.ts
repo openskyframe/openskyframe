@@ -108,10 +108,13 @@ export type DisconnectedScreen = {
 
 // --- Forms (#35) ---
 
-/** An open form that changes the calendar, as the server rendered it: the add form or the edit form. */
+/**
+ * An open form that changes the calendar, as the server rendered it: the add form, the edit form, or the delete
+ * confirmation (#36), which has no draft and shows the event it deletes in the "Current event" panel.
+ */
 export type FormView = {
   kind: "form";
-  /** The word its status messages use for what it does: "Saving". */
+  /** The word its status messages use for what it does: "Saving", "Deleting". */
   action: string;
   /** YYYY-MM: the month the household came from. */
   month: string;
@@ -148,14 +151,29 @@ export type FormFields = {
 
 // --- End of forms (#35) ---
 
-/** The pages the connection module has a part in. The other wall pages join here (#36). */
+// #36: the event details page.
+/** The details of one event as the server rendered them, from where the household reaches the edit form and the delete confirmation. */
+export type EventDetailsView = {
+  kind: "event-details";
+  /** YYYY-MM: the month the household came from. */
+  month: string;
+  event: string;
+  /** The revision of the event the page shows. */
+  revision: string;
+  /** Whether the page was rendered for a wall display that may change the event. */
+  canEdit: boolean;
+};
+
+/** The pages the connection module has a part in. */
 export type WallView =
   | MonthView
   // #34
   | DisconnectedView
   | WithoutAccessView
-  // #35
-  | FormView;
+  // #35, and the delete confirmation (#36)
+  | FormView
+  // #36
+  | EventDetailsView;
 
 /** Page adapter: the one page this module was started on. */
 export type WallPage = {
@@ -217,6 +235,8 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
   if (view?.kind === "without access") clearSnapshotOfDisplayWithoutAccess(adapters);
   // #35
   if (view?.kind === "form") connectFormView(adapters, view);
+  // #36
+  if (view?.kind === "event-details") connectEventDetailsView(adapters, view);
 }
 
 // #34: connect, pairing code and "Display access required".
@@ -347,12 +367,27 @@ function connectDisconnectedView({ storage, clock, network, page }: WallDisplayA
   lookForServer();
 }
 
-function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters, view: MonthView) {
-  const snapshots = snapshotStore({
-    storage,
-    lock: (name, action) => storage.lock(name, action),
-    now: () => clock.now(),
-  });
+/** What a page that only shows the calendar tells the part of this module that keeps it truthful. */
+type ShownPage = {
+  /** YYYY-MM: the month whose disconnected calendar the display drops to. */
+  month: string;
+  /** What each snapshot request says the page shows. */
+  asksAbout: Record<string, string>;
+  /**
+   * Readies storage, then lets the household see the page. Resolves to false when the page left instead.
+   * `canWorkDisconnected` says whether this browser can ever open the disconnected calendar page.
+   */
+  open(canWorkDisconnected: boolean): Promise<boolean>;
+  /** What a snapshot reply means for the page: it still holds, the server has a newer one, or another page takes its place. */
+  after(reply: SnapshotReply): "stay" | "reload" | { goTo: string };
+};
+
+/**
+ * The connection behaviour of a page that shows the calendar and changes nothing: the month view and event details.
+ * It asks the server every 15 seconds, drops to the disconnected calendar when the connection goes, and applies
+ * only the reply to its latest request.
+ */
+function keepPageCurrent({ clock, network, page }: WallDisplayAdapters, snapshots: ReturnType<typeof snapshotStore>, shown: ShownPage) {
   // Nothing is applied once the page has started to leave.
   let leaving = false;
   let asking = false;
@@ -369,30 +404,7 @@ function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters
 
   function loseConnection() {
     snapshots.markDisconnected();
-    leave(disconnectedCalendarAddress(view.month));
-  }
-
-  /** Keeps the page's own calendar before anyone sees it. Resolves to false when the page left instead. */
-  async function open(canWorkDisconnected: boolean) {
-    if (canWorkDisconnected) {
-      const retained = await snapshots.keep({
-        version: 1,
-        title: view.title,
-        month: view.month,
-        calendarHtml: view.calendarHtml,
-        refreshedAt: view.refreshedAt,
-        expiresAt: view.refreshedAt + snapshotLifetime,
-      }, view.requestedAt, true);
-      // A page older than the disconnection is not the display's current authorization.
-      if (!retained && snapshots.wasDisconnected()) {
-        page.goTo(disconnectedCalendarAddress(view.month));
-        return false;
-      }
-    } else {
-      await snapshots.clearDisconnected();
-    }
-    page.reveal();
-    return true;
+    leave(disconnectedCalendarAddress(shown.month));
   }
 
   async function askServer() {
@@ -401,7 +413,7 @@ function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters
     const isCurrent = () => request === latestRequest && !leaving;
     try {
       const reply = await network.request({
-        url: wallSnapshotPath + "?" + new URLSearchParams({ month: view.month }),
+        url: wallSnapshotPath + "?" + new URLSearchParams(shown.asksAbout),
         timeout: snapshotRequestTimeout,
       });
       if (!isCurrent()) return;
@@ -415,9 +427,10 @@ function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters
       }
       if (reply.status < 200 || reply.status > 299) return;
       const snapshot: SnapshotReply = JSON.parse(await reply.text());
-      const revision = snapshot.revision;
+      const next = shown.after(snapshot);
       if (!isCurrent() || !await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return;
-      if (revision !== view.revision) leave();
+      if (next === "reload") leave();
+      else if (next !== "stay") leave(next.goTo);
     } catch {
       if (isCurrent()) loseConnection();
     }
@@ -440,7 +453,7 @@ function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters
     else if (happened === "restored") page.reload();
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
-  const opened = open(disconnectedPageReady !== undefined);
+  const opened = shown.open(disconnectedPageReady !== undefined);
   if (disconnectedPageReady === undefined) return;
   Promise.all([disconnectedPageReady, opened]).then(([, revealed]) => {
     if (!revealed) return;
@@ -455,7 +468,70 @@ function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters
     });
     refresh();
   }).catch(() => {
-    // The live calendar works without the disconnected calendar page.
+    // The live page works without the disconnected calendar page.
+  });
+}
+
+function connectMonthView(adapters: WallDisplayAdapters, view: MonthView) {
+  const { storage, clock, page } = adapters;
+  const snapshots = snapshotStore({
+    storage,
+    lock: (name, action) => storage.lock(name, action),
+    now: () => clock.now(),
+  });
+
+  keepPageCurrent(adapters, snapshots, {
+    month: view.month,
+    asksAbout: { month: view.month },
+    /** Keeps the page's own calendar before anyone sees it. */
+    async open(canWorkDisconnected) {
+      if (canWorkDisconnected) {
+        const retained = await snapshots.keep({
+          version: 1,
+          title: view.title,
+          month: view.month,
+          calendarHtml: view.calendarHtml,
+          refreshedAt: view.refreshedAt,
+          expiresAt: view.refreshedAt + snapshotLifetime,
+        }, view.requestedAt, true);
+        // A page older than the disconnection is not the display's current authorization.
+        if (!retained && snapshots.wasDisconnected()) {
+          page.goTo(disconnectedCalendarAddress(view.month));
+          return false;
+        }
+      } else {
+        await snapshots.clearDisconnected();
+      }
+      page.reveal();
+      return true;
+    },
+    after: (reply) => reply.revision === view.revision ? "stay" : "reload",
+  });
+}
+
+// #36: the event details page.
+function connectEventDetailsView(adapters: WallDisplayAdapters, view: EventDetailsView) {
+  const { storage, clock, page } = adapters;
+  const snapshots = snapshotStore({
+    storage,
+    lock: (name, action) => storage.lock(name, action),
+    now: () => clock.now(),
+  });
+
+  keepPageCurrent(adapters, snapshots, {
+    month: view.month,
+    asksAbout: { month: view.month, event: view.event, revision: view.revision },
+    /** Clears what a disconnection left behind before anyone sees the event. */
+    async open() {
+      await snapshots.clearDisconnected();
+      page.reveal();
+      return true;
+    },
+    after(reply) {
+      if (reply.eventState === "restricted") return { goTo: monthViewAddress(view.month) };
+      // The page was rendered for another state of the event: the server's current answer replaces it.
+      return reply.eventState === "current" && reply.canEdit === view.canEdit ? "stay" : "reload";
+    },
   });
 }
 

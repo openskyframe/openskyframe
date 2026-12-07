@@ -1,0 +1,705 @@
+// The delete confirmation and the event details page on the wall display's connection module (#36), told through
+// the in-memory adapters. The delete confirmation is the form view of #35 with another word and nothing to type.
+import assert from "node:assert/strict";
+import { setImmediate as settled } from "node:timers/promises";
+import { test } from "node:test";
+import { snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
+import type { SnapshotEventState } from "../src/browser/snapshot-reply.ts";
+import { connectWallDisplay, type FormState } from "../src/browser/wall-connection.ts";
+import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
+
+const day = 24 * 60 * 60 * 1000;
+const noon = Date.UTC(2027, 5, 1, 12);
+const june = "<table><tr><td>Dentist</td></tr></table>";
+const privateJune = "<table><tr><td>Private appointment</td></tr></table>";
+const deleteAddress = "/wall/events/delete";
+const eventSnapshot = "/wall/snapshot?month=2027-06&event=event-7&revision=";
+const disconnectedJune = "go to /wall/calendar?disconnected=1&month=2027-06";
+const monthViewOfJune = "go to /wall/calendar?month=2027-06";
+const dentist = "<h2>Dentist</h2>";
+const accessRequired = "<h1>Display access required</h1>";
+
+/** What the server answers a snapshot request about event-7 with. */
+function snapshotReply(about: { canEdit?: boolean; eventState?: SnapshotEventState } = {}, refreshedAt = noon) {
+  return {
+    version: 1, title: "June 2027", month: "2027-06", calendarHtml: june, refreshedAt, expiresAt: refreshedAt + day,
+    revision: "calendar-1", canEdit: true, eventState: "current", ...about,
+  };
+}
+
+/** What was true at the moment a page was told something. */
+type Moment = {
+  told: string;
+  at: number;
+  kept: KeptSnapshot | undefined;
+  markedDisconnected: boolean;
+  requests: number;
+  /** What the delete confirmation showed just then. */
+  shown: FormState | undefined;
+};
+
+/** A wall display with nothing kept, whose clock reads `now`. */
+function wallDisplay(now = noon) {
+  const storage = inMemoryStorage();
+  const clock = inMemoryClock(now);
+  const snapshots = snapshotStore({ storage, lock: storage.lock, now: clock.now });
+  return { storage, clock, snapshots };
+}
+
+type Browser = { disconnectedPage?: "ready" | "installing" | "unsupported" };
+
+/** Opens a page about event-7 on the display and records the moment of everything it is told. */
+function openPage(display: ReturnType<typeof wallDisplay>, view: Parameters<typeof inMemoryPage>[0], browser: Browser) {
+  const network = inMemoryNetwork(display.clock, browser);
+  const moments: Moment[] = [];
+  const page = inMemoryPage(view, (told) => moments.push({
+    told,
+    at: display.clock.now(),
+    kept: display.snapshots.lastKept(),
+    markedDisconnected: display.snapshots.wasDisconnected(),
+    requests: network.requests.length,
+    shown: page.form.shown,
+  }));
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  const snapshotRequests = () => network.requests.filter((request) => request.form === undefined);
+  const deletionRequests = () => network.requests.filter((request) => request.form !== undefined);
+  return { display, network, page, form: page.form, moments, snapshotRequests, deletionRequests };
+}
+
+const told = (moments: Moment[]) => moments.map((each) => each.told);
+
+// --- The delete confirmation ---
+
+/** Opens the delete confirmation of event-7, which the server rendered with the event shown for review. */
+function openDeleteConfirmation(display = wallDisplay(), browser: Browser = {}) {
+  const opened = openPage(display, {
+    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress,
+  }, browser);
+  opened.form.currentEvent = dentist;
+  return opened;
+}
+
+/** An open delete confirmation whose first snapshot request was answered: the event is current and deleting is allowed. */
+async function connectedDeleteConfirmation() {
+  const opened = openDeleteConfirmation();
+  await settled();
+  opened.network.requests[0].reply(200, snapshotReply());
+  await settled();
+  return opened;
+}
+
+/** A connected delete confirmation whose next snapshot request, 15 seconds on, is waiting for its answer. */
+async function askingDeleteConfirmation() {
+  const opened = await connectedDeleteConfirmation();
+  opened.display.clock.advance(15_000);
+  await settled();
+  return { ...opened, asked: opened.network.requests[1] };
+}
+
+/** A connected delete confirmation on which delete was pressed and allowed: the deletion request is waiting for its answer. */
+async function deletingConfirmation() {
+  const opened = await connectedDeleteConfirmation();
+  opened.page.pressSubmit();
+  await settled();
+  opened.network.requests[1].reply(200, snapshotReply());
+  await settled();
+  return { ...opened, deletion: opened.network.requests[2] };
+}
+
+const deletionOf = (revision: string) => "month=2027-06&revision=" + revision + "&event=event-7";
+
+/** A delete confirmation with nothing in the way: the reviewed event shown, the button enabled and reading "Delete event". */
+const deletingAllowed: FormState = {
+  message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
+  showsDraft: true, showsCurrentEvent: true,
+};
+const connectionLost: FormState = {
+  ...deletingAllowed, message: "Calendar connection lost. Deleting is unavailable.", canSubmit: false, showsCurrentEvent: false,
+};
+const eventGone: FormState = {
+  ...deletingAllowed, message: "Event no longer available.", canSubmit: false, offersReturn: true,
+  showsDraft: false, showsCurrentEvent: false,
+};
+
+test("a delete confirmation opened after a disconnection is revealed only once the old snapshot and the disconnected mark are gone", async () => {
+  const display = wallDisplay(noon - 60_000);
+  await display.snapshots.keep({ ...snapshotReply(), calendarHtml: privateJune }, noon - 60_000);
+  display.snapshots.markDisconnected();
+  display.clock.advance(60_000);
+
+  const { moments } = openDeleteConfirmation(display);
+  await settled();
+
+  assert.equal(moments[0].told, "reveal");
+  assert.equal(moments[0].kept, undefined);
+  assert.equal(moments[0].markedDisconnected, false);
+});
+
+test("a delete confirmation asks about the event and the revision it shows for review, on opening and 15 seconds after each reply", async () => {
+  const { display, network } = openDeleteConfirmation();
+  await settled();
+  network.requests[0].reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+
+  assert.deepEqual(network.requests.map((request) => [request.url, request.sentAt, request.form]), [
+    [eventSnapshot + "revision-1", noon, undefined],
+    [eventSnapshot + "revision-1", noon + 15_000, undefined],
+  ]);
+});
+
+for (const [loss, lose, lostAt] of [
+  ["its snapshot request fails", (opened: Awaited<ReturnType<typeof askingDeleteConfirmation>>) => opened.asked.fail(), noon + 15_000],
+  ["its snapshot request has no reply after 4 seconds", (opened: Awaited<ReturnType<typeof askingDeleteConfirmation>>) => opened.display.clock.advance(4_000), noon + 19_000],
+] as const) {
+  test(`when ${loss}, the delete confirmation at that moment says the connection is lost, disables deleting and hides the reviewed event`, async () => {
+    const opened = await askingDeleteConfirmation();
+    const { display, network, form, moments } = opened;
+    assert.deepEqual(form.shown, deletingAllowed);
+
+    lose(opened);
+    await settled();
+
+    assert.deepEqual(told(moments), ["reveal", "show form", "show form"]);
+    assert.deepEqual(moments[2].shown, connectionLost);
+    assert.equal(moments[2].at, lostAt);
+    assert.equal(moments[2].markedDisconnected, true);
+
+    // It asks again 3 seconds later, and only the server saying the event is current brings the event back.
+    display.clock.advance(3_000);
+    await settled();
+    assert.equal(network.requests.length, 3);
+    assert.deepEqual(form.shown, connectionLost);
+    network.requests[2].reply(200, snapshotReply({}, lostAt + 3_000));
+    await settled();
+
+    assert.deepEqual(form.shown, deletingAllowed);
+    assert.equal(display.snapshots.wasDisconnected(), false);
+  });
+}
+
+test("the offline signal at once disables deleting and hides the reviewed event, a late reply changes nothing, and a reply after the online signal shows the event again", async () => {
+  const { display, network, form, asked, moments } = await askingDeleteConfirmation();
+
+  network.goOffline();
+
+  // Nothing was awaited and no time has passed since the signal.
+  assert.deepEqual(form.shown, connectionLost);
+  assert.equal(display.snapshots.wasDisconnected(), true);
+  assert.equal(moments[2].at, noon + 15_000);
+
+  asked.reply(200, snapshotReply({}, noon + 15_000));
+  await settled();
+  assert.deepEqual(form.shown, connectionLost);
+  assert.deepEqual(told(moments), ["reveal", "show form", "show form"]);
+
+  display.clock.advance(1_000);
+  network.comeOnline();
+  await settled();
+  assert.equal(network.requests.length, 3);
+  assert.deepEqual(form.shown, connectionLost);
+  network.requests[2].reply(200, snapshotReply({}, noon + 16_000));
+  await settled();
+
+  assert.deepEqual(form.shown, deletingAllowed);
+});
+
+test("a server error reply pauses deleting and hides the reviewed event, without marking the display disconnected", async () => {
+  const { display, form, asked, moments } = await askingDeleteConfirmation();
+
+  asked.reply(503);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form", "show form"]);
+  assert.deepEqual(moments[2].shown, {
+    ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, showsCurrentEvent: false,
+  });
+  assert.equal(moments[2].markedDisconnected, false);
+  assert.equal(form.shown, moments[2].shown);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
+test("a reply saying wall editing is off makes the delete confirmation read-only with deleting disabled", async () => {
+  const { form, asked } = await askingDeleteConfirmation();
+
+  asked.reply(200, snapshotReply({ canEdit: false }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(form.shown, { ...deletingAllowed, message: "Calendar is read-only. Deleting is unavailable.", canSubmit: false });
+});
+
+test("a reply saying another wall display changed the event hides the reviewed event and offers a review in place of deleting", async () => {
+  const { form, asked } = await askingDeleteConfirmation();
+
+  asked.reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(form.shown, {
+    ...deletingAllowed, message: "Another wall display changed this event.", canSubmit: true,
+    buttonReads: "Review current event", checksRequiredFields: false, showsCurrentEvent: false,
+  });
+});
+
+test("pressing \"Review current event\" shows the current event and the server's message, and the next deletion carries the new revision", async () => {
+  const { display, network, page, form, asked, deletionRequests } = await askingDeleteConfirmation();
+  asked.reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  await settled();
+  assert.equal(form.shown?.buttonReads, "Review current event");
+
+  page.pressSubmit();
+  await settled();
+  network.requests[2].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  await settled();
+  assert.deepEqual(deletionRequests().map((request) => [request.url, request.form]), [[deleteAddress, deletionOf("revision-1")]]);
+  deletionRequests()[0].reply(409, {
+    message: "Another wall display changed this event. Review it before deleting.",
+    currentEvent: "<h2>Dentist at 4 pm</h2>",
+    revision: "revision-2",
+  });
+  await settled();
+
+  // The server's stale refusal has been read: the event as it is now, its message, and the button back to "Delete event".
+  assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
+  assert.equal(form.error, "Another wall display changed this event. Review it before deleting.");
+  assert.deepEqual(form.shown, deletingAllowed);
+  assert.equal(deletionRequests().length, 1);
+
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests[4].url, eventSnapshot + "revision-2");
+  network.requests[4].reply(200, snapshotReply({}, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(deletionRequests().map((request) => request.form), [deletionOf("revision-1"), deletionOf("revision-2")]);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
+test("a reply saying the event is gone disables deleting, hides the reviewed event and offers the way back to the calendar", async () => {
+  const { page, network, form, asked, deletionRequests } = await askingDeleteConfirmation();
+
+  asked.reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(form.shown, eventGone);
+
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests.length, 2);
+  assert.deepEqual(deletionRequests(), []);
+});
+
+test("a reply saying event details are no longer shown to wall displays sends the delete confirmation's display to the month view of its month", async () => {
+  const { asked, moments, deletionRequests } = await askingDeleteConfirmation();
+
+  asked.reply(200, snapshotReply({ eventState: "restricted" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form", "hide", monthViewOfJune]);
+  assert.deepEqual(deletionRequests(), []);
+});
+
+test("pressing delete asks for one snapshot, and the deletion is sent only once that reply allows it, with the revision shown for review", async () => {
+  const { network, page, snapshotRequests, deletionRequests } = await connectedDeleteConfirmation();
+
+  page.pressSubmit();
+  await settled();
+
+  assert.equal(snapshotRequests().length, 2);
+  assert.equal(network.requests[1].url, eventSnapshot + "revision-1");
+  assert.deepEqual(deletionRequests(), []);
+
+  network.requests[1].reply(200, snapshotReply());
+  await settled();
+
+  assert.equal(snapshotRequests().length, 2);
+  assert.deepEqual(deletionRequests().map((request) => [request.url, request.form, request.timeout]), [
+    [deleteAddress, deletionOf("revision-1"), 4_000],
+  ]);
+});
+
+for (const [refusal, answer, shows] of [
+  ["says wall editing is off", (asked: { reply(status: number, body?: unknown): void }) => asked.reply(200, snapshotReply({ canEdit: false })), "Calendar is read-only. Deleting is unavailable."],
+  ["says another wall display changed the event and wall editing is off", (asked: { reply(status: number, body?: unknown): void }) => asked.reply(200, snapshotReply({ canEdit: false, eventState: "changed" })), "Calendar is read-only. Deleting is unavailable."],
+  ["says the event is gone", (asked: { reply(status: number, body?: unknown): void }) => asked.reply(200, snapshotReply({ eventState: "missing" })), "Event no longer available."],
+  ["is a server error", (asked: { reply(status: number, body?: unknown): void }) => asked.reply(503), "The calendar server is unavailable. Deleting is paused."],
+  ["never comes because the request fails", (asked: { fail(): void }) => asked.fail(), "Calendar connection lost. Deleting is unavailable."],
+] as const) {
+  test(`a press of delete whose snapshot reply ${refusal} sends no deletion`, async () => {
+    const { display, network, page, form, deletionRequests } = await connectedDeleteConfirmation();
+    page.pressSubmit();
+    await settled();
+
+    answer(network.requests[1]);
+    await settled();
+
+    assert.deepEqual(deletionRequests(), []);
+    assert.equal(form.shown?.message, shows);
+    assert.equal(form.shown.canSubmit, false);
+    display.clock.advance(60_000);
+    await settled();
+    assert.deepEqual(deletionRequests(), []);
+  });
+}
+
+test("an applied deletion sends the display to the address the server returned", async () => {
+  const { display, network, deletion, moments, deletionRequests } = await deletingConfirmation();
+
+  deletion.reply(200, { location: "/wall/calendar?month=2027-06&deleted=1" });
+  await settled();
+
+  assert.deepEqual(told(moments).slice(3), ["hide", "go to /wall/calendar?month=2027-06&deleted=1"]);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  assert.equal(deletionRequests().length, 1);
+});
+
+test("a deletion sent as the connection drops shows the connection as lost and is never sent again by the display", async () => {
+  const { display, network, deletion, form, moments, deletionRequests } = await deletingConfirmation();
+
+  deletion.fail();
+  await settled();
+
+  assert.deepEqual(form.shown, connectionLost);
+  assert.equal(moments.at(-1)?.told, "show form");
+  assert.equal(moments.at(-1)?.markedDisconnected, true);
+  assert.equal(deletionRequests().length, 1);
+
+  display.clock.advance(1_000);
+  network.comeOnline();
+  await settled();
+  network.requests[3].reply(200, snapshotReply({}, noon + 1_000));
+  await settled();
+
+  // The deletion did not reach the server: the event is still there, and deleting it is the household's to press again.
+  assert.deepEqual(form.shown, deletingAllowed);
+  assert.equal(deletionRequests().length, 1);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(deletionRequests().length, 1);
+});
+
+test("when a deletion that reached the server was sent as the connection dropped, the confirmation reads that the event is no longer available", async () => {
+  const { display, network, deletion, form, deletionRequests } = await deletingConfirmation();
+  deletion.fail();
+  await settled();
+  assert.equal(deletionRequests().length, 1);
+
+  display.clock.advance(1_000);
+  network.comeOnline();
+  await settled();
+  network.requests[3].reply(200, snapshotReply({ eventState: "missing" }, noon + 1_000));
+  await settled();
+
+  assert.deepEqual(form.shown, eventGone);
+  assert.equal(deletionRequests().length, 1);
+});
+
+test("a deletion with no reply after 4 seconds shows the connection as lost and is not sent again", async () => {
+  const { display, form, deletionRequests } = await deletingConfirmation();
+
+  display.clock.advance(4_000);
+  await settled();
+
+  assert.deepEqual(form.shown, connectionLost);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(deletionRequests().length, 1);
+});
+
+test("a reply saying the pairing is revoked clears the snapshot before the open delete confirmation's display is sent to pairing", async () => {
+  const { display, network, asked, moments, deletionRequests } = await askingDeleteConfirmation();
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, june);
+
+  asked.reply(403, accessRequired);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "go to /wall"]);
+  assert.equal(moments[3].kept, undefined);
+  assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Dentist/);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  assert.deepEqual(deletionRequests(), []);
+});
+
+test("pressing delete on a wall display whose pairing was revoked clears the snapshot, sends it to pairing and deletes nothing", async () => {
+  const { display, network, page, moments, deletionRequests } = await connectedDeleteConfirmation();
+  page.pressSubmit();
+  await settled();
+
+  network.requests[1].reply(403, accessRequired);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "go to /wall"]);
+  assert.equal(moments[3].kept, undefined);
+  assert.deepEqual(deletionRequests(), []);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 2);
+});
+
+test("in a browser that can never open the disconnected calendar page a delete confirmation is shown, never asks, and is sent by the browser", async () => {
+  const { display, network, page, form } = openDeleteConfirmation(wallDisplay(), { disconnectedPage: "unsupported" });
+  await settled();
+  page.pressSubmit();
+  display.clock.advance(60_000);
+  await settled();
+
+  assert.equal(page.revealed(), true);
+  assert.equal(network.requests.length, 0);
+  assert.equal(form.nativeSubmissions, 1);
+});
+
+// --- The event details page ---
+
+/** Opens the details of event-7 at revision-1, rendered for a display that may edit it unless the test says otherwise. */
+function openEventDetails(display = wallDisplay(), rendered: { canEdit?: boolean } = {}, browser: Browser = {}) {
+  return openPage(display, {
+    kind: "event-details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true, ...rendered,
+  }, browser);
+}
+
+/** An open event details page whose first snapshot request is waiting for its answer. */
+async function askingEventDetails(rendered: { canEdit?: boolean } = {}) {
+  const opened = openEventDetails(wallDisplay(), rendered);
+  await settled();
+  return { ...opened, asked: opened.network.requests[0] };
+}
+
+test("an event details page asks about the event and the revision it shows, on opening and 15 seconds after each reply", async () => {
+  const { display, network } = openEventDetails();
+  await settled();
+
+  assert.deepEqual(network.requests.map((request) => [request.url, request.sentAt, request.timeout, request.form]), [
+    [eventSnapshot + "revision-1", noon, 4_000, undefined],
+  ]);
+
+  network.requests[0].reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(14_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+
+  display.clock.advance(1);
+  await settled();
+  network.requests[1].reply(200, snapshotReply({}, noon + 15_000));
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  assert.deepEqual(network.requests.map((request) => [request.url, request.sentAt]), [
+    [eventSnapshot + "revision-1", noon],
+    [eventSnapshot + "revision-1", noon + 15_000],
+    [eventSnapshot + "revision-1", noon + 30_000],
+  ]);
+});
+
+test("an event details page opened after a disconnection is revealed only once the old snapshot and the disconnected mark are gone", async () => {
+  const display = wallDisplay(noon - 60_000);
+  await display.snapshots.keep({ ...snapshotReply(), calendarHtml: privateJune }, noon - 60_000);
+  display.snapshots.markDisconnected();
+  display.clock.advance(60_000);
+
+  const { moments, page } = openEventDetails(display);
+  assert.deepEqual(told(moments), []);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(moments[0].kept, undefined);
+  assert.equal(moments[0].markedDisconnected, false);
+  assert.equal(page.revealed(), true);
+});
+
+for (const [loss, lose, lostAt] of [
+  ["its snapshot request fails", (opened: Awaited<ReturnType<typeof askingEventDetails>>) => opened.asked.fail(), noon],
+  ["its snapshot request has no reply after 4 seconds", (opened: Awaited<ReturnType<typeof askingEventDetails>>) => opened.display.clock.advance(4_000), noon + 4_000],
+] as const) {
+  test(`when ${loss}, the event details page marks the display disconnected and sends it once to the disconnected calendar for its month`, async () => {
+    const opened = await askingEventDetails();
+    const { display, network, moments } = opened;
+
+    lose(opened);
+    await settled();
+
+    assert.deepEqual(told(moments), ["reveal", "hide", disconnectedJune]);
+    assert.equal(moments[2].at, lostAt);
+    assert.equal(moments[2].markedDisconnected, true);
+    assert.equal(moments[2].requests, 1);
+    display.clock.advance(60_000);
+    await settled();
+    assert.equal(network.requests.length, 1);
+    assert.equal(display.clock.waiting(), 0);
+  });
+}
+
+test("the offline signal sends the event details page's display to the disconnected calendar at once, and the late reply changes nothing", async () => {
+  const { display, network, asked, moments } = await askingEventDetails();
+
+  network.goOffline();
+
+  // Nothing was awaited and no time has passed since the signal.
+  assert.deepEqual(told(moments), ["reveal", "hide", disconnectedJune]);
+  assert.equal(moments[2].markedDisconnected, true);
+  assert.equal(moments[2].at, noon);
+
+  asked.reply(200, snapshotReply({ eventState: "changed" }));
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", disconnectedJune]);
+  assert.equal(display.snapshots.lastKept(), undefined);
+  assert.equal(display.snapshots.wasDisconnected(), true);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 1);
+});
+
+test("a reply that matches what the event details page shows is kept and changes nothing on the page", async () => {
+  const { display, asked, moments } = await askingEventDetails();
+
+  asked.reply(200, snapshotReply());
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, june);
+});
+
+for (const [difference, rendered, reply] of [
+  ["the event changed", {}, { eventState: "changed" }],
+  ["the event is gone", {}, { eventState: "missing" }],
+  ["wall editing was turned off", { canEdit: true }, { canEdit: false }],
+  ["wall editing was turned on", { canEdit: false }, { canEdit: true }],
+] as const) {
+  test(`a reply saying ${difference} since the event details page was rendered hides the page and tells it to reload`, async () => {
+    const { display, network, asked, moments } = await askingEventDetails(rendered);
+
+    asked.reply(200, snapshotReply(reply));
+    await settled();
+
+    assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+    assert.equal(moments[2].kept?.calendarHtml, june);
+    assert.equal(moments[2].markedDisconnected, false);
+    display.clock.advance(60_000);
+    await settled();
+    assert.equal(network.requests.length, 1);
+  });
+}
+
+test("an event details page rendered for a wall display that may not edit stays as it is while the server still says so", async () => {
+  const { asked, moments } = await askingEventDetails({ canEdit: false });
+
+  asked.reply(200, snapshotReply({ canEdit: false }));
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+});
+
+test("a reply saying event details are no longer shown to wall displays sends the event details page's display to the month view of its month", async () => {
+  const { display, network, asked, moments } = await askingEventDetails();
+
+  asked.reply(200, snapshotReply({ eventState: "restricted" }));
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", monthViewOfJune]);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 1);
+});
+
+test("a reply saying the pairing is revoked clears the snapshot before the event details page's display is sent to pairing", async () => {
+  const { display, network, moments } = await askingEventDetails();
+  network.requests[0].reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, june);
+
+  network.requests[1].reply(403, accessRequired);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", "go to /wall"]);
+  assert.equal(moments[1].kept?.calendarHtml, june);
+  assert.equal(moments[2].kept, undefined);
+  assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Dentist/);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 2);
+});
+
+test("a server error reply leaves the event details page as it is and the next request goes out 15 seconds later", async () => {
+  const { display, network, asked, moments } = await askingEventDetails();
+
+  asked.reply(503);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(display.snapshots.lastKept(), undefined);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  display.clock.advance(14_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 2);
+});
+
+test("an event details page the browser puts away is hidden, and one restored from the back-forward cache is told to reload", async () => {
+  const { page, asked, moments } = await askingEventDetails();
+  asked.reply(200, snapshotReply());
+  await settled();
+
+  page.show();
+  assert.deepEqual(told(moments), ["reveal"]);
+  page.putAway();
+  assert.deepEqual(told(moments), ["reveal", "hide"]);
+  page.restore();
+  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+});
+
+test("coming online makes an event details page ask at once instead of waiting for the interval", async () => {
+  const { display, network, asked } = await askingEventDetails();
+  asked.reply(200, snapshotReply());
+  await settled();
+
+  display.clock.advance(5_000);
+  network.comeOnline();
+  await settled();
+
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 5_000]);
+});
+
+test("an event details page starts asking only when the browser can open the disconnected calendar page without the server", async () => {
+  const { display, network, page, moments } = openEventDetails(wallDisplay(), {}, { disconnectedPage: "installing" });
+  await settled();
+  network.goOffline();
+  display.clock.advance(60_000);
+  await settled();
+
+  assert.equal(page.revealed(), true);
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(network.requests.length, 0);
+
+  network.installed();
+  await settled();
+  assert.equal(network.requests.length, 1);
+});
+
+test("in a browser that can never open the disconnected calendar page the event details are shown, cleared of an old disconnection, and never ask", async () => {
+  const display = wallDisplay(noon - 60_000);
+  await display.snapshots.keep({ ...snapshotReply(), calendarHtml: privateJune }, noon - 60_000);
+  display.snapshots.markDisconnected();
+  display.clock.advance(60_000);
+
+  const { network, page, moments } = openEventDetails(display, {}, { disconnectedPage: "unsupported" });
+  await settled();
+  network.goOffline();
+  display.clock.advance(60_000);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(moments[0].kept, undefined);
+  page.putAway();
+  page.restore();
+  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+  assert.equal(network.requests.length, 0);
+});

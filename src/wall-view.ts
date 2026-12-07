@@ -2,7 +2,7 @@ import { adminPage, errorMessage } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { hookSelector, wallHooks } from "./browser/wall-markup.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
-import { wallConnectionEntry, wallConnectionStart } from "./wall-snapshot.ts";
+import { wallConnectionEntry, wallConnectionStart, wallSnapshotWorkerPath } from "./wall-snapshot.ts";
 
 export * from "./wall-paths.ts";
 
@@ -40,6 +40,12 @@ rememberServerAddress({
 });
 
 if (document.querySelector("${hookSelector(wallHooks.pairingCode)}")) {
+  // The disconnected calendar page is installed while the display waits, so that it is there once the display is paired.
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register(${JSON.stringify(wallSnapshotWorkerPath)}, { scope: "/" }).catch(() => {
+      // Pairing does not depend on it.
+    });
+  }
   awaitPairingApproval({
     request: (path) => fetch(path),
     open: (address) => location.replace(address),
