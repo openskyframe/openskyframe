@@ -492,14 +492,16 @@ const juneScreen = {
   tabTitle: "June 2027 \u00b7 OpenSkyframe",
   message: "Disconnected \u00b7 Read-only",
   calendar: { refreshedAt: noon - 5_000, html: june },
+  canRetry: true,
 };
 const connectionLost = {
   title: "Connection lost",
   tabTitle: "Connection lost \u00b7 OpenSkyframe",
   message: "The local server is unreachable.",
   calendar: undefined,
+  canRetry: true,
 };
-const reconnecting = { title: "Reconnecting", tabTitle: undefined, message: "Checking calendar access\u2026", calendar: undefined };
+const reconnecting = { title: "Reconnecting", tabTitle: undefined, message: "Checking calendar access\u2026", calendar: undefined, canRetry: false };
 const showJune = "show June 2027: Disconnected \u00b7 Read-only";
 const showConnectionLost = "show Connection lost: The local server is unreachable.";
 const showReconnecting = "show Reconnecting: Checking calendar access\u2026";
@@ -694,7 +696,10 @@ test("a paired wall display whose snapshot is gone reconnects to the month in th
   assert.equal(unnamed.moments.at(-1)?.told, "go to /wall/calendar");
 });
 
-for (const [answer, status] of [["that pairing is still pending", 204], ["that the display is not paired", 410]] as const) {
+// #48: a 403 means the wall display has no access, as a 410 does.
+for (const [answer, status] of [
+  ["that pairing is still pending", 204], ["that the display is not paired", 410], ["that the display has no access", 403],
+] as const) {
   test(`when the server answers ${answer}, the disconnected calendar is taken off the screen, then the snapshot is cleared, then the display goes to pairing`, async () => {
     const display = await displayWithSnapshot();
     const { moments, network, page } = display.openDisconnectedPage();
@@ -708,8 +713,40 @@ for (const [answer, status] of [["that pairing is still pending", 204], ["that t
     assert.equal(moments[1].kept?.calendarHtml, june);
     assert.equal(moments[2].kept, undefined);
     assert.equal(moments[2].markedDisconnected, false);
+    assert.equal(display.storage.entries.has(snapshotKey), false);
     assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Dentist/);
     assert.deepEqual(page.screen(), reconnecting);
+    // No further attempt is made and no retry is left waiting.
+    assert.equal(display.clock.waiting(), 0);
+    display.clock.advance(60_000);
+    await settled();
+    assert.equal(network.requests.length, 1);
+    assert.equal(display.clock.waiting(), 0);
+    assert.equal(moments.length, 3);
+  });
+}
+
+// #48: only 200, 204, 403 and 410 answer the question. Any other status keeps the snapshot.
+for (const status of [500, 404]) {
+  test(`when the server answers the pairing-status request with ${status}, the disconnected calendar snapshot stays on screen, nothing is cleared, and the next attempt is made 3 seconds later`, async () => {
+    const display = await displayWithSnapshot();
+    const { moments, network, page } = display.openDisconnectedPage();
+    await settled();
+    const kept = display.storage.getItem(snapshotKey);
+
+    network.requests[0].reply(status, "<h1>Something went wrong</h1>");
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), [showJune]);
+    assert.deepEqual(page.screen(), juneScreen);
+    assert.equal(display.storage.getItem(snapshotKey), kept);
+    assert.equal(display.snapshots.wasDisconnected(), true);
+    display.clock.advance(2_999);
+    await settled();
+    assert.equal(network.requests.length, 1);
+    display.clock.advance(1);
+    await settled();
+    assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 3_000]);
   });
 }
 
@@ -808,6 +845,240 @@ test("the disconnected calendar page never has more than one attempt to reach th
   // The attempt in flight and the next look at the snapshot's expiry: no second retry is waiting.
   assert.equal(display.clock.waiting(), 2);
 });
+
+// #47: an attempt the household asked for with "Try again" is shown from the press until it has its outcome.
+
+const checkingAccess = "Checking calendar access…";
+const juneWhileAsked = { ...juneScreen, message: checkingAccess, canRetry: false };
+const connectionLostWhileAsked = { ...connectionLost, message: checkingAccess, canRetry: false };
+const showJuneWhileAsked = "show June 2027: Checking calendar access…";
+const showConnectionLostWhileAsked = "show Connection lost: Checking calendar access…";
+
+test("a disconnected calendar page whose first attempt is in flight, with no press, reads \"Disconnected · Read-only\" and \"Try again\" can be pressed", async () => {
+  const display = await displayWithSnapshot();
+
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+
+  assert.equal(network.requests.length, 1);
+  assert.deepEqual(moments.map((each) => each.told), [showJune]);
+  assert.equal(page.screen()?.message, "Disconnected · Read-only");
+  assert.equal(page.screen()?.canRetry, true);
+});
+
+test("\"Try again\" pressed while an attempt is in flight sends no second request, and from the press the snapshot's title and calendar stay, the message is \"Checking calendar access…\" and \"Try again\" cannot be pressed", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+  display.clock.advance(1_000);
+
+  page.pressTryAgain();
+
+  assert.equal(network.requests.length, 1);
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showJuneWhileAsked]);
+  assert.deepEqual(moments[1].screen, juneWhileAsked);
+  assert.equal(moments[1].at, noon + 1_000);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  assert.deepEqual(page.screen(), juneWhileAsked);
+});
+
+test("\"Try again\" pressed while no attempt is in flight sends one request at once, and from the press the snapshot's title and calendar stay, the message is \"Checking calendar access…\" and \"Try again\" cannot be pressed", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+  network.requests[0].fail();
+  await settled();
+  display.clock.advance(1_000);
+
+  page.pressTryAgain();
+
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 1_000]);
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showJuneWhileAsked]);
+  assert.deepEqual(moments[1].screen, juneWhileAsked);
+  assert.equal(moments[1].at, noon + 1_000);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  assert.deepEqual(page.screen(), juneWhileAsked);
+});
+
+for (const [when, inFlight] of [["an attempt was in flight at the first press", true], ["the first press started the attempt", false]] as const) {
+  test(`a second press of "Try again" while it cannot be pressed sends nothing and changes nothing, when ${when}`, async () => {
+    const display = await displayWithSnapshot();
+    const { moments, network, page } = display.openDisconnectedPage();
+    await settled();
+    if (!inFlight) {
+      network.requests[0].fail();
+      await settled();
+      display.clock.advance(1_000);
+    }
+    page.pressTryAgain();
+    await settled();
+    const requests = network.requests.length;
+    const waiting = display.clock.waiting();
+    assert.equal(page.screen()?.canRetry, false);
+
+    page.pressTryAgain();
+    await settled();
+
+    assert.equal(network.requests.length, requests);
+    assert.equal(display.clock.waiting(), waiting);
+    assert.deepEqual(moments.map((each) => each.told), [showJune, showJuneWhileAsked]);
+    assert.deepEqual(page.screen(), juneWhileAsked);
+  });
+}
+
+/** The ways an attempt ends that keep the snapshot, each with how long the attempt took. */
+const keepsSnapshot: [string, (opened: { display: ReturnType<typeof wallDisplay>; request: { reply(status: number, body?: unknown): void; fail(): void } }) => number][] = [
+  ["fails", ({ request }) => { request.fail(); return 0; }],
+  ["has no reply after 4 seconds", ({ display }) => { display.clock.advance(4_000); return 4_000; }],
+  ["is answered 500", ({ request }) => { request.reply(500, "<h1>Something went wrong</h1>"); return 0; }],
+];
+
+for (const [outcome, end] of keepsSnapshot) {
+  test(`when the attempt "Try again" asked for ${outcome}, at that moment the page reads "Disconnected · Read-only" with the calendar and its refresh time, "Try again" can be pressed, and the next attempt goes out 3 seconds later`, async () => {
+    const display = await displayWithSnapshot();
+    const { moments, network, page } = display.openDisconnectedPage();
+    await settled();
+    network.requests[0].fail();
+    await settled();
+    display.clock.advance(1_000);
+    page.pressTryAgain();
+    await settled();
+
+    const took = end({ display, request: network.requests[1] });
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), [showJune, showJuneWhileAsked, showJune]);
+    assert.deepEqual(moments[2].screen, juneScreen);
+    assert.equal(moments[2].at, noon + 1_000 + took);
+    assert.deepEqual(page.screen(), juneScreen);
+    assert.equal(display.snapshots.lastKept()?.calendarHtml, june);
+    display.clock.advance(2_999);
+    await settled();
+    assert.equal(network.requests.length, 2);
+    display.clock.advance(1);
+    await settled();
+    assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 1_000, noon + 4_000 + took]);
+    // That attempt is one nobody asked for.
+    assert.deepEqual(page.screen(), juneScreen);
+  });
+
+  test(`on a disconnected calendar page with no usable snapshot, the attempt "Try again" asked for is shown under "Connection lost" as "Checking calendar access…", and when it ${outcome} the message is "The local server is unreachable."`, async () => {
+    const display = wallDisplay();
+    const { moments, network, page } = display.openDisconnectedPage();
+    await settled();
+    network.requests[0].fail();
+    await settled();
+    display.clock.advance(1_000);
+
+    page.pressTryAgain();
+
+    assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 1_000]);
+    assert.deepEqual(moments.map((each) => each.told), [showConnectionLost, showConnectionLostWhileAsked]);
+    assert.deepEqual(moments[1].screen, connectionLostWhileAsked);
+    await settled();
+    page.pressTryAgain();
+    await settled();
+    assert.equal(network.requests.length, 2);
+    assert.deepEqual(page.screen(), connectionLostWhileAsked);
+
+    const took = end({ display, request: network.requests[1] });
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), [showConnectionLost, showConnectionLostWhileAsked, showConnectionLost]);
+    assert.deepEqual(moments[2].screen, connectionLost);
+    assert.equal(moments[2].at, noon + 1_000 + took);
+    display.clock.advance(3_000);
+    await settled();
+    assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 1_000, noon + 4_000 + took]);
+  });
+}
+
+test("when the attempt \"Try again\" asked for is answered that the wall display is paired, the calendar is removed for \"Reconnecting\", then the snapshot is cleared, then the display goes to the live calendar, and \"Try again\" cannot be pressed from the press onwards", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+  page.pressTryAgain();
+  await settled();
+
+  network.requests[0].reply(200);
+  await settled();
+  page.pressTryAgain();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showJuneWhileAsked, showReconnecting, "go to /wall/calendar?month=2027-06"]);
+  assert.deepEqual(moments[2].screen, reconnecting);
+  assert.equal(moments[2].kept?.calendarHtml, june);
+  assert.equal(moments[3].kept, undefined);
+  assert.equal(moments[3].markedDisconnected, false);
+  assert.deepEqual(moments.slice(1).map((each) => each.screen?.canRetry), [false, false, false]);
+  assert.deepEqual(page.screen(), reconnecting);
+  assert.equal(network.requests.length, 1);
+  assert.equal(display.clock.waiting(), 0);
+});
+
+test("an attempt made on the online signal, and the one made every 3 seconds, do not change the disconnected calendar page while they are in flight", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+  network.requests[0].fail();
+  await settled();
+  display.clock.advance(1_000);
+
+  network.comeOnline();
+  await settled();
+  assert.equal(network.requests.length, 2);
+  assert.deepEqual(page.screen(), juneScreen);
+  display.clock.advance(3_999);
+  await settled();
+  assert.deepEqual(page.screen(), juneScreen);
+  network.requests[1].fail();
+  await settled();
+
+  display.clock.advance(3_000);
+  await settled();
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 1_000, noon + 7_999]);
+  assert.deepEqual(page.screen(), juneScreen);
+  display.clock.advance(3_999);
+  await settled();
+  assert.deepEqual(page.screen(), juneScreen);
+  assert.deepEqual(moments.map((each) => each.told), [showJune]);
+});
+
+for (const [ending, end] of [
+  ["its 24 hours run out", (display) => display.clock.advance(2_000)],
+  ["another page of the wall display clears it", (display) => { display.clock.advance(2_000); display.storage.clearedElsewhere(); }],
+] as [string, (display: ReturnType<typeof wallDisplay>) => void][]) {
+  test(`a disconnected calendar snapshot is taken off the screen at the moment ${ending} during an attempt "Try again" asked for, and "Try again" still cannot be pressed until the attempt has its outcome`, async () => {
+    const display = wallDisplay();
+    // Requested 24 hours less 2 seconds ago, or a minute ago for the snapshot another page clears.
+    const requestedAt = ending.startsWith("its 24 hours") ? noon - day + 2_000 : noon - 60_000;
+    await display.snapshots.keep(snapshotReply(june, noon - 5_000), requestedAt);
+    const { moments, network, page } = display.openDisconnectedPage();
+    await settled();
+    page.pressTryAgain();
+    await settled();
+    assert.deepEqual(page.screen(), juneWhileAsked);
+
+    end(display);
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), [showJune, showJuneWhileAsked, showConnectionLostWhileAsked]);
+    assert.deepEqual(moments[2].screen, connectionLostWhileAsked);
+    assert.equal(moments[2].at, noon + 2_000);
+    assert.equal(display.storage.entries.has(snapshotKey), false);
+    page.pressTryAgain();
+    await settled();
+    assert.equal(network.requests.length, 1);
+    assert.deepEqual(page.screen(), connectionLostWhileAsked);
+
+    network.requests[0].fail();
+    await settled();
+    assert.deepEqual(page.screen(), connectionLost);
+    assert.equal(moments.at(-1)?.at, noon + 2_000);
+  });
+}
 
 test("once reconnecting has begun, neither an expiry check nor a storage change, of one key or of all, redraws the disconnected calendar page", async () => {
   const display = await displayWithSnapshot();
@@ -964,6 +1235,84 @@ for (const [later, happen] of [
     assert.deepEqual(page.screen(), juneScreen);
   });
 }
+
+// #58: a page that was put away stops looking for the server.
+
+test("a disconnected calendar page that was put away sends no pairing-status request and leaves no retry waiting, at that moment and 3 seconds later, whatever happens meanwhile", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+  network.requests[0].fail();
+  await settled();
+  display.clock.advance(1_000);
+
+  page.putAway();
+
+  assert.equal(network.requests.length, 1);
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(3_000);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  assert.equal(display.clock.waiting(), 0);
+  network.comeOnline();
+  page.pressTryAgain();
+  await settled();
+  assert.equal(network.requests.length, 1);
+  assert.equal(display.clock.waiting(), 0);
+  assert.deepEqual(moments.map((each) => each.told), [showJune, "hide"]);
+});
+
+for (const [outcome, end] of [
+  ["a reply that the wall display is paired", (request) => request.reply(200)],
+  ["a reply that the display is not paired", (request) => request.reply(410)],
+  ["a server error reply", (request) => request.reply(500)],
+  ["a failure", (request) => request.fail()],
+] as [string, (request: { reply(status: number): void; fail(): void }) => void][]) {
+  for (const asked of [false, true]) {
+    test(`${outcome} to a request ${asked ? "\"Try again\" asked for" : "nobody asked for"} that was in flight when the disconnected calendar page was put away draws nothing, clears nothing, navigates nowhere and leaves no retry waiting`, async () => {
+      const display = await displayWithSnapshot();
+      const { moments, network, page } = display.openDisconnectedPage();
+      await settled();
+      if (asked) page.pressTryAgain();
+      const kept = display.storage.getItem(snapshotKey);
+      const told = asked ? [showJune, showJuneWhileAsked, "hide"] : [showJune, "hide"];
+      page.putAway();
+      assert.equal(network.requests.length, 1);
+
+      end(network.requests[0]);
+      await settled();
+
+      assert.deepEqual(moments.map((each) => each.told), told);
+      assert.equal(display.storage.getItem(snapshotKey), kept);
+      assert.equal(display.snapshots.wasDisconnected(), true);
+      assert.equal(display.clock.waiting(), 0);
+      display.clock.advance(3_000);
+      await settled();
+      assert.equal(network.requests.length, 1);
+      assert.equal(display.clock.waiting(), 0);
+      assert.deepEqual(moments.map((each) => each.told), told);
+      // A restored page behaves as it does today.
+      page.restore();
+      assert.deepEqual(moments.map((each) => each.told), [...told, "reload"]);
+    });
+  }
+}
+
+test("a disconnected calendar page put away while it clears the snapshot for a server that answered navigates nowhere", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+
+  network.requests[0].reply(200);
+  // The reply is read and "Reconnecting" shown, and the snapshot is still being cleared.
+  for (let turn = 0; turn < 3 && moments.length < 2; turn++) await undefined;
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showReconnecting]);
+  page.putAway();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showReconnecting, "hide"]);
+  assert.equal(display.clock.waiting(), 0);
+});
 
 // Every kind of page the connection module has a part in, with what it tells the page and asks the server when the
 // first request is answered and the one 15 seconds later is not.

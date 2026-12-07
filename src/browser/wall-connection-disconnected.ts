@@ -7,11 +7,12 @@ import { invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snaps
 import { wallCalendarPath, wallCalendarUrl, wallPairingPath, wallPairingStatusPath } from "./wall-addresses.ts";
 import { retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
-import type { DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
+import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
 
 const longestWaitBetweenExpiryChecks = 60_000;
 // The wall display's clock may fall this far behind the time that has passed before it counts as set back.
 const clockTolerance = 1000;
+const checkingAccess = "Checking calendar access\u2026";
 
 export function connectDisconnectedView(
   { storage, clock, network, page }: WallDisplayAdapters,
@@ -23,33 +24,48 @@ export function connectDisconnectedView(
   let stopWaitingForExpiry = (): void => undefined;
   // Once the server has answered, the page only clears up and leaves.
   let reconnecting = false;
-  // Once the browser has put the page away its calendar stays hidden: the only way back is a restore, which reloads.
+  // Once the browser has put the page away its calendar stays hidden and it no longer looks for the server: the only
+  // way back is a restore, which reloads.
   let putAway = false;
   let looking = false;
   let stopWaitingToLook = (): void => undefined;
+  // From a press of "Try again" until the attempt it belongs to has its outcome: the one in flight at the press, or
+  // the one the press started.
+  let asked = false;
+  // What the page shows when no attempt the household asked for is under way. Undefined until its first look at the snapshot.
+  let resting: DisconnectedScreen | undefined;
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
+
+  /** Shows the screen, saying instead of its message that an attempt the household asked for is under way while one is. */
+  function show(screen: DisconnectedScreen) {
+    resting = screen;
+    view.show(asked ? { ...screen, message: checkingAccess, canRetry: false } : screen);
+  }
 
   function showConnectionLoss() {
     snapshots.clear();
     shownRefresh = undefined;
-    view.show({
+    show({
       title: "Connection lost",
       tabTitle: "Connection lost \u00b7 OpenSkyframe",
       message: "The local server is unreachable.",
       calendar: undefined,
+      canRetry: true,
     });
   }
 
   /** Asks the server whether this wall display is still paired. Any answer to that means the server is back. */
   async function lookForServer() {
-    if (reconnecting || looking) return;
+    if (reconnecting || putAway || looking) return;
     stopWaitingToLook();
     looking = true;
     try {
       const reply = await network.request({ url: wallPairingStatusPath, timeout: serverAnswerTimeout });
-      // Paired, pairing pending, or neither. Anything else is not the server's answer to the question.
-      if (reply.status !== 200 && reply.status !== 204 && reply.status !== 410) return;
+      // Paired, pairing pending, without access, or not paired. Anything else is not the server's answer to the question.
+      if (reply.status !== 200 && reply.status !== 204 && reply.status !== 403 && reply.status !== 410) return;
+      // The page was put away while the request was in flight: its reply draws nothing, clears nothing and goes nowhere.
+      if (putAway) return;
 
       const month = snapshots.lastKept()?.month ?? view.month;
       reconnecting = true;
@@ -58,10 +74,13 @@ export function connectDisconnectedView(
       view.show({
         title: "Reconnecting",
         tabTitle: undefined,
-        message: "Checking calendar access\u2026",
+        message: checkingAccess,
         calendar: undefined,
+        // A press does nothing more: the page only clears up and leaves.
+        canRetry: false,
       });
       await snapshots.clearDisconnected(true);
+      if (putAway) return;
       if (reply.status !== 200) page.goTo(wallPairingPath);
       else if (month && calendarMonthPattern.test(month)) page.goTo(wallCalendarUrl(month));
       else page.goTo(wallCalendarPath);
@@ -69,7 +88,14 @@ export function connectDisconnectedView(
       // The last authorized snapshot stays on screen while the server is unreachable.
     } finally {
       looking = false;
-      if (!reconnecting) stopWaitingToLook = clock.wait(retryInterval, lookForServer);
+      if (!reconnecting && !putAway) {
+        stopWaitingToLook = clock.wait(retryInterval, lookForServer);
+        // The attempt the household asked for kept the snapshot: the page goes back to what it would otherwise show.
+        if (asked) {
+          asked = false;
+          if (resting) show(resting);
+        }
+      }
     }
   }
 
@@ -96,11 +122,12 @@ export function connectDisconnectedView(
       return;
     }
     if (shownRefresh !== snapshot.refreshedAt) {
-      view.show({
+      show({
         title: snapshot.title,
         tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
         message: "Disconnected \u00b7 Read-only",
         calendar: { refreshedAt: snapshot.refreshedAt, html: snapshot.calendarHtml },
+        canRetry: true,
       });
       shownRefresh = snapshot.refreshedAt;
     }
@@ -112,6 +139,10 @@ export function connectDisconnectedView(
   snapshots.markDisconnected();
   page.listen((happened) => {
     if (happened === "retry") {
+      // A press while "Try again" cannot be pressed does nothing.
+      if (reconnecting || putAway || asked) return;
+      asked = true;
+      if (resting) show(resting);
       lookForServer();
     } else if (happened === "restored") {
       page.reload();
@@ -119,6 +150,7 @@ export function connectDisconnectedView(
       page.hide();
       putAway = true;
       stopWaitingForExpiry();
+      stopWaitingToLook();
     } else {
       check();
     }

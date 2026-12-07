@@ -23,6 +23,7 @@ export type PageElement = {
   querySelector(selector: string): PageElement | null;
   replaceChildren(...nodes: unknown[]): void;
   removeAttribute(name: string): void;
+  setAttribute(name: string, value: string): void;
   addEventListener(type: string, listener: (event: { preventDefault(): void }) => void): void;
   firstElementChild: unknown;
 };
@@ -235,6 +236,10 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
   title.textContent = screen.title;
   if (screen.tabTitle !== undefined) browser.document.title = screen.tabTitle;
   message.textContent = screen.message;
+  // The link stays a link with its address; the connection module ignores a press while it cannot be pressed.
+  const retry = browser.document.querySelector(hookSelector(wallHooks.retryWall));
+  if (screen.canRetry) retry?.removeAttribute("aria-disabled");
+  else retry?.setAttribute("aria-disabled", "true");
   if (screen.calendar) {
     const refreshedAt = new Date(screen.calendar.refreshedAt);
     refreshTime.dateTime = refreshedAt.toISOString();
