@@ -3,6 +3,7 @@ import { linkBrowserScript } from "./browser-script.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import { wallSnapshotPath } from "./browser/wall-connection.ts";
 import { wallSnapshotWorkerPath } from "./browser/wall-connection-browser.ts";
+import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { wallCalendarUrl } from "./wall-paths.ts";
 
 // The wall scripts append a month to this: the calendar address of an empty month.
@@ -37,11 +38,13 @@ function unwrapLinks(root) {
 
 // The live month view runs on the connection module (src/browser/wall-connection.ts), started by the first line
 // below. The rest of this script is the connection behaviour of the wall pages that have not moved to it yet.
-export const wallSnapshotRefreshScript = linkBrowserScript("wall-connection-browser.ts") + snapshotStorage + `
+/** The browser module a live wall page's script is linked from, and the script that follows it. */
+export const wallConnectionEntry = "wall-connection-browser.ts";
+export const wallConnectionStart = snapshotStorage + `
 connectBrowserWallDisplay(globalThis);
-if (document.querySelector("[data-clear-calendar-snapshot]")) clearDisconnectedSnapshot(true);
-const wallMutation = document.querySelector("[data-event-mutation]");
-const eventDetails = document.querySelector("[data-event-details]");
+if (document.querySelector("${hookSelector(wallHooks.clearCalendarSnapshot)}")) clearDisconnectedSnapshot(true);
+const wallMutation = document.querySelector("${hookSelector(wallHooks.eventMutation)}");
+const eventDetails = document.querySelector("${hookSelector(wallHooks.eventDetails)}");
 const liveView = wallMutation ?? eventDetails?.closest("main");
 let connectedViewReady = Promise.resolve(true);
 
@@ -63,7 +66,7 @@ function registerSnapshotWorker() {
   return navigator.serviceWorker.register(${JSON.stringify(wallSnapshotWorkerPath)}, { scope: "/" });
 }
 
-if ("serviceWorker" in navigator && document.querySelector("[data-pairing-code]")) {
+if ("serviceWorker" in navigator && document.querySelector("${hookSelector(wallHooks.pairingCode)}")) {
   registerSnapshotWorker().catch(() => {
     // Pairing does not depend on offline support.
   });
@@ -71,14 +74,14 @@ if ("serviceWorker" in navigator && document.querySelector("[data-pairing-code]"
 if (liveView && "serviceWorker" in navigator) {
   const registration = registerSnapshotWorker();
   const submitButton = wallMutation?.querySelector('[type="submit"]');
-  const mutationStatus = document.querySelector("[data-mutation-status]");
-  const mutationError = document.querySelector("[data-mutation-error]");
-  const draft = wallMutation?.querySelector("[data-event-draft]");
-  const reviewedEvent = document.querySelector("[data-reviewed-event]");
+  const mutationStatus = document.querySelector("${hookSelector(wallHooks.mutationStatus)}");
+  const mutationError = document.querySelector("${hookSelector(wallHooks.mutationError)}");
+  const draft = wallMutation?.querySelector("${hookSelector(wallHooks.eventDraft)}");
+  const reviewedEvent = document.querySelector("${hookSelector(wallHooks.reviewedEvent)}");
   const submitLabel = submitButton?.textContent;
-  const action = wallMutation?.dataset.eventMutation;
-  const month = wallMutation?.elements.month.value ?? eventDetails?.dataset.month;
-  const event = wallMutation?.elements.event?.value ?? eventDetails?.dataset.event;
+  const action = wallMutation?.dataset.${hookDataKey(wallHooks.eventMutation)};
+  const month = wallMutation?.elements.${wallFormFields.month}.value ?? eventDetails?.dataset.${hookDataKey(wallHooks.detailsMonth)};
+  const event = wallMutation?.elements.${wallFormFields.event}?.value ?? eventDetails?.dataset.${hookDataKey(wallHooks.detailsEvent)};
   let refreshing = false;
   let confirmingSubmit = false;
   let refreshTimer;
@@ -98,7 +101,7 @@ if (liveView && "serviceWorker" in navigator) {
     submitButton.textContent = needsReview ? "Review current event" : submitLabel;
     submitButton.formNoValidate = needsReview;
     mutationStatus.querySelector("span").textContent = message;
-    mutationStatus.querySelector("[data-return-to-calendar]").hidden = !offerReturn;
+    mutationStatus.querySelector("${hookSelector(wallHooks.returnToCalendar)}").hidden = !offerReturn;
     mutationStatus.hidden = message === "";
   }
 
@@ -121,7 +124,7 @@ if (liveView && "serviceWorker" in navigator) {
     const params = new URLSearchParams({ month });
     if (event) {
       params.set("event", event);
-      const eventRevision = wallMutation?.elements.revision?.value ?? eventDetails.dataset.revision;
+      const eventRevision = wallMutation?.elements.${wallFormFields.revision}?.value ?? eventDetails.dataset.${hookDataKey(wallHooks.detailsRevision)};
       params.set("revision", eventRevision);
     }
     const requestedAt = Date.now();
@@ -149,7 +152,7 @@ if (liveView && "serviceWorker" in navigator) {
       if (!isCurrent() || !await keepSnapshot(snapshot, requestedAt, true) || !isCurrent()) return false;
       if (snapshot.eventState === "restricted") {
         leaveLiveView(${monthUrlPrefix} + month);
-      } else if (eventDetails && (snapshot.eventState !== "current" || String(snapshot.canEdit) !== eventDetails.dataset.canEdit)) {
+      } else if (eventDetails && (snapshot.eventState !== "current" || String(snapshot.canEdit) !== eventDetails.dataset.${hookDataKey(wallHooks.detailsCanEdit)})) {
         leaveLiveView();
       } else if (wallMutation) {
         showEventPanels({ draft: snapshot.eventState !== "missing", reviewedEvent: snapshot.eventState === "current" });
@@ -205,15 +208,15 @@ if (liveView && "serviceWorker" in navigator) {
         return;
       }
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      const currentEvent = page.querySelector("[data-reviewed-event]");
-      const currentRevision = page.querySelector('input[name="revision"]');
+      const currentEvent = page.querySelector("${hookSelector(wallHooks.reviewedEvent)}");
+      const currentRevision = page.querySelector('input[name="${wallFormFields.revision}"]');
       if (response.status === 409 && currentEvent && currentRevision) {
         reviewedEvent.replaceChildren(...currentEvent.childNodes);
-        wallMutation.elements.revision.value = currentRevision.value;
+        wallMutation.elements.${wallFormFields.revision}.value = currentRevision.value;
         showEventPanels({ draft: true, reviewedEvent: true });
         showMutationStatus("");
       }
-      mutationError.textContent = page.querySelector("[data-mutation-error]")?.textContent
+      mutationError.textContent = page.querySelector("${hookSelector(wallHooks.mutationError)}")?.textContent
         || "The calendar server did not accept this change.";
       mutationError.hidden = false;
     } catch {
@@ -230,7 +233,7 @@ if (liveView && "serviceWorker" in navigator) {
       confirmingSubmit = true;
       try {
         if (await requestSnapshot() && !submitButton.disabled && !leaving) {
-          if (wallMutation.elements.event) {
+          if (wallMutation.elements.${wallFormFields.event}) {
             await submitEventChange();
           } else {
             confirmedOnline = true;
@@ -258,11 +261,14 @@ if (liveView && "serviceWorker" in navigator) {
 }
 `;
 
+/** A live wall page's connection behaviour as one script on its own. */
+export const wallSnapshotRefreshScript = linkBrowserScript(wallConnectionEntry) + wallConnectionStart;
+
 const disconnectedMonthScript = linkBrowserScript("calendar-snapshot.ts") + snapshotStorage + `
 const title = document.querySelector("h1");
-const status = document.querySelector("[data-connection-message]");
-const calendar = document.querySelector("[data-snapshot-calendar]");
-const refresh = document.querySelector("[data-refresh]");
+const status = document.querySelector("${hookSelector(wallHooks.connectionMessage)}");
+const calendar = document.querySelector("${hookSelector(wallHooks.snapshotCalendar)}");
+const refresh = document.querySelector("${hookSelector(wallHooks.refresh)}");
 const refreshTime = refresh.querySelector("time");
 let shownRefresh;
 let expiryTimer;
@@ -365,7 +371,7 @@ addEventListener("pageshow", (event) => {
   else checkSnapshot();
 });
 addEventListener("online", checkConnection);
-document.querySelector("[data-retry-wall]").addEventListener("click", (event) => {
+document.querySelector("${hookSelector(wallHooks.retryWall)}").addEventListener("click", (event) => {
   event.preventDefault();
   checkConnection();
 });

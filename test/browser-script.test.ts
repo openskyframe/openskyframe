@@ -37,6 +37,17 @@ export function double(value: number) {
   assert.equal(runInNewContext(script + "\nanswer;"), 12);
 });
 
+test("a module shared by several entries is linked once", () => {
+  const script = linkBrowserScript(["first.ts", "second.ts"], sources({
+    "first.ts": 'import { unit } from "./shared.ts";\nexport const one = unit;\n',
+    "second.ts": 'import { unit } from "./shared.ts";\nexport const two = unit + unit;\n',
+    "shared.ts": "export const unit = 1;\n",
+  }));
+
+  assert.equal(script.match(/const unit = 1;/g)?.length, 1);
+  assert.equal(runInNewContext(script + "\none + two;"), 3);
+});
+
 test("a module imported by two others is linked once, before both", () => {
   const script = linkBrowserScript("entry.ts", sources({
     "entry.ts": `import { left } from "./left.ts";\nimport { right } from "./right.ts";\nconst total = left + right;\n`,

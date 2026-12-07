@@ -1,6 +1,7 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { connectWallDisplay } from "./wall-connection.ts";
+import { hookDataKey, hookSelector, wallHooks } from "./wall-markup.ts";
 import type { MonthView, WallClock, WallNetwork, WallPage, WallReply, WallStorage } from "./wall-connection.ts";
 
 export const wallSnapshotWorkerPath = "/wall/snapshot-worker.js";
@@ -77,17 +78,17 @@ function monthView(browser: BrowserWindow, calendar: PageElement): MonthView {
   for (const link of withoutLinks.querySelectorAll("a")) link.replaceWith(...link.childNodes);
   return {
     kind: "month",
-    month: calendar.dataset.pairedCalendar ?? "",
+    month: calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? "",
     title: browser.document.querySelector("h1")?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
-    refreshedAt: Number(calendar.dataset.refreshedAt),
-    revision: calendar.dataset.calendarRevision,
+    refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),
+    revision: calendar.dataset[hookDataKey(wallHooks.calendarRevision)],
     requestedAt: Math.floor(browser.Date.now() - browser.performance.now()),
   };
 }
 
 function browserPage(browser: BrowserWindow): WallPage {
-  const calendar = browser.document.querySelector("[data-paired-calendar]");
+  const calendar = browser.document.querySelector(hookSelector(wallHooks.pairedCalendar));
   const main = calendar?.closest("main");
   return {
     view: calendar ? monthView(browser, calendar) : undefined,

@@ -4,6 +4,7 @@
 // of events with the in-memory adapters (wall-connection-memory.ts) and read what the household would see.
 // Browser source (ADR-0013). The browser adapters are in wall-connection-browser.ts.
 import { snapshotLifetime, snapshotStore } from "./calendar-snapshot.ts";
+import type { SnapshotReply } from "./snapshot-reply.ts";
 
 export const wallSnapshotPath = "/wall/snapshot";
 const pairingAddress = "/wall";
@@ -160,7 +161,7 @@ function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters
         return;
       }
       if (reply.status < 200 || reply.status > 299) return;
-      const snapshot: { revision?: string } = JSON.parse(await reply.text());
+      const snapshot: SnapshotReply = JSON.parse(await reply.text());
       const revision = snapshot.revision;
       if (!isCurrent() || !await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return;
       if (revision !== view.revision) leave();
