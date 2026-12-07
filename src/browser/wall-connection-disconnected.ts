@@ -1,0 +1,130 @@
+// The disconnected calendar page's part in the connection behaviour: it shows the kept snapshot read-only for as
+// long as the snapshot may be shown, looks for the server, and clears the snapshot before the wall display goes
+// back to a live page.
+// Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
+import { calendarMonthPattern } from "./calendar-month.ts";
+import { invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
+import { wallCalendarPath, wallCalendarUrl, wallPairingPath, wallPairingStatusPath } from "./wall-addresses.ts";
+import { retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
+import type { SnapshotStore } from "./calendar-snapshot.ts";
+import type { DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
+
+const longestWaitBetweenExpiryChecks = 60_000;
+// The wall display's clock may fall this far behind the time that has passed before it counts as set back.
+const clockTolerance = 1000;
+
+export function connectDisconnectedView(
+  { storage, clock, network, page }: WallDisplayAdapters,
+  snapshots: SnapshotStore,
+  view: DisconnectedView,
+) {
+  // The refresh time of the snapshot on screen, so that a check redraws only what has changed.
+  let shownRefresh: number | undefined;
+  let stopWaitingForExpiry = (): void => undefined;
+  // Once the server has answered, the page only clears up and leaves.
+  let reconnecting = false;
+  let looking = false;
+  let stopWaitingToLook = (): void => undefined;
+  const openedAt = clock.now();
+  const openedAtMonotonic = clock.monotonic();
+
+  function showConnectionLoss() {
+    snapshots.clear();
+    shownRefresh = undefined;
+    view.show({
+      title: "Connection lost",
+      tabTitle: "Connection lost \u00b7 OpenSkyframe",
+      message: "The local server is unreachable.",
+      calendar: undefined,
+    });
+  }
+
+  /** Asks the server whether this wall display is still paired. Any answer to that means the server is back. */
+  async function lookForServer() {
+    if (reconnecting || looking) return;
+    stopWaitingToLook();
+    looking = true;
+    try {
+      const reply = await network.request({ url: wallPairingStatusPath, timeout: serverAnswerTimeout });
+      // Paired, pairing pending, or neither. Anything else is not the server's answer to the question.
+      if (reply.status !== 200 && reply.status !== 204 && reply.status !== 410) return;
+
+      const month = snapshots.lastKept()?.month ?? view.month;
+      reconnecting = true;
+      stopWaitingForExpiry();
+      // Nothing of the calendar stays on screen or in storage while the display finds out what it may show now.
+      view.show({
+        title: "Reconnecting",
+        tabTitle: undefined,
+        message: "Checking calendar access\u2026",
+        calendar: undefined,
+      });
+      await snapshots.clearDisconnected(true);
+      if (reply.status !== 200) page.goTo(wallPairingPath);
+      else if (month && calendarMonthPattern.test(month)) page.goTo(wallCalendarUrl(month));
+      else page.goTo(wallCalendarPath);
+    } catch {
+      // The last authorized snapshot stays on screen while the server is unreachable.
+    } finally {
+      looking = false;
+      if (!reconnecting) stopWaitingToLook = clock.wait(retryInterval, lookForServer);
+    }
+  }
+
+  function check() {
+    return snapshots.withLock(update);
+  }
+
+  function update() {
+    if (reconnecting) return;
+    stopWaitingForExpiry();
+    const snapshot = snapshots.read();
+    const now = clock.now();
+    // A clock that was set back would keep the snapshot past its 24 hours.
+    const clockWentBack = now - openedAt + clockTolerance < clock.monotonic() - openedAtMonotonic;
+    if (!snapshot || clockWentBack) {
+      showConnectionLoss();
+      return;
+    }
+    // Records this look, so that a clock later found reading earlier than it is known to have been set back.
+    try {
+      storage.setItem(snapshotKey, JSON.stringify({ ...snapshot, checkedAt: now }));
+    } catch {
+      showConnectionLoss();
+      return;
+    }
+    if (shownRefresh !== snapshot.refreshedAt) {
+      view.show({
+        title: snapshot.title,
+        tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
+        message: "Disconnected \u00b7 Read-only",
+        calendar: { refreshedAt: snapshot.refreshedAt, html: snapshot.calendarHtml },
+      });
+      shownRefresh = snapshot.refreshedAt;
+    }
+    // Looks again at least once a minute, and exactly when the snapshot's time is up.
+    const remaining = snapshotLifetime - (now - snapshot.requestedAt);
+    stopWaitingForExpiry = clock.wait(Math.min(longestWaitBetweenExpiryChecks, remaining), check);
+  }
+
+  snapshots.markDisconnected();
+  page.listen((happened) => {
+    if (happened === "retry") {
+      lookForServer();
+    } else if (happened === "restored") {
+      page.reload();
+    } else if (happened === "put away") {
+      page.hide();
+      shownRefresh = undefined;
+    } else {
+      check();
+    }
+  });
+  // Another page of this wall display cleared the snapshot: a pairing page did, or the snapshot's time ran out there.
+  storage.onChange((key, value) => {
+    if (key === invalidationKey || (key === snapshotKey && value === null)) check();
+  });
+  network.onConnectivity((online) => { if (online) lookForServer(); });
+  check();
+  lookForServer();
+}

@@ -1,5 +1,7 @@
 // While a wall display shows its pairing code, checks whether the administrator has approved it.
 // Browser source (ADR-0013).
+import { wallCalendarPath, wallPairingPath, wallPairingStatusPath } from "./wall-addresses.ts";
+
 const approvalCheckDelay = 3000;
 
 export type PairingCodePage = {
@@ -13,13 +15,13 @@ export type PairingCodePage = {
 export function awaitPairingApproval({ request, open, later }: PairingCodePage) {
   async function checkApproval() {
     try {
-      const response = await request("/wall/pairing-status");
+      const response = await request(wallPairingStatusPath);
       if (response.status === 200) {
-        open("/wall/calendar");
+        open(wallCalendarPath);
         return;
       }
       if (response.status === 410) {
-        open("/wall");
+        open(wallPairingPath);
         return;
       }
     } catch {

@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { createContext, runInContext, runInNewContext, Script } from "node:vm";
 import { openAdministration } from "../src/administration.ts";
+import * as inMemoryAdapters from "../src/browser/wall-connection-memory.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -87,8 +88,21 @@ test("every script sent to a wall display's browser is valid JavaScript", async 
     /type annotation left in is not valid JavaScript/);
 });
 
+test("no script sent to a wall display's browser contains the in-memory adapters, which exist for the fast tests", async (t) => {
+  const served = await servedToWallDisplay(t);
+  const names = Object.keys(inMemoryAdapters).sort();
+  assert.deepEqual(names, ["inMemoryClock", "inMemoryNetwork", "inMemoryPage", "inMemoryStorage"]);
+
+  // The service worker's text holds the whole disconnected calendar page, script included.
+  const scripts = { "the wall script": served.wallScript, "the month view": served.monthPage, "the service worker": served.worker };
+  const found = Object.entries(scripts).flatMap(([where, text]) =>
+    names.filter((name) => text.includes(name)).map((name) => `${name} in ${where}`));
+
+  assert.deepEqual(found, []);
+});
+
 /** Runs the disconnected calendar page's script the way that page would, on a display with the given storage and clock. */
-function openDisconnectedPage(script: string, clock: { now: number }, stored: Map<string, string>) {
+function openDisconnectedPage(script: string, clock: { now: number }, stored: Map<string, string>, search = "") {
   type Element = Record<string, unknown> & { textContent: string; innerHTML: string; hidden: boolean };
   const elements = new Map<string, Element>();
   const element = (selector: string) => {
@@ -113,7 +127,7 @@ function openDisconnectedPage(script: string, clock: { now: number }, stored: Ma
       querySelector: (selector: string) => absent.some((start) => selector.startsWith(start)) ? null : element(selector),
       addEventListener() {},
     },
-    location: { search: "", origin },
+    location: { search, origin },
     navigator: {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -139,20 +153,22 @@ const snapshotKey = "openskyframe.disconnectedCalendar";
 
 /**
  * Runs the wall script the way a live wall page would, on a page that has only the given elements, by selector.
- * The server is unreachable unless the page is given a `fetch`.
+ * The server is unreachable unless the page is given a `fetch`, and the time is the real time unless it is given a clock.
  */
 function openLiveWallPage(script: string, page: {
   elements: Record<string, object>;
   stored?: Map<string, string>;
   navigator?: object;
   fetch?: (path: string) => Promise<{ status: number }>;
+  clock?: { now: number };
 }) {
+  const clock = page.clock;
   const stored = page.stored ?? new Map<string, string>();
   const opened: string[] = [];
   const timers: { action: () => void; delay: number }[] = [];
   const listeners: { type: string; listener: () => void }[] = [];
   const browser: Record<string, unknown> = {
-    Date,
+    Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
     document: { querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
     location: { search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
@@ -246,6 +262,44 @@ test("the wall script on an event editor shows the time fields of the chosen eve
   eventType.value = "timed";
   happens("pageshow");
   assert.deepEqual([timed.hidden, timed.disabled, allDay.hidden, allDay.disabled], [false, false, true, true]);
+});
+
+test("the script served with the month view keeps the calendar that page shows, and the script of the disconnected calendar page reads it back", async (t) => {
+  const served = await servedToWallDisplay(t);
+  const [monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);
+  const [disconnectedPageScript, ...otherDisconnectedPageScripts] = inlineScripts(served.disconnectedPage);
+  assert.deepEqual([otherMonthViewScripts, otherDisconnectedPageScripts], [[], []]);
+  // The month view as the server rendered it a second and a half ago, on a wall display whose browser can install
+  // the disconnected calendar page and whose server then stops answering.
+  const clock = { now: noon + 1_500 };
+  const main = { hidden: true };
+  const calendar = {
+    dataset: { pairedCalendar: juneSnapshot.month, refreshedAt: String(juneSnapshot.refreshedAt), calendarRevision: "revision-1" },
+    cloneNode: () => ({ innerHTML: juneSnapshot.calendarHtml, querySelectorAll: () => [] }),
+    closest: (selector: string) => selector === "main" ? main : null,
+  };
+
+  const monthView = openLiveWallPage(monthViewScript, {
+    elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
+    navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
+    clock,
+  });
+  await settled();
+
+  // The keep: the served month view script stored the page's own calendar, then left for the disconnected calendar.
+  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_500, checkedAt: noon + 1_500 });
+  assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1&month=2027-06"]);
+
+  clock.now = noon + 2_000;
+  const { element } = openDisconnectedPage(disconnectedPageScript, clock, monthView.stored, new URL(monthView.opened[0], origin).search);
+  await settled();
+
+  // The read: the served disconnected calendar page script got that snapshot back and shows it.
+  assert.equal(element("h1").textContent, "June 2027");
+  assert.equal(element("[data-snapshot-calendar]").innerHTML, "<table>Dentist</table>");
+  assert.equal(element("[data-snapshot-calendar]").hidden, false);
+  assert.equal(element("[data-refresh] time").dateTime, new Date(noon + 1_000).toISOString());
+  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_500, checkedAt: noon + 2_000 });
 });
 
 test("the script of the disconnected calendar page the service worker delivers shows the kept snapshot and records that it looked", async (t) => {

@@ -60,8 +60,8 @@ export function openHouseholdStore(directory: string) {
       }
     }
 
-    function readWallEvent(display: string, id: string) {
-      if (!displays.paired(display)) return { status: "unpaired" } as const;
+    /** The event as a paired wall display may see it. The caller has found the display paired, in the same transaction. */
+    function readEventForPairedDisplay(id: string) {
       const policy = nativeCalendar.settings();
       if (policy.visibility !== "public") return { status: "restricted" } as const;
       const canEdit = nativeCalendar.wallCanEdit(policy);
@@ -69,6 +69,10 @@ export function openHouseholdStore(directory: string) {
       return event
         ? { status: "visible", event, canEdit } as const
         : { status: "missing", canEdit } as const;
+    }
+
+    function readWallEvent(display: string, id: string) {
+      return displays.paired(display) ? readEventForPairedDisplay(id) : { status: "unpaired" } as const;
     }
 
     function changeWallEvent(display: string, id: string, applyChange: () => boolean) {
@@ -91,7 +95,7 @@ export function openHouseholdStore(directory: string) {
           if (!displays.paired(display)) return undefined;
           return {
             calendar: nativeCalendar.wallView(),
-            event: eventId === null ? undefined : readWallEvent(display, eventId),
+            event: eventId === null ? undefined : readEventForPairedDisplay(eventId),
           };
         });
       },

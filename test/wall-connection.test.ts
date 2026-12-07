@@ -920,7 +920,7 @@ const everyView: { view: object; told: string[]; requests: string[] }[] = [
     requests: ["/wall/snapshot?month=2027-06", "/wall/snapshot?month=2027-06"],
   },
   {
-    view: { kind: "event-details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true },
+    view: { kind: "event details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true },
     told: ["reveal", "hide", disconnectedJune],
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
