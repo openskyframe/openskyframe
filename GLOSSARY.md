@@ -19,11 +19,34 @@ An administrator's grant of revocable access to a specific **Wall display**.
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
 
+**Event**
+Something scheduled on a calendar, with a start and an end. An event is either a **Timed event** or an **All-day event**, and it is a **Series** when it has a **Recurrence rule**.
+
+**Timed event**
+An **Event** that starts and ends at clock times in its **Event timezone**.
+
 **All-day event**
-An event that occupies one or more whole calendar dates. It has the same dates in every timezone.
+An **Event** that occupies one or more whole calendar dates. It has the same dates in every timezone.
+
+**Occurrence**
+One scheduled happening of an **Event**, with one start and one end. For an **Event** that is not part of a **Series**, the occurrence is the **Event** itself. An occurrence that spans several days is still one occurrence, shown on each day it occupies.
+
+**Series**
+An **Event** with a **Recurrence rule**, together with its **Recurrence exceptions**. An **Occurrence** that would fall at a clock time that does not exist on its date does not occur.
+_Avoid_: Recurring event
+
+**Recurrence rule**
+The pattern by which a **Series** repeats (daily, weekly on selected weekdays, monthly on a calendar date, or yearly) and when, if ever, it ends.
+_Avoid_: Schedule, which belongs to chores (see **Chore definition**)
 
 **Recurrence exception**
-An individual occurrence of a recurring event that has been changed or cancelled while the rest of the series follows its schedule.
+An individual **Occurrence** of a **Series** that has been changed or cancelled while the rest of the **Series** follows its **Recurrence rule**.
+
+**Event timezone**
+The timezone in which a **Timed event**'s clock time was chosen. A **Series** keeps its clock time in this timezone.
+
+**Household timezone**
+The timezone of the **Household**, in which **Timed events** are displayed and in which calendar dates such as "today" are decided.
 
 **Connected Google account**
 The single Google account a **Household** authorizes for calendar access in v0.1.
@@ -44,13 +67,13 @@ The last authorized view of the calendar available on a **Wall display** that ha
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.
 
 **Sync conflict**
-A change to a **Google calendar** that overlaps a **Pending calendar edit** to the same event or series and requires an administrator to choose how to proceed.
+A change to a **Google calendar** that overlaps a **Pending calendar edit** to the same **Event** or **Series** and requires an administrator to choose how to proceed.
 
 **Chore definition**
 A chore's description, assignment, and schedule.
 
 **Chore occurrence**
-An instance of a **Chore definition** due on a specific date in the **Household**'s timezone.
+An instance of a **Chore definition** due on a specific date in the **Household timezone**.
 
 **Shared chore**
 A **Chore definition** assigned to the **Household** as a whole, with a single completion for each **Chore occurrence**.
