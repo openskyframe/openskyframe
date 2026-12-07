@@ -166,6 +166,16 @@ function zoneClock(timeZone: string) {
   return clock;
 }
 
+/** Whether a timed series can keep its clock time in a timezone: the runtime knows it. */
+export function supportsEventTimezone(timeZone: string) {
+  try {
+    zoneClock(timeZone);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The count of a calendar date given as numbers, with the month counted from zero. A date past a month's end runs on. */
 function dayCountOf(year: number, month: number, dayOfMonth: number) {
   // Not Date.UTC, which reads a year below 100 as one in the twentieth century.
@@ -386,7 +396,7 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
  * on that plain date for an all-day series. Nothing for a date on which the series has no occurrence, and nothing
  * for a single event, whose one occurrence no date identifies.
  */
-export function occurrenceOn(series: EventTiming, occurrenceDate: string, householdTimezone = "UTC") {
+export function occurrenceOn(series: EventTiming, occurrenceDate: string, householdTimezone: string) {
   if (!series.recurrence || !isCalendarDate(occurrenceDate)) return undefined;
   const plan = seriesPlan(series, series.recurrence, householdTimezone);
   const wanted = dayOf(occurrenceDate);

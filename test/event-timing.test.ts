@@ -796,7 +796,7 @@ const occurrenceOnRows: { name: string; series: EventTiming; date: string; occur
 
 for (const row of occurrenceOnRows) {
   test(`the occurrence of a series on a date: ${row.name}`, () => {
-    assert.deepEqual(occurrenceOn(row.series, row.date), row.occurrence);
+    assert.deepEqual(occurrenceOn(row.series, row.date, "America/Chicago"), row.occurrence);
   });
 }
 

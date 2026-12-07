@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
-  largestCount, recurrenceFrequencies, seriesEndsBefore, weekdayNames, type EventTiming, type Period, type RecurrenceRule, type Weekday,
+  largestCount, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames, type EventTiming, type Period, type RecurrenceRule, type Weekday,
 } from "./event-timing.ts";
 
 export const calendarVisibilityLabels = {
@@ -75,6 +75,8 @@ function rowTiming(row: EventRow): EventTiming | undefined {
   const recurrence = rowRecurrence(row);
   if (recurrence === undefined) return { kind, startsAt, endsAt };
   if (recurrence === "invalid" || (timezone !== null && typeof timezone !== "string")) return undefined;
+  // A series' occurrences are worked out in its event timezone, so one this runtime does not know cannot be read.
+  if (kind === "timed" && timezone !== null && !supportsEventTimezone(timezone)) return undefined;
   return { kind, startsAt, endsAt, timezone, recurrence };
 }
 

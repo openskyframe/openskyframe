@@ -320,3 +320,25 @@ test("the native calendar and the event timing module answer one month of 2,000 
     assert.equal(counts.length, prefix === "noon" ? 30 : 50, prefix);
   }
 });
+
+test("a stored series whose recurrence rule or event timezone cannot be read is left out of the answer, and the rest of the calendar is still answered", (t) => {
+  const { database, nativeCalendar, store } = nativeCalendarFixture(t);
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
+  store("dentist", "timed", "2027-06-11T19:00:00.000Z", "2027-06-11T20:00:00.000Z");
+  const insert = database.prepare(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, timezone, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count)
+    VALUES (?, 'timed', '2027-06-01T19:00:00.000Z', '2027-06-01T20:00:00.000Z', 'Unreadable', ?, ?, ?, ?, ?)
+  `);
+  insert.run("unknown-timezone", "Mars/Olympus_Mons", "daily", null, null, null);
+  insert.run("unknown-weekday", "America/Chicago", "weekly", "monday,someday", null, null);
+  insert.run("end-date-not-a-date", "America/Chicago", "daily", null, "2027-06-31", null);
+  insert.run("count-of-none", "America/Chicago", "daily", null, null, 0);
+  insert.run("count-past-the-most", "America/Chicago", "daily", null, null, 1000);
+
+  const { events } = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+
+  assert.deepEqual(events.map((event) => event.visibility === "public" && event.id), ["lesson", "dentist"]);
+  for (const id of ["unknown-timezone", "unknown-weekday", "end-date-not-a-date", "count-of-none", "count-past-the-most"]) {
+    assert.equal(nativeCalendar.findEvent(id), undefined, id);
+  }
+});
