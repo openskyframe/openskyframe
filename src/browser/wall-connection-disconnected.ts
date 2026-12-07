@@ -24,7 +24,8 @@ export function connectDisconnectedView(
   let stopWaitingForExpiry = (): void => undefined;
   // Once the server has answered, the page only clears up and leaves.
   let reconnecting = false;
-  // Once the browser has put the page away its calendar stays hidden: the only way back is a restore, which reloads.
+  // Once the browser has put the page away its calendar stays hidden and it no longer looks for the server: the only
+  // way back is a restore, which reloads.
   let putAway = false;
   let looking = false;
   let stopWaitingToLook = (): void => undefined;
@@ -56,13 +57,15 @@ export function connectDisconnectedView(
 
   /** Asks the server whether this wall display is still paired. Any answer to that means the server is back. */
   async function lookForServer() {
-    if (reconnecting || looking) return;
+    if (reconnecting || putAway || looking) return;
     stopWaitingToLook();
     looking = true;
     try {
       const reply = await network.request({ url: wallPairingStatusPath, timeout: serverAnswerTimeout });
       // Paired, pairing pending, without access, or not paired. Anything else is not the server's answer to the question.
       if (reply.status !== 200 && reply.status !== 204 && reply.status !== 403 && reply.status !== 410) return;
+      // The page was put away while the request was in flight: its reply draws nothing, clears nothing and goes nowhere.
+      if (putAway) return;
 
       const month = snapshots.lastKept()?.month ?? view.month;
       reconnecting = true;
@@ -77,6 +80,7 @@ export function connectDisconnectedView(
         canRetry: false,
       });
       await snapshots.clearDisconnected(true);
+      if (putAway) return;
       if (reply.status !== 200) page.goTo(wallPairingPath);
       else if (month && calendarMonthPattern.test(month)) page.goTo(wallCalendarUrl(month));
       else page.goTo(wallCalendarPath);
@@ -84,7 +88,7 @@ export function connectDisconnectedView(
       // The last authorized snapshot stays on screen while the server is unreachable.
     } finally {
       looking = false;
-      if (!reconnecting) {
+      if (!reconnecting && !putAway) {
         stopWaitingToLook = clock.wait(retryInterval, lookForServer);
         // The attempt the household asked for kept the snapshot: the page goes back to what it would otherwise show.
         if (asked) {
@@ -136,7 +140,7 @@ export function connectDisconnectedView(
   page.listen((happened) => {
     if (happened === "retry") {
       // A press while "Try again" cannot be pressed does nothing.
-      if (reconnecting || asked) return;
+      if (reconnecting || putAway || asked) return;
       asked = true;
       if (resting) show(resting);
       lookForServer();
@@ -146,6 +150,7 @@ export function connectDisconnectedView(
       page.hide();
       putAway = true;
       stopWaitingForExpiry();
+      stopWaitingToLook();
     } else {
       check();
     }

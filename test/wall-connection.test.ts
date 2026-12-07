@@ -1236,6 +1236,84 @@ for (const [later, happen] of [
   });
 }
 
+// #58: a page that was put away stops looking for the server.
+
+test("a disconnected calendar page that was put away sends no pairing-status request and leaves no retry waiting, at that moment and 3 seconds later, whatever happens meanwhile", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+  network.requests[0].fail();
+  await settled();
+  display.clock.advance(1_000);
+
+  page.putAway();
+
+  assert.equal(network.requests.length, 1);
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(3_000);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  assert.equal(display.clock.waiting(), 0);
+  network.comeOnline();
+  page.pressTryAgain();
+  await settled();
+  assert.equal(network.requests.length, 1);
+  assert.equal(display.clock.waiting(), 0);
+  assert.deepEqual(moments.map((each) => each.told), [showJune, "hide"]);
+});
+
+for (const [outcome, end] of [
+  ["a reply that the wall display is paired", (request) => request.reply(200)],
+  ["a reply that the display is not paired", (request) => request.reply(410)],
+  ["a server error reply", (request) => request.reply(500)],
+  ["a failure", (request) => request.fail()],
+] as [string, (request: { reply(status: number): void; fail(): void }) => void][]) {
+  for (const asked of [false, true]) {
+    test(`${outcome} to a request ${asked ? "\"Try again\" asked for" : "nobody asked for"} that was in flight when the disconnected calendar page was put away draws nothing, clears nothing, navigates nowhere and leaves no retry waiting`, async () => {
+      const display = await displayWithSnapshot();
+      const { moments, network, page } = display.openDisconnectedPage();
+      await settled();
+      if (asked) page.pressTryAgain();
+      const kept = display.storage.getItem(snapshotKey);
+      const told = asked ? [showJune, showJuneWhileAsked, "hide"] : [showJune, "hide"];
+      page.putAway();
+      assert.equal(network.requests.length, 1);
+
+      end(network.requests[0]);
+      await settled();
+
+      assert.deepEqual(moments.map((each) => each.told), told);
+      assert.equal(display.storage.getItem(snapshotKey), kept);
+      assert.equal(display.snapshots.wasDisconnected(), true);
+      assert.equal(display.clock.waiting(), 0);
+      display.clock.advance(3_000);
+      await settled();
+      assert.equal(network.requests.length, 1);
+      assert.equal(display.clock.waiting(), 0);
+      assert.deepEqual(moments.map((each) => each.told), told);
+      // A restored page behaves as it does today.
+      page.restore();
+      assert.deepEqual(moments.map((each) => each.told), [...told, "reload"]);
+    });
+  }
+}
+
+test("a disconnected calendar page put away while it clears the snapshot for a server that answered navigates nowhere", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, network, page } = display.openDisconnectedPage();
+  await settled();
+
+  network.requests[0].reply(200);
+  // The reply is read and "Reconnecting" shown, and the snapshot is still being cleared.
+  for (let turn = 0; turn < 3 && moments.length < 2; turn++) await undefined;
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showReconnecting]);
+  page.putAway();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showReconnecting, "hide"]);
+  assert.equal(display.clock.waiting(), 0);
+});
+
 // Every kind of page the connection module has a part in, with what it tells the page and asks the server when the
 // first request is answered and the one 15 seconds later is not.
 const everyView: { view: object; told: string[]; requests: string[] }[] = [
