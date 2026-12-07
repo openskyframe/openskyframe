@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { calendarMonthPattern } from "./calendar-date.ts";
+import { wallCalendarUrl } from "./wall-paths.ts";
+
+// The wall scripts append a month to this: the calendar address of an empty month.
+const monthUrlPrefix = JSON.stringify(wallCalendarUrl(""));
 
 export const wallSnapshotPath = "/wall/snapshot";
 export const wallSnapshotWorkerPath = "/wall/snapshot-worker.js";
@@ -234,7 +238,7 @@ if (liveView && "serviceWorker" in navigator) {
       const calendarRevision = snapshot.revision;
       if (!isCurrent() || !await keepSnapshot(snapshot, requestedAt, true) || !isCurrent()) return false;
       if (snapshot.eventState === "restricted") {
-        leaveLiveView("/wall/calendar?month=" + month);
+        leaveLiveView(${monthUrlPrefix} + month);
       } else if (calendarPage && calendarRevision !== calendarPage.dataset.calendarRevision) {
         leaveLiveView();
       } else if (eventDetails && (snapshot.eventState !== "current" || String(snapshot.canEdit) !== eventDetails.dataset.canEdit)) {
@@ -383,7 +387,7 @@ async function checkConnection() {
     title.textContent = "Reconnecting";
     status.textContent = "Checking calendar access…";
     await clearDisconnectedSnapshot(true);
-    const calendarUrl = month && monthPattern.test(month) ? "/wall/calendar?month=" + month : "/wall/calendar";
+    const calendarUrl = month && monthPattern.test(month) ? ${monthUrlPrefix} + month : "/wall/calendar";
     location.replace(response.status === 200 ? calendarUrl : "/wall");
   } catch {
     // Continue showing the last authorized snapshot while the server is unreachable.

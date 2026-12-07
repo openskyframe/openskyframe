@@ -17,7 +17,8 @@ function monthLink(date: Date, label: string) {
   return isCalendarMonth(month) ? `<a href="${wallCalendarUrl(month)}">${label}</a>` : "";
 }
 
-function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, linkMonth?: string) {
+// A card is rendered once for each day its event occupies, so a linked card takes the day to keep its ids unique.
+function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, link?: { month: string; date: string }) {
   const timing = event.kind === "all-day" ? "All day" : `
     <time datetime="${escapeHtml(event.startsAt)}">${clock.format(new Date(event.startsAt))}</time>
     <span aria-hidden="true">–</span>
@@ -26,18 +27,23 @@ function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, linkMon
     return `<li><strong>Busy</strong><div class="event-timing">${timing}</div></li>`;
   }
   const title = escapeHtml(event.title);
-  const label = linkMonth
-    ? `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, linkMonth))}">${title}</a>`
-    : title;
   const details = [event.location, event.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
-  if (linkMonth && details) {
-    return `<li><strong>${label}</strong>
-    <div class="event-timing">${timing}</div>
-    <details><summary>Details</summary>${details}</details></li>`;
-  }
-  return `<li>${details ? `<details><summary>${label}</summary>${details}</details>` : `<strong>${label}</strong>`}
+  if (!link) {
+    return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
+  }
+  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month));
+  if (!details) {
+    return `<li><strong><a href="${href}">${title}</a></strong>
+    <div class="event-timing">${timing}</div></li>`;
+  }
+  // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
+  // The disclosure is named after its event by reference, so the title is written once.
+  const titleId = escapeHtml(`event-title-${event.id}-${link.date}`);
+  const disclosureId = escapeHtml(`event-disclosure-${event.id}-${link.date}`);
+  return `<li><strong><a id="${titleId}" href="${href}">${title}</a></strong>
+    <div class="event-timing">${timing}</div>
+    <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;
 }
 
 export function wallMonth(timezone: string, requestedMonth: string | null, calendar: WallCalendar, linkEvents = false) {
@@ -64,7 +70,9 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
     const end = allDay ? lastInstant.toISOString().slice(0, 10) : householdDate.format(lastInstant);
     if (start > lastDate || end < firstDate) return [];
     const crossesMidnight = !allDay && start !== householdDate.format(new Date(event.endsAt));
-    return [{ event, start, end, card: eventCard(event, crossesMidnight ? dateAndClock : clock, linkEvents ? period : undefined) }];
+    const card = (date: string) =>
+      eventCard(event, crossesMidnight ? dateAndClock : clock, linkEvents ? { month: period, date } : undefined);
+    return [{ event, start, end, card }];
   });
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
@@ -72,7 +80,7 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
       if (date.getUTCMonth() !== month) return '<td class="outside"></td>';
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
-      const cards = events.filter(({ start, end }) => start <= isoDate && isoDate <= end).map(({ card }) => card);
+      const cards = events.filter(({ start, end }) => start <= isoDate && isoDate <= end).map(({ card }) => card(isoDate));
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
@@ -132,8 +140,8 @@ function calendarDocument(title: string, content: string, script: string, guardL
     .access { margin: 0; color: #405a72; font-weight: 650; }
     .events { margin: 4px 0 0; padding: 0; list-style: none; font-size: .84rem; overflow-wrap: anywhere; }
     .events li { padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; background: #e7eff8; }
-    .events summary { min-height: 44px; padding: 12px 0; cursor: pointer; font-weight: 650; }
-    .events a { display: flex; align-items: center; min-height: 44px; color: #173e68; text-underline-offset: .15em; }
+    .events summary { min-height: 48px; padding: 12px 0; cursor: pointer; font-weight: 650; }
+    .events a { display: flex; align-items: center; min-height: 48px; color: #173e68; text-underline-offset: .15em; }
     .events a:focus-visible, .events summary:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
     .events p { margin: 4px 0; white-space: pre-wrap; }
     .event-timing { color: #334f69; }

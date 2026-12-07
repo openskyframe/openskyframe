@@ -385,6 +385,25 @@ function linkTo(page: string, name: string) {
   return link.replaceAll("&amp;", "&");
 }
 
+test("each day of an event across midnight names its details disclosure after its own title link", async (t) => {
+  const { send, post, wall } = await nativeEventFixture(t);
+  assert.equal((await post("/wall/events", {
+    requestId: "5d0c7f0e-6a55-4c1e-9d55-0a4a1c0e7b11", title: "Night shift", notes: "Bring a lamp", kind: "timed",
+    timezone: "America/Chicago", startsAt: "2027-05-20T22:00", endsAt: "2027-05-21T02:00", month: "2027-05",
+  }, wall)).status, 303);
+  const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  const ids = Array.from(month.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  const disclosures = Array.from(month.matchAll(/<summary id="([^"]+)" aria-labelledby="([^" ]+) ([^"]+)">Details<\/summary>/g));
+  // The picnic on May 14, and the night shift on May 20 and May 21.
+  assert.equal(disclosures.length, 3);
+  const titles = disclosures.map(([, disclosure, title, self]) => {
+    assert.equal(self, disclosure);
+    return month.match(new RegExp(`<a id="${title}" [^>]*>([^<]+)</a>`))?.[1];
+  });
+  assert.deepEqual(titles, ["Family picnic", "Night shift", "Night shift"]);
+});
+
 test("a wall can inspect a native event when it has full-detail visibility", async (t) => {
   const { send, wall, setAccess } = await nativeEventFixture(t);
   await setAccess("public", false);

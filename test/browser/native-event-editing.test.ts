@@ -1,47 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test, type TestContext } from "node:test";
-import type { BrowserContext, Locator, Page } from "playwright-core";
-import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, pairWall, testCertificates } from "./support.ts";
+import { test } from "node:test";
+import type { Locator, Page } from "playwright-core";
+import { pairedEditingWall, pairWall } from "./support.ts";
 
 const june = "/wall/calendar?month=2027-06";
-
-async function pairedEditingWall(t: TestContext) {
-  const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
-  const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
-  const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates };
-  let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
-  const contexts: BrowserContext[] = [];
-  t.after(async () => {
-    for (const context of contexts.reverse()) await context.close();
-    await server?.close();
-    rmSync(directory, { recursive: true, force: true });
-  });
-  server = await startAdministrationServer(configuration);
-  const { origin, setupCode } = server;
-  assert.ok(setupCode);
-  for (const role of ["admin", "wall"]) {
-    contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath));
-  }
-  const admin = await contexts[0].newPage();
-  const wall = await contexts[1].newPage();
-  await claimAndPairWall(admin, wall, origin, setupCode);
-  await admin.getByRole("checkbox", { name: "Allow wall editing" }).check();
-  await admin.getByRole("button", { name: "Save calendar settings" }).click();
-  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
-  return {
-    admin, wall, origin, display: contexts[1],
-    async restartServer() {
-      await server?.close();
-      server = undefined;
-      server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
-    },
-  };
-}
 
 async function addTimedEvent(wall: Page, origin: string, title: string, start: string, end: string, timezone: string) {
   await wall.goto(origin + june);
@@ -58,7 +20,7 @@ function dayCell(page: Page, date: string) {
   return page.getByRole("cell").filter({ has: page.locator(`time.day-number[datetime="${date}"]`) });
 }
 
-test("a paired wall edits an existing timed event, keeps the draft on invalid input, and switches it to all day", { timeout: 90_000 }, async (t) => {
+test("a wall display edits an existing timed event, keeps the draft on invalid input, and switches it to all day", { timeout: 90_000 }, async (t) => {
   const { wall, origin, display, restartServer } = await pairedEditingWall(t);
   await addTimedEvent(wall, origin, "Dentist", "2027-06-05T21:30", "2027-06-05T22:15", "America/New_York");
   const saved = wall.getByRole("status").filter({ hasText: "Event saved." });
@@ -164,7 +126,7 @@ test("revoking a wall display with an edit form or delete confirmation open retu
   assert.equal(await wall.getByRole("status").filter({ hasText: "Event deleted." }).count(), 0);
 });
 
-test("a paired wall opens, edits, saves, and deletes a native event using only the keyboard", { timeout: 90_000 }, async (t) => {
+test("a wall display opens, edits, saves, and deletes a native event using only the keyboard", { timeout: 90_000 }, async (t) => {
   const { wall, origin } = await pairedEditingWall(t);
   await addTimedEvent(wall, origin, "Swim lesson", "2027-06-08T16:00", "2027-06-08T17:00", "America/Chicago");
   await wall.goto(origin + june);
