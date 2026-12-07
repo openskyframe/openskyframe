@@ -85,9 +85,10 @@ Use a regular browser profile that keeps cookies and site data. When that profil
 
 ```bash
 npm ci
-npm run typecheck
-npm test
+npm run check
 ```
+
+`npm run check` runs the typecheck and the application tests; `npm ci` enables a pre-commit hook (`.githooks/pre-commit`) that runs the same command.
 
 For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles.
 
