@@ -30,6 +30,11 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     view.show(state);
   }
 
+  /** The server answered, but not with what was asked for. The draft stays as visible as it was. */
+  function pause() {
+    show("The calendar server is unavailable. " + view.action + " is paused.", { showsDraft, showsCurrentEvent: false });
+  }
+
   const live = keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery(): Record<string, string> {
       if (view.event === undefined) return { month: view.month };
@@ -57,9 +62,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       show("Calendar connection lost. " + view.action + " is unavailable.", { showsDraft, showsCurrentEvent: false });
       return "stay";
     },
-    afterServerError() {
-      show("The calendar server is unavailable. " + view.action + " is paused.", { showsDraft, showsCurrentEvent: false });
-    },
+    afterServerError: pause,
     isSendingChange: () => saving,
     // A form that cannot be sent is waiting for the connection or the permission to come back.
     nextRequestAfter: () => canSubmit ? refreshInterval : retryInterval,
@@ -70,7 +73,15 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     try {
       const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read().body });
       if (reply.status >= 200 && reply.status <= 299) {
-        const applied: { location: string } = JSON.parse(await reply.text());
+        const body = await reply.text();
+        let applied: { location: string };
+        try {
+          applied = JSON.parse(body);
+        } catch {
+          // The server answered, and may have applied the change. The next snapshot reply tells the household.
+          pause();
+          return;
+        }
         live.leave(applied.location);
       } else if (reply.status === 403 || reply.status === 404) {
         // No longer permitted, or no such event: the next snapshot reply says which, and what to show.

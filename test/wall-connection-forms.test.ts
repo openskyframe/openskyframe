@@ -250,6 +250,41 @@ test("a server error reply pauses saving with the draft as typed, without markin
   assert.equal(network.requests.length, 3);
 });
 
+const unreadable = "<html>not a snapshot</html>";
+const savingPaused: FormState = {
+  ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+};
+
+test("a snapshot reply that cannot be read as JSON pauses saving as a server error does, and the form asks again 3 seconds later", async () => {
+  const { display, network, form, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[1].reply(200, unreadable);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form", "show form"]);
+  assert.deepEqual(form.shown, savingPaused);
+  assert.deepEqual(form.fields, typed);
+  assert.equal(moments[2].markedDisconnected, false);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  assert.equal(network.requests[2].sentAt, noon + 18_000);
+
+  network.requests[2].reply(200, snapshotReply({ eventState: "current" }, noon + 18_000));
+  await settled();
+
+  assert.deepEqual(form.shown, savingAllowed);
+  assert.deepEqual(form.fields, typed);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
 test("a reply saying wall editing is off makes the form read-only, and a later one allowing it clears that, the draft as typed throughout", async () => {
   const { display, network, form } = await connectedForm();
   display.clock.advance(15_000);
@@ -472,6 +507,23 @@ test("a save whose snapshot request fails sends no change and shows the connecti
   assert.deepEqual(changeRequests(), []);
 });
 
+test("a save whose snapshot reply cannot be read as JSON sends no change and pauses saving", async () => {
+  const { display, network, page, form, changeRequests } = await connectedForm();
+  page.pressSubmit();
+  await settled();
+
+  network.requests[1].reply(200, unreadable);
+  await settled();
+
+  assert.deepEqual(changeRequests(), []);
+  assert.deepEqual(form.shown, savingPaused);
+  assert.deepEqual(form.fields, typed);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  display.clock.advance(60_000);
+  await settled();
+  assert.deepEqual(changeRequests(), []);
+});
+
 test("pressing save while saving is disabled asks nothing", async () => {
   const { network, page } = await connectedForm();
   network.goOffline();
@@ -607,6 +659,38 @@ test("a change refused because the pairing was revoked ends at pairing with the 
 
   assert.deepEqual(told(moments).slice(3), ["hide", "go to /wall"]);
   assert.equal(moments[4].kept, undefined);
+});
+
+test("a change answered 200 with a body that cannot be read as JSON pauses saving, and the next snapshot reply says the event was changed", async () => {
+  const { display, network, change, form, moments, changeRequests } = await savingForm();
+
+  change.reply(200, unreadable);
+  await settled();
+
+  // The server answered, and may have applied the change: the page stays, and nothing says the change was refused.
+  assert.deepEqual(told(moments), ["reveal", "show form", "show form", "show form"]);
+  assert.deepEqual(form.shown, savingPaused);
+  assert.deepEqual(form.fields, typed);
+  assert.equal(moments[3].markedDisconnected, false);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  assert.equal(form.error, undefined);
+  assert.equal(changeRequests().length, 1);
+
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(network.requests.length, 4);
+  network.requests[3].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(form.shown, {
+    ...savingAllowed, message: "Another wall display changed this event.", buttonReads: "Review current event",
+    checksRequiredFields: false, showsCurrentEvent: false,
+  });
+  assert.deepEqual(form.fields, typed);
+  assert.equal(form.error, undefined);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  assert.equal(changeRequests().length, 1);
+  assert.equal(told(moments).some((instruction) => instruction === "hide" || instruction.startsWith("go to")), false);
 });
 
 test("a change sent as the connection drops is never sent again by the display", async () => {

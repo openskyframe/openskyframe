@@ -26,7 +26,10 @@ export type LivePage = {
   afterReply(reply: SnapshotReply): PageOutcome;
   /** Shows that the connection is lost, once the display has been marked disconnected, and says what becomes of the page. */
   afterConnectionLoss(): PageOutcome;
-  /** Shows that the server answered a snapshot request with an error. Left out, the page stays as it is. */
+  /**
+   * Shows that the server answered a snapshot request with an error, or with a body that is not JSON. Left out, the
+   * page stays as it is.
+   */
   afterServerError?(): void;
   /** Whether the page is sending a change. Nothing else is asked meanwhile. Left out, it never is. */
   isSendingChange?(): boolean;
@@ -95,8 +98,17 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
         live.afterServerError?.();
         return undefined;
       }
-      const snapshot: SnapshotReply = JSON.parse(await reply.text());
-      if (!isCurrent() || !await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
+      const body = await reply.text();
+      if (!isCurrent()) return undefined;
+      let snapshot: SnapshotReply;
+      try {
+        snapshot = JSON.parse(body);
+      } catch {
+        // The server answered, with something that is not a snapshot: a server error, not a lost connection.
+        live.afterServerError?.();
+        return undefined;
+      }
+      if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
       follow(live.afterReply(snapshot));
       return snapshot;
     } catch {

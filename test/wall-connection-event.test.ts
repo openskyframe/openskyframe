@@ -220,6 +220,38 @@ test("a server error reply pauses deleting and hides the reviewed event, without
   assert.equal(display.snapshots.wasDisconnected(), false);
 });
 
+const unreadable = "<html>not a snapshot</html>";
+const deletingPaused: FormState = {
+  ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, showsCurrentEvent: false,
+};
+
+test("a snapshot reply that cannot be read as JSON pauses deleting as a server error does, and the confirmation asks again 3 seconds later", async () => {
+  const { display, network, form, asked, moments } = await askingDeleteConfirmation();
+
+  asked.reply(200, unreadable);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form", "show form"]);
+  assert.deepEqual(moments[2].shown, deletingPaused);
+  assert.equal(moments[2].markedDisconnected, false);
+  assert.equal(form.shown, moments[2].shown);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  assert.equal(network.requests[2].sentAt, noon + 18_000);
+
+  network.requests[2].reply(200, snapshotReply({}, noon + 18_000));
+  await settled();
+
+  assert.deepEqual(form.shown, deletingAllowed);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
 test("a reply saying wall editing is off makes the delete confirmation read-only with deleting disabled", async () => {
   const { form, asked } = await askingDeleteConfirmation();
 
@@ -352,6 +384,30 @@ test("an applied deletion sends the display to the address the server returned",
   display.clock.advance(60_000);
   await settled();
   assert.equal(network.requests.length, 3);
+  assert.equal(deletionRequests().length, 1);
+});
+
+test("a deletion answered 200 with a body that cannot be read as JSON pauses deleting, and the next snapshot reply says the event is gone", async () => {
+  const { display, network, deletion, form, moments, deletionRequests } = await deletingConfirmation();
+
+  deletion.reply(200, unreadable);
+  await settled();
+
+  assert.deepEqual(told(moments).slice(3), ["show form"]);
+  assert.deepEqual(moments[3].shown, deletingPaused);
+  assert.equal(moments[3].markedDisconnected, false);
+  assert.equal(form.shown, moments[3].shown);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  assert.equal(deletionRequests().length, 1);
+
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(network.requests.length, 4);
+  network.requests[3].reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(form.shown, eventGone);
+  assert.equal(display.snapshots.wasDisconnected(), false);
   assert.equal(deletionRequests().length, 1);
 });
 
@@ -658,6 +714,27 @@ test("a server error reply leaves the event details page as it is and the next r
   display.clock.advance(1);
   await settled();
   assert.equal(network.requests.length, 2);
+});
+
+test("a snapshot reply that cannot be read as JSON leaves the event details page as it is and the next request goes out 15 seconds later", async () => {
+  const { display, network, asked, moments } = await askingEventDetails();
+  display.clock.advance(1_000);
+
+  asked.reply(200, "<html>not a snapshot</html>");
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(display.snapshots.lastKept(), undefined);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  display.clock.advance(14_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  assert.equal(network.requests[1].sentAt, noon + 16_000);
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(display.snapshots.wasDisconnected(), false);
 });
 
 test("an event details page the browser puts away is hidden, and one restored from the back-forward cache is told to reload", async () => {
