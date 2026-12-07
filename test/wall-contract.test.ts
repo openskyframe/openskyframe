@@ -73,6 +73,55 @@ test("no markup, request-handling or browser source names a markup hook outside 
   assert.deepEqual(found, []);
 });
 
+// The names by which a script reaches the browser's storage, timers, network and connectivity signals.
+const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setInterval|clearTimeout|clearInterval|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|navigator|onLine)\b|["'`](?:online|offline|storage)["'`]/g;
+// The only source that may use them: the connection module's browser adapters, the service worker, and the
+// wiring that hands the small page behaviours (server address, pairing approval, event type fields) their page.
+const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts"];
+// Node's own use of one of the names: how long the HTTP server lets a socket stay idle.
+const notTheBrowsers: Record<string, string[]> = { "server.ts": ["setTimeout"] };
+
+test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {
+  const files = [...sourceFiles(), declaration];
+  const uses = (file: string) => readFileSync(new URL(file, source), "utf8").match(browserReach) ?? [];
+  for (const file of reachesBrowser) assert.notDeepEqual(uses(file), [], `${file} was expected to reach the browser`);
+
+  const found = files.filter((file) => !reachesBrowser.includes(file)).flatMap((file) =>
+    uses(file).filter((name) => !notTheBrowsers[file]?.includes(name)).map((name) => `${file}: ${name}`));
+
+  assert.deepEqual(found, []);
+});
+
+test("each page shown to a wall display without access carries the hook that clears the kept snapshot", async () => {
+  const { pages } = await rendered();
+
+  for (const name of ["connect", "pairing-code", "display-access-required"]) {
+    assert.equal(pages[name].split(wallHooks.clearCalendarSnapshot).length - 1, 1, name);
+  }
+  const others = Object.keys(pages).filter((name) => pages[name].includes(wallHooks.clearCalendarSnapshot));
+  assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
+});
+
+test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, and the disconnected calendar page's own", async () => {
+  const { pages } = await rendered();
+  const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
+  const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
+
+  assert.deepEqual(scripts, {
+    "add-form": wallScriptAtItsAddress,
+    "connect": wallScriptAtItsAddress,
+    "delete-confirmation": wallScriptAtItsAddress,
+    "delete-confirmation-after-stale-delete": wallScriptAtItsAddress,
+    "disconnected-calendar": ["<script>"],
+    "display-access-required": wallScriptAtItsAddress,
+    "edit-form": wallScriptAtItsAddress,
+    "edit-form-after-stale-save": wallScriptAtItsAddress,
+    "event-details": wallScriptAtItsAddress,
+    "month-view": ["<script>"],
+    "pairing-code": wallScriptAtItsAddress,
+  });
+});
+
 test("a hook gives the selector and the dataset key that browser code finds it by", () => {
   assert.equal(hookSelector(wallHooks.pairedCalendar), "[data-paired-calendar]");
   assert.equal(hookDataKey(wallHooks.pairedCalendar), "pairedCalendar");

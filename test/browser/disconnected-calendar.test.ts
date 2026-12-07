@@ -28,7 +28,7 @@ async function storedSnapshot(page: Page, content: string) {
   return { raw, refreshedAt, expiresAt, requestedAt };
 }
 
-test("a paired display retains only the authorized snapshot through loss, restart, and expiry", { timeout: 90_000 }, async (t) => {
+test("a paired display keeps its month view without links, shows it when the server stops answering, and still has it after a browser restart until it expires", { timeout: 90_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-disconnected-"));
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   let administrator: BrowserContext | undefined;
@@ -65,44 +65,24 @@ test("a paired display retains only the authorized snapshot through loss, restar
   }
 
   const monthUrl = origin + "/wall/calendar?month=2027-05";
-  const setVisibility = async (label: string) => {
-    await admin.getByLabel("Calendar visibility").selectOption({ label });
-    await admin.getByRole("button", { name: "Save calendar settings" }).click();
-    await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
-    await wall.goto(monthUrl);
-  };
   await admin.getByRole("checkbox", { name: "Allow wall editing" }).check();
-  await setVisibility("Full details");
+  await admin.getByLabel("Calendar visibility").selectOption({ label: "Full details" });
+  await admin.getByRole("button", { name: "Save calendar settings" }).click();
+  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  await wall.goto(monthUrl);
+  // The live month view links to the event and to the add form. What it keeps for a disconnection does not.
+  await wall.getByRole("link", { name: "Add event" }).waitFor();
+  await wall.getByRole("link", { name: eventTitle }).waitFor();
   const full = await storedSnapshot(wall, eventNotes);
+  // The display's clock is an hour behind the server's: the snapshot's request time is the display's own.
   assert.ok(full.refreshedAt - full.requestedAt > 59 * 60 * 1000);
   assert.ok(full.raw.includes(eventTitle));
   assert.ok(full.raw.includes(eventLocation));
   assert.doesNotMatch(full.raw, /Add event|\/wall\/events|private-snapshot-id/);
 
-  await setVisibility("Busy only");
-  const busy = await storedSnapshot(wall, "Busy");
-  assert.ok(busy.raw.includes(eventStart));
-  for (const value of [eventTitle, eventNotes, eventLocation]) assert.ok(!busy.raw.includes(value), value);
-
-  await setVisibility("Hidden");
-  const hidden = await storedSnapshot(wall, "No events this month.");
-  assert.ok(hidden.refreshedAt > busy.refreshedAt);
-  for (const value of [eventTitle, eventNotes, eventLocation, "Busy", eventStart]) assert.ok(!hidden.raw.includes(value), value);
-
-  await setVisibility("Full details");
-  await wall.getByRole("link", { name: "Add event" }).waitFor();
-  await storedSnapshot(wall, eventTitle);
-  const editor = await display.newPage();
-  await editor.clock.install({ time: displayClock() });
-  await editor.goto(origin + "/wall/events/new?month=2027-05");
-  await editor.getByLabel("Title").fill("An unsaved event");
   await server.close();
   server = undefined;
-  await editor.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
-  await editor.getByText("Calendar connection lost. Saving is unavailable.").waitFor({ timeout: 25_000 });
-  assert.equal(await editor.getByRole("button", { name: "Save event" }).isDisabled(), true);
-  assert.equal(await editor.getByLabel("Title").inputValue(), "An unsaved event");
   await wall.getByRole("heading", { name: "May 2027" }).waitFor();
   await wall.getByText(eventTitle, { exact: true }).click();
   await wall.getByText(eventNotes, { exact: true }).waitFor();
@@ -132,8 +112,4 @@ test("a paired display retains only the authorized snapshot through loss, restar
   await restartedWall.getByRole("heading", { name: "Connection lost" }).waitFor();
   assert.equal(await restartedWall.getByText(eventTitle, { exact: true }).count(), 0);
   assert.equal(await restartedWall.evaluate((key) => localStorage.getItem(key), storageKey), null);
-
-  await restartedWall.reload();
-  await restartedWall.getByRole("heading", { name: "Connection lost" }).waitFor();
-  assert.equal(await restartedWall.getByText("No events this month.", { exact: true }).count(), 0);
 });

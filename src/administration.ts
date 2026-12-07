@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
+import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
+import { wallSnapshotPath } from "./browser/wall-connection.ts";
+import { wallSnapshotWorkerPath } from "./browser/wall-connection-browser.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   editEventPage, isEventRequestId, newEventPage, readEventFields, savedEventFields, validateEvent, wallEventDeletionPage,
@@ -15,10 +18,7 @@ import {
   connectDisplayPage, newWallEventPath, waitingForDisplayApprovalPage, wallCalendarPath, wallCalendarUrl, wallEventDeletePath,
   wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallScript, wallScriptPath,
 } from "./wall-view.ts";
-
-import {
-  snapshotLifetime, wallSnapshotPath, wallSnapshotWorker, wallSnapshotWorkerPath,
-} from "./wall-snapshot.ts";
+import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", "/wall", wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,

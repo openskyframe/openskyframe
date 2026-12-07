@@ -911,44 +911,69 @@ test("a disconnected calendar page that was put away draws its snapshot again at
   assert.deepEqual(page.screen(), juneScreen);
 });
 
-test("the connection module reaches storage, time, the network and the page only through its adapters", async () => {
-  // The module and the in-memory adapters, linked as they would be for a browser, run where nothing but the
-  // language itself exists: no document, storage, navigator, fetch or timers, and a Date that refuses to tell the time.
-  const source = (file: string) => file === "bare-display.ts"
-    ? 'import { connectWallDisplay } from "./wall-connection.ts";\n'
-      + 'import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "./wall-connection-memory.ts";\n'
-    : readFileSync(new URL("../src/browser/" + file, import.meta.url), "utf8");
-  const sequence = `
-    Date.now = () => { throw new Error("The module read the time without its clock adapter"); };
-    const storage = inMemoryStorage();
-    const clock = inMemoryClock(${noon});
-    const network = inMemoryNetwork(clock);
-    const told = [];
-    const page = inMemoryPage({
-      kind: "month", month: "2027-06", title: "June 2027", calendarHtml: ${JSON.stringify(june)},
-      refreshedAt: ${noon - 20}, revision: "revision-1", requestedAt: ${noon - 30},
-    }, (instruction) => told.push(instruction + " with " + (storage.entries.size === 0 ? "nothing" : "a snapshot") + " kept"));
-    connectWallDisplay({ storage, clock, network, page });
-    (async () => {
-      for (let turn = 0; turn < 50; turn++) await undefined;
-      network.requests[0].reply(200, ${JSON.stringify(snapshotReply(june, noon))});
-      for (let turn = 0; turn < 50; turn++) await undefined;
-      clock.advance(15000);
-      for (let turn = 0; turn < 50; turn++) await undefined;
-      clock.advance(4000);
-      for (let turn = 0; turn < 50; turn++) await undefined;
-      return JSON.stringify({ told, requests: network.requests.map((request) => request.url), globals: Object.keys(globalThis) });
-    })()`;
+// Every kind of page the connection module has a part in, with what it tells the page and asks the server when the
+// first request is answered and the one 15 seconds later is not.
+const everyView: { view: object; told: string[]; requests: string[] }[] = [
+  {
+    view: { kind: "month", month: "2027-06", title: "June 2027", calendarHtml: june, refreshedAt: noon - 20, revision: "revision-1", requestedAt: noon - 30 },
+    told: ["reveal", "hide", disconnectedJune],
+    requests: ["/wall/snapshot?month=2027-06", "/wall/snapshot?month=2027-06"],
+  },
+  {
+    view: { kind: "event-details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true },
+    told: ["reveal", "hide", disconnectedJune],
+    requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
+  },
+  {
+    view: { kind: "form", action: "Saving", month: "2027-06", event: "event-7", address: "/wall/events/edit" },
+    told: ["reveal", "show form", "show form"],
+    requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
+  },
+  {
+    view: { kind: "disconnected", month: "2027-06" },
+    told: [showConnectionLost, showReconnecting, "go to /wall/calendar?month=2027-06"],
+    requests: ["/wall/pairing-status"],
+  },
+  { view: { kind: "without access" }, told: [], requests: [] },
+];
 
-  const outcome = JSON.parse(await runInNewContext(linkBrowserScript("bare-display.ts", source) + sequence, { URLSearchParams }));
+for (const { view, told, requests } of everyView) {
+  test(`on a page of kind "${(view as { kind: string }).kind}" the connection module reaches storage, time, the network and the page only through its adapters`, async () => {
+    // The module and the in-memory adapters, linked as they would be for a browser, run where nothing but the
+    // language itself exists: no document, storage, navigator, fetch or timers, and a Date that refuses to tell the time.
+    const source = (file: string) => file === "bare-display.ts"
+      ? 'import { connectWallDisplay } from "./wall-connection.ts";\n'
+        + 'import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "./wall-connection-memory.ts";\n'
+      : readFileSync(new URL("../src/browser/" + file, import.meta.url), "utf8");
+    const sequence = `
+      Date.now = () => { throw new Error("The module read the time without its clock adapter"); };
+      const storage = inMemoryStorage();
+      const clock = inMemoryClock(${noon});
+      const network = inMemoryNetwork(clock);
+      const page = inMemoryPage(${JSON.stringify(view)});
+      connectWallDisplay({ storage, clock, network, page });
+      (async () => {
+        for (let turn = 0; turn < 50; turn++) await undefined;
+        if (network.requests[0]) network.requests[0].reply(200, ${JSON.stringify({ ...snapshotReply(june, noon), eventState: "current" })});
+        for (let turn = 0; turn < 50; turn++) await undefined;
+        clock.advance(15000);
+        for (let turn = 0; turn < 50; turn++) await undefined;
+        clock.advance(4000);
+        for (let turn = 0; turn < 50; turn++) await undefined;
+        return JSON.stringify({
+          told: page.instructions, requests: network.requests.map((request) => request.url), kept: [...storage.entries.keys()],
+          globals: Object.keys(globalThis),
+        });
+      })()`;
 
-  for (const name of ["document", "localStorage", "navigator", "fetch", "setTimeout", "performance", "location", "addEventListener"]) {
-    assert.equal(outcome.globals.includes(name), false, `${name} exists where the module ran`);
-  }
-  assert.deepEqual(outcome.told, [
-    "reveal with a snapshot kept",
-    "hide with a snapshot kept",
-    disconnectedJune + " with a snapshot kept",
-  ]);
-  assert.deepEqual(outcome.requests, ["/wall/snapshot?month=2027-06", "/wall/snapshot?month=2027-06"]);
-});
+    const outcome = JSON.parse(await runInNewContext(linkBrowserScript("bare-display.ts", source) + sequence, { URLSearchParams }));
+
+    for (const name of ["document", "localStorage", "navigator", "fetch", "setTimeout", "performance", "location", "addEventListener"]) {
+      assert.equal(outcome.globals.includes(name), false, `${name} exists where the module ran`);
+    }
+    assert.deepEqual(outcome.told, told);
+    assert.deepEqual(outcome.requests, requests);
+    // What the module kept went to the storage adapter, which is the only storage there was.
+    assert.equal(outcome.kept.includes(snapshotKey), told.includes(disconnectedJune) || told.includes("show form"));
+  });
+}

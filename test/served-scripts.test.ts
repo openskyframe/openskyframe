@@ -87,11 +87,8 @@ test("every script sent to a wall display's browser is valid JavaScript", async 
     /type annotation left in is not valid JavaScript/);
 });
 
-/**
- * Runs a served page script the way its page would, on a display with the given storage and clock: on a live wall
- * page that none of the wall's behaviours has a part in, or on the disconnected calendar page.
- */
-function openPage(script: string, clock: { now: number }, shows: "live" | "disconnected" = "live", stored = new Map<string, string>()) {
+/** Runs the disconnected calendar page's script the way that page would, on a display with the given storage and clock. */
+function openDisconnectedPage(script: string, clock: { now: number }, stored: Map<string, string>) {
   type Element = Record<string, unknown> & { textContent: string; innerHTML: string; hidden: boolean };
   const elements = new Map<string, Element>();
   const element = (selector: string) => {
@@ -109,7 +106,6 @@ function openPage(script: string, clock: { now: number }, shows: "live" | "disco
     return found;
   };
   const absent = ["[data-paired", "[data-event", "[data-pairing", "[data-clear", "input"];
-  if (shows === "live") absent.push("[data-snapshot");
   const page = createContext({
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },
@@ -139,26 +135,125 @@ const juneSnapshot = {
   refreshedAt: noon + 1_000, expiresAt: noon + 1_000 + day,
 };
 
-test("the script served for a live wall page keeps a snapshot and reads it back", async (t) => {
+const snapshotKey = "openskyframe.disconnectedCalendar";
+
+/**
+ * Runs the wall script the way a live wall page would, on a page that has only the given elements, by selector.
+ * The server is unreachable unless the page is given a `fetch`.
+ */
+function openLiveWallPage(script: string, page: {
+  elements: Record<string, object>;
+  stored?: Map<string, string>;
+  navigator?: object;
+  fetch?: (path: string) => Promise<{ status: number }>;
+}) {
+  const stored = page.stored ?? new Map<string, string>();
+  const opened: string[] = [];
+  const timers: { action: () => void; delay: number }[] = [];
+  const listeners: { type: string; listener: () => void }[] = [];
+  const browser: Record<string, unknown> = {
+    Date,
+    performance: { now: () => 0 },
+    document: { querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
+    location: { search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
+    navigator: page.navigator ?? {},
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    },
+    addEventListener: (type: string, listener: () => void) => { listeners.push({ type, listener }); },
+    setTimeout: (action: () => void, delay: number) => timers.push({ action, delay }),
+    clearTimeout() {},
+    AbortSignal, URLSearchParams,
+    fetch: page.fetch ?? (() => Promise.reject(new TypeError("The server is unreachable"))),
+  };
+  browser.window = browser;
+  runInNewContext(script, browser);
+  /** The browser tells the page that something of this type happened. */
+  const happens = (type: string) => { for (const each of listeners) if (each.type === type) each.listener(); };
+  return { stored, opened, timers, happens };
+}
+
+test("the wall script on the connect page clears the kept snapshot and offers the server address the wall display last used", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
-  const clock = { now: noon };
-  const { page } = openPage(wallScript, clock);
-  clock.now = noon + 2_000;
+  const addressField = { value: "" };
+  const stored = new Map([
+    [snapshotKey, JSON.stringify({ ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 1_000 })],
+    ["openskyframe.serverUrl", origin],
+  ]);
 
-  const kept: boolean = await runInContext(`keepSnapshot(${JSON.stringify(juneSnapshot)}, ${noon + 1_000}, true)`, page);
-  const read: string | undefined = runInContext("JSON.stringify(readSnapshot())", page);
+  openLiveWallPage(wallScript, {
+    elements: { "[data-clear-calendar-snapshot]": {}, 'input[name="serverUrl"]': addressField },
+    stored,
+  });
+  await settled();
 
-  assert.equal(kept, true);
-  assert.deepEqual(read === undefined ? undefined : JSON.parse(read), { ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 2_000 });
+  assert.equal(addressField.value, origin);
+  assert.equal(stored.has(snapshotKey), false);
+});
+
+test("the wall script on the pairing code page installs the disconnected calendar page once and opens the calendar when the wall display is approved", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  const registered: string[] = [];
+  const asked: string[] = [];
+  const answers = [204, 200];
+
+  const { opened, timers } = openLiveWallPage(wallScript, {
+    elements: { "[data-clear-calendar-snapshot]": {}, "[data-pairing-code]": {} },
+    navigator: {
+      serviceWorker: {
+        register(path: string, options: { scope: string }) {
+          registered.push(path + " for " + options.scope);
+          return Promise.reject(new Error("This browser refuses service workers"));
+        },
+        ready: new Promise(() => {}),
+      },
+    },
+    fetch(path) {
+      asked.push(path);
+      return Promise.resolve({ status: answers.shift() ?? 204 });
+    },
+  });
+  await settled();
+
+  assert.deepEqual(registered, ["/wall/snapshot-worker.js for /"]);
+  assert.deepEqual(asked, ["/wall/pairing-status"]);
+  assert.deepEqual(opened, []);
+  assert.deepEqual(timers.map((timer) => timer.delay), [3000]);
+
+  timers[0].action();
+  await settled();
+
+  assert.deepEqual(asked, ["/wall/pairing-status", "/wall/pairing-status"]);
+  assert.deepEqual(opened, ["/wall/calendar"]);
+});
+
+test("the wall script on an event editor shows the time fields of the chosen event type, and again when the browser shows the page", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  const timed = { hidden: false, disabled: false, dataset: { eventKind: "timed" } };
+  const allDay = { hidden: false, disabled: false, dataset: { eventKind: "all-day" } };
+  const eventType = { value: "all-day", addEventListener() {} };
+  const editor = {
+    querySelector: (selector: string) => selector === 'select[name="kind"]' ? eventType : null,
+    querySelectorAll: (selector: string) => selector === "[data-event-kind]" ? [timed, allDay] : [],
+  };
+
+  const { happens } = openLiveWallPage(wallScript, { elements: { "[data-event-editor]": editor } });
+
+  assert.deepEqual([timed.hidden, timed.disabled, allDay.hidden, allDay.disabled], [true, true, false, false]);
+  // The browser restores the page with the other event type chosen.
+  eventType.value = "timed";
+  happens("pageshow");
+  assert.deepEqual([timed.hidden, timed.disabled, allDay.hidden, allDay.disabled], [false, false, true, true]);
 });
 
 test("the script of the disconnected calendar page the service worker delivers shows the kept snapshot and records that it looked", async (t) => {
   const [script, ...others] = inlineScripts((await servedToWallDisplay(t)).disconnectedPage);
   assert.deepEqual(others, []);
-  const snapshotKey = "openskyframe.disconnectedCalendar";
   const stored = new Map([[snapshotKey, JSON.stringify({ ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 1_000 })]]);
 
-  const { element } = openPage(script, { now: noon + 2_000 }, "disconnected", stored);
+  const { element } = openDisconnectedPage(script, { now: noon + 2_000 }, stored);
   await settled();
 
   assert.equal(element("h1").textContent, "June 2027");

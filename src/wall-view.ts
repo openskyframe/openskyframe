@@ -1,10 +1,23 @@
 import { adminPage, errorMessage } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
-import { hookSelector, wallHooks } from "./browser/wall-markup.ts";
+import { wallHooks } from "./browser/wall-markup.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
-import { wallConnectionEntry, wallConnectionStart, wallSnapshotWorkerPath } from "./wall-snapshot.ts";
 
-export * from "./wall-paths.ts";
+// The wall display's addresses, as the server's pages and request handling build them.
+export const wallCalendarPath = "/wall/calendar";
+export const wallEventsPath = "/wall/events";
+export const newWallEventPath = wallEventsPath + "/new";
+export const wallEventDetailsPath = wallEventsPath + "/view";
+export const wallEventEditPath = wallEventsPath + "/edit";
+export const wallEventDeletePath = wallEventsPath + "/delete";
+
+export function wallCalendarUrl(month: string) {
+  return `${wallCalendarPath}?month=${month}`;
+}
+
+export function wallEventUrl(path: string, id: string, month: string) {
+  return `${path}?${new URLSearchParams({ event: id, month })}`;
+}
 
 export const wallScriptPath = "/wall/client.js";
 
@@ -27,38 +40,6 @@ export function waitingForDisplayApprovalPage(code: string) {
     <a href="/wall">Check approval</a>`, wallScriptPath);
 }
 
-// These page behaviours and the connection module are browser source (ADR-0013), linked together so that a module
-// they share is in the script once. What follows hands each of them its page.
-const wallPageBehaviours = linkBrowserScript(["server-address.ts", "pairing-approval.ts", "event-type-fields.ts", wallConnectionEntry]);
-
-export const wallScript = wallPageBehaviours + `
-rememberServerAddress({
-  origin: location.origin,
-  showsMonthView: document.querySelector("${hookSelector(wallHooks.pairedCalendar)}") !== null,
-  addressField: document.querySelector('input[name="serverUrl"]'),
-  storage: () => localStorage,
-});
-
-if (document.querySelector("${hookSelector(wallHooks.pairingCode)}")) {
-  // The disconnected calendar page is installed while the display waits, so that it is there once the display is paired.
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register(${JSON.stringify(wallSnapshotWorkerPath)}, { scope: "/" }).catch(() => {
-      // Pairing does not depend on it.
-    });
-  }
-  awaitPairingApproval({
-    request: (path) => fetch(path),
-    open: (address) => location.replace(address),
-    later: (action, delay) => { setTimeout(action, delay); },
-  });
-}
-
-const eventEditor = document.querySelector("${hookSelector(wallHooks.eventEditor)}");
-if (eventEditor) {
-  showEventTypeFields({
-    eventType: eventEditor.querySelector('select[name="kind"]'),
-    timingFields: eventEditor.querySelectorAll("${hookSelector(wallHooks.eventKind)}"),
-    whenPageShown: (listener) => window.addEventListener("pageshow", listener),
-  });
-}
-` + wallConnectionStart;
+// Every live wall page runs the same script: the small page behaviours and the connection module, which are browser
+// source (ADR-0013), linked together with the line that hands them the page.
+export const wallScript = linkBrowserScript("wall-page-behaviours.ts") + "\nstartWallPage(globalThis);\n";
