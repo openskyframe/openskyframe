@@ -876,6 +876,30 @@ test("a change answered 200 with a body that cannot be read as JSON pauses savin
   assert.equal(told(moments).some((instruction) => instruction === "hide" || instruction.startsWith("go to")), false);
 });
 
+// #56: the browser cancels a page's requests in flight when it starts to leave the page.
+test("a change request cancelled as the form is about to leave shows no lost connection, is never sent again, and the form asks again 3 seconds later", async () => {
+  const { display, page, change, form, snapshotRequests, changeRequests } = await savingForm();
+  const shownWhileSending = form.shown;
+  const asked = snapshotRequests().length;
+
+  page.startLeaving();
+  change.cancel();
+  await settled();
+
+  assert.deepEqual(form.shown, shownWhileSending);
+  assert.deepEqual(form.fields, typed);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  // The browser did not leave after all: the next snapshot reply tells the household what became of the event.
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(snapshotRequests().length, asked);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(snapshotRequests().length, asked + 1);
+  assert.equal(changeRequests().length, 1);
+});
+
 test("a change sent as the connection drops is never sent again by the display", async () => {
   const { display, network, change, form, changeRequests } = await savingForm();
 

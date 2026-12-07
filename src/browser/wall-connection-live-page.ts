@@ -79,6 +79,18 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     follow(live.afterConnectionLoss());
   }
 
+  /** A request had no answer: the connection is lost, unless the browser cancelled the request as it started to leave. */
+  function requestFailed() {
+    if (aboutToLeave) {
+      // The page stays as it is: a lost connection would replace the page the browser is leaving for.
+      aboutToLeave = false;
+      askAgainSoon = true;
+      if (!asking && !leaving) waitForNextRequest();
+    } else {
+      loseConnection();
+    }
+  }
+
   /** The pairing was revoked: nothing of the calendar may remain on screen or in storage when the pairing page opens. */
   async function returnToPairing() {
     startLeaving();
@@ -118,15 +130,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
       follow(live.afterReply(snapshot));
       return snapshot;
     } catch {
-      if (!isCurrent()) return undefined;
-      if (aboutToLeave) {
-        // The page stays as it is: a lost connection would replace the page the browser is leaving for.
-        aboutToLeave = false;
-        askAgainSoon = true;
-        if (!asking) waitForNextRequest();
-      } else {
-        loseConnection();
-      }
+      if (isCurrent()) requestFailed();
       return undefined;
     }
   }
@@ -196,6 +200,6 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     isLeaving: () => leaving,
     askServer,
     leave,
-    loseConnection,
+    requestFailed,
   };
 }

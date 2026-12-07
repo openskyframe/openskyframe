@@ -151,7 +151,8 @@ export function connectDisconnectedView(
       putAway = true;
       stopWaitingForExpiry();
       stopWaitingToLook();
-    } else {
+    } else if (happened !== "about to leave") {
+      // Shown, or its visibility changed. A page about to leave has nothing to do: only a live wall page acts on that.
       check();
     }
   });

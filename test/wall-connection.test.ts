@@ -1310,6 +1310,27 @@ test("a disconnected calendar page looks at its snapshot again when the browser 
   }
 });
 
+// #56: only a live wall page acts on it. The snapshot is looked at again when the page is shown or its timer comes due.
+test("a disconnected calendar page about to leave draws nothing and asks nothing, shown or put away", async () => {
+  for (const putAway of [false, true]) {
+    const display = await displayWithSnapshot();
+    const { moments, page, network } = display.openDisconnectedPage();
+    await settled();
+    if (putAway) page.putAway();
+    const told = moments.length;
+    const asked = network.requests.length;
+    // Past its 24 hours with no timer run: looking at the snapshot now would blank the calendar.
+    display.clock.setBack(-day);
+
+    page.startLeaving();
+    await settled();
+
+    assert.equal(moments.length, told);
+    assert.equal(network.requests.length, asked);
+    assert.equal(display.storage.entries.has(snapshotKey), true);
+  }
+});
+
 test("a disconnected calendar page the browser puts away hides its calendar, and one restored from the back-forward cache is told to reload", async () => {
   const display = await displayWithSnapshot();
   const { moments, page } = display.openDisconnectedPage();

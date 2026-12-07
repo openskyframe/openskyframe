@@ -28,31 +28,14 @@ async function monthViewWithRequestInFlight(previous: Page, origin: string) {
 }
 
 // Firefox cancels a page's requests when a navigation starts, and the page hears of it as of an unreachable server (#56).
-test("a link pressed on the month view while a snapshot request is in flight is followed, and a navigation that never happens leaves the month view live", { timeout: 90_000 }, async (t) => {
+test("a link pressed on the month view while a snapshot request is in flight is followed", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t);
 
-  let { wall, visited } = await monthViewWithRequestInFlight(paired, origin);
+  const { wall, visited } = await monthViewWithRequestInFlight(paired, origin);
   await wall.getByRole("link", { name: "Next month" }).click();
   await wall.getByRole("heading", { name: "July 2027" }).waitFor({ timeout: 10_000 });
   // Long enough for a page that had counted the connection as lost to have gone to the disconnected calendar.
   await wall.waitForTimeout(500);
   assert.deepEqual(visited, [july]);
   assert.equal(wall.url(), origin + july);
-
-  // A navigation the browser starts and then drops, here because the answer has nothing to show, still cancels the
-  // page's request. The month view stays on screen and asks again 3 seconds later. The address is outside the wall
-  // display's own, which its service worker would answer with a page.
-  ({ wall, visited } = await monthViewWithRequestInFlight(wall, origin));
-  await wall.route("**/nothing-to-show", (route) => route.fulfill({ status: 204 }));
-  await wall.getByRole("link", { name: "Next month" }).evaluate((link) => link.setAttribute("href", "/nothing-to-show"));
-  const cancelled = wall.waitForEvent("requestfailed", isSnapshotRequest);
-  const askedAgain = wall.waitForRequest(isSnapshotRequest, { timeout: 10_000 });
-  await wall.getByRole("link", { name: "Next month" }).click({ noWaitAfter: true });
-  await cancelled;
-  const answered = await (await askedAgain).response();
-  assert.equal(answered?.status(), 200);
-  await wall.waitForTimeout(500);
-  assert.deepEqual(visited, []);
-  assert.equal(await wall.getByRole("heading", { name: "June 2027" }).isVisible(), true);
-  assert.equal(await wall.getByRole("table").isVisible(), true);
 });

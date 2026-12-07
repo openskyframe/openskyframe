@@ -106,7 +106,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       }
     } catch {
       // The change may or may not have reached the server. The next snapshot reply tells the household.
-      live.loseConnection();
+      live.requestFailed();
     }
   }
 
