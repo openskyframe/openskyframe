@@ -1,4 +1,6 @@
-export const calendarMonthPattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
+import { calendarMonthPattern } from "./browser/calendar-month.ts";
+
+export { calendarMonthPattern };
 const datePattern = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 const localTimePattern = /^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const hour = 60 * 60 * 1000;

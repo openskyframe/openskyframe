@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { calendarMonthPattern } from "./calendar-date.ts";
+import { linkBrowserScript } from "./browser-script.ts";
+import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import { wallCalendarUrl } from "./wall-paths.ts";
 
 // The wall scripts append a month to this: the calendar address of an empty month.
@@ -7,106 +8,34 @@ const monthUrlPrefix = JSON.stringify(wallCalendarUrl(""));
 
 export const wallSnapshotPath = "/wall/snapshot";
 export const wallSnapshotWorkerPath = "/wall/snapshot-worker.js";
-export const snapshotLifetime = 24 * 60 * 60 * 1000;
+export { snapshotLifetime };
 
 const networkTimeout = 4000;
 const reconnectDelay = 3000;
-const snapshotStorage = `
-const snapshotKey = "openskyframe.disconnectedCalendar";
-const snapshotLifetime = ${snapshotLifetime};
-const invalidationKey = snapshotKey + ".invalidatedAt";
-const disconnectedKey = snapshotKey + ".disconnected";
-const monthPattern = ${calendarMonthPattern};
-
-function withSnapshotLock(action) {
-  return navigator.locks ? navigator.locks.request(snapshotKey, action) : Promise.resolve().then(action);
-}
-
-function validSnapshot(value) {
-  return value?.version === 1 && typeof value.title === "string" && typeof value.calendarHtml === "string"
-    && (value.month === undefined || (typeof value.month === "string" && monthPattern.test(value.month)))
-    && Number.isSafeInteger(value.refreshedAt) && value.refreshedAt > 0
-    && Number.isSafeInteger(value.expiresAt) && value.expiresAt - value.refreshedAt === snapshotLifetime;
-}
-
-function readSnapshot() {
-  try {
-    const value = JSON.parse(localStorage.getItem(snapshotKey));
-    const invalidatedAt = Number(localStorage.getItem(invalidationKey)) || 0;
-    if (validSnapshot(value) && Number.isSafeInteger(value.requestedAt) && value.requestedAt > invalidatedAt
-      && Number.isSafeInteger(value.checkedAt) && value.checkedAt >= value.requestedAt
-      && value.checkedAt - value.requestedAt < snapshotLifetime) return value;
-  } catch {
-    // A display with unavailable or corrupt storage has no usable snapshot.
-  }
-  return undefined;
-}
-
-function clearSnapshot() {
-  try { localStorage.removeItem(snapshotKey); } catch { /* Storage can be disabled. */ }
-}
-function invalidateSnapshot(cutoff = Date.now()) {
-  try {
-    const invalidatedAt = Number(localStorage.getItem(invalidationKey)) || 0;
-    localStorage.setItem(invalidationKey, String(Math.max(cutoff, invalidatedAt)));
-    localStorage.removeItem(disconnectedKey);
-  } catch { /* Storage can be disabled. */ }
-  clearSnapshot();
-}
-
-function markDisconnected() {
-  try { localStorage.setItem(disconnectedKey, String(Date.now())); } catch { /* Storage can be disabled. */ }
-}
-
-function wasDisconnected() {
-  try { return localStorage.getItem(disconnectedKey) !== null; } catch { return false; }
-}
+// The snapshot rules are browser source (ADR-0013). What follows hands them the display's storage, lock and clock
+// under the names the rest of these scripts use.
+const snapshotStorage = linkBrowserScript("calendar-snapshot.ts") + `
+const monthPattern = calendarMonthPattern;
+const {
+  keep: keepSnapshot, read: readSnapshot, lastKept: lastKeptSnapshot, clear: clearSnapshot,
+  clearDisconnected: clearDisconnectedSnapshot, markDisconnected, wasDisconnected, withLock: withSnapshotLock,
+} = snapshotStore({
+  storage: {
+    getItem: (key) => localStorage.getItem(key),
+    setItem: (key, value) => localStorage.setItem(key, value),
+    removeItem: (key) => localStorage.removeItem(key),
+  },
+  lock: (name, action) => navigator.locks ? navigator.locks.request(name, action) : Promise.resolve().then(action),
+  now: () => Date.now(),
+});
 
 // A disconnected calendar snapshot is read-only, so its events do not link anywhere.
 function unwrapLinks(root) {
   for (const link of root.querySelectorAll("a")) link.replaceWith(...link.childNodes);
 }
-
-function clearDisconnectedSnapshot(always = false) {
-  return withSnapshotLock(() => {
-    if (!always && !wasDisconnected()) return false;
-    invalidateSnapshot();
-    return true;
-  }).catch(() => false);
-}
 `;
 
 export const wallSnapshotRefreshScript = snapshotStorage + `
-function keepSnapshot(snapshot, requestedAt, authorizedRefresh = false) {
-  return withSnapshotLock(() => {
-    const now = Date.now();
-    if (!validSnapshot(snapshot) || now < requestedAt || now - requestedAt >= snapshotLifetime) return false;
-    try {
-      const invalidatedAt = Number(localStorage.getItem(invalidationKey)) || 0;
-      if (requestedAt <= invalidatedAt) return false;
-      const previous = readSnapshot();
-      if (previous && now < previous.checkedAt) {
-        clearSnapshot();
-        return false;
-      }
-      if (previous && requestedAt < previous.requestedAt) return false;
-      const disconnectedAt = localStorage.getItem(disconnectedKey);
-      if (disconnectedAt !== null) {
-        if (!authorizedRefresh || requestedAt <= Number(disconnectedAt)) return false;
-        // Purge the disconnected view and retain the fresh authorization in the same storage lock.
-        invalidateSnapshot(requestedAt - 1);
-      }
-
-      // The server's clock labels the refresh. The browser measures its lifetime from request start.
-      const { version, title, month, calendarHtml, refreshedAt, expiresAt } = snapshot;
-      localStorage.setItem(snapshotKey, JSON.stringify({
-        version, title, month, calendarHtml, refreshedAt, expiresAt, requestedAt, checkedAt: now,
-      }));
-    } catch { /* The live calendar remains usable if snapshots cannot be stored. */ }
-    return true;
-  });
-}
-
 if (document.querySelector("[data-clear-calendar-snapshot]")) clearDisconnectedSnapshot(true);
 const calendarPage = document.querySelector("[data-paired-calendar]");
 const wallMutation = document.querySelector("[data-event-mutation]");
@@ -377,7 +306,7 @@ async function checkConnection() {
     });
     if (![200, 204, 410].includes(response.status)) return;
 
-    const month = readSnapshot()?.month ?? new URLSearchParams(location.search).get("month");
+    const month = lastKeptSnapshot()?.month ?? new URLSearchParams(location.search).get("month");
     reconnecting = true;
     clearTimeout(expiryTimer);
     calendar.replaceChildren();
@@ -419,7 +348,7 @@ function updateDisconnectedView() {
   const snapshot = readSnapshot();
   const now = Date.now();
   const clockWentBack = now - firstWallTime + 1000 < performance.now() - firstMonotonicTime;
-  if (!snapshot || clockWentBack || now < snapshot.checkedAt || now - snapshot.requestedAt >= snapshotLifetime) {
+  if (!snapshot || clockWentBack) {
     showConnectionLoss();
     return;
   }
