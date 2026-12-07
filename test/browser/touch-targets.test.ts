@@ -1,18 +1,31 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
-import type { BrowserContext, Locator } from "playwright-core";
-import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, testCertificates } from "./support.ts";
+import type { Locator } from "playwright-core";
+import { pairedEditingWall } from "./support.ts";
 
-const minimumTarget = 44;
+// DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
+const minimumTarget = 48;
 
 async function target(control: Locator) {
   const box = await control.boundingBox();
   assert.ok(box, "Expected a rendered control");
   return box;
+}
+
+// The name aria-labelledby gives a control: the text of each referenced element, in order.
+function labelledName(control: Locator) {
+  return control.evaluate((element) => (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean)
+    .map((id) => {
+      const referenced = document.querySelectorAll(`[id="${CSS.escape(id)}"]`);
+      return referenced.length === 1 ? referenced[0].textContent?.trim() : `<${referenced.length} elements with id ${id}>`;
+    }).join(" "));
+}
+
+function assertTouchSized(...boxes: Awaited<ReturnType<typeof target>>[]) {
+  for (const box of boxes) {
+    assert.ok(box.height >= minimumTarget, `Expected a target at least ${minimumTarget}px high, got ${box.height}px`);
+    assert.ok(box.width >= minimumTarget, `Expected a target at least ${minimumTarget}px wide, got ${box.width}px`);
+  }
 }
 
 async function assertKeyboardFocusIsVisible(control: Locator) {
@@ -27,30 +40,8 @@ async function assertKeyboardFocusIsVisible(control: Locator) {
 }
 
 test("opening, expanding, editing and deleting an event are separate touch targets", { timeout: 90_000 }, async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "openskyframe-touch-targets-"));
-  let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
-  let administrator: BrowserContext | undefined;
-  let display: BrowserContext | undefined;
-  t.after(async () => {
-    await display?.close();
-    await administrator?.close();
-    await server?.close();
-    rmSync(directory, { recursive: true, force: true });
-  });
-
-  const certificates = testCertificates(directory);
-  server = await startAdministrationServer({ directory: join(directory, "data"), host: "127.0.0.1", port: 0, ...certificates });
-  const { origin, setupCode } = server;
-  assert.ok(setupCode);
-  administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
-  display = await launchTrustedFirefox(join(directory, "wall-firefox"), certificates.caPath);
-  const admin = await administrator.newPage();
-  const wall = await display.newPage();
+  const { wall, origin, display } = await pairedEditingWall(t);
   await wall.setViewportSize({ width: 1920, height: 1080 });
-  await claimAndPairWall(admin, wall, origin, setupCode);
-  await admin.getByRole("checkbox", { name: "Allow wall editing" }).check();
-  await admin.getByRole("button", { name: "Save calendar settings" }).click();
-  await admin.getByText("Calendar settings saved.").waitFor();
 
   const june = origin + "/wall/calendar?month=2027-06";
   await wall.goto(june);
@@ -70,11 +61,11 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   const monthUrl = wall.url();
   assert.equal(await wall.locator("summary a").count(), 0);
   assert.equal(await disclosure.count(), 1);
+  // The visible text stays "Details"; the accessible name says which event it expands.
+  assert.equal(await disclosure.innerText(), "Details");
+  assert.equal(await labelledName(disclosure), "Picnic Details");
   const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure)];
-  for (const box of [linkBox, disclosureBox]) {
-    assert.ok(box.height >= minimumTarget, `Expected a target at least ${minimumTarget}px high, got ${box.height}px`);
-    assert.ok(box.width >= minimumTarget, `Expected a target at least ${minimumTarget}px wide, got ${box.width}px`);
-  }
+  assertTouchSized(linkBox, disclosureBox);
   assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
   assert.equal(await notes.isVisible(), false);
   await assertKeyboardFocusIsVisible(eventLink);
@@ -93,10 +84,7 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   const deletion = wall.getByRole("link", { name: "Delete", exact: true });
   const back = wall.getByRole("link", { name: "Return to calendar" });
   const [editBox, deleteBox, backBox] = [await target(edit), await target(deletion), await target(back)];
-  for (const box of [editBox, deleteBox, backBox]) {
-    assert.ok(box.height >= minimumTarget, `Expected a target at least ${minimumTarget}px high, got ${box.height}px`);
-    assert.ok(box.width >= minimumTarget, `Expected a target at least ${minimumTarget}px wide, got ${box.width}px`);
-  }
+  assertTouchSized(editBox, deleteBox, backBox);
   const besideGap = deleteBox.x - (editBox.x + editBox.width);
   const belowGap = deleteBox.y - (editBox.y + editBox.height);
   assert.ok(Math.max(besideGap, belowGap) >= 8, "Expected visible spacing between Edit and Delete");

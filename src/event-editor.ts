@@ -46,14 +46,15 @@ function eventTimezones(savedTimezone?: string | null) {
     : householdTimezones;
 }
 
+// Editing passes the saved event, which keeps its id and may keep a timezone the household list does not offer.
 export function validateEvent(
-  fields: EventFields, householdTimezone: string, existingId?: string, savedTimezone?: string | null,
+  fields: EventFields, householdTimezone: string, saved?: Pick<NativeEvent, "id" | "timezone">,
 ): { event: NativeEvent; calendarDate: string } | { error: string } {
   const { requestId, kind, timezone, date } = fields;
   const title = fields.title.trim();
   const notes = fields.notes.trim();
   const location = fields.location.trim();
-  if (existingId === undefined && !isEventRequestId(requestId)) {
+  if (!saved && !isEventRequestId(requestId)) {
     return { error: "The save request is invalid. Try saving again." };
   }
   if (!title || title.length > titleLimit || notes.length > notesLimit || location.length > locationLimit) {
@@ -64,7 +65,7 @@ export function validateEvent(
     return { error: "Remove null characters from the event details." };
   }
 
-  const details = { id: existingId ?? requestId, title, notes, location };
+  const details = { id: saved?.id ?? requestId, title, notes, location };
   if (kind === "all-day") {
     if (isCalendarDate(date)) {
       const end = nextCalendarDate(date);
@@ -74,7 +75,7 @@ export function validateEvent(
     }
     return { error: "Choose a valid date for the all-day event." };
   }
-  if (kind !== "timed" || !eventTimezones(savedTimezone).includes(timezone)) return { error: "Choose a valid event type and timezone." };
+  if (kind !== "timed" || !eventTimezones(saved?.timezone).includes(timezone)) return { error: "Choose a valid event type and timezone." };
 
   const { startsAt, endsAt } = timedEventRange(fields.startsAt, fields.endsAt, timezone);
   if (!startsAt || !endsAt || !isCalendarDate(startsAt.slice(0, 10)) || !isCalendarDate(endsAt.slice(0, 10))) {
@@ -146,12 +147,12 @@ function mutationError(error?: string) {
   return `<p class="error" role="alert" data-mutation-error${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
 }
 
-export function wallEventDeletionPage(view: EventView, { conflict = false } = {}) {
+export function wallEventDeletionPage(view: EventView, { stale = false } = {}) {
   const { event, month } = view;
   const back = wallEventUrl(wallEventDetailsPath, event.id, month);
   const action = wallEventUrl(wallEventDeletePath, event.id, month);
   return adminPage("Delete event", `
-    ${mutationError(conflict ? "Another wall display changed this event. Review the current event before confirming deletion." : undefined)}
+    ${mutationError(stale ? "Another wall display changed this event. Review the current event before confirming deletion." : undefined)}
     <div data-reviewed-event>
       <h2>${escapeHtml(event.title)}</h2>
       ${eventDetails(view)}

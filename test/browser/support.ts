@@ -1,7 +1,11 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { firefox, type Page } from "playwright-core";
+import type { TestContext } from "node:test";
+import { firefox, type BrowserContext, type Page } from "playwright-core";
+import { startAdministrationServer } from "../../src/server.ts";
 
 export function testCertificates(directory: string, serverHost = "127.0.0.1") {
   const openssl = (...args: string[]) => execFileSync("openssl", args, { cwd: directory, stdio: "ignore" });
@@ -57,4 +61,39 @@ export async function pairWall(admin: Page, wall: Page, origin: string) {
   await admin.getByRole("button", { name: "Approve display" }).click();
   await admin.getByRole("status").filter({ hasText: "Wall display approved" }).waitFor();
   await wall.locator("[data-paired-calendar]").waitFor();
+}
+
+// A server with a claimed household and one approved wall display that is allowed to edit the native calendar.
+export async function pairedEditingWall(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
+  const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
+  const certificates = testCertificates(directory, host);
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates };
+  let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
+  const contexts: BrowserContext[] = [];
+  t.after(async () => {
+    for (const context of contexts.reverse()) await context.close();
+    await server?.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  server = await startAdministrationServer(configuration);
+  const { origin, setupCode } = server;
+  assert.ok(setupCode);
+  for (const role of ["admin", "wall"]) {
+    contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath));
+  }
+  const admin = await contexts[0].newPage();
+  const wall = await contexts[1].newPage();
+  await claimAndPairWall(admin, wall, origin, setupCode);
+  await admin.getByRole("checkbox", { name: "Allow wall editing" }).check();
+  await admin.getByRole("button", { name: "Save calendar settings" }).click();
+  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  return {
+    admin, wall, origin, display: contexts[1],
+    async restartServer() {
+      await server?.close();
+      server = undefined;
+      server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
+    },
+  };
 }

@@ -223,7 +223,8 @@ export function openAdministration({ directory, origin }: { directory: string; o
     month: string;
     id: string;
     form?: URLSearchParams;
-    confirm(month: string, kind: EventReceiptKind): Response;
+    // Issues the receipt for an applied change and sends the display to the calendar that shows it.
+    respondWithReceipt(month: string, kind: EventReceiptKind): Response;
   }
 
   async function openSavedWallEvent(
@@ -239,7 +240,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (access.status === "restricted") return restrictedEvent(month);
     return respond({
       display, timezone, month, id, form,
-      confirm(receiptMonth, kind) {
+      respondWithReceipt(receiptMonth, kind) {
         const location = issueEventReceipt(display, receiptMonth, kind);
         return acceptsJson ? Response.json({ location }, { headers }) : redirect(location);
       },
@@ -261,22 +262,22 @@ export function openAdministration({ directory, origin }: { directory: string; o
     };
   }
 
-  // The response to a change the store did not apply, given how this route shows a conflict.
-  function refusedChange(result: WallEventChange, current: EventView, conflict: (current: EventView) => Response) {
+  // The response to a change the store did not apply, given how this route shows an event that changed since it was read.
+  function refusedChange(result: WallEventChange, current: EventView, staleRevision: (current: EventView) => Response) {
     if (result.status === "denied") return readOnlyCalendar(current.month);
     if (result.status === "missing") return missingEvent(current.month);
-    if (result.status === "conflict") return conflict({ ...current, event: result.event });
+    if (result.status === "stale") return staleRevision({ ...current, event: result.event });
     return undefined;
   }
 
-  const deleteWallEvent = changingWallEvent(({ display, id, month, form, confirm }, current) => {
+  const deleteWallEvent = changingWallEvent(({ display, id, month, form, respondWithReceipt }, current) => {
     if (!form) return wallHtml(wallEventDeletionPage(current));
     const result = store.deleteWallEvent(display, id, form.get("revision") ?? "");
-    return refusedChange(result, current, (changed) => wallHtml(wallEventDeletionPage(changed, { conflict: true }), 409))
-      ?? confirm(month, "deleted");
+    return refusedChange(result, current, (changed) => wallHtml(wallEventDeletionPage(changed, { stale: true }), 409))
+      ?? respondWithReceipt(month, "deleted");
   });
 
-  const editWallEvent = changingWallEvent(({ display, timezone, id, month, form, confirm }, current) => {
+  const editWallEvent = changingWallEvent(({ display, timezone, month, form, respondWithReceipt }, current) => {
     if (!supportsEventEditing(current.event)) {
       return wallHtml(adminPage("Editing unavailable", `
         <p>This all-day event spans several days.</p>
@@ -286,15 +287,15 @@ export function openAdministration({ directory, origin }: { directory: string; o
 
     const fields = readEventFields(form, timezone);
     const revision = form.get("revision") ?? "";
-    const conflict = (changed: EventView) => wallHtml(editEventPage(fields, changed, {
+    const staleRevision = (changed: EventView) => wallHtml(editEventPage(fields, changed, {
       error: "Another wall display changed this event. Review the current event before saving your changes.",
       showCurrent: true,
     }), 409);
-    if (revision !== current.event.revision) return conflict(current);
-    const validated = validateEvent(fields, timezone, id, current.event.timezone);
+    if (revision !== current.event.revision) return staleRevision(current);
+    const validated = validateEvent(fields, timezone, current.event);
     if ("error" in validated) return wallHtml(editEventPage(fields, current, { error: validated.error }), 400);
     const result = store.updateWallEvent(display, validated.event, revision);
-    return refusedChange(result, current, conflict) ?? confirm(validated.calendarDate.slice(0, 7), "saved");
+    return refusedChange(result, current, staleRevision) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
   });
 
   async function handleWall(request: Request, url: URL) {
@@ -322,13 +323,13 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const openingCalendar = request.method === "GET" && path === wallCalendarPath;
     const refreshingSnapshot = request.method === "GET" && path === wallSnapshotPath;
     const readingOrSubmitting = request.method === "GET" || request.method === "POST";
-    const savedEvent = request.method === "GET" && path === wallEventDetailsPath ? showWallEvent
+    const savedEventHandler = request.method === "GET" && path === wallEventDetailsPath ? showWallEvent
       : readingOrSubmitting && path === wallEventEditPath ? editWallEvent
       : readingOrSubmitting && path === wallEventDeletePath ? deleteWallEvent
       : undefined;
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEvent) {
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler) {
       if (!household || !paired) {
         if (household && display && !store.displays.pendingCode(display)
           && request.method === "GET" && !refreshingSnapshot) return redirect("/wall");
@@ -336,7 +337,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
           '<p data-clear-calendar-snapshot><a href="/wall">Connect a wall display</a></p>', wallScriptPath), 403);
       }
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
-      if (savedEvent) return openSavedWallEvent(request, url, display, household.timezone, savedEvent);
+      if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       const refreshedAt = Date.now();
       const view = store.readWallCalendar(display, refreshingSnapshot ? url.searchParams.get("event") : null);
       if (!view) {

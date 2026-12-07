@@ -79,7 +79,7 @@ export function openHouseholdStore(directory: string) {
           return { status: "denied" } as const;
         }
         if (access.status === "missing") return access;
-        return applyChange() ? { status: "applied" } as const : { status: "conflict", event: access.event } as const;
+        return applyChange() ? { status: "applied" } as const : { status: "stale", event: access.event } as const;
       });
     }
 
