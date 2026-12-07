@@ -269,6 +269,20 @@ test("a month view that has left for the disconnected calendar leaves no timer w
   assert.equal(display.clock.waiting(), 0);
 });
 
+test("a month view that goes offline with no snapshot request in flight leaves for the disconnected calendar and leaves no timer waiting", async () => {
+  const { display, network, moments } = await refreshedMonthView();
+  display.clock.advance(5_000);
+  await settled();
+
+  network.goOffline();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 1);
+});
+
 test("a snapshot request with no reply after 4 seconds marks the display disconnected and sends it once to the disconnected calendar", async () => {
   const { display, network, moments, moment } = await refreshedMonthView();
   display.clock.advance(15_000);

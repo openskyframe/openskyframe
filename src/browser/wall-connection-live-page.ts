@@ -112,8 +112,13 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
       await askServer();
     } finally {
       asking = false;
-      if (!leaving) stopWaiting = clock.wait(live.nextRequestAfter?.() ?? refreshInterval, refresh);
+      if (!leaving) waitForNextRequest();
     }
+  }
+
+  function waitForNextRequest() {
+    stopWaiting();
+    stopWaiting = clock.wait(live.nextRequestAfter?.() ?? refreshInterval, refresh);
   }
 
   /** Clears what a disconnection left behind before anyone sees the page. */
@@ -141,6 +146,10 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
           // Whatever is in flight was asked before the connection went and must not be applied after it.
           latestRequest++;
           loseConnection();
+          // A page that leaves asks no more. One that stays asks as soon as it does after a failed request; a request
+          // in flight sets that wait as it settles.
+          if (leaving) stopWaiting();
+          else if (!asking) waitForNextRequest();
         }
       });
       refresh();
