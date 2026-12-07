@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { assertPageStays, claimAndPairWall, launchTrustedFirefox, pairWall, testCertificates } from "./support.ts";
+import { assertPageStays, claimAndPairWall, launchTrustedFirefox, pairWall, replaceWithNewPage, testCertificates } from "./support.ts";
 
 const snapshotKey = "openskyframe.disconnectedCalendar";
 const eventTitle = "Household appointment";
@@ -32,7 +32,8 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(join(directory, "wall-firefox"), certificates.caPath);
   const admin = await administrator.newPage();
-  const wall = await display.newPage();
+  // The test never navigates a live wall page itself: it replaces it with a new page (see replaceWithNewPage).
+  let wall = await display.newPage();
   await claimAndPairWall(admin, wall, origin, setupCode);
   const visibility = admin.getByLabel("Calendar visibility");
   const grant = admin.getByRole("checkbox", { name: "Allow wall editing" });
@@ -45,21 +46,23 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   }
 
   const monthUrl = origin + "/wall/calendar?month=2027-06";
-  const addEvent = wall.getByRole("link", { name: "Add event" });
-  const disconnected = wall.getByText("Disconnected · Read-only", { exact: true });
-  const title = wall.getByText(eventTitle, { exact: true });
+  // Each on the wall display's page of the moment.
+  const addEvent = () => wall.getByRole("link", { name: "Add event" });
+  const disconnected = () => wall.getByText("Disconnected · Read-only", { exact: true });
+  const title = () => wall.getByText(eventTitle, { exact: true });
   await applySettings("Full details", true);
-  await wall.goto(monthUrl);
-  await addEvent.click();
+  wall = await replaceWithNewPage(wall, monthUrl);
+  await addEvent().click();
   await wall.getByLabel("Title").fill(eventTitle);
   await wall.getByLabel("Notes").fill(eventNotes);
   await wall.getByLabel("Start", { exact: true }).fill("2027-06-05T09:30");
   await wall.getByLabel("End", { exact: true }).fill("2027-06-05T10:30");
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
-  await title.waitFor();
+  await title().waitFor();
 
   // The month view asks the server as soon as it opens. The reply names the calendar it already shows, so it stays.
+  wall = await replaceWithNewPage(wall);
   const firstReply = wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
   await wall.goto(monthUrl);
   assert.equal((await firstReply).status(), 200);
@@ -75,9 +78,9 @@ test("a wall display drops to the disconnected calendar when its browser goes of
     }
   }, snapshotKey);
   await display.setOffline(true);
-  await disconnected.waitFor({ timeout: 25_000 });
-  await title.waitFor();
-  assert.equal(await addEvent.count(), 0);
+  await disconnected().waitFor({ timeout: 25_000 });
+  await title().waitFor();
+  assert.equal(await addEvent().count(), 0);
   assert.equal(await wall.getByRole("link", { name: eventTitle }).count(), 0);
   await applySettings("Busy only", false);
   await display.setOffline(false);
@@ -87,8 +90,8 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   await wall.getByText("Read-only", { exact: true }).waitFor();
   assert.equal(wall.url(), monthUrl);
   assert.equal(await wall.evaluate(() => sessionStorage.getItem("kept-when-reconnected")), "nothing");
-  assert.equal(await title.count(), 0);
-  assert.equal(await addEvent.count(), 0);
+  assert.equal(await title().count(), 0);
+  assert.equal(await addEvent().count(), 0);
   await wall.waitForFunction((key) => localStorage.getItem(key)?.includes("Busy"), snapshotKey);
   const busySnapshot = await wall.evaluate((key) => localStorage.getItem(key), snapshotKey);
   assert.ok(busySnapshot);
@@ -96,21 +99,21 @@ test("a wall display drops to the disconnected calendar when its browser goes of
 
   // The open month view replaces itself once the server's calendar is no longer the one it shows.
   await applySettings("Full details", true);
-  await title.waitFor({ timeout: 25_000 });
-  assert.equal(await title.count(), 1);
+  await title().waitFor({ timeout: 25_000 });
+  assert.equal(await title().count(), 1);
   await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
 
   const secondPage = await display.newPage();
   await secondPage.goto(monthUrl);
   await secondPage.getByText(eventTitle, { exact: true }).waitFor();
   await display.setOffline(true);
-  await disconnected.waitFor({ timeout: 25_000 });
-  await title.waitFor();
+  await disconnected().waitFor({ timeout: 25_000 });
+  await title().waitFor();
   await secondPage.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
   // Another page of the display clears the snapshot: the page that still shows it is told by the browser and blanks.
   await secondPage.evaluate((key) => localStorage.removeItem(key), snapshotKey);
   await wall.getByRole("heading", { name: "Connection lost" }).waitFor();
-  assert.equal(await title.count(), 0);
+  assert.equal(await title().count(), 0);
   await secondPage.close();
 
   await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
@@ -120,10 +123,10 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   assert.equal(wall.url(), origin + "/wall");
   assert.equal(await wall.getByLabel("Server URL").inputValue(), origin);
   assert.equal(await wall.evaluate((key) => localStorage.getItem(key), snapshotKey), null);
-  assert.equal(await title.count(), 0);
+  assert.equal(await title().count(), 0);
   await pairWall(admin, wall, origin);
-  await wall.goto(monthUrl);
-  await title.waitFor();
+  wall = await replaceWithNewPage(wall, monthUrl);
+  await title().waitFor();
 
   // Revoked with the month view open: its next snapshot request is refused, and the display clears what it kept
   // and returns to pairing.
@@ -143,5 +146,5 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   assert.equal(wall.url(), origin + "/wall");
   assert.equal(await wall.evaluate(() => sessionStorage.getItem("kept-when-returned-to-pairing")), "nothing");
   assert.equal(await wall.evaluate((key) => localStorage.getItem(key), snapshotKey), null);
-  assert.equal(await title.count(), 0);
+  assert.equal(await title().count(), 0);
 });

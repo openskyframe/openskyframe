@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, testCertificates } from "./support.ts";
+import { claimAndPairWall, launchTrustedFirefox, replaceWithNewPage, testCertificates } from "./support.ts";
 
 const storageKey = "openskyframe.disconnectedCalendar";
 const eventTitle = "Planning session";
@@ -49,7 +49,7 @@ test("a paired display keeps its month view without links, shows it when the ser
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(wallProfile, certificates.caPath);
   const admin = await administrator.newPage();
-  const wall = await display.newPage();
+  let wall = await display.newPage();
   const displayClock = () => new Date(Date.now() - 60 * 60 * 1000);
   await wall.clock.install({ time: displayClock() });
   await claimAndPairWall(admin, wall, origin, setupCode);
@@ -69,7 +69,8 @@ test("a paired display keeps its month view without links, shows it when the ser
   await admin.getByLabel("Calendar visibility").selectOption({ label: "Full details" });
   await admin.getByRole("button", { name: "Save calendar settings" }).click();
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
-  await wall.goto(monthUrl);
+  // Pairing left a live month view open, so the month opens in a new page (see replaceWithNewPage).
+  wall = await replaceWithNewPage(wall, monthUrl);
   // The live month view links to the event and to the add form. What it keeps for a disconnection does not.
   await wall.getByRole("link", { name: "Add event" }).waitFor();
   await wall.getByRole("link", { name: eventTitle }).waitFor();

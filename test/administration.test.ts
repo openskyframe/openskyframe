@@ -617,3 +617,106 @@ test("editing a timed event keeps a saved event timezone that the household time
   assert.match(reopened, /<option selected>America\/New_York<\/option>/);
   assert.doesNotMatch(reopened, /US\/Pacific/);
 });
+
+test("a draft whose event timezone is no longer offered asks the household to choose one on the stale and invalid pages", async (t) => {
+  const { send, post, wall, pairWall, directory, original } = await nativeEventFixture(t);
+  const otherWall = await pairWall();
+  const details = linkTo(await (await send("/wall/calendar?month=2027-05", wall)).text(), "Family picnic");
+  const edit = linkTo(await (await send(details, wall)).text(), "Edit");
+  const timed = {
+    title: "Family picnic", kind: "timed", startsAt: "2027-05-14T16:00", endsAt: "2027-05-14T17:30",
+    timezone: "America/Los_Angeles", location: "", notes: "Bring a blanket",
+  };
+  const allDay = eventForm(await (await send(edit, wall)).text());
+  assert.equal((await post(allDay.path, { ...timed, revision: allDay.revision }, wall)).status, 303);
+  // An event saved under a runtime that listed this name for the same zone.
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  try {
+    database.prepare("UPDATE native_calendar_events SET timezone = ? WHERE id = ?").run("US/Pacific", original.requestId);
+  } finally {
+    database.close();
+  }
+  const opened = eventForm(await (await send(edit, wall)).text());
+  const draft = {
+    ...timed, title: "My picnic draft", startsAt: "2027-05-14T15:00", endsAt: "2027-05-14T18:00",
+    timezone: "US/Pacific", location: "Lake shore", notes: "Bring two blankets",
+  };
+
+  // While the saved event still has the unlisted timezone, a refused draft keeps it selected and gains no extra option.
+  const stillSaved = await post(opened.path, { ...draft, endsAt: "2027-05-14T14:00", revision: opened.revision }, wall);
+  assert.equal(stillSaved.status, 400);
+  const stillSavedPage = await stillSaved.text();
+  assert.match(stillSavedPage, /<option selected>US\/Pacific<\/option>/);
+  assert.equal(stillSavedPage.match(/<option[^>]* selected>[^<]*\//g)?.length, 1);
+  assert.doesNotMatch(stillSavedPage, /<option value=""/);
+
+  const moved = await post(opened.path, { ...timed, timezone: "America/New_York", revision: opened.revision }, otherWall);
+  assert.equal(moved.status, 303);
+
+  const choose = /<select name="timezone" required>\s*<option value="" selected>Choose a timezone: US\/Pacific is no longer available for this event<\/option>/;
+  const draftAsTyped = (page: string) => {
+    assert.match(page, choose);
+    assert.doesNotMatch(page, /<option selected>/);
+    assert.doesNotMatch(page, /<option[^>]*>US\/Pacific<\/option>/);
+    assert.match(page, /name="title" required maxlength="\d+" value="My picnic draft"/);
+    assert.match(page, /name="startsAt" required value="2027-05-14T15:00"/);
+    assert.match(page, /name="endsAt" required value="2027-05-14T18:00"/);
+    assert.match(page, /name="location" maxlength="\d+" value="Lake shore"/);
+    assert.match(page, />\nBring two blankets<\/textarea>/);
+    assert.match(page, /<option value="timed">Timed<\/option>\s*<option value="all-day">All day<\/option>/);
+  };
+
+  const stale = await post(opened.path, { ...draft, revision: opened.revision }, wall);
+  assert.equal(stale.status, 409);
+  const conflict = await stale.text();
+  assert.match(conflict, /Another wall display changed this event\./);
+  draftAsTyped(conflict);
+
+  const current = eventForm(conflict);
+  const invalid = await post(current.path, { ...draft, revision: current.revision }, wall);
+  assert.equal(invalid.status, 400);
+  const invalidPage = await invalid.text();
+  assert.match(invalidPage, /Choose a valid event type and timezone\./);
+  draftAsTyped(invalidPage);
+
+  // The form as the browser would send it if the required select were bypassed.
+  const unchosen = await post(current.path, { ...draft, timezone: "", revision: current.revision }, wall);
+  assert.equal(unchosen.status, 400);
+  const unchosenPage = await unchosen.text();
+  assert.match(unchosenPage, /Choose a valid event type and timezone\./);
+  // No timezone was posted, so there is none to name.
+  assert.match(unchosenPage, /<select name="timezone" required>\s*<option value="" selected>Choose a timezone<\/option>/);
+  const kept = await (await send(details, wall)).text();
+  assert.match(kept, /Family picnic/);
+  assert.match(kept, /Event timezone: America\/New_York/);
+  assert.doesNotMatch(kept, /My picnic draft|Lake shore/);
+  assert.equal(eventForm(await (await send(edit, wall)).text()).revision, current.revision);
+
+  // A draft holding a listed timezone is rendered as before on the stale page.
+  const listed = await post(opened.path, { ...draft, timezone: "America/Chicago", revision: opened.revision }, wall);
+  assert.equal(listed.status, 409);
+  const listedPage = await listed.text();
+  assert.match(listedPage, /<option selected>America\/Chicago<\/option>/);
+  assert.equal(listedPage.match(/<option[^>]* selected>[^<]*\//g)?.length, 1);
+  assert.doesNotMatch(listedPage, /<option value=""/);
+});
+
+test("an add form posted with an event timezone that is not offered, or with none, asks only for a timezone", async (t) => {
+  const { post, wall } = await nativeEventFixture(t);
+  const draft = {
+    requestId: "c1f0b6de-6d3f-4f4e-8a0a-1f3f5a6f9b02", title: "Swimming", kind: "timed", month: "2027-05",
+    startsAt: "2027-05-20T16:00", endsAt: "2027-05-20T17:00", location: "", notes: "",
+  };
+
+  for (const timezone of ["US/Pacific", ""]) {
+    const refused = await post("/wall/events", { ...draft, timezone }, wall);
+    assert.equal(refused.status, 400, timezone);
+    const page = await refused.text();
+    assert.match(page, /Choose a valid event type and timezone\./, timezone);
+    // There is no event yet, and the timezone was never offered: the option names neither.
+    assert.match(page, /<select name="timezone" required>\s*<option value="" selected>Choose a timezone<\/option>/, timezone);
+    assert.doesNotMatch(page, /no longer available|US\/Pacific/, timezone);
+    assert.doesNotMatch(page, /<option selected>/, timezone);
+    assert.match(page, /name="title" required maxlength="\d+" value="Swimming"/, timezone);
+  }
+});

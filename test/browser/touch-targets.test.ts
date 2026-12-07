@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator } from "playwright-core";
-import { pairedEditingWall } from "./support.ts";
+import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
 const minimumTarget = 48;
@@ -40,10 +40,11 @@ async function assertKeyboardFocusIsVisible(control: Locator) {
 }
 
 test("opening, expanding, editing and deleting an event are separate touch targets", { timeout: 90_000 }, async (t) => {
-  const { wall, origin, display } = await pairedEditingWall(t);
-  await wall.setViewportSize({ width: 1920, height: 1080 });
-
+  const { wall: paired, origin, display } = await pairedEditingWall(t);
   const june = origin + "/wall/calendar?month=2027-06";
+  // The paired page is a live month view, so June opens in a new page (see replaceWithNewPage).
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
   await wall.goto(june);
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").fill("Picnic");

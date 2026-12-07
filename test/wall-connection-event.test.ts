@@ -435,6 +435,7 @@ test("pressing delete on a wall display whose pairing was revoked clears the sna
   assert.deepEqual(told(moments), ["reveal", "show form", "hide", "go to /wall"]);
   assert.equal(moments[3].kept, undefined);
   assert.deepEqual(deletionRequests(), []);
+  assert.equal(display.clock.waiting(), 0);
   display.clock.advance(60_000);
   await settled();
   assert.equal(network.requests.length, 2);
@@ -554,6 +555,22 @@ test("the offline signal sends the event details page's display to the disconnec
   assert.equal(network.requests.length, 1);
 });
 
+test("an event details page that goes offline with no snapshot request in flight leaves for the disconnected calendar and leaves no timer waiting", async () => {
+  const { display, network, asked, moments } = await askingEventDetails();
+  asked.reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(5_000);
+  await settled();
+
+  network.goOffline();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", disconnectedJune]);
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 1);
+});
+
 test("a reply that matches what the event details page shows is kept and changes nothing on the page", async () => {
   const { display, asked, moments } = await askingEventDetails();
 
@@ -653,7 +670,7 @@ test("an event details page the browser puts away is hidden, and one restored fr
   page.putAway();
   assert.deepEqual(told(moments), ["reveal", "hide"]);
   page.restore();
-  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+  assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
 });
 
 test("coming online makes an event details page ask at once instead of waiting for the interval", async () => {
@@ -700,6 +717,6 @@ test("in a browser that can never open the disconnected calendar page the event 
   assert.equal(moments[0].kept, undefined);
   page.putAway();
   page.restore();
-  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+  assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
   assert.equal(network.requests.length, 0);
 });
