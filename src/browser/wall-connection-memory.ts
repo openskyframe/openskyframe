@@ -34,6 +34,11 @@ export function inMemoryStorage() {
     refuse() { available = false; },
     /** The browser tells this display's open pages that another of its pages changed what is kept under `key`. */
     changedElsewhere(key: string) { for (const listener of changeListeners) listener(key, entries.get(key) ?? null); },
+    /** Another of this display's pages clears everything kept at once: the browser reports that with no key. */
+    clearedElsewhere() {
+      entries.clear();
+      for (const listener of changeListeners) listener(null, null);
+    },
   };
 }
 

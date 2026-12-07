@@ -219,6 +219,14 @@ test("going offline with a snapshot request in flight disables saving at once, a
   assert.deepEqual(told(moments), ["reveal", "show form", "show form"]);
   assert.deepEqual(display.snapshots.lastKept(), keptBefore);
   assert.equal(display.snapshots.wasDisconnected(), true);
+
+  // The next request goes out 3 seconds after the one in flight settled, and never beside it.
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 15_000, noon + 18_000]);
 });
 
 test("a server error reply pauses saving with the draft as typed, without marking the display disconnected", async () => {
@@ -359,23 +367,86 @@ test("a form the browser puts away is hidden, and one restored from the back-for
   assert.deepEqual(told(moments), ["reveal", "show form", "hide"]);
 
   page.restore();
-  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "reload"]);
+  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "hide", "reload"]);
+});
+
+test("a reply that arrives after a form was restored from the back-forward cache changes neither storage nor the form, and nothing more is asked", async () => {
+  const { display, network, page, form, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+  page.putAway();
+  page.restore();
+  const storedOnRestore = new Map(display.storage.entries);
+
+  network.requests[1].reply(200, snapshotReply({ canEdit: false, eventState: "current" }, noon + 15_000));
+  await settled();
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(60_000);
+  await settled();
+
+  assert.deepEqual(display.storage.entries, storedOnRestore);
+  assert.deepEqual(form.shown, savingAllowed);
+  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "hide", "reload"]);
+  assert.equal(network.requests.length, 2);
+});
+
+test("a form that goes offline with no snapshot request in flight asks 3 seconds after the signal and 3 seconds after each failure, until a reply enables saving", async () => {
+  const { display, network, form } = await connectedForm();
+  display.clock.advance(5_000);
+  await settled();
+
+  network.goOffline();
+  assert.deepEqual(form.shown, connectionLost);
+
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  network.requests[1].fail();
+  await settled();
+  display.clock.advance(3_000);
+  await settled();
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000]);
+  assert.deepEqual(form.shown, connectionLost);
+
+  network.requests[2].reply(200, snapshotReply({ eventState: "current" }, noon + 11_000));
+  await settled();
+  assert.deepEqual(form.shown, savingAllowed);
+
+  // With saving enabled again the form is back to asking every 15 seconds.
+  display.clock.advance(14_999);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  display.clock.advance(1);
+  await settled();
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000, noon + 26_000]);
 });
 
 test("coming online makes a form ask at once", async () => {
   const { display, network, form } = await connectedForm();
   network.goOffline();
-  display.clock.advance(5_000);
+  display.clock.advance(2_000);
+  await settled();
   assert.equal(network.requests.length, 1);
 
   network.comeOnline();
 
   assert.equal(network.requests.length, 2);
-  assert.equal(network.requests[1].sentAt, noon + 5_000);
-  network.requests[1].reply(200, snapshotReply({ eventState: "current" }, noon + 5_000));
+  assert.equal(network.requests[1].sentAt, noon + 2_000);
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }, noon + 2_000));
   await settled();
   assert.deepEqual(form.shown, savingAllowed);
   assert.equal(display.snapshots.wasDisconnected(), false);
+
+  // The request the offline signal scheduled was replaced, not left to go out beside this one's successor.
+  display.clock.advance(14_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 2_000, noon + 17_000]);
 });
 
 // Pinned as it is today: a browser without a service worker shows the form and leaves saving to the browser.

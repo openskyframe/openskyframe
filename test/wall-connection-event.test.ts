@@ -205,6 +205,40 @@ test("the offline signal at once disables deleting and hides the reviewed event,
   assert.deepEqual(form.shown, deletingAllowed);
 });
 
+test("a delete confirmation that goes offline with no snapshot request in flight asks 3 seconds after the signal and 3 seconds after each failure, until a reply enables deleting", async () => {
+  const { display, network, form } = await connectedDeleteConfirmation();
+  display.clock.advance(5_000);
+  await settled();
+
+  network.goOffline();
+  assert.deepEqual(form.shown, connectionLost);
+
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  network.requests[1].fail();
+  await settled();
+  display.clock.advance(3_000);
+  await settled();
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000]);
+  assert.deepEqual(form.shown, connectionLost);
+
+  network.requests[2].reply(200, snapshotReply({}, noon + 11_000));
+  await settled();
+  assert.deepEqual(form.shown, deletingAllowed);
+
+  // With deleting enabled again the confirmation is back to asking every 15 seconds.
+  display.clock.advance(14_999);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  display.clock.advance(1);
+  await settled();
+  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000, noon + 26_000]);
+});
+
 test("a server error reply pauses deleting and hides the reviewed event, without marking the display disconnected", async () => {
   const { display, form, asked, moments } = await askingDeleteConfirmation();
 
@@ -554,6 +588,22 @@ test("the offline signal sends the event details page's display to the disconnec
   assert.equal(network.requests.length, 1);
 });
 
+test("an event details page that goes offline with no snapshot request in flight leaves for the disconnected calendar and leaves no timer waiting", async () => {
+  const { display, network, asked, moments } = await askingEventDetails();
+  asked.reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(5_000);
+  await settled();
+
+  network.goOffline();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", disconnectedJune]);
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(network.requests.length, 1);
+});
+
 test("a reply that matches what the event details page shows is kept and changes nothing on the page", async () => {
   const { display, asked, moments } = await askingEventDetails();
 
@@ -653,7 +703,25 @@ test("an event details page the browser puts away is hidden, and one restored fr
   page.putAway();
   assert.deepEqual(told(moments), ["reveal", "hide"]);
   page.restore();
-  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+  assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
+});
+
+test("a reply that arrives after an event details page was restored from the back-forward cache changes neither storage nor the page, and nothing more is asked", async () => {
+  const { display, network, page, asked, moments } = await askingEventDetails();
+  page.putAway();
+  page.restore();
+  const storedOnRestore = new Map(display.storage.entries);
+
+  asked.reply(200, snapshotReply({ eventState: "changed" }));
+  await settled();
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(60_000);
+  await settled();
+
+  assert.deepEqual(display.storage.entries, storedOnRestore);
+  assert.equal(display.snapshots.lastKept(), undefined);
+  assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
+  assert.equal(network.requests.length, 1);
 });
 
 test("coming online makes an event details page ask at once instead of waiting for the interval", async () => {
@@ -700,6 +768,6 @@ test("in a browser that can never open the disconnected calendar page the event 
   assert.equal(moments[0].kept, undefined);
   page.putAway();
   page.restore();
-  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+  assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
   assert.equal(network.requests.length, 0);
 });
