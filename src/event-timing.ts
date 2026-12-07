@@ -522,8 +522,12 @@ const listed = new Intl.ListFormat("en-US", { type: "conjunction" });
 const ordinalEndings = { one: "st", two: "nd", few: "rd", other: "th", zero: "th", many: "th" };
 const ordinalKind = new Intl.PluralRules("en-US", { type: "ordinal" });
 
-/** A series' recurrence rule in words, as the household reads it on an occurrence's details. Nothing for a single event. */
-export function recurrenceRuleText(series: EventTiming) {
+/**
+ * A series' recurrence rule in words, as the household reads it on an occurrence's details. Nothing for a single
+ * event. The rule is described in the event timezone, which is named when it is not the household timezone: the
+ * weekday or the date the household reads an occurrence on can then differ from the rule's.
+ */
+export function recurrenceRuleText(series: EventTiming, householdTimezone: string) {
   const rule = series.recurrence;
   const plan = rule && seriesPlan(series, rule);
   if (!rule || !plan) return undefined;
@@ -541,9 +545,11 @@ export function recurrenceRuleText(series: EventTiming) {
   } else if (rule.frequency === "yearly") {
     repeats = `Every year on ${monthAndDay.format(first)}`;
   }
-  if (rule.endDate !== null) return `${repeats}, until ${longDate.format(new Date(rule.endDate))}`;
-  if (rule.count !== null) return `${repeats}, for ${rule.count} ${rule.count === 1 ? "occurrence" : "occurrences"}`;
-  return repeats;
+  // Only a timed series has an event timezone.
+  const where = plan.timed && series.timezone && series.timezone !== householdTimezone ? ` (in ${series.timezone})` : "";
+  if (rule.endDate !== null) return `${repeats}, until ${longDate.format(new Date(rule.endDate))}${where}`;
+  if (rule.count !== null) return `${repeats}, for ${rule.count} ${rule.count === 1 ? "occurrence" : "occurrences"}${where}`;
+  return repeats + where;
 }
 
 /** What an event editor's recurrence controls hold, as the form posts them. */

@@ -102,7 +102,7 @@ export interface EventView {
 function eventDetails({ event, householdTimezone, occurrence }: EventView) {
   // An occurrence is shown with its own date and time, and with the recurrence rule of its series in words.
   const { startsAt, endsAt } = occurrence ?? event;
-  const rule = occurrence ? recurrenceRuleText(event) : undefined;
+  const rule = occurrence ? recurrenceRuleText(event, householdTimezone) : undefined;
   return `<p>Native calendar</p>
     <p>${escapeHtml(eventTimingText({ kind: event.kind, startsAt, endsAt }, householdTimezone))}</p>${rule ? `
     <p>${escapeHtml(rule)}</p>` : ""}

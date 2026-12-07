@@ -1083,6 +1083,20 @@ test("the details page of an occurrence contains the rule in words and that occu
   assert.match(page, /<a href="\/wall\/calendar\?month=2027-06">Return to calendar<\/a>/);
 });
 
+test("the details page of an occurrence whose event timezone is not the household timezone names that timezone after the rule in words", async (t) => {
+  const { send, post, wall } = await nativeEventFixture(t);
+  const call = "77777777-7777-4777-8777-777777777773";
+  // 4:00 PM on Thursdays in America/New_York, which a household in America/Chicago reads as 3:00 PM.
+  assert.equal((await post("/wall/events", {
+    ...lessonDraft, title: "Call", timezone: "America/New_York", requestId: call, repeats: "weekly", ends: "on-date", endDate: "2027-06-30",
+  }, wall)).status, 303);
+
+  const page = await (await send(`/wall/events/view?event=${call}&month=2027-06&occurrence=2027-06-17`, wall)).text();
+
+  assert.match(page, /<p>Every week on Thursday, until June 30, 2027 \(in America\/New_York\)<\/p>/);
+  assert.match(page, /<p>Jun 17, 2027, 3:00\s[–-]\s4:00\sPM \(America\/Chicago\)<\/p>/);
+});
+
 test("a request for a series' details without occurrence, or with a date on which the series has no occurrence, is answered as missing", async (t) => {
   const { send, wall, lesson } = await seriesFixture(t);
   const noOccurrence = [

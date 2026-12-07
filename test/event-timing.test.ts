@@ -1308,7 +1308,8 @@ for (const row of recurrenceFieldsRows) {
   });
 }
 
-const ruleTextRows: { name: string; series: EventTiming; text: string | undefined }[] = [
+// A row that names no household timezone is read by a household in the series' own event timezone.
+const ruleTextRows: { name: string; series: EventTiming; householdTimezone?: string; text: string | undefined }[] = [
   { name: "a single event has none", series: dentist, text: undefined },
   { name: "daily", series: dailyUtc(), text: "Every day" },
   { name: "daily with a count", series: dailyUtc({ count: 10 }), text: "Every day, for 10 occurrences" },
@@ -1335,11 +1336,33 @@ const ruleTextRows: { name: string; series: EventTiming; text: string | undefine
   { name: "monthly on the 11th", series: allDaySeries("2027-06-11", "2027-06-12", rule("monthly")), text: "Every month on the 11th" },
   { name: "yearly, in the event timezone", series: regatta(), text: "Every year on August 20" },
   { name: "yearly on February 29 with a count", series: leapDay({ count: 5 }), text: "Every year on February 29, for 5 occurrences" },
+  {
+    name: "a household in another timezone than the event timezone is told the timezone the rule is described in",
+    series: training({ endDate: "2027-06-30" }), householdTimezone: "America/Chicago",
+    text: "Every week on Monday and Wednesday, until June 30, 2027 (in Australia/Sydney)",
+  },
+  {
+    name: "the event timezone follows a rule with no end",
+    series: lesson, householdTimezone: "UTC", text: "Every week on Thursday (in America/Chicago)",
+  },
+  {
+    name: "the event timezone follows a count", series: rent({ count: 3 }), householdTimezone: "America/Chicago",
+    text: "Every month on the 15th, for 3 occurrences (in Asia/Kolkata)",
+  },
+  {
+    name: "a household in the event timezone is told no timezone", series: lesson, householdTimezone: "America/Chicago",
+    text: "Every week on Thursday",
+  },
+  {
+    name: "an all-day series has no event timezone to tell, whatever the household timezone",
+    series: leapDay({ count: 5 }), householdTimezone: "Australia/Lord_Howe", text: "Every year on February 29, for 5 occurrences",
+  },
+  { name: "a single event has none in another timezone either", series: dentist, householdTimezone: "Asia/Kolkata", text: undefined },
 ];
 
 for (const row of ruleTextRows) {
   test(`a recurrence rule in words: ${row.name}`, () => {
-    assert.equal(recurrenceRuleText(row.series), row.text);
+    assert.equal(recurrenceRuleText(row.series, row.householdTimezone ?? row.series.timezone ?? "UTC"), row.text);
   });
 }
 
