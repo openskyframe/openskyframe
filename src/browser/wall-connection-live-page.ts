@@ -130,7 +130,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
 
   page.listen((happened) => {
     if (happened === "put away") page.hide();
-    else if (happened === "restored") page.reload();
+    else if (happened === "restored") leave();
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
   const canWorkDisconnected = disconnectedPageReady !== undefined;

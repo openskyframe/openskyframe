@@ -367,7 +367,27 @@ test("a form the browser puts away is hidden, and one restored from the back-for
   assert.deepEqual(told(moments), ["reveal", "show form", "hide"]);
 
   page.restore();
-  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "reload"]);
+  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "hide", "reload"]);
+});
+
+test("a reply that arrives after a form was restored from the back-forward cache changes neither storage nor the form, and nothing more is asked", async () => {
+  const { display, network, page, form, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+  page.putAway();
+  page.restore();
+  const storedOnRestore = new Map(display.storage.entries);
+
+  network.requests[1].reply(200, snapshotReply({ canEdit: false, eventState: "current" }, noon + 15_000));
+  await settled();
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(60_000);
+  await settled();
+
+  assert.deepEqual(display.storage.entries, storedOnRestore);
+  assert.deepEqual(form.shown, savingAllowed);
+  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "hide", "reload"]);
+  assert.equal(network.requests.length, 2);
 });
 
 test("a form that goes offline with no snapshot request in flight asks 3 seconds after the signal and 3 seconds after each failure, until a reply enables saving", async () => {

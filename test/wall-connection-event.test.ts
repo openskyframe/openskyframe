@@ -703,7 +703,25 @@ test("an event details page the browser puts away is hidden, and one restored fr
   page.putAway();
   assert.deepEqual(told(moments), ["reveal", "hide"]);
   page.restore();
-  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+  assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
+});
+
+test("a reply that arrives after an event details page was restored from the back-forward cache changes neither storage nor the page, and nothing more is asked", async () => {
+  const { display, network, page, asked, moments } = await askingEventDetails();
+  page.putAway();
+  page.restore();
+  const storedOnRestore = new Map(display.storage.entries);
+
+  asked.reply(200, snapshotReply({ eventState: "changed" }));
+  await settled();
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(60_000);
+  await settled();
+
+  assert.deepEqual(display.storage.entries, storedOnRestore);
+  assert.equal(display.snapshots.lastKept(), undefined);
+  assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
+  assert.equal(network.requests.length, 1);
 });
 
 test("coming online makes an event details page ask at once instead of waiting for the interval", async () => {
@@ -750,6 +768,6 @@ test("in a browser that can never open the disconnected calendar page the event 
   assert.equal(moments[0].kept, undefined);
   page.putAway();
   page.restore();
-  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+  assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
   assert.equal(network.requests.length, 0);
 });

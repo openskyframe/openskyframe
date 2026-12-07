@@ -456,7 +456,26 @@ test("a month view the browser puts away is hidden, and one restored from the ba
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide"]);
 
   page.restore();
-  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "hide", "reload"]);
+});
+
+test("a reply that arrives after a month view was restored from the back-forward cache changes neither storage nor the page, and nothing more is asked", async () => {
+  const { display, network, page, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+  page.putAway();
+  page.restore();
+  const storedOnRestore = new Map(display.storage.entries);
+
+  network.requests[1].reply(200, snapshotReply(juneWithSwimming, noon + 15_000, "revision-2"));
+  await settled();
+  assert.equal(display.clock.waiting(), 0);
+  display.clock.advance(60_000);
+  await settled();
+
+  assert.deepEqual(display.storage.entries, storedOnRestore);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "hide", "reload"]);
+  assert.equal(network.requests.length, 2);
 });
 
 // Pinned as it is today, though the server did answer: see the ticket report.
