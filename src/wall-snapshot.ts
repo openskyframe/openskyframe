@@ -43,7 +43,6 @@ function unwrapLinks(root) {
 export const wallConnectionEntry = "wall-connection-browser.ts";
 export const wallConnectionStart = snapshotStorage + `
 connectBrowserWallDisplay(globalThis);
-if (document.querySelector("${hookSelector(wallHooks.clearCalendarSnapshot)}")) clearDisconnectedSnapshot(true);
 const wallMutation = document.querySelector("${hookSelector(wallHooks.eventMutation)}:not(${hookSelector(wallHooks.eventEditor)})");
 const eventDetails = document.querySelector("${hookSelector(wallHooks.eventDetails)}");
 const liveView = wallMutation ?? eventDetails?.closest("main");
@@ -254,123 +253,10 @@ if (liveView && "serviceWorker" in navigator) {
 /** A live wall page's connection behaviour as one script on its own. */
 export const wallSnapshotRefreshScript = linkBrowserScript(wallConnectionEntry) + wallConnectionStart;
 
-const disconnectedMonthScript = linkBrowserScript("calendar-snapshot.ts") + snapshotStorage + `
-const title = document.querySelector("h1");
-const status = document.querySelector("${hookSelector(wallHooks.connectionMessage)}");
-const calendar = document.querySelector("${hookSelector(wallHooks.snapshotCalendar)}");
-const refresh = document.querySelector("${hookSelector(wallHooks.refresh)}");
-const refreshTime = refresh.querySelector("time");
-let shownRefresh;
-let expiryTimer;
-const firstWallTime = Date.now();
-const firstMonotonicTime = performance.now();
-let reconnectTimer;
-let reconnecting = false;
-let checkingConnection = false;
-
-markDisconnected();
-
-async function checkConnection() {
-  if (reconnecting || checkingConnection) return;
-  clearTimeout(reconnectTimer);
-  checkingConnection = true;
-  try {
-    const response = await fetch("/wall/pairing-status", {
-      cache: "no-store",
-      signal: AbortSignal.timeout(${networkTimeout}),
-    });
-    if (![200, 204, 410].includes(response.status)) return;
-
-    const month = lastKeptSnapshot()?.month ?? new URLSearchParams(location.search).get("month");
-    reconnecting = true;
-    clearTimeout(expiryTimer);
-    calendar.replaceChildren();
-    calendar.hidden = refresh.hidden = true;
-    refreshTime.removeAttribute("datetime");
-    refreshTime.textContent = "";
-    title.textContent = "Reconnecting";
-    status.textContent = "Checking calendar access…";
-    await clearDisconnectedSnapshot(true);
-    const calendarUrl = month && monthPattern.test(month) ? ${monthUrlPrefix} + month : "/wall/calendar";
-    location.replace(response.status === 200 ? calendarUrl : "/wall");
-  } catch {
-    // Continue showing the last authorized snapshot while the server is unreachable.
-  } finally {
-    checkingConnection = false;
-    if (!reconnecting) reconnectTimer = setTimeout(checkConnection, ${reconnectDelay});
-  }
-}
-
-function showConnectionLoss() {
-  clearSnapshot();
-  shownRefresh = undefined;
-  title.textContent = "Connection lost";
-  document.title = "Connection lost · OpenSkyframe";
-  status.textContent = "The local server is unreachable.";
-  refresh.hidden = calendar.hidden = true;
-  refreshTime.removeAttribute("datetime");
-  refreshTime.textContent = "";
-  calendar.replaceChildren();
-}
-
-function checkSnapshot() {
-  return withSnapshotLock(updateDisconnectedView);
-}
-
-function updateDisconnectedView() {
-  if (reconnecting) return;
-  clearTimeout(expiryTimer);
-  const snapshot = readSnapshot();
-  const now = Date.now();
-  const clockWentBack = now - firstWallTime + 1000 < performance.now() - firstMonotonicTime;
-  if (!snapshot || clockWentBack) {
-    showConnectionLoss();
-    return;
-  }
-
-  try {
-    localStorage.setItem(snapshotKey, JSON.stringify({ ...snapshot, checkedAt: now }));
-  } catch {
-    showConnectionLoss();
-    return;
-  }
-  if (shownRefresh !== snapshot.refreshedAt) {
-    title.textContent = snapshot.title;
-    document.title = snapshot.title + " · OpenSkyframe";
-    status.textContent = "Disconnected · Read-only";
-    const refreshedAt = new Date(snapshot.refreshedAt);
-    refreshTime.dateTime = refreshedAt.toISOString();
-    refreshTime.textContent = new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium", timeStyle: "short",
-    }).format(refreshedAt);
-    calendar.innerHTML = snapshot.calendarHtml;
-    unwrapLinks(calendar);
-    refresh.hidden = calendar.hidden = false;
-    shownRefresh = snapshot.refreshedAt;
-  }
-  const remaining = snapshotLifetime - (now - snapshot.requestedAt);
-  expiryTimer = setTimeout(checkSnapshot, Math.min(60_000, remaining));
-}
-
-addEventListener("pagehide", () => {
-  calendar.hidden = true;
-  shownRefresh = undefined;
-});
-addEventListener("pageshow", (event) => {
-  if (event.persisted) location.reload();
-  else checkSnapshot();
-});
-addEventListener("online", checkConnection);
-document.querySelector("${hookSelector(wallHooks.retryWall)}").addEventListener("click", (event) => {
-  event.preventDefault();
-  checkConnection();
-});
-addEventListener("storage", (event) => {
-  if (event.key === invalidationKey || (event.key === snapshotKey && event.newValue === null)) checkSnapshot();
-});
-document.addEventListener("visibilitychange", checkSnapshot);
-checkSnapshot();
-checkConnection();
+// The disconnected calendar page runs on the connection module too. Its script is the module and its browser
+// adapters, whole, because the page has to work with the server unreachable.
+const disconnectedMonthScript = linkBrowserScript(wallConnectionEntry) + `
+connectBrowserWallDisplay(globalThis);
 `;
 
 // The service worker is browser source (ADR-0013). The server hands it the page to deliver and the browser hands it `self`.

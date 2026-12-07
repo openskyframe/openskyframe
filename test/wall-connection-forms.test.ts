@@ -763,3 +763,12 @@ test("an add form whose snapshot request fails on save is not sent, and its draf
   assert.equal(form.shown.canSubmit, false);
   assert.equal(network.requests.every((request) => request.form === undefined), true);
 });
+
+test("a form the browser has just shown, not from the back-forward cache, is left as it is", async () => {
+  const { page, moments } = await connectedForm();
+
+  page.show();
+  page.changeVisibility();
+
+  assert.deepEqual(told(moments), ["reveal", "show form"]);
+});
