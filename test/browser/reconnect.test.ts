@@ -11,7 +11,7 @@ const snapshotKey = "openskyframe.disconnectedCalendar";
 const eventTitle = "Household appointment";
 const eventNotes = "Bring the private paperwork";
 
-test("a wall display drops to the disconnected calendar when its browser goes offline, returns to what it may now show, and pairs again after being revoked", { timeout: 90_000 }, async (t) => {
+test("a wall display drops to the disconnected calendar when its browser goes offline, returns to what it may now show, pairs again after being revoked, and returns to pairing when revoked with the month view open", { timeout: 120_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-reconnect-"));
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   let administrator: BrowserContext | undefined;
@@ -66,6 +66,14 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   await assertPageStays(wall);
   await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
 
+  // Records what the wall display has kept when the reconnected calendar starts to load, before that page's own
+  // script runs and keeps the calendar it shows.
+  await wall.addInitScript((key) => {
+    const reconnected = location.pathname === "/wall/calendar" && !location.search.includes("disconnected");
+    if (reconnected && sessionStorage.getItem("kept-when-reconnected") === null) {
+      sessionStorage.setItem("kept-when-reconnected", localStorage.getItem(key) ?? "nothing");
+    }
+  }, snapshotKey);
   await display.setOffline(true);
   await disconnected.waitFor({ timeout: 25_000 });
   await title.waitFor();
@@ -78,6 +86,7 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   await wall.getByText("Busy", { exact: true }).waitFor();
   await wall.getByText("Read-only", { exact: true }).waitFor();
   assert.equal(wall.url(), monthUrl);
+  assert.equal(await wall.evaluate(() => sessionStorage.getItem("kept-when-reconnected")), "nothing");
   assert.equal(await title.count(), 0);
   assert.equal(await addEvent.count(), 0);
   await wall.waitForFunction((key) => localStorage.getItem(key)?.includes("Busy"), snapshotKey);
@@ -115,4 +124,16 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   await pairWall(admin, wall, origin);
   await wall.goto(monthUrl);
   await title.waitFor();
+
+  // Revoked with the month view open: its next snapshot request is refused, and the display clears what it kept
+  // and returns to pairing.
+  await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
+  const refused = wall.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/wall/snapshot" && response.status() === 403, { timeout: 25_000 });
+  await admin.getByRole("button", { name: "Revoke wall display 2" }).click();
+  await refused;
+  await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
+  assert.equal(wall.url(), origin + "/wall");
+  assert.equal(await wall.evaluate((key) => localStorage.getItem(key), snapshotKey), null);
+  assert.equal(await title.count(), 0);
 });
