@@ -343,3 +343,215 @@ test("a stored series whose recurrence rule or event timezone cannot be read is 
     assert.equal(nativeCalendar.findEvent(id), undefined, id);
   }
 });
+
+// --- Recurrence exceptions (#63) ---
+
+/** Changes or cancels one occurrence of a stored series at the revision the series has now. */
+function storeException(
+  { nativeCalendar }: ReturnType<typeof nativeCalendarFixture>, seriesId: string, occurrenceDate: string,
+  replacement?: { startsAt: string; endsAt: string; title?: string },
+) {
+  const revision = nativeCalendar.findEvent(seriesId)?.revision;
+  assert.ok(revision, seriesId);
+  assert.equal(nativeCalendar.saveException(seriesId, revision, {
+    occurrenceDate,
+    ...(replacement ? { replacement: { title: `${seriesId} changed`, notes: "", location: "", ...replacement } } : {}),
+  }), true, `${seriesId} on ${occurrenceDate}`);
+}
+
+function publicIds(events: ReturnType<ReturnType<typeof prepareNativeCalendar>["wallView"]>["events"]) {
+  return events.map((event) => event.visibility === "public" && event.id);
+}
+
+test("a period lying wholly outside a series' span is answered with that series when one of its changed occurrences has its replacement start and end in the period, and is not answered with it otherwise", (t) => {
+  const fixture = nativeCalendarFixture(t);
+  const { nativeCalendar, store } = fixture;
+  // Daily at 2:00 PM in America/Chicago from May 1 until May 31: its last occurrence is moved to July 14.
+  store("ended-in-may", "timed", "2027-05-01T19:00:00.000Z", "2027-05-01T20:00:00.000Z", rule("daily", { endDate: "2027-05-31" }));
+  storeException(fixture, "ended-in-may", "2027-05-31", { startsAt: "2027-07-14T19:00:00.000Z", endsAt: "2027-07-14T20:00:00.000Z" });
+  // Weekly from September 2: its first occurrence is moved to July 20.
+  store("starting-in-september", "timed", "2027-09-02T19:00:00.000Z", "2027-09-02T20:00:00.000Z", rule("weekly"));
+  storeException(fixture, "starting-in-september", "2027-09-02", { startsAt: "2027-07-20T19:00:00.000Z", endsAt: "2027-07-20T20:00:00.000Z" });
+  // All day, three occurrences in May: the second is moved to July 4.
+  store("all-day-ended-in-may", "all-day", "2027-05-03", "2027-05-04", rule("daily", { count: 3 }));
+  storeException(fixture, "all-day-ended-in-may", "2027-05-04", { startsAt: "2027-07-04", endsAt: "2027-07-05" });
+  // Its replacement begins at 11:00 PM on June 30 and ends at 1:00 AM on July 1: it overlaps July, and June.
+  store("moved-across-the-start-of-july", "timed", "2027-05-01T15:00:00.000Z", "2027-05-01T16:00:00.000Z", rule("daily", { count: 2 }));
+  storeException(fixture, "moved-across-the-start-of-july", "2027-05-02", { startsAt: "2027-07-01T04:00:00.000Z", endsAt: "2027-07-01T06:00:00.000Z" });
+  // Its replacement ends as July begins, and another series' begins as July ends.
+  store("moved-to-the-end-of-june", "timed", "2027-05-01T15:00:00.000Z", "2027-05-01T16:00:00.000Z", rule("daily", { count: 2 }));
+  storeException(fixture, "moved-to-the-end-of-june", "2027-05-02", { startsAt: "2027-07-01T04:00:00.000Z", endsAt: "2027-07-01T05:00:00.000Z" });
+  store("moved-to-the-start-of-august", "timed", "2027-05-01T15:00:00.000Z", "2027-05-01T16:00:00.000Z", rule("daily", { count: 2 }));
+  storeException(fixture, "moved-to-the-start-of-august", "2027-05-02", { startsAt: "2027-08-01T05:00:00.000Z", endsAt: "2027-08-01T06:00:00.000Z" });
+  store("all-day-moved-to-august-1", "all-day", "2027-05-03", "2027-05-04", rule("daily", { count: 3 }));
+  storeException(fixture, "all-day-moved-to-august-1", "2027-05-04", { startsAt: "2027-08-01", endsAt: "2027-08-02" });
+  // A cancelled occurrence is nowhere, and an occurrence changed within May stays there.
+  store("ended-in-may-with-a-cancelled-occurrence", "timed", "2027-05-01T19:00:00.000Z", "2027-05-01T20:00:00.000Z", rule("daily", { endDate: "2027-05-31" }));
+  storeException(fixture, "ended-in-may-with-a-cancelled-occurrence", "2027-05-31");
+  store("ended-in-may-changed-in-may", "timed", "2027-05-01T19:00:00.000Z", "2027-05-01T20:00:00.000Z", rule("daily", { endDate: "2027-05-31" }));
+  storeException(fixture, "ended-in-may-changed-in-may", "2027-05-31", { startsAt: "2027-05-30T22:00:00.000Z", endsAt: "2027-05-30T23:00:00.000Z" });
+  store("single-in-july", "timed", "2027-07-15T19:00:00.000Z", "2027-07-15T20:00:00.000Z");
+  const month = (name: string) => householdPeriod(`2027-${name}-01`, name === "06" ? "2027-06-30" : `2027-${name}-31`, "America/Chicago");
+
+  const july = nativeCalendar.wallView(month("07"));
+  const june = nativeCalendar.wallView(month("06"));
+  const august = nativeCalendar.wallView(month("08"));
+
+  // In the order of the series' own starts, as every event is.
+  assert.deepEqual(publicIds(july.events), [
+    "moved-across-the-start-of-july", "ended-in-may", "all-day-ended-in-may", "single-in-july", "starting-in-september",
+  ]);
+  assert.deepEqual(publicIds(june.events), ["moved-across-the-start-of-july", "moved-to-the-end-of-june"]);
+  assert.deepEqual(publicIds(august.events), ["moved-to-the-start-of-august", "all-day-moved-to-august-1"]);
+  // The timing module then shows each one where its replacement is.
+  assert.deepEqual(occurrencesIn(july.events, month("07")).map(({ event, startsAt, occurrenceDate }) => [event.visibility === "public" && event.id, startsAt, occurrenceDate]), [
+    ["moved-across-the-start-of-july", "2027-07-01T04:00:00.000Z", "2027-05-02"],
+    ["ended-in-may", "2027-07-14T19:00:00.000Z", "2027-05-31"],
+    ["all-day-ended-in-may", "2027-07-04", "2027-05-04"],
+    ["single-in-july", "2027-07-15T19:00:00.000Z", undefined],
+    ["starting-in-september", "2027-07-20T19:00:00.000Z", "2027-09-02"],
+  ]);
+});
+
+test("a series is answered with the recurrence exceptions that the period can show or leave out, each a complete replacement or a cancellation, and with no other", (t) => {
+  const fixture = nativeCalendarFixture(t);
+  const { nativeCalendar, store } = fixture;
+  store("lesson", "timed", "2027-01-07T20:00:00.000Z", "2027-01-07T21:00:00.000Z", rule("weekly"));
+  storeException(fixture, "lesson", "2027-01-14");
+  storeException(fixture, "lesson", "2027-03-04", { startsAt: "2027-06-11T19:00:00.000Z", endsAt: "2027-06-11T20:00:00.000Z", title: "Recital" });
+  storeException(fixture, "lesson", "2027-06-10");
+  storeException(fixture, "lesson", "2027-06-17", { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z" });
+  storeException(fixture, "lesson", "2027-06-24", { startsAt: "2027-08-05T15:00:00.000Z", endsAt: "2027-08-05T16:00:00.000Z" });
+  storeException(fixture, "lesson", "2027-07-08");
+  storeException(fixture, "lesson", "2027-09-02", { startsAt: "2027-09-03T19:00:00.000Z", endsAt: "2027-09-03T20:00:00.000Z" });
+  store("plain", "timed", "2027-01-07T20:00:00.000Z", "2027-01-07T21:00:00.000Z", rule("weekly"));
+  store("dentist", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z");
+
+  const [lesson, plain, dentist] = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events;
+
+  assert.equal(Object.hasOwn(plain, "exceptions"), false);
+  assert.equal(Object.hasOwn(dentist, "exceptions"), false);
+  assert.deepEqual(lesson.exceptions, [
+    // Moved into June from March.
+    { occurrenceDate: "2027-03-04", replacement: { startsAt: "2027-06-11T19:00:00.000Z", endsAt: "2027-06-11T20:00:00.000Z", title: "Recital", notes: "", location: "" } },
+    { occurrenceDate: "2027-06-10" },
+    { occurrenceDate: "2027-06-17", replacement: { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z", title: "lesson changed", notes: "", location: "" } },
+    // Moved out of June: the date it left is empty.
+    { occurrenceDate: "2027-06-24", replacement: { startsAt: "2027-08-05T15:00:00.000Z", endsAt: "2027-08-05T16:00:00.000Z", title: "lesson changed", notes: "", location: "" } },
+  ]);
+});
+
+test("a series with an exception on each of 2,000 occurrences is answered for a month far on with the exceptions of that month only", (t) => {
+  const fixture = nativeCalendarFixture(t);
+  const { nativeCalendar, store, database } = fixture;
+  store("daily", "all-day", "2027-01-01", "2027-01-02", rule("daily"));
+  const insert = database.prepare(`
+    INSERT INTO native_calendar_recurrence_exceptions (series_id, original_date, cancelled, starts_at, ends_at, title, notes, location)
+    VALUES ('daily', ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const dayAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+  // Every third occurrence is cancelled, and the others are renamed where they are.
+  for (let index = 0; index < 2000; index++) {
+    const date = dayAfter("2027-01-01", index);
+    if (index % 3 === 0) insert.run(date, 1, null, null, null, null, null);
+    else insert.run(date, 0, date, dayAfter(date, 1), `Day ${index}`, "", "");
+  }
+  // June 1, 2032 is 1,978 days after January 1, 2027, so the last of the exceptions is on June 22.
+  const june2032 = householdPeriod("2032-06-01", "2032-06-30", "America/Chicago");
+  const july2040 = householdPeriod("2040-07-01", "2040-07-31", "America/Chicago");
+
+  const [inJune] = nativeCalendar.wallView(june2032).events;
+  const [inJuly] = nativeCalendar.wallView(july2040).events;
+
+  // An all-day occurrence that overlaps June is identified by a date from May 31 on.
+  assert.deepEqual(inJune.exceptions?.map(({ occurrenceDate }) => occurrenceDate),
+    Array.from({ length: 23 }, (_, index) => dayAfter("2032-05-31", index)));
+  assert.deepEqual(occurrencesIn([inJune], june2032).map(({ startsAt, replacement }) => [startsAt, replacement && "title" in replacement ? replacement.title : undefined]), [
+    // Every third day from June 3, which is day 1,980, is cancelled.
+    ...[1, 2, 4, 5, 7, 8, 10, 11, 13, 14, 16, 17, 19, 20, 22].map((dayOfMonth) => [`2032-06-${String(dayOfMonth).padStart(2, "0")}`, `Day ${dayOfMonth + 1977}`]),
+    ...[23, 24, 25, 26, 27, 28, 29, 30].map((dayOfMonth) => [`2032-06-${dayOfMonth}`, undefined]),
+  ]);
+  assert.equal(Object.hasOwn(inJuly, "exceptions"), false);
+  assert.equal(occurrencesIn([inJuly], july2040).length, 31);
+});
+
+test("changing or cancelling an occurrence changes the series' one revision, and is refused at any other revision, for a single event and for no event", (t) => {
+  const fixture = nativeCalendarFixture(t);
+  const { nativeCalendar, store } = fixture;
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
+  store("dentist", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z");
+  const lesson = nativeCalendar.findEvent("lesson");
+  const dentist = nativeCalendar.findEvent("dentist");
+  assert.ok(lesson && dentist);
+  const recital = { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z", title: "Recital", notes: "Bring music", location: "Hall" };
+
+  assert.equal(nativeCalendar.saveException("lesson", "another-revision", { occurrenceDate: "2027-06-17", replacement: recital }), false);
+  assert.equal(nativeCalendar.saveException("dentist", dentist.revision, { occurrenceDate: "2027-06-10" }), false);
+  assert.equal(nativeCalendar.saveException("nothing", "initial", { occurrenceDate: "2027-06-10" }), false);
+  assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
+  assert.deepEqual([nativeCalendar.findEvent("lesson"), nativeCalendar.findEvent("dentist")], [lesson, dentist]);
+
+  assert.equal(nativeCalendar.saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-17", replacement: recital }), true);
+  const afterChange = nativeCalendar.findEvent("lesson");
+  assert.ok(afterChange);
+  assert.notEqual(afterChange.revision, lesson.revision);
+  // The series itself is as it was: its timing, its details, its event timezone and its recurrence rule.
+  assert.deepEqual({ ...afterChange, revision: lesson.revision }, lesson);
+  assert.deepEqual(nativeCalendar.findException("lesson", "2027-06-17"), { occurrenceDate: "2027-06-17", replacement: recital });
+
+  // A second change at the first revision is refused, and at the new one a cancellation of another occurrence changes it again.
+  assert.equal(nativeCalendar.saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-24" }), false);
+  assert.equal(nativeCalendar.saveException("lesson", afterChange.revision, { occurrenceDate: "2027-06-24" }), true);
+  const afterCancellation = nativeCalendar.findEvent("lesson");
+  assert.ok(afterCancellation);
+  assert.notEqual(afterCancellation.revision, afterChange.revision);
+  assert.deepEqual(nativeCalendar.findException("lesson", "2027-06-24"), { occurrenceDate: "2027-06-24" });
+  // A changed occurrence is changed again, and then cancelled: one exception for the date throughout.
+  assert.equal(nativeCalendar.saveException("lesson", afterCancellation.revision, { occurrenceDate: "2027-06-17", replacement: { ...recital, title: "Concert" } }), true);
+  assert.equal(nativeCalendar.findException("lesson", "2027-06-17")?.replacement?.title, "Concert");
+  assert.equal(nativeCalendar.saveException("lesson", nativeCalendar.findEvent("lesson")?.revision ?? "", { occurrenceDate: "2027-06-17" }), true);
+  assert.deepEqual(nativeCalendar.findException("lesson", "2027-06-17"), { occurrenceDate: "2027-06-17" });
+  assert.equal(fixture.database.prepare("SELECT count(*) AS stored FROM native_calendar_recurrence_exceptions").get()?.stored, 2);
+});
+
+test("a busy-only native calendar answers a period with a changed occurrence's start and end and none of its details", (t) => {
+  const fixture = nativeCalendarFixture(t);
+  const { nativeCalendar, store } = fixture;
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
+  storeException(fixture, "lesson", "2027-06-17", { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z", title: "Recital" });
+  storeException(fixture, "lesson", "2027-06-24");
+  nativeCalendar.saveSettings({ visibility: "busy-only", wallEditing: true });
+
+  const { events } = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+
+  assert.deepEqual(events, [{
+    visibility: "busy-only", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z",
+    timezone: "America/Chicago", recurrence: rule("weekly"),
+    exceptions: [
+      { occurrenceDate: "2027-06-17", replacement: { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z" } },
+      { occurrenceDate: "2027-06-24" },
+    ],
+  }]);
+  assert.doesNotMatch(JSON.stringify(events), /Recital/);
+});
+
+test("a household stored before recurrence exceptions existed is opened with its series as they were, and none has an exception", (t) => {
+  const database = new DatabaseSync(":memory:");
+  t.after(() => database.close());
+  const before = prepareNativeCalendar(database);
+  assert.ok(before.createEvent({
+    id: "lesson", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z", title: "Lesson", notes: "", location: "",
+    timezone: "America/Chicago", recurrence: rule("weekly"),
+  }));
+  database.exec("DROP TABLE native_calendar_recurrence_exceptions");
+  const stored = before.findEvent("lesson");
+
+  const nativeCalendar = prepareNativeCalendar(database);
+  // Opening the same household again changes nothing more.
+  prepareNativeCalendar(database);
+
+  assert.deepEqual(nativeCalendar.findEvent("lesson"), stored);
+  assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
+  assert.equal(occurrencesIn(nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events,
+    householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).length, 3);
+});

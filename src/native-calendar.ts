@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
-  largestCount, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames, type EventTiming, type Period, type RecurrenceRule, type Weekday,
+  largestCount, occurrenceDatesIn, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames,
+  type EventTiming, type OccurrenceTiming, type Period, type RecurrenceException, type RecurrenceRule, type Weekday,
 } from "./event-timing.ts";
 
 export const calendarVisibilityLabels = {
@@ -21,7 +22,7 @@ export interface CalendarSettings {
   wallEditing: boolean;
 }
 
-interface EventDetails {
+export interface EventDetails {
   title: string;
   notes: string;
   location: string;
@@ -30,9 +31,14 @@ interface EventDetails {
 export type NativeEvent = EventTiming & EventDetails & { id: string; timezone: string | null };
 export type SavedNativeEvent = NativeEvent & { revision: string };
 
+/** What a changed occurrence was replaced with: its own start and end, and its own details in place of its series'. */
+export type OccurrenceReplacement = OccurrenceTiming & EventDetails;
+/** A recurrence exception as the native calendar stores it. A changed occurrence is replaced completely. */
+export type NativeRecurrenceException = RecurrenceException & { replacement?: OccurrenceReplacement };
+
 export type WallCalendarEvent = EventTiming & (
   | { visibility: "busy-only" }
-  | ({ visibility: "public"; id: string } & EventDetails)
+  | ({ visibility: "public"; id: string; exceptions?: readonly NativeRecurrenceException[] } & EventDetails)
 );
 
 export interface WallCalendar {
@@ -69,7 +75,7 @@ function rowRecurrence(row: EventRow): RecurrenceRule | undefined | "invalid" {
 }
 
 /** A row's timing: a single event's start and end, and with them a series' event timezone and recurrence rule. */
-function rowTiming(row: EventRow): EventTiming | undefined {
+function rowTiming(row: EventRow): Omit<EventTiming, "exceptions"> | undefined {
   const { kind, starts_at: startsAt, ends_at: endsAt, timezone } = row;
   if ((kind !== "timed" && kind !== "all-day") || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind)) return undefined;
   const recurrence = rowRecurrence(row);
@@ -92,6 +98,18 @@ function rowDetails({ title, notes, location }: EventRow): EventDetails | undefi
   return typeof title === "string" && typeof notes === "string" && typeof location === "string"
     ? { title, notes, location }
     : undefined;
+}
+
+/**
+ * A recurrence exception as its row holds it, for a series of the event type given. One whose replacement cannot
+ * be read is read as a cancellation: the occurrence is left out, as an event whose timing cannot be read is.
+ */
+function rowException(row: EventRow, kind: EventTiming["kind"]): NativeRecurrenceException | undefined {
+  const { original_date: occurrenceDate, cancelled, starts_at: startsAt, ends_at: endsAt } = row;
+  if (!validEndpoint(occurrenceDate, "all-day")) return undefined;
+  const details = rowDetails(row);
+  if (cancelled !== 0 || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind) || !details) return { occurrenceDate };
+  return { occurrenceDate, replacement: { startsAt, endsAt, ...details } };
 }
 
 export function prepareNativeCalendar(database: DatabaseSync) {
@@ -129,6 +147,30 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS native_calendar_deleted_events (
       id TEXT PRIMARY KEY
     ) STRICT;
+    -- A series' recurrence exceptions: each is one occurrence that was changed or cancelled, kept under its series
+    -- and the date that identifies the occurrence, which is its original start date in the event timezone, or the
+    -- plain date of an all-day series. A changed occurrence is replaced completely: the row holds its own start
+    -- and end, written as its series' are, and its own title, notes and location. Its event type and its event
+    -- timezone are its series'. A cancelled occurrence's row holds none of them.
+    CREATE TABLE IF NOT EXISTS native_calendar_recurrence_exceptions (
+      series_id TEXT NOT NULL REFERENCES native_calendar_events (id) ON DELETE CASCADE,
+      original_date TEXT NOT NULL,
+      cancelled INTEGER NOT NULL CHECK (cancelled IN (0, 1)),
+      starts_at TEXT,
+      ends_at TEXT,
+      title TEXT,
+      notes TEXT,
+      location TEXT,
+      PRIMARY KEY (series_id, original_date),
+      CHECK (
+        (cancelled = 1 AND starts_at IS NULL AND ends_at IS NULL AND title IS NULL AND notes IS NULL AND location IS NULL)
+        OR (cancelled = 0 AND starts_at IS NOT NULL AND ends_at > starts_at AND title IS NOT NULL AND notes IS NOT NULL AND location IS NOT NULL)
+      )
+    ) STRICT, WITHOUT ROWID;
+    -- The changed occurrences by their own ends, for the period read: a replacement can be anywhere, so the series
+    -- that have one in a period are found from the replacements and not from the series.
+    CREATE INDEX IF NOT EXISTS native_calendar_changed_occurrences
+      ON native_calendar_recurrence_exceptions (ends_at) WHERE cancelled = 0;
   `);
   const eventColumn = database.prepare("SELECT 1 FROM pragma_table_info('native_calendar_events') WHERE name = ?");
   if (!eventColumn.get("timezone")) database.exec("ALTER TABLE native_calendar_events ADD COLUMN timezone TEXT");
@@ -162,8 +204,42 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     ORDER BY starts_at, id
   `);
   const readEvent = database.prepare(`
-    SELECT kind, starts_at, ends_at, title, notes, location, timezone, revision, ${recurrenceRule}
+    SELECT id, kind, starts_at, ends_at, title, notes, location, timezone, revision, ${recurrenceRule}
     FROM native_calendar_events WHERE id = ?
+  `);
+
+  const exception = "original_date, cancelled, starts_at, ends_at, title, notes, location";
+  const readException = database.prepare(`
+    SELECT ${exception} FROM native_calendar_recurrence_exceptions WHERE series_id = ? AND original_date = ?
+  `);
+  // One series' exceptions from one date to another, read by the table's key. A date is stored with a four-digit
+  // year, so the dates are in order as text.
+  const readExceptionsBetween = database.prepare(`
+    SELECT ${exception} FROM native_calendar_recurrence_exceptions
+    WHERE series_id = ? AND original_date BETWEEN ? AND ?
+    ORDER BY original_date
+  `);
+  // The changed occurrences whose replacement overlaps a period, whatever series they are of and wherever that
+  // series' span lies. A replacement is compared with the period as an event of its series' type is. The read
+  // starts from the replacements that end after the period begins, by the index on their ends: an end is a date or
+  // an instant, and :earliest is whichever of the period's first date and first instant comes first as text.
+  const readReplacementsIn = database.prepare(`
+    SELECT changed.series_id, changed.original_date, changed.cancelled, changed.starts_at, changed.ends_at,
+      changed.title, changed.notes, changed.location
+    FROM native_calendar_recurrence_exceptions AS changed INDEXED BY native_calendar_changed_occurrences
+    JOIN native_calendar_events AS series ON series.id = changed.series_id
+    WHERE changed.cancelled = 0 AND changed.ends_at > :earliest
+      AND ((series.kind = 'all-day' AND changed.starts_at <= :lastDate AND changed.ends_at > :firstDate)
+        OR (series.kind = 'timed' AND changed.starts_at < :endsAt AND changed.ends_at > :startsAt))
+  `);
+  const reviseSeries = database.prepare(`
+    UPDATE native_calendar_events SET revision = ? WHERE id = ? AND revision = ? AND recurrence_frequency IS NOT NULL
+  `);
+  const writeException = database.prepare(`
+    INSERT INTO native_calendar_recurrence_exceptions (series_id, original_date, cancelled, starts_at, ends_at, title, notes, location)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (series_id, original_date) DO UPDATE SET cancelled = excluded.cancelled, starts_at = excluded.starts_at,
+      ends_at = excluded.ends_at, title = excluded.title, notes = excluded.notes, location = excluded.location
   `);
 
   const insertEvent = database.prepare(`
@@ -197,6 +273,25 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     return visibility === "public" && wallEditing;
   }
 
+  /**
+   * The recurrence exceptions a period needs of a series, in the order of their dates: those on the dates that can
+   * identify an occurrence in the period, read by those dates, and the replacements found in the period. A series
+   * that ended before the period and has no replacement in it has no part in the period at all.
+   */
+  function seriesExceptions(id: string, series: EventTiming, period: Period, replacementRows: EventRow[]) {
+    if (replacementRows.length === 0 && seriesEndsBefore(series, period)) return "none in the period";
+    const dates = occurrenceDatesIn(series, period);
+    const rows = new Map<unknown, EventRow>();
+    if (dates) {
+      for (const row of readExceptionsBetween.all(id, dates.first, dates.last)) rows.set(row.original_date, row);
+    }
+    for (const row of replacementRows) rows.set(row.original_date, row);
+    const exceptions = Array.from(rows.values(), (row) => rowException(row, series.kind))
+      .filter((exception) => exception !== undefined);
+    // By date, each read as a number: text keeps no order across every year.
+    return exceptions.sort((earlier, later) => Date.parse(earlier.occurrenceDate) - Date.parse(later.occurrenceDate));
+  }
+
   return {
     settings,
     wallCanEdit,
@@ -218,6 +313,23 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     updateEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent, revision: string) {
       return updateEvent.run(kind, startsAt, endsAt, title, notes, location, timezone, randomUUID(), id, revision).changes === 1;
     },
+    /** The recurrence exception a series has on a date, or nothing: the occurrence there follows the series. */
+    findException(seriesId: string, occurrenceDate: string): NativeRecurrenceException | undefined {
+      const kind = readEvent.get(seriesId)?.kind;
+      const row = readException.get(seriesId, occurrenceDate);
+      return row && (kind === "timed" || kind === "all-day") ? rowException(row, kind) : undefined;
+    },
+    /**
+     * Changes or cancels one occurrence of a series that is at the revision given, which changes that revision: a
+     * series has one, for itself and all its occurrences. Nothing else of the series is touched. The caller has
+     * found the date to be one of the series' occurrences.
+     */
+    saveException(seriesId: string, revision: string, { occurrenceDate, replacement }: NativeRecurrenceException) {
+      if (reviseSeries.run(randomUUID(), seriesId, revision).changes !== 1) return false;
+      const { startsAt = null, endsAt = null, title = null, notes = null, location = null } = replacement ?? {};
+      writeException.run(seriesId, occurrenceDate, replacement ? 0 : 1, startsAt, endsAt, title, notes, location);
+      return true;
+    },
     deleteEvent(id: string, revision: string) {
       if (deleteEvent.run(id, revision).changes !== 1) return false;
       // A delayed retry of the original create request must not recreate a deleted event.
@@ -225,24 +337,59 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       return true;
     },
     /**
-     * The calendar as a wall display may see it: the single events that overlap the period, and every series that
-     * starts before the period ends and has not ended before it begins, in the order of their starts.
+     * The calendar as a wall display may see it: the single events that overlap the period, every series that
+     * starts before the period ends and has not ended before it begins, and every series one of whose changed
+     * occurrences overlaps the period by the replacement's own start and end, in the order of their starts. A
+     * series comes with the recurrence exceptions the period can show or leave out, and with no other.
      */
     wallView(period: Period): WallCalendar {
       const { firstDate, lastDate, startsAt, endsAt } = period;
       const policy = settings();
       const { visibility } = policy;
       if (visibility === "hidden") return { canEdit: false, events: [] };
+      const rows = readEvents.all({ firstDate, lastDate, startsAt, endsAt });
+      // The replacements in the period, by their series. A series that the period lies outside of is read for them.
+      const replacements = new Map<string, EventRow[]>();
+      const earliest = firstDate < startsAt ? firstDate : startsAt;
+      for (const row of readReplacementsIn.all({ earliest, firstDate, lastDate, startsAt, endsAt })) {
+        const seriesId = String(row.series_id);
+        const ofSeries = replacements.get(seriesId);
+        if (ofSeries) ofSeries.push(row);
+        else replacements.set(seriesId, [row]);
+      }
+      if (replacements.size > 0) {
+        const answered = new Set(rows.map(({ id }) => id));
+        const answeredBefore = rows.length;
+        for (const id of replacements.keys()) {
+          const row = answered.has(id) ? undefined : readEvent.get(id);
+          if (row) rows.push(row);
+        }
+        // In the order the rows are otherwise read in: by start and then by id, both compared as the database does.
+        if (rows.length > answeredBefore) {
+          rows.sort((earlier, later) => {
+            const [a, b] = [`${earlier.starts_at}`, `${later.starts_at}`];
+            return a < b ? -1 : a > b ? 1 : `${earlier.id}` < `${later.id}` ? -1 : 1;
+          });
+        }
+      }
       const events: WallCalendarEvent[] = [];
-      for (const row of readEvents.all({ firstDate, lastDate, startsAt, endsAt })) {
+      for (const row of rows) {
         const timing = rowTiming(row);
-        if (!timing || seriesEndsBefore(timing, period)) continue;
+        if (!timing) continue;
+        const id = String(row.id);
+        const exceptions = timing.recurrence ? seriesExceptions(id, timing, period, replacements.get(id) ?? []) : undefined;
+        if (exceptions === "none in the period") continue;
         if (visibility === "busy-only") {
-          events.push({ visibility, ...timing });
+          // A busy-only calendar shows when an occurrence is, and none of its details.
+          const timings = exceptions?.map(({ occurrenceDate, replacement }) =>
+            replacement ? { occurrenceDate, replacement: { startsAt: replacement.startsAt, endsAt: replacement.endsAt } } : { occurrenceDate });
+          events.push({ visibility, ...timing, ...(timings?.length ? { exceptions: timings } : {}) });
           continue;
         }
         const details = rowDetails(row);
-        if (typeof row.id === "string" && details) events.push({ visibility, ...timing, id: row.id, ...details });
+        if (typeof row.id === "string" && details) {
+          events.push({ visibility, ...timing, id: row.id, ...details, ...(exceptions?.length ? { exceptions } : {}) });
+        }
       }
       return { canEdit: wallCanEdit(policy), events };
     },
