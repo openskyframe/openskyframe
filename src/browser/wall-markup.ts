@@ -25,7 +25,8 @@ export const wallHooks = {
   // The add form's fields about a series' end. Without a value: the whole group, shown for an event that repeats.
   // With one: the field that belongs to that choice of Ends.
   recurrenceEnd: "data-recurrence-end",
-  // The add form's message that some months have no occurrence, empty and hidden when the draft has no such month.
+  // The add form's message that some months, or some years, have no occurrence: empty and hidden when the draft
+  // has no such month or year.
   monthsWithoutOccurrence: "data-months-without-occurrence",
   // The edit form's fields, hidden once the event no longer exists.
   eventDraft: "data-event-draft",

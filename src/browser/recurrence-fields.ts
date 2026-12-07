@@ -1,5 +1,5 @@
 // In the add form, shows only the recurrence controls that the chosen Repeats and Ends ask for, keeps the start
-// date's weekday ticked, and says when the start date means some months have no occurrence.
+// date's weekday ticked, and says when the start date means some months or some years have no occurrence.
 // Browser source (ADR-0013). The server writes the same message into a form it shows again, from the same function.
 import { hookDataKey, wallHooks } from "./wall-markup.ts";
 
@@ -18,7 +18,7 @@ type RecurrenceControls = {
   /** The group about the series' end, and inside it one field for each choice of Ends that asks for one. */
   end: Group;
   endFields: Iterable<Group>;
-  /** The line that says some months have no occurrence. */
+  /** The line that says some months, or some years, have no occurrence. */
   message: { hidden: boolean; textContent: string | null };
   /** The first occurrence's date as the form holds it now (YYYY-MM-DD), or text that is no date. */
   startDate(): string;
@@ -29,11 +29,15 @@ type RecurrenceControls = {
 };
 
 /**
- * What the editor says when the first occurrence's date means some months have no occurrence, and nothing
- * otherwise: a monthly series on the 29th, 30th or 31st does not occur in a month without that date.
+ * What the editor says when the first occurrence's date means some months or some years have no occurrence, and
+ * nothing otherwise: a monthly series on the 29th, 30th or 31st does not occur in a month without that date, and a
+ * yearly series on February 29 does not occur in a year that is not a leap year.
  */
 export function monthsWithoutOccurrenceMessage(repeats: string, startDate: string) {
   const dayOfMonth = /^\d{4,}-\d{2}-\d{2}$/.test(startDate) ? Number(startDate.slice(-2)) : 0;
+  if (repeats === "yearly" && dayOfMonth === 29 && Number(startDate.slice(-5, -3)) === 2) {
+    return "Only leap years have a February 29. This series occurs only in leap years.";
+  }
   if (repeats !== "monthly" || dayOfMonth < 29 || dayOfMonth > 31) return "";
   return "Some months have no " + dayOfMonth + (dayOfMonth === 31 ? "st" : "th") + ". This series does not occur in those months.";
 }

@@ -1255,12 +1255,41 @@ test("with a start date on the 31st and Monthly chosen, the editor's message abo
   for (const page of [monthlyOn28th, weeklyOn31st, opened]) assert.match(page, /<p class="help" role="status" data-months-without-occurrence hidden><\/p>/);
   // Without JavaScript nothing shows or hides that message as the person chooses, so the form says the rule itself.
   for (const page of [monthlyOn31st, opened]) {
-    assert.match(page, /<noscript><p class="help">A monthly series on the 29th, 30th or 31st does not occur in a month without that date\.<\/p><\/noscript>/);
+    assert.match(page, /<noscript><p class="help">A monthly series on the 29th, 30th or 31st does not occur in a month without that date\.[^<]*<\/p><\/noscript>/);
   }
   // The series is saved all the same once its count is valid, and has no occurrence in June.
   assert.equal((await post("/wall/events", { ...draft, count: "3" }, wall)).status, 303);
   assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-06", wall)).text(), "Piano lesson"), []);
   assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-07", wall)).text(), "Piano lesson"), ["2027-07-31"]);
+});
+
+test("with a start date on February 29 and Yearly chosen, the editor's message that the series occurs only in leap years is present", async (t) => {
+  const { send, post, wall } = await nativeEventFixture(t);
+  const message = /<p class="help" role="status" data-months-without-occurrence>Only leap years have a February 29\. This series occurs only in leap years\.<\/p>/;
+  const draft = {
+    ...lessonDraft, requestId: "88888888-8888-4888-8888-888888888882", month: "2028-02", startsAt: "2028-02-29T16:00", endsAt: "2028-02-29T17:00",
+    repeats: "yearly", ends: "after-count", count: "0",
+  };
+
+  // The form is shown again with the draft: here because its count is refused.
+  const yearlyOnLeapDay = await (await post("/wall/events", draft, wall)).text();
+  const yearlyOn28th = await (await post("/wall/events", { ...draft, startsAt: "2028-02-28T16:00", endsAt: "2028-02-28T17:00" }, wall)).text();
+  const weeklyOnLeapDay = await (await post("/wall/events", { ...draft, repeats: "weekly" }, wall)).text();
+  const allDayOnLeapDay = await (await post("/wall/events", { ...draft, kind: "all-day", date: "2028-02-29" }, wall)).text();
+  const opened = await (await send("/wall/events/new?month=2028-02", wall)).text();
+
+  assert.match(yearlyOnLeapDay, message);
+  assert.match(allDayOnLeapDay, message);
+  for (const page of [yearlyOn28th, weeklyOnLeapDay, opened]) assert.match(page, /<p class="help" role="status" data-months-without-occurrence hidden><\/p>/);
+  // Without JavaScript nothing shows or hides that message as the person chooses, so the form says the rule itself.
+  for (const page of [yearlyOnLeapDay, opened]) {
+    assert.match(page, /<noscript><p class="help">[^<]*A yearly series on February 29 occurs only in leap years\.<\/p><\/noscript>/);
+  }
+  // The series is saved all the same once its count is valid, and has no occurrence in 2029.
+  assert.equal((await post("/wall/events", { ...draft, count: "3" }, wall)).status, 303);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2029-02", wall)).text(), "Piano lesson"), []);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2029-03", wall)).text(), "Piano lesson"), []);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2032-02", wall)).text(), "Piano lesson"), ["2032-02-29"]);
 });
 
 test("the add form offers the recurrence controls, each with its own accessible name, and the edit form of a single event has none", async (t) => {

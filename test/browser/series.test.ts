@@ -40,6 +40,15 @@ test("a person at the wall display makes a new event repeat from the add form, a
   await wall.getByText("Some months have no 31st. This series does not occur in those months.").waitFor();
   assert.equal(await weekdays.isVisible(), false);
   assert.equal(await seriesEnd.isVisible(), true);
+  // A start date on February 29 with Yearly chosen: the series occurs only in leap years, and the editor says so.
+  await wall.getByLabel("Start", { exact: true }).fill("2028-02-29T16:00");
+  await wall.getByLabel("End", { exact: true }).fill("2028-02-29T17:00");
+  await repeats.selectOption({ label: "Yearly" });
+  const onlyInLeapYears = wall.getByText("Only leap years have a February 29. This series occurs only in leap years.");
+  await onlyInLeapYears.waitFor();
+  await repeats.selectOption({ label: "Monthly" });
+  await onlyInLeapYears.waitFor({ state: "hidden" });
+  await wall.getByText("Some months have no 29th. This series does not occur in those months.").waitFor();
   await wall.getByLabel("Start", { exact: true }).fill("2027-06-10T16:00");
   await wall.getByLabel("End", { exact: true }).fill("2027-06-10T17:00");
   await monthsWithoutOccurrence.waitFor({ state: "hidden" });

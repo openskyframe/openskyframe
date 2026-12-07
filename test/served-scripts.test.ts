@@ -276,7 +276,7 @@ test("the wall script on an event editor shows the time fields of the chosen eve
   assert.deepEqual([timed.hidden, timed.disabled, allDay.hidden, allDay.disabled], [false, false, true, true]);
 });
 
-test("the wall script on the add form shows the recurrence controls that the chosen Repeats and Ends ask for, and says when some months have no occurrence", async (t) => {
+test("the wall script on the add form shows the recurrence controls that the chosen Repeats and Ends ask for, and says when some months or years have no occurrence", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
   const listeners: Record<string, (() => void)[]> = {};
   const field = (name: string, value: string) => ({
@@ -320,6 +320,13 @@ test("the wall script on the add form shows the recurrence controls that the cho
   assert.deepEqual(shown(), { weekdays: false, end: true, endDate: false, count: false });
   assert.equal(message.hidden, false);
   assert.equal(message.textContent, "Some months have no 31st. This series does not occur in those months.");
+
+  // A yearly series from February 29 occurs only in leap years, and the same line says so.
+  choose("startsAt", "2028-02-29T09:00");
+  assert.equal(message.textContent, "Some months have no 29th. This series does not occur in those months.");
+  choose("repeats", "yearly");
+  assert.equal(message.hidden, false);
+  assert.equal(message.textContent, "Only leap years have a February 29. This series occurs only in leap years.");
 
   // An all-day event's date is the start date: May 12, 2027 is a Wednesday.
   choose("kind", "all-day");

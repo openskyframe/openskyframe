@@ -226,7 +226,7 @@ function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
         ${choices({ none: "Does not repeat", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly" }, repeats)}
       </select></label>
       <p class="help" role="status" ${wallHooks.monthsWithoutOccurrence}${message ? "" : " hidden"}>${message}</p>
-      <noscript><p class="help">A monthly series on the 29th, 30th or 31st does not occur in a month without that date.</p></noscript>
+      <noscript><p class="help">A monthly series on the 29th, 30th or 31st does not occur in a month without that date. A yearly series on February 29 occurs only in leap years.</p></noscript>
       <fieldset ${wallHooks.recurrenceWeekdays}>
         <legend>Weekdays, for a weekly series</legend>
         ${weekdayNames.map((weekday) => `<label class="checkbox" ${touchSized}><input type="checkbox" name="${wallFormFields.weekdays}" value="${weekday}"${
