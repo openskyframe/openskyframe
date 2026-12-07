@@ -190,7 +190,7 @@ if (liveView && "serviceWorker" in navigator) {
   function signalConnectionLoss() {
     markDisconnected();
     if (wallMutation) {
-      showEventPanels(false, false);
+      showEventPanels(!draft?.hidden, false);
       showEditorStatus("Calendar connection lost. " + action + " is unavailable.");
     } else {
       leaveLiveView(disconnectedCalendarUrl(month));
@@ -220,7 +220,7 @@ if (liveView && "serviceWorker" in navigator) {
         return false;
       }
       if (!response.ok) {
-        showEventPanels(false, false);
+        showEventPanels(!draft?.hidden, false);
         showEditorStatus("The calendar server is unavailable. " + action + " is paused.");
         return false;
       }

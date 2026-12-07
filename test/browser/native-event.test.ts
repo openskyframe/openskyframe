@@ -142,6 +142,17 @@ test("paired walls review stale edits and deletions and save native changes afte
   await wall.getByLabel("Title").fill("July picnic");
   await wall.getByLabel("Date", { exact: true }).fill("2027-07-03");
 
+  await wall.route("**/wall/snapshot?**", (route) => route.fulfill({ status: 503 }));
+  await wall.getByRole("button", { name: "Save event" }).click();
+  const serverUnavailable = wall.getByText("The calendar server is unavailable. Saving is paused.");
+  await serverUnavailable.waitFor({ timeout: 25_000 });
+  assert.equal(await wall.getByRole("button", { name: "Save event" }).isDisabled(), true);
+  assert.equal(await wall.getByLabel("Title").isVisible(), true);
+  assert.equal(await wall.getByLabel("Title").inputValue(), "July picnic");
+  await wall.unroute("**/wall/snapshot?**");
+  await serverUnavailable.waitFor({ state: "hidden", timeout: 25_000 });
+  assert.equal(await wall.getByLabel("Date", { exact: true }).inputValue(), "2027-07-03");
+
   await wall.route("**/wall/events/edit?**", async (route) => {
     assert.equal(route.request().method(), "POST");
     await route.abort();
@@ -150,6 +161,9 @@ test("paired walls review stale edits and deletions and save native changes afte
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByText("Calendar connection lost. Saving is unavailable.").waitFor({ timeout: 25_000 });
   assert.equal(await wall.getByRole("button", { name: "Save event" }).isDisabled(), true);
+  assert.equal(await wall.getByLabel("Title").isVisible(), true);
+  assert.equal(await wall.getByLabel("Title").inputValue(), "July picnic");
+  await wall.getByLabel("Notes").fill("Bring the kite");
   await calendar.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
   await calendar.getByText("Picnic", { exact: true }).waitFor();
   assert.equal(await calendar.getByRole("link", { name: "Picnic" }).count(), 0);
@@ -163,6 +177,7 @@ test("paired walls review stale edits and deletions and save native changes afte
   await display.setOffline(false);
   await wall.getByText("Calendar is read-only. Saving is unavailable.").waitFor();
   assert.equal(await wall.getByLabel("Title").inputValue(), "July picnic");
+  assert.equal(await wall.getByLabel("Notes").inputValue(), "Bring the kite");
   await allowWallEditing(true);
   await wall.getByLabel("Title").fill("");
   await wall.getByRole("button", { name: "Review current event" }).click();
