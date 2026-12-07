@@ -405,6 +405,52 @@ test("a form the browser puts away is hidden, and one restored from the back-for
   assert.deepEqual(told(moments), ["reveal", "show form", "hide", "hide", "reload"]);
 });
 
+// #56: the browser cancels a page's requests in flight when it starts to leave the page.
+test("a snapshot request cancelled as a form is about to leave shows no lost connection, and the form asks again 3 seconds later", async () => {
+  const { display, network, page, form, moments } = await connectedForm();
+  const connected = form.shown;
+  display.clock.advance(15_000);
+  await settled();
+
+  page.startLeaving();
+  network.requests[1].cancel();
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form"]);
+  assert.deepEqual(form.shown, connected);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  // The browser did not leave after all: the form asks again, and a server that still does not answer is a lost connection.
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  network.requests[2].fail();
+  await settled();
+  assert.deepEqual(form.shown, connectionLost);
+});
+
+test("the request a press of the button makes, cancelled as the form is about to leave, sends no change and shows no lost connection, and the form asks again 3 seconds later", async () => {
+  const { display, page, form, moments, snapshotRequests, changeRequests } = await connectedForm();
+  const connected = form.shown;
+  page.pressSubmit();
+  await settled();
+  assert.equal(snapshotRequests().length, 2);
+
+  page.startLeaving();
+  snapshotRequests()[1].cancel();
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form"]);
+  assert.deepEqual(form.shown, connected);
+  assert.equal(changeRequests().length, 0);
+  display.clock.advance(3_000);
+  await settled();
+  assert.equal(snapshotRequests().length, 3);
+});
+
 test("coming online makes a form ask at once", async () => {
   const { display, network, form } = await connectedForm();
   network.goOffline();

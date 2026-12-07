@@ -48,6 +48,11 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   let asking = false;
   // Only the reply to the latest snapshot request is applied.
   let latestRequest = 0;
+  // The browser said it is about to leave the page. It cancels the request in flight as it starts to, and that request
+  // fails as one to an unreachable server does. The next outcome of a request is the last one this explains (#56).
+  let aboutToLeave = false;
+  // The cancelled request said nothing about the connection, and the browser may not leave after all.
+  let askAgainSoon = false;
   let stopWaiting = (): void => undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
@@ -90,6 +95,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     try {
       const reply = await network.request({ url: wallSnapshotPath + "?" + query, timeout: serverAnswerTimeout });
       if (!isCurrent()) return undefined;
+      aboutToLeave = false;
       if (reply.status === 403) {
         await returnToPairing();
         return undefined;
@@ -112,7 +118,15 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
       follow(live.afterReply(snapshot));
       return snapshot;
     } catch {
-      if (isCurrent()) loseConnection();
+      if (!isCurrent()) return undefined;
+      if (aboutToLeave) {
+        // The page stays as it is: a lost connection would replace the page the browser is leaving for.
+        aboutToLeave = false;
+        askAgainSoon = true;
+        if (!asking) waitForNextRequest();
+      } else {
+        loseConnection();
+      }
       return undefined;
     }
   }
@@ -135,7 +149,8 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
 
   function waitForNextRequest() {
     stopWaiting();
-    stopWaiting = clock.wait(live.nextRequestAfter?.() ?? refreshInterval, refresh);
+    stopWaiting = clock.wait(askAgainSoon ? retryInterval : live.nextRequestAfter?.() ?? refreshInterval, refresh);
+    askAgainSoon = false;
   }
 
   /** Clears what a disconnection left behind before anyone sees the page. */
@@ -146,7 +161,8 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   }
 
   page.listen((happened) => {
-    if (happened === "put away") page.hide();
+    if (happened === "about to leave") aboutToLeave = true;
+    else if (happened === "put away") page.hide();
     else if (happened === "restored") leave();
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();

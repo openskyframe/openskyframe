@@ -47,7 +47,8 @@ export type WallNetwork = {
    */
   whenDisconnectedPageReady(): Promise<unknown> | undefined;
   /**
-   * Rejects when the server cannot be reached, or has not replied in full within `timeout` milliseconds.
+   * Rejects when the server cannot be reached, or has not replied in full within `timeout` milliseconds, and also
+   * when the browser cancels the request because the page is about to leave.
    * With `form`, posts those fields, encoded as a form posts them, and asks for the reply as JSON.
    */
   request(request: { url: string; timeout: number; form?: string }): Promise<WallReply>;
@@ -188,6 +189,9 @@ export type WallPage = {
 export type WallPageEvent =
   // The browser puts the page away: it is being left, or kept in the back-forward cache.
   | "put away"
+  // The browser starts to leave the page for another, or to load it again. It cancels the page's requests in flight,
+  // and each fails as if the server were unreachable. The page may still stay: not every navigation replaces it.
+  | "about to leave"
   // The browser brings the page back from that cache.
   | "restored"
   // The browser has shown the page, other than from that cache.
