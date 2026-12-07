@@ -10,7 +10,7 @@ When reading or applying triage labels, use the [default label mapping](docs/age
 
 ### Coding standards
 
-When reviewing code, apply [CODING_STANDARDS.md](CODING_STANDARDS.md).
+When reviewing code or choosing where a test goes, apply [CODING_STANDARDS.md](CODING_STANDARDS.md).
 
 ### Domain docs
 

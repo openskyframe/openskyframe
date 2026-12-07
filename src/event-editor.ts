@@ -202,8 +202,6 @@ function timezoneChoiceOption(drafted: string, offered: string[], editing: boole
           `;
 }
 
-// A recurrence control is a frequent control on a touch screen, so it is 48 px high where the page's fields are 44 px.
-const touchSized = 'style="min-height:48px"';
 // A field that the form's script hides is wrapped: the page's styles lay a label out as a grid, hidden or not.
 const belowField = 'style="margin-top:10px"';
 
@@ -222,24 +220,24 @@ function choices(offered: Record<string, string>, chosen: string) {
 function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
   const { repeats, weekdays, ends, endDate, count } = recurrence;
   const message = monthsWithoutOccurrenceMessage(repeats, kind === "all-day" ? date : startsAt.slice(0, 10));
-  return `<label>Repeats<select name="${wallFormFields.repeats}" ${touchSized}>
+  return `<label>Repeats<select name="${wallFormFields.repeats}">
         ${choices({ none: "Does not repeat", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly" }, repeats)}
       </select></label>
       <p class="help" role="status" ${wallHooks.monthsWithoutOccurrence}${message ? "" : " hidden"}>${message}</p>
       <noscript><p class="help">A monthly series on the 29th, 30th or 31st does not occur in a month without that date. A yearly series on February 29 occurs only in leap years.</p></noscript>
       <fieldset ${wallHooks.recurrenceWeekdays}>
         <legend>Weekdays, for a weekly series</legend>
-        ${weekdayNames.map((weekday) => `<label class="checkbox" ${touchSized}><input type="checkbox" name="${wallFormFields.weekdays}" value="${weekday}"${
+        ${weekdayNames.map((weekday) => `<label class="checkbox"><input type="checkbox" name="${wallFormFields.weekdays}" value="${weekday}"${
           weekdays.includes(weekday) ? " checked" : ""}>${weekday[0].toUpperCase()}${weekday.slice(1)}</label>`).join("\n        ")}
         <div class="help">The start date's weekday is always included.</div>
       </fieldset>
       <fieldset ${wallHooks.recurrenceEnd}>
         <legend>End of the series</legend>
-        <label>Ends<select name="${wallFormFields.ends}" ${touchSized}>
+        <label>Ends<select name="${wallFormFields.ends}">
         ${choices({ never: "Never", "on-date": "On a date", "after-count": "After a number of occurrences" }, ends)}
         </select></label>
-        <div ${wallHooks.recurrenceEnd}="on-date" ${belowField}><label>End date<input type="date" name="${wallFormFields.endDate}" ${touchSized} value="${escapeHtml(endDate)}"></label></div>
-        <div ${wallHooks.recurrenceEnd}="after-count" ${belowField}><label>Number of occurrences<input name="${wallFormFields.count}" inputmode="numeric" autocomplete="off" aria-describedby="count-help" ${touchSized} value="${escapeHtml(count)}"></label>
+        <div ${wallHooks.recurrenceEnd}="on-date" ${belowField}><label>End date<input type="date" name="${wallFormFields.endDate}" value="${escapeHtml(endDate)}"></label></div>
+        <div ${wallHooks.recurrenceEnd}="after-count" ${belowField}><label>Number of occurrences<input name="${wallFormFields.count}" inputmode="numeric" autocomplete="off" aria-describedby="count-help" value="${escapeHtml(count)}"></label>
           <div id="count-help" class="help">From 1 to ${largestCount}.</div></div>
       </fieldset>`;
 }
