@@ -172,12 +172,13 @@ if (liveView && "serviceWorker" in navigator) {
     else location.reload();
   }
 
-  function showEditorStatus(message, blocked = message !== "", needsReview = false) {
+  function showEditorStatus(message, blocked = message !== "", needsReview = false, offerReturn = false) {
     if (!saveButton) return;
     saveButton.disabled = blocked;
     saveButton.textContent = needsReview ? "Review current event" : submitLabel;
     saveButton.formNoValidate = needsReview;
     editorStatus.querySelector("span").textContent = message;
+    editorStatus.querySelector("[data-return-to-calendar]").hidden = !offerReturn;
     editorStatus.hidden = message === "";
   }
 
@@ -189,7 +190,7 @@ if (liveView && "serviceWorker" in navigator) {
   function signalConnectionLoss() {
     markDisconnected();
     if (wallMutation) {
-      showEventPanels(false, false);
+      showEventPanels(!draft?.hidden, false);
       showEditorStatus("Calendar connection lost. " + action + " is unavailable.");
     } else {
       leaveLiveView(disconnectedCalendarUrl(month));
@@ -219,7 +220,7 @@ if (liveView && "serviceWorker" in navigator) {
         return false;
       }
       if (!response.ok) {
-        showEventPanels(false, false);
+        showEventPanels(!draft?.hidden, false);
         showEditorStatus("The calendar server is unavailable. " + action + " is paused.");
         return false;
       }
@@ -234,11 +235,11 @@ if (liveView && "serviceWorker" in navigator) {
       } else if (wallMutation) {
         showEventPanels(snapshot.eventState !== "missing", snapshot.eventState === "current");
         if (snapshot.eventState === "missing") {
-          showEditorStatus("Event no longer available. Return to the calendar.");
+          showEditorStatus("Event no longer available.", true, false, true);
         } else if (snapshot.canEdit !== true) {
           showEditorStatus("Calendar is read-only. " + action + " is unavailable.");
         } else if (snapshot.eventState === "changed") {
-          showEditorStatus("Another wall changed this event.", false, true);
+          showEditorStatus("Another wall display changed this event.", false, true);
         } else {
           showEditorStatus("");
         }
