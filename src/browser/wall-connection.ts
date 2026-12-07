@@ -299,7 +299,7 @@ function connectDisconnectedView({ storage, clock, network, page }: WallDisplayA
       });
       await snapshots.clearDisconnected(true);
       if (reply.status !== 200) page.goTo(pairingAddress);
-      else if (month && calendarMonthPattern.test(month)) page.goTo(calendarAddress + "?month=" + month);
+      else if (month && calendarMonthPattern.test(month)) page.goTo(monthViewAddress(month));
       else page.goTo(calendarAddress);
     } catch {
       // The last authorized snapshot stays on screen while the server is unreachable.
@@ -538,7 +538,7 @@ function connectEventDetailsView(adapters: WallDisplayAdapters, view: EventDetai
 // --- Forms (#35) ---
 
 function monthViewAddress(month: string) {
-  return "/wall/calendar?month=" + month;
+  return calendarAddress + "?month=" + month;
 }
 
 function connectFormView({ storage, clock, network, page }: WallDisplayAdapters, view: FormView) {

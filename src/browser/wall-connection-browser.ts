@@ -8,7 +8,7 @@ import type {
 
 export const wallSnapshotWorkerPath = "/wall/snapshot-worker.js";
 
-type PageElement = {
+export type PageElement = {
   dataset: Record<string, string | undefined>;
   hidden: boolean;
   textContent: string | null;
