@@ -61,8 +61,8 @@ export function connectDisconnectedView(
     looking = true;
     try {
       const reply = await network.request({ url: wallPairingStatusPath, timeout: serverAnswerTimeout });
-      // Paired, pairing pending, or neither. Anything else is not the server's answer to the question.
-      if (reply.status !== 200 && reply.status !== 204 && reply.status !== 410) return;
+      // Paired, pairing pending, without access, or not paired. Anything else is not the server's answer to the question.
+      if (reply.status !== 200 && reply.status !== 204 && reply.status !== 403 && reply.status !== 410) return;
 
       const month = snapshots.lastKept()?.month ?? view.month;
       reconnecting = true;

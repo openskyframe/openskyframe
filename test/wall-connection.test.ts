@@ -696,7 +696,10 @@ test("a paired wall display whose snapshot is gone reconnects to the month in th
   assert.equal(unnamed.moments.at(-1)?.told, "go to /wall/calendar");
 });
 
-for (const [answer, status] of [["that pairing is still pending", 204], ["that the display is not paired", 410]] as const) {
+// #48: a 403 means the wall display has no access, as a 410 does.
+for (const [answer, status] of [
+  ["that pairing is still pending", 204], ["that the display is not paired", 410], ["that the display has no access", 403],
+] as const) {
   test(`when the server answers ${answer}, the disconnected calendar is taken off the screen, then the snapshot is cleared, then the display goes to pairing`, async () => {
     const display = await displayWithSnapshot();
     const { moments, network, page } = display.openDisconnectedPage();
@@ -710,8 +713,40 @@ for (const [answer, status] of [["that pairing is still pending", 204], ["that t
     assert.equal(moments[1].kept?.calendarHtml, june);
     assert.equal(moments[2].kept, undefined);
     assert.equal(moments[2].markedDisconnected, false);
+    assert.equal(display.storage.entries.has(snapshotKey), false);
     assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Dentist/);
     assert.deepEqual(page.screen(), reconnecting);
+    // No further attempt is made and no retry is left waiting.
+    assert.equal(display.clock.waiting(), 0);
+    display.clock.advance(60_000);
+    await settled();
+    assert.equal(network.requests.length, 1);
+    assert.equal(display.clock.waiting(), 0);
+    assert.equal(moments.length, 3);
+  });
+}
+
+// #48: only 200, 204, 403 and 410 answer the question. Any other status keeps the snapshot.
+for (const status of [500, 404]) {
+  test(`when the server answers the pairing-status request with ${status}, the disconnected calendar snapshot stays on screen, nothing is cleared, and the next attempt is made 3 seconds later`, async () => {
+    const display = await displayWithSnapshot();
+    const { moments, network, page } = display.openDisconnectedPage();
+    await settled();
+    const kept = display.storage.getItem(snapshotKey);
+
+    network.requests[0].reply(status, "<h1>Something went wrong</h1>");
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), [showJune]);
+    assert.deepEqual(page.screen(), juneScreen);
+    assert.equal(display.storage.getItem(snapshotKey), kept);
+    assert.equal(display.snapshots.wasDisconnected(), true);
+    display.clock.advance(2_999);
+    await settled();
+    assert.equal(network.requests.length, 1);
+    display.clock.advance(1);
+    await settled();
+    assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 3_000]);
   });
 }
 
