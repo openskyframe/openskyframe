@@ -399,6 +399,9 @@ checkSnapshot();
 checkConnection();
 `;
 
+// The service worker is browser source (ADR-0013). The server hands it the page to deliver and the browser hands it `self`.
+const snapshotWorkerSource = linkBrowserScript("disconnected-calendar.worker.ts");
+
 export function wallSnapshotWorker(renderOfflinePage: (script: string) => string, wallPaths: string[]) {
   const offlinePage = renderOfflinePage(disconnectedMonthScript);
   const scriptHash = createHash("sha256").update(disconnectedMonthScript).digest("base64");
@@ -407,25 +410,6 @@ export function wallSnapshotWorker(renderOfflinePage: (script: string) => string
     "Cache-Control": "no-store",
     "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${scriptHash}'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
   };
-  return `
-self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
-const wallPaths = new Set(${JSON.stringify(wallPaths)});
-
-function disconnectedResponse() {
-  return new Response(${JSON.stringify(offlinePage)}, { headers: ${JSON.stringify(offlineHeaders)} });
-}
-
-self.addEventListener("fetch", (event) => {
-  const request = event.request;
-  const url = new URL(request.url);
-  if (request.mode !== "navigate" || request.method !== "GET" || url.origin !== self.location.origin
-    || !wallPaths.has(url.pathname)) return;
-  if (url.pathname === "/wall/calendar" && url.searchParams.get("disconnected") === "1") {
-    event.respondWith(Promise.resolve(disconnectedResponse()));
-  } else {
-    event.respondWith(fetch(request, { signal: AbortSignal.timeout(${networkTimeout}) }).catch(disconnectedResponse));
-  }
-});
-`;
+  const delivery = { wallPaths, page: offlinePage, pageHeaders: offlineHeaders, networkTimeout };
+  return `${snapshotWorkerSource}\ndeliverDisconnectedCalendar(self, ${JSON.stringify(delivery)});\n`;
 }

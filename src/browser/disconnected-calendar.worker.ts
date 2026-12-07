@@ -1,0 +1,38 @@
+// The service worker of a wall display. Its one job: when the wall display opens one of the wall's pages and the
+// server cannot be reached, answer with the disconnected calendar page.
+// Browser source (ADR-0013), with one difference from the modules beside it: it runs in a service worker, so it is
+// checked against the service worker types by tsconfig.worker.json and Node code does not import it.
+
+export type DisconnectedCalendarDelivery = {
+  /** The paths of the wall's pages. A navigation anywhere else is left to the browser. */
+  wallPaths: string[];
+  /** The whole disconnected calendar page. It needs nothing from the server. */
+  page: string;
+  pageHeaders: Record<string, string>;
+  /** How long the server has to answer a navigation, in milliseconds. */
+  networkTimeout: number;
+};
+
+export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, delivery: DisconnectedCalendarDelivery) {
+  const wallPaths = new Set(delivery.wallPaths);
+
+  function disconnectedResponse() {
+    return new Response(delivery.page, { headers: delivery.pageHeaders });
+  }
+
+  // Take over at once, without waiting for open pages to close.
+  worker.addEventListener("install", (event) => event.waitUntil(worker.skipWaiting()));
+  worker.addEventListener("activate", (event) => event.waitUntil(worker.clients.claim()));
+
+  worker.addEventListener("fetch", (event) => {
+    const request = event.request;
+    const url = new URL(request.url);
+    if (request.mode !== "navigate" || request.method !== "GET" || url.origin !== worker.location.origin
+      || !wallPaths.has(url.pathname)) return;
+    if (url.pathname === "/wall/calendar" && url.searchParams.get("disconnected") === "1") {
+      event.respondWith(Promise.resolve(disconnectedResponse()));
+    } else {
+      event.respondWith(fetch(request, { signal: AbortSignal.timeout(delivery.networkTimeout) }).catch(disconnectedResponse));
+    }
+  });
+}
