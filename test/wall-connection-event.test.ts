@@ -450,6 +450,27 @@ test("a refused deletion's message stays while the connection is lost and is emp
   assert.deepEqual(form.shown, deletingAllowed);
 });
 
+// #46: the reply to a deletion is acted on whenever it arrives, also after the offline signal.
+test("a deletion answered as applied after the offline signal sends the display to the address the server returned", async () => {
+  const { display, network, deletion, form, moments, deletionRequests } = await deletingConfirmation();
+
+  network.goOffline();
+
+  // Nothing was awaited and no time has passed since the signal.
+  assert.deepEqual(form.shown, connectionLost);
+  assert.equal(moments.at(-1)?.told, "show form");
+  assert.equal(moments.at(-1)?.markedDisconnected, true);
+
+  deletion.reply(200, { location: "/wall/calendar?month=2027-06&deleted=1" });
+  await settled();
+
+  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-06&deleted=1"]);
+  assert.equal(deletionRequests().length, 1);
+  display.clock.advance(60_000);
+  await settled();
+  assert.equal(deletionRequests().length, 1);
+});
+
 test("a deletion sent as the connection drops shows the connection as lost and is never sent again by the display", async () => {
   const { display, network, deletion, form, moments, deletionRequests } = await deletingConfirmation();
 

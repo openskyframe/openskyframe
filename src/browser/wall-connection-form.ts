@@ -79,6 +79,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   async function sendChange() {
     try {
       const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read().body });
+      // Acted on even after the offline signal, unlike a snapshot reply: the server has answered about this very change.
       if (reply.status >= 200 && reply.status <= 299) {
         const body = await reply.text();
         let applied: { location: string };
