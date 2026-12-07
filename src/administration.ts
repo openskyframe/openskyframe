@@ -13,10 +13,11 @@ import {
   editEventPage, isEventRequestId, newEventPage, readEventFields, savedEventFields, validateEvent, wallEventDeletionPage,
   wallEventDetailsPage, type EventView,
 } from "./event-editor.ts";
+import { supportsEventEditing } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
-import { isCalendarVisibility, supportsEventEditing } from "./native-calendar.ts";
+import { isCalendarVisibility } from "./native-calendar.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 

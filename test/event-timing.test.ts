@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { householdPeriod, occurrencesIn, type EventTiming } from "../src/event-timing.ts";
+import {
+  eventTimingFields, eventTimingFromFields, eventTimingText, householdPeriod, occurrencesIn, supportsEventEditing,
+  type EventTiming,
+} from "../src/event-timing.ts";
 
 const householdTimezones = ["America/Chicago", "Australia/Sydney", "Australia/Lord_Howe", "Asia/Kolkata", "UTC"];
 
@@ -76,6 +80,15 @@ const occurrenceRows: OccurrenceRow[] = [
     occurrences: [{
       startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z",
       dates: ["2027-06-10"], clock: ["7:00 PM", "8:00 PM"],
+    }],
+  },
+  {
+    name: "a timed event saved in America/New_York is read at the household's clock time in America/Chicago",
+    // 4:00 PM to 5:00 PM on June 3 at UTC-4.
+    event: timed("2027-06-03T20:00:00.000Z", "2027-06-03T21:00:00.000Z"), householdTimezone: "America/Chicago", period: june,
+    occurrences: [{
+      startsAt: "2027-06-03T20:00:00.000Z", endsAt: "2027-06-03T21:00:00.000Z",
+      dates: ["2027-06-03"], clock: ["3:00 PM", "4:00 PM"],
     }],
   },
   {
@@ -254,3 +267,289 @@ for (const row of periodRows) {
     );
   });
 }
+
+test("an event saved in one event timezone lands on a different household date from its date in the event timezone", () => {
+  // 2:00 PM on June 10 in the event timezone America/Chicago is 5:00 AM on June 11 in the household timezone.
+  const [occurrence] = occurrencesIn([dentist], householdPeriod(...june, "Australia/Sydney"));
+
+  assert.equal(eventTimingFields(dentist, "America/Chicago").date, "2027-06-10");
+  assert.deepEqual(occurrence.dates, ["2027-06-11"]);
+});
+
+interface FieldsRow {
+  name: string;
+  fields: Parameters<typeof eventTimingFromFields>[0];
+  householdTimezone?: string;
+  stored: { kind: string; startsAt: string; endsAt: string; timezone: string | null; firstDate: string } | { error: string };
+}
+
+function allDayFields(date: string): FieldsRow["fields"] {
+  // The timed fields of an all-day form are disabled, and whatever they hold is ignored.
+  return { kind: "all-day", date, startsAt: "", endsAt: "", timezone: "America/Chicago" };
+}
+
+function timedFields(startsAt: string, endsAt: string, timezone: string): FieldsRow["fields"] {
+  return { kind: "timed", date: "", startsAt, endsAt, timezone };
+}
+
+const refusedClockTime = { error: "Choose a valid start and end in the selected timezone." };
+const refusedOrder = { error: "The end must be after the start." };
+const refusedDate = { error: "Choose a valid date for the all-day event." };
+
+const fieldsRows: FieldsRow[] = [
+  {
+    name: "an all-day date is stored with the next calendar date as its exclusive end, and with no event timezone",
+    fields: allDayFields("2027-05-14"),
+    stored: { kind: "all-day", startsAt: "2027-05-14", endsAt: "2027-05-15", timezone: null, firstDate: "2027-05-14" },
+  },
+  {
+    name: "an all-day date on the last day of a year ends on the first day of the next",
+    fields: allDayFields("2027-12-31"),
+    stored: { kind: "all-day", startsAt: "2027-12-31", endsAt: "2028-01-01", timezone: null, firstDate: "2027-12-31" },
+  },
+  {
+    name: "an all-day date on February 29 ends on March 1",
+    fields: allDayFields("2028-02-29"),
+    stored: { kind: "all-day", startsAt: "2028-02-29", endsAt: "2028-03-01", timezone: null, firstDate: "2028-02-29" },
+  },
+  {
+    name: "an all-day date is the same stored date whatever the household timezone",
+    fields: allDayFields("2027-05-14"), householdTimezone: "Australia/Lord_Howe",
+    stored: { kind: "all-day", startsAt: "2027-05-14", endsAt: "2027-05-15", timezone: null, firstDate: "2027-05-14" },
+  },
+  { name: "an all-day date that is not on the calendar is refused", fields: allDayFields("2027-02-30"), stored: refusedDate },
+  { name: "an all-day event without a date is refused", fields: allDayFields(""), stored: refusedDate },
+  { name: "an all-day date after which no date can be stored is refused", fields: allDayFields("9999-12-31"), stored: refusedDate },
+  {
+    name: "a timed start and end in America/Chicago (UTC-5) are stored as UTC instants",
+    fields: timedFields("2027-06-10T14:00", "2027-06-10T15:00", "America/Chicago"),
+    stored: {
+      kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z",
+      timezone: "America/Chicago", firstDate: "2027-06-10",
+    },
+  },
+  {
+    name: "a timed start and end in America/New_York (UTC-4) are stored as UTC instants",
+    fields: timedFields("2027-06-03T16:00", "2027-06-03T17:00", "America/New_York"),
+    stored: {
+      kind: "timed", startsAt: "2027-06-03T20:00:00.000Z", endsAt: "2027-06-03T21:00:00.000Z",
+      timezone: "America/New_York", firstDate: "2027-06-03",
+    },
+  },
+  {
+    name: "a timed start in Australia/Sydney (UTC+10) is first shown on the household date before its own",
+    fields: timedFields("2027-06-03T08:00", "2027-06-03T09:00", "Australia/Sydney"),
+    stored: {
+      kind: "timed", startsAt: "2027-06-02T22:00:00.000Z", endsAt: "2027-06-02T23:00:00.000Z",
+      timezone: "Australia/Sydney", firstDate: "2027-06-02",
+    },
+  },
+  {
+    name: "a timed start and end in Australia/Lord_Howe (UTC+10:30) are stored as UTC instants",
+    fields: timedFields("2027-06-03T08:00", "2027-06-03T09:00", "Australia/Lord_Howe"), householdTimezone: "Australia/Lord_Howe",
+    stored: {
+      kind: "timed", startsAt: "2027-06-02T21:30:00.000Z", endsAt: "2027-06-02T22:30:00.000Z",
+      timezone: "Australia/Lord_Howe", firstDate: "2027-06-03",
+    },
+  },
+  {
+    name: "a timed start and end in Asia/Kolkata (UTC+5:30) are stored as UTC instants",
+    fields: timedFields("2027-06-03T08:00", "2027-06-03T09:30", "Asia/Kolkata"), householdTimezone: "UTC",
+    stored: {
+      kind: "timed", startsAt: "2027-06-03T02:30:00.000Z", endsAt: "2027-06-03T04:00:00.000Z",
+      timezone: "Asia/Kolkata", firstDate: "2027-06-03",
+    },
+  },
+  {
+    name: "a timed start in UTC late in the day is first shown on the next household date in Asia/Kolkata",
+    fields: timedFields("2027-06-03T23:30", "2027-06-04T00:30", "UTC"), householdTimezone: "Asia/Kolkata",
+    stored: {
+      kind: "timed", startsAt: "2027-06-03T23:30:00.000Z", endsAt: "2027-06-04T00:30:00.000Z",
+      timezone: "UTC", firstDate: "2027-06-04",
+    },
+  },
+  {
+    name: "an end at the start is refused",
+    fields: timedFields("2027-06-03T16:00", "2027-06-03T16:00", "America/New_York"), stored: refusedOrder,
+  },
+  {
+    name: "an end before the start is refused",
+    fields: timedFields("2027-06-03T16:00", "2027-06-03T15:00", "America/New_York"), stored: refusedOrder,
+  },
+  {
+    name: "a start in the spring-forward gap of America/Chicago is refused",
+    // Clocks go from 2:00 AM to 3:00 AM on March 14, 2027.
+    fields: timedFields("2027-03-14T02:30", "2027-03-14T03:30", "America/Chicago"), stored: refusedClockTime,
+  },
+  {
+    name: "an end in the spring-forward gap of America/Chicago is refused",
+    fields: timedFields("2027-03-14T01:30", "2027-03-14T02:30", "America/Chicago"), stored: refusedClockTime,
+  },
+  {
+    name: "a start in the half-hour spring-forward gap of Australia/Lord_Howe is refused",
+    // Clocks go from 2:00 AM to 2:30 AM on October 3, 2027.
+    fields: timedFields("2027-10-03T02:15", "2027-10-03T03:00", "Australia/Lord_Howe"), stored: refusedClockTime,
+  },
+  {
+    name: "a start that happens twice in America/Chicago is stored as its first instant",
+    // Clocks go from 2:00 AM back to 1:00 AM on November 7, 2027: 1:30 AM is first at UTC-5, then at UTC-6.
+    fields: timedFields("2027-11-07T01:30", "2027-11-07T03:00", "America/Chicago"),
+    stored: {
+      kind: "timed", startsAt: "2027-11-07T06:30:00.000Z", endsAt: "2027-11-07T09:00:00.000Z",
+      timezone: "America/Chicago", firstDate: "2027-11-07",
+    },
+  },
+  {
+    name: "an end that happens twice in America/Chicago is stored as its first instant",
+    fields: timedFields("2027-11-07T00:30", "2027-11-07T01:30", "America/Chicago"),
+    stored: {
+      kind: "timed", startsAt: "2027-11-07T05:30:00.000Z", endsAt: "2027-11-07T06:30:00.000Z",
+      timezone: "America/Chicago", firstDate: "2027-11-07",
+    },
+  },
+  {
+    name: "a start that happens twice in Australia/Sydney is stored as its first instant",
+    // Clocks go from 3:00 AM back to 2:00 AM on April 4, 2027: 2:30 AM is first at UTC+11, then at UTC+10.
+    fields: timedFields("2027-04-04T02:30", "2027-04-04T04:00", "Australia/Sydney"), householdTimezone: "Australia/Sydney",
+    stored: {
+      kind: "timed", startsAt: "2027-04-03T15:30:00.000Z", endsAt: "2027-04-03T18:00:00.000Z",
+      timezone: "Australia/Sydney", firstDate: "2027-04-04",
+    },
+  },
+  {
+    name: "a start that happens twice in Australia/Lord_Howe is stored as its first instant",
+    // Clocks go from 2:00 AM back to 1:30 AM on April 4, 2027: 1:45 AM is first at UTC+11, then at UTC+10:30.
+    fields: timedFields("2027-04-04T01:45", "2027-04-04T03:00", "Australia/Lord_Howe"), householdTimezone: "Australia/Lord_Howe",
+    stored: {
+      kind: "timed", startsAt: "2027-04-03T14:45:00.000Z", endsAt: "2027-04-03T16:30:00.000Z",
+      timezone: "Australia/Lord_Howe", firstDate: "2027-04-04",
+    },
+  },
+  {
+    name: "a start that is not a date and a clock time is refused",
+    fields: timedFields("2027-06-03", "2027-06-03T17:00", "America/Chicago"), stored: refusedClockTime,
+  },
+  {
+    name: "a clock time on a date that is not on the calendar is refused",
+    fields: timedFields("2027-02-30T09:00", "2027-02-30T10:00", "America/Chicago"), stored: refusedClockTime,
+  },
+  {
+    name: "an end whose UTC instant is past the year 9999 is refused",
+    fields: timedFields("9999-12-31T17:00", "9999-12-31T19:00", "America/Chicago"), stored: refusedClockTime,
+  },
+  {
+    name: "a start whose household date is before the year 1000 is refused",
+    fields: timedFields("1000-01-01T01:00", "1000-01-01T02:00", "UTC"),
+    stored: { error: "Choose a time within the household calendar's date range." },
+  },
+];
+
+for (const row of fieldsRows) {
+  test(`form fields to stored timing: ${row.name}`, () => {
+    const stored = eventTimingFromFields(row.fields, row.householdTimezone ?? "America/Chicago");
+
+    assert.deepEqual("error" in stored ? stored : { ...stored.timing, firstDate: stored.firstDate }, row.stored);
+  });
+}
+
+const picnic = timed("2027-05-14T23:00:00.000Z", "2027-05-15T00:30:00.000Z");
+
+const savedFieldsRows: { name: string; timing: EventTiming; eventTimezone: string; fields: ReturnType<typeof eventTimingFields> }[] = [
+  {
+    name: "an all-day event fills the date, and offers 9:00 to 10:00 on it should it become a timed event",
+    timing: allDay("2027-05-14", "2027-05-15"), eventTimezone: "America/Chicago",
+    fields: { date: "2027-05-14", startsAt: "2027-05-14T09:00", endsAt: "2027-05-14T10:00" },
+  },
+  {
+    name: "a timed event fills its clock times in its event timezone America/New_York",
+    timing: timed("2027-06-03T20:00:00.000Z", "2027-06-03T21:00:00.000Z"), eventTimezone: "America/New_York",
+    fields: { date: "2027-06-03", startsAt: "2027-06-03T16:00", endsAt: "2027-06-03T17:00" },
+  },
+  {
+    name: "a timed event fills its clock times in an event timezone the household list does not offer",
+    timing: picnic, eventTimezone: "US/Pacific",
+    fields: { date: "2027-05-14", startsAt: "2027-05-14T16:00", endsAt: "2027-05-14T17:30" },
+  },
+  {
+    name: "a timed event fills its clock times in Australia/Lord_Howe, where its date is the next one",
+    timing: dentist, eventTimezone: "Australia/Lord_Howe",
+    fields: { date: "2027-06-11", startsAt: "2027-06-11T05:30", endsAt: "2027-06-11T06:30" },
+  },
+  {
+    name: "a timed event fills midnight as 00:00 in Asia/Kolkata",
+    timing: timed("2027-06-10T18:30:00.000Z", "2027-06-10T19:30:00.000Z"), eventTimezone: "Asia/Kolkata",
+    fields: { date: "2027-06-11", startsAt: "2027-06-11T00:00", endsAt: "2027-06-11T01:00" },
+  },
+];
+
+for (const row of savedFieldsRows) {
+  test(`stored timing to form fields: ${row.name}`, () => {
+    assert.deepEqual(eventTimingFields(row.timing, row.eventTimezone), row.fields);
+  });
+}
+
+// Intl writes a range with an en dash between thin spaces on some runtimes and a hyphen between plain spaces on others.
+const textRows: { name: string; timing: EventTiming; householdTimezone: string; text: RegExp }[] = [
+  {
+    name: "a timed event within one household date names the date once",
+    timing: dentist, householdTimezone: "America/Chicago",
+    text: /^Jun 10, 2027, 2:00\s[–-]\s3:00\sPM \(America\/Chicago\)$/,
+  },
+  {
+    name: "a timed event is read in the household timezone, not its event timezone",
+    timing: picnic, householdTimezone: "America/Chicago",
+    text: /^May 14, 2027, 6:00\s[–-]\s7:30\sPM \(America\/Chicago\)$/,
+  },
+  {
+    name: "a timed event lands on the next household date in Australia/Sydney",
+    timing: dentist, householdTimezone: "Australia/Sydney",
+    text: /^Jun 11, 2027, 5:00\s[–-]\s6:00\sAM \(Australia\/Sydney\)$/,
+  },
+  {
+    name: "a timed event crossing midnight names both household dates",
+    timing: nightShifts, householdTimezone: "America/Chicago",
+    text: /^May 14, 2027, 11:00\sPM\s[–-]\sMay 16, 2027, 1:00\sAM \(America\/Chicago\)$/,
+  },
+  {
+    name: "an all-day event on one date names that date",
+    timing: schoolHoliday, householdTimezone: "America/Chicago",
+    text: /^June 21, 2027 · All day$/,
+  },
+  ...householdTimezones.map((householdTimezone) => ({
+    name: `a multi-day all-day event names its first and last dates, not its exclusive end, in ${householdTimezone}`,
+    timing: campingTrip, householdTimezone,
+    text: /^May 14\s[–-]\s16, 2027 · All day$/,
+  })),
+  {
+    name: "an all-day event running into the next month names both months",
+    timing: allDay("2027-05-30", "2027-06-02"), householdTimezone: "Asia/Kolkata",
+    text: /^May 30\s[–-]\sJune 1, 2027 · All day$/,
+  },
+];
+
+for (const row of textRows) {
+  test(`stored timing to display text: ${row.name}`, () => {
+    assert.match(eventTimingText(row.timing, row.householdTimezone), row.text);
+  });
+}
+
+test("the editor's fields hold a timed event or an all-day event on one date, and not an all-day event on several", () => {
+  assert.equal(supportsEventEditing(dentist), true);
+  assert.equal(supportsEventEditing(nightShifts), true);
+  assert.equal(supportsEventEditing(schoolHoliday), true);
+  assert.equal(supportsEventEditing(allDay("2027-12-31", "2028-01-01")), true);
+  assert.equal(supportsEventEditing(campingTrip), false);
+});
+
+test("the exclusive-end rule is written once under src, in the event timing module", () => {
+  const source = new URL("../src/", import.meta.url);
+  // An exclusive end becomes the last moment or the last date by stepping back from it, however that is spelled.
+  const steppingBack = /Date\.parse\([^()]*\) - 1\b|\.getTime\(\) - 1\b|setUTCDate\([^()]*\(\) - 1\)/g;
+  const files = (readdirSync(source, { recursive: true }) as string[]).filter((file) => file.endsWith(".ts"));
+  assert.ok(files.includes("month-view.ts") && files.includes("event-editor.ts"), "The source was not found");
+
+  const found = files.flatMap((file) =>
+    (readFileSync(new URL(file, source), "utf8").match(steppingBack) ?? []).map((text) => `${file}: ${text}`));
+
+  assert.deepEqual(found, ["event-timing.ts: Date.parse(endsAt) - 1"]);
+});
