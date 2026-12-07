@@ -943,18 +943,27 @@ test("a disconnected calendar page the browser puts away hides its calendar, and
   assert.deepEqual(moments.map((each) => each.told), [showJune, "hide", "reload"]);
 });
 
-test("a disconnected calendar page that was put away draws its snapshot again at its next check", async () => {
-  const display = await displayWithSnapshot();
-  const { moments, page } = display.openDisconnectedPage();
-  await settled();
-  page.putAway();
+for (const [later, happen] of [
+  ["its next expiry check comes due", ({ display }) => display.clock.advance(60_000)],
+  ["another page changes what is kept", ({ display }) => display.storage.changedElsewhere(invalidationKey)],
+  ["another page clears all storage", ({ display }) => display.storage.clearedElsewhere()],
+  ["its visibility changes", ({ page }) => page.changeVisibility()],
+  ["the browser shows it", ({ page }) => page.show()],
+] as [string, (opened: { display: ReturnType<typeof wallDisplay>; page: ReturnType<typeof inMemoryPage> }) => void][]) {
+  test(`a disconnected calendar page that was put away keeps its calendar hidden and draws nothing when ${later}`, async () => {
+    const display = await displayWithSnapshot();
+    const { moments, page } = display.openDisconnectedPage();
+    await settled();
+    page.putAway();
 
-  display.clock.advance(60_000);
-  await settled();
+    happen({ display, page });
+    await settled();
 
-  assert.deepEqual(moments.map((each) => each.told), [showJune, "hide", showJune]);
-  assert.deepEqual(page.screen(), juneScreen);
-});
+    assert.deepEqual(moments.map((each) => each.told), [showJune, "hide"]);
+    assert.equal(page.revealed(), false);
+    assert.deepEqual(page.screen(), juneScreen);
+  });
+}
 
 // Every kind of page the connection module has a part in, with what it tells the page and asks the server when the
 // first request is answered and the one 15 seconds later is not.

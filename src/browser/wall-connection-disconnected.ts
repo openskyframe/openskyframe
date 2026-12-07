@@ -23,6 +23,8 @@ export function connectDisconnectedView(
   let stopWaitingForExpiry = (): void => undefined;
   // Once the server has answered, the page only clears up and leaves.
   let reconnecting = false;
+  // Once the browser has put the page away its calendar stays hidden: the only way back is a restore, which reloads.
+  let putAway = false;
   let looking = false;
   let stopWaitingToLook = (): void => undefined;
   const openedAt = clock.now();
@@ -76,7 +78,7 @@ export function connectDisconnectedView(
   }
 
   function update() {
-    if (reconnecting) return;
+    if (reconnecting || putAway) return;
     stopWaitingForExpiry();
     const snapshot = snapshots.read();
     const now = clock.now();
@@ -115,7 +117,8 @@ export function connectDisconnectedView(
       page.reload();
     } else if (happened === "put away") {
       page.hide();
-      shownRefresh = undefined;
+      putAway = true;
+      stopWaitingForExpiry();
     } else {
       check();
     }
