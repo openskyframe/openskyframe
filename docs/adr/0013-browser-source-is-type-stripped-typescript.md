@@ -10,6 +10,8 @@ That places these constraints on browser source. It lives in `src/browser/` and 
 
 Browser source must use only erasable TypeScript syntax. Enums, parameter properties and other syntax that needs transforming are rejected by the stripper. `tsconfig.json` enforces this with `erasableSyntaxOnly`. It also sets `verbatimModuleSyntax`, so an import of a type that is not marked as one is a type error instead of a failure at server start.
 
+The service worker is browser source too, linked and served the same way, but it is checked against different types. A file named `src/browser/*.worker.ts` is left out of `tsconfig.json` and checked by `tsconfig.worker.json` with TypeScript's `WebWorker` library and without the DOM and Node types, because the page and worker libraries cannot be loaded together. `npm run typecheck` runs both. Such a file may use the worker's globals directly, and nothing that Node runs imports it: tests run its served text against a stand-in for the worker's surroundings.
+
 `stripTypeScriptTypes` is marked experimental in Node 22 and prints a warning when called. A fast test should assert that the served scripts are valid JavaScript, and CI runs the tests on Node 22 and Node 24. If Node changes or removes the function, fall back to plain `.js` files with JSDoc types checked by `tsc`. That changes only how the files are served.
 
 Two alternatives were rejected. Plain `.js` with JSDoc types needs no stripping, but gives browser source a different syntax from the rest of `src/`. A build step or bundler adds a dependency and a step between editing and running, and breaks the README's promise.
