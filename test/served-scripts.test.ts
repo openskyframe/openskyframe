@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { createContext, runInContext, runInNewContext, Script } from "node:vm";
 import { openAdministration } from "../src/administration.ts";
+import * as inMemoryAdapters from "../src/browser/wall-connection-memory.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -85,6 +86,19 @@ test("every script sent to a wall display's browser is valid JavaScript", async 
 
   assert.throws(() => assertJavaScript("const snapshotLifetime: number = 1;", "A script with a type annotation left in"),
     /type annotation left in is not valid JavaScript/);
+});
+
+test("no script sent to a wall display's browser contains the in-memory adapters, which exist for the fast tests", async (t) => {
+  const served = await servedToWallDisplay(t);
+  const names = Object.keys(inMemoryAdapters).sort();
+  assert.deepEqual(names, ["inMemoryClock", "inMemoryNetwork", "inMemoryPage", "inMemoryStorage"]);
+
+  // The service worker's text holds the whole disconnected calendar page, script included.
+  const scripts = { "the wall script": served.wallScript, "the month view": served.monthPage, "the service worker": served.worker };
+  const found = Object.entries(scripts).flatMap(([where, text]) =>
+    names.filter((name) => text.includes(name)).map((name) => `${name} in ${where}`));
+
+  assert.deepEqual(found, []);
 });
 
 /** Runs the disconnected calendar page's script the way that page would, on a display with the given storage and clock. */
