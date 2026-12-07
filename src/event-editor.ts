@@ -67,10 +67,11 @@ export function validateEvent(
   }
 
   // Only a timed event has an event timezone, so an all-day event's is not looked at.
-  if ((kind !== "all-day" && kind !== "timed") || (kind === "timed" && !eventTimezones(saved?.timezone).includes(timezone))) {
-    return { error: "Choose a valid event type and timezone." };
-  }
-  const stored = eventTimingFromFields({ kind, date, startsAt: fields.startsAt, endsAt: fields.endsAt, timezone }, householdTimezone);
+  const offered = kind === "all-day" || eventTimezones(saved?.timezone).includes(timezone);
+  if ((kind !== "all-day" && kind !== "timed") || !offered) return { error: "Choose a valid event type and timezone." };
+
+  const { startsAt, endsAt } = fields;
+  const stored = eventTimingFromFields({ kind, date, startsAt, endsAt, timezone }, householdTimezone);
   if ("error" in stored) return stored;
   return { event: { id: saved?.id ?? requestId, title, notes, location, ...stored.timing }, calendarDate: stored.firstDate };
 }
