@@ -41,6 +41,20 @@ export async function assertPageStays(page: Page) {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.stayed), "yes", "The page was replaced");
 }
 
+/**
+ * Opens a wall address in a new page of the same wall display and closes the page given, for a test that would
+ * otherwise send a live wall page somewhere itself. Firefox cancels a page's requests when a navigation starts. A live
+ * wall page whose snapshot request is cancelled counts the connection as lost and replaces itself with the
+ * disconnected calendar page, and that navigation aborts the test's own: `goto` fails with NS_BINDING_ABORTED (#55).
+ * A new page has no request to cancel, and the closed one can no longer navigate.
+ */
+export async function openInNewPage(page: Page, url: string) {
+  const opened = await page.context().newPage();
+  await page.close();
+  await opened.goto(url);
+  return opened;
+}
+
 const testAdministratorPassword = "window garden night lamp";
 
 export async function signInTestAdministrator(admin: Page) {
