@@ -1,4 +1,5 @@
 import { adminPage, errorMessage } from "./admin-view.ts";
+import { linkBrowserScript } from "./browser-script.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
 import { wallSnapshotRefreshScript } from "./wall-snapshot.ts";
 
@@ -25,50 +26,31 @@ export function waitingForDisplayApprovalPage(code: string) {
     <a href="/wall">Check approval</a>`, wallScriptPath);
 }
 
-export const wallScript = `
-const addressKey = "openskyframe.serverUrl";
-try {
-  if (document.querySelector("[data-paired-calendar]")) {
-    localStorage.setItem(addressKey, location.origin);
-  }
-  const serverUrl = document.querySelector('input[name="serverUrl"]');
-  if (serverUrl && localStorage.getItem(addressKey) === location.origin) {
-    serverUrl.value = location.origin;
-  }
-} catch {
-  // A browser that blocks local storage can still use the pairing cookie.
-}
+// These three page behaviours are browser source (ADR-0013). What follows hands each of them its page.
+const wallPageBehaviours = ["server-address.ts", "pairing-approval.ts", "event-type-fields.ts"].map((entry) => linkBrowserScript(entry)).join("\n");
 
-async function checkApproval() {
-  try {
-    const response = await fetch("/wall/pairing-status");
-    if (response.status === 200) {
-      location.replace("/wall/calendar");
-      return;
-    }
-    if (response.status === 410) {
-      location.replace("/wall");
-      return;
-    }
-  } catch {
-    // Retry when the server is reachable again.
-  }
-  setTimeout(checkApproval, 3000);
-}
+export const wallScript = wallPageBehaviours + `
+rememberServerAddress({
+  origin: location.origin,
+  showsMonthView: document.querySelector("[data-paired-calendar]") !== null,
+  addressField: document.querySelector('input[name="serverUrl"]'),
+  storage: () => localStorage,
+});
 
-if (document.querySelector("[data-pairing-code]")) checkApproval();
+if (document.querySelector("[data-pairing-code]")) {
+  awaitPairingApproval({
+    request: (path) => fetch(path),
+    open: (address) => location.replace(address),
+    later: (action, delay) => { setTimeout(action, delay); },
+  });
+}
 
 const eventEditor = document.querySelector("[data-event-editor]");
 if (eventEditor) {
-  const kind = eventEditor.querySelector('select[name="kind"]');
-  const timingFields = eventEditor.querySelectorAll("[data-event-kind]");
-  function showTimingFields() {
-    for (const fields of timingFields) {
-      fields.hidden = fields.disabled = fields.dataset.eventKind !== kind.value;
-    }
-  }
-  kind.addEventListener("change", showTimingFields);
-  window.addEventListener("pageshow", showTimingFields);
-  showTimingFields();
+  showEventTypeFields({
+    eventType: eventEditor.querySelector('select[name="kind"]'),
+    timingFields: eventEditor.querySelectorAll("[data-event-kind]"),
+    whenPageShown: (listener) => window.addEventListener("pageshow", listener),
+  });
 }
 ` + wallSnapshotRefreshScript;
