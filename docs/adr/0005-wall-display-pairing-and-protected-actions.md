@@ -2,4 +2,12 @@
 
 A new wall display shows a short-lived, single-use pairing code. The administrator enters it in an already signed-in admin session. Pairing grants access specific to that display, which the administrator can revoke from another device.
 
-The optional wall PIN unlocks local layout changes. Editing or deleting an entire recurring series, resolving a sync conflict, and changing calendar permissions require an administrator session authenticated with the administrator password.
+The optional wall PIN unlocks local layout changes. Resolving a sync conflict and changing calendar permissions require an administrator session authenticated with the administrator password.
+
+Editing or deleting an entire series at a wall display requires the administrator password for that one action and creates no administrator session on the wall display. An administrator session left on a shared wall display would stay usable by anyone in the household for the rest of its lifetime, which defeats the purpose of requiring the password holder's approval.
+
+Anyone at a wall-editable calendar can create a new series. Turning an existing event into a series, or changing or removing a series' recurrence rule, is a series edit and requires the administrator password.
+
+The password is sent together with the change and is checked only on the action that saves, after the scope (occurrence or entire series) is already on screen. For a series edit that saves directly, it is entered in the editor itself. When a series edit needs a review of unmatched exceptions, the password is asked for on the review step, and one entered in the editor is neither checked nor kept. Deleting a series asks for the password on its confirmation. The password is never sent back to the wall display. A wrong password saves nothing and leaves the person's work in progress intact.
+
+Wrong passwords at the wall are limited per wall display, so repeated failures at one wall display cannot lock the administrator out of signing in elsewhere. The limit at a wall display does not outlast a server restart, and a correct password clears it. Limits for the administrator sign-in page remain open.

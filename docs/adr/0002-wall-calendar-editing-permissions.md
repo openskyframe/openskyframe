@@ -8,4 +8,4 @@ A Google event explicitly marked private or confidential is busy-only on the wal
 
 New events default to the native calendar. A person can explicitly choose another calendar they have permission to edit. This avoids carrying the previous person's destination into the next person's event.
 
-Anyone at the wall can edit a single occurrence on a wall-editable calendar or delete a single event or occurrence after confirming the calendar and what will be deleted. Editing or deleting an entire recurring series requires administrator authorization. The editor shows the scope before asking for authorization.
+Anyone at the wall can edit a single occurrence on a wall-editable calendar or delete a single event or occurrence after confirming the calendar and what will be deleted. Editing or deleting an entire series requires administrator authorization. Anyone at a wall-editable calendar can create a series. A single event is turned into a series from its own details, and that, like changing or removing a series' recurrence rule, is a series edit. The editor shows the scope before asking for authorization.
