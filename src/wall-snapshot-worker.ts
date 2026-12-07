@@ -2,6 +2,7 @@
 // that it delivers when the server cannot be reached.
 import { createHash } from "node:crypto";
 import { linkBrowserScript } from "./browser-script.ts";
+import { disconnectedCalendarMark, wallCalendarPath } from "./browser/wall-addresses.ts";
 
 const networkTimeout = 4000;
 
@@ -20,6 +21,12 @@ export function wallSnapshotWorker(renderOfflinePage: (script: string) => string
     "Cache-Control": "no-store",
     "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${scriptHash}'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
   };
-  const delivery = { wallPaths, page: offlinePage, pageHeaders: offlineHeaders, networkTimeout };
+  const delivery = {
+    wallPaths,
+    disconnectedCalendar: { path: wallCalendarPath, ...disconnectedCalendarMark },
+    page: offlinePage,
+    pageHeaders: offlineHeaders,
+    networkTimeout,
+  };
   return `${snapshotWorkerSource}\ndeliverDisconnectedCalendar(self, ${JSON.stringify(delivery)});\n`;
 }

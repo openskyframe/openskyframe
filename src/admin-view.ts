@@ -1,3 +1,4 @@
+import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
@@ -91,7 +92,7 @@ export function signInPage(error?: string) {
       <label>Administrator password<input name="password" type="password" required maxlength="${administratorPasswordLength.max}" autocomplete="current-password"></label>
       <button type="submit">Sign in</button>
     </form>
-    <p class="actions"><a href="/wall">Set up a wall display</a></p>`);
+    <p class="actions"><a href="${wallPairingPath}">Set up a wall display</a></p>`);
 }
 
 export function householdPage(
@@ -115,7 +116,7 @@ export function householdPage(
       <button type="submit">Save calendar settings</button>
     </form>
     <h2>Wall displays</h2>
-    <p>Open <a href="/wall">the wall display page</a> on the display browser, then enter its pairing code here.</p>
+    <p>Open <a href="${wallPairingPath}">the wall display page</a> on the display browser, then enter its pairing code here.</p>
     ${approved ? '<p role="status">Wall display approved.</p>' : ""}
     <form method="post" action="/admin/displays">
       <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>

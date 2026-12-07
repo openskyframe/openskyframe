@@ -1,11 +1,11 @@
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
+import {
+  wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
+} from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { calendarDateFormat, eventLocalDateTime, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
 import { householdTimezones } from "./household.ts";
 import { supportsEventEditing, type NativeEvent, type SavedNativeEvent } from "./native-calendar.ts";
-import {
-  wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
-} from "./wall-view.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;

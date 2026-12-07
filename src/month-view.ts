@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
+import {
+  newWallEventPath, wallCalendarPath, wallCalendarUrl, wallEventDetailsPath, wallEventUrl,
+} from "./browser/wall-addresses.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import { calendarDateFormat, calendarMonth, isCalendarMonth } from "./calendar-date.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import {
-  newWallEventPath, wallCalendarPath, wallCalendarUrl, wallEventDetailsPath, wallEventUrl, wallScript,
-} from "./wall-view.ts";
+import { wallScript } from "./wall-view.ts";
 
 // What a wall display is told after its change to an event succeeds.
 export type EventReceiptKind = "saved" | "deleted";

@@ -5,7 +5,8 @@
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { rememberServerAddress } from "./server-address.ts";
-import { connectBrowserWallDisplay, wallSnapshotWorkerPath } from "./wall-connection-browser.ts";
+import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import { connectBrowserWallDisplay } from "./wall-connection-browser.ts";
 import { hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 

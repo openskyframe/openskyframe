@@ -6,6 +6,8 @@
 export type DisconnectedCalendarDelivery = {
   /** The paths of the wall's pages. A navigation anywhere else is left to the browser. */
   wallPaths: string[];
+  /** How an address asks for the disconnected calendar page itself. Answered at once, without asking the server. */
+  disconnectedCalendar: { path: string; parameter: string; value: string };
   /** The whole disconnected calendar page. It needs nothing from the server. */
   page: string;
   pageHeaders: Record<string, string>;
@@ -29,7 +31,8 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
     const url = new URL(request.url);
     if (request.mode !== "navigate" || request.method !== "GET" || url.origin !== worker.location.origin
       || !wallPaths.has(url.pathname)) return;
-    if (url.pathname === "/wall/calendar" && url.searchParams.get("disconnected") === "1") {
+    const { path, parameter, value } = delivery.disconnectedCalendar;
+    if (url.pathname === path && url.searchParams.get(parameter) === value) {
       event.respondWith(Promise.resolve(disconnectedResponse()));
     } else {
       event.respondWith(fetch(request, { signal: AbortSignal.timeout(delivery.networkTimeout) }).catch(disconnectedResponse));

@@ -4,16 +4,15 @@
 // of events with the in-memory adapters (wall-connection-memory.ts) and read what the household would see.
 // Browser source (ADR-0013). The browser adapters are in wall-connection-browser.ts.
 import { calendarMonthPattern } from "./calendar-month.ts";
+import {
+  disconnectedCalendarUrl, wallCalendarPath, wallCalendarUrl, wallPairingPath, wallPairingStatusPath, wallSnapshotPath,
+} from "./wall-addresses.ts";
 import { invalidationKey, snapshotKey, snapshotLifetime, snapshotStore } from "./calendar-snapshot.ts";
 import type { SnapshotReply } from "./snapshot-reply.ts";
 
-export const wallSnapshotPath = "/wall/snapshot";
-const pairingAddress = "/wall";
 const snapshotRequestTimeout = 4000;
 const refreshInterval = 15_000;
 // #34: the disconnected calendar page.
-const calendarAddress = "/wall/calendar";
-const pairingStatusPath = "/wall/pairing-status";
 const pairingStatusTimeout = 4000;
 const reconnectDelay = 3000;
 const longestWaitBetweenExpiryChecks = 60_000;
@@ -222,10 +221,6 @@ export type WallPageEvent =
 
 export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage };
 
-export function disconnectedCalendarAddress(month: string) {
-  return "/wall/calendar?disconnected=1&month=" + month;
-}
-
 /** Starts the connection behaviour of one page of a wall display. Everything after this reaches it through the adapters. */
 export function connectWallDisplay(adapters: WallDisplayAdapters) {
   const view = adapters.page.view;
@@ -283,7 +278,7 @@ function connectDisconnectedView({ storage, clock, network, page }: WallDisplayA
     stopWaitingToLook();
     looking = true;
     try {
-      const reply = await network.request({ url: pairingStatusPath, timeout: pairingStatusTimeout });
+      const reply = await network.request({ url: wallPairingStatusPath, timeout: pairingStatusTimeout });
       // Paired, pairing pending, or neither. Anything else is not the server's answer to the question.
       if (reply.status !== 200 && reply.status !== 204 && reply.status !== 410) return;
 
@@ -298,9 +293,9 @@ function connectDisconnectedView({ storage, clock, network, page }: WallDisplayA
         calendar: undefined,
       });
       await snapshots.clearDisconnected(true);
-      if (reply.status !== 200) page.goTo(pairingAddress);
-      else if (month && calendarMonthPattern.test(month)) page.goTo(monthViewAddress(month));
-      else page.goTo(calendarAddress);
+      if (reply.status !== 200) page.goTo(wallPairingPath);
+      else if (month && calendarMonthPattern.test(month)) page.goTo(wallCalendarUrl(month));
+      else page.goTo(wallCalendarPath);
     } catch {
       // The last authorized snapshot stays on screen while the server is unreachable.
     } finally {
@@ -404,7 +399,7 @@ function keepPageCurrent({ clock, network, page }: WallDisplayAdapters, snapshot
 
   function loseConnection() {
     snapshots.markDisconnected();
-    leave(disconnectedCalendarAddress(shown.month));
+    leave(disconnectedCalendarUrl(shown.month));
   }
 
   async function askServer() {
@@ -422,7 +417,7 @@ function keepPageCurrent({ clock, network, page }: WallDisplayAdapters, snapshot
         leaving = true;
         page.hide();
         await snapshots.clearDisconnected(true);
-        page.goTo(pairingAddress);
+        page.goTo(wallPairingPath);
         return;
       }
       if (reply.status < 200 || reply.status > 299) return;
@@ -496,7 +491,7 @@ function connectMonthView(adapters: WallDisplayAdapters, view: MonthView) {
         }, view.requestedAt, true);
         // A page older than the disconnection is not the display's current authorization.
         if (!retained && snapshots.wasDisconnected()) {
-          page.goTo(disconnectedCalendarAddress(view.month));
+          page.goTo(disconnectedCalendarUrl(view.month));
           return false;
         }
       } else {
@@ -528,7 +523,7 @@ function connectEventDetailsView(adapters: WallDisplayAdapters, view: EventDetai
       return true;
     },
     after(reply) {
-      if (reply.eventState === "restricted") return { goTo: monthViewAddress(view.month) };
+      if (reply.eventState === "restricted") return { goTo: wallCalendarUrl(view.month) };
       // The page was rendered for another state of the event: the server's current answer replaces it.
       return reply.eventState === "current" && reply.canEdit === view.canEdit ? "stay" : "reload";
     },
@@ -536,10 +531,6 @@ function connectEventDetailsView(adapters: WallDisplayAdapters, view: EventDetai
 }
 
 // --- Forms (#35) ---
-
-function monthViewAddress(month: string) {
-  return calendarAddress + "?month=" + month;
-}
 
 function connectFormView({ storage, clock, network, page }: WallDisplayAdapters, view: FormView) {
   const snapshots = snapshotStore({
@@ -611,7 +602,7 @@ function connectFormView({ storage, clock, network, page }: WallDisplayAdapters,
         leaving = true;
         page.hide();
         await snapshots.clearDisconnected(true);
-        page.goTo(pairingAddress);
+        page.goTo(wallPairingPath);
         return false;
       }
       if (reply.status < 200 || reply.status > 299) {
@@ -624,7 +615,7 @@ function connectFormView({ storage, clock, network, page }: WallDisplayAdapters,
       if (!isCurrent() || !await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return false;
       const panels = { showsDraft: eventState !== "missing", showsCurrentEvent: eventState === "current" };
       if (eventState === "restricted") {
-        leave(monthViewAddress(view.month));
+        leave(wallCalendarUrl(view.month));
       } else if (eventState === "missing") {
         show("Event no longer available.", { ...panels, offersReturn: true });
       } else if (!canEdit) {

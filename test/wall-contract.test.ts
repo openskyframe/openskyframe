@@ -74,6 +74,17 @@ test("no markup, request-handling or browser source names a markup hook or a dec
   assert.deepEqual(found, []);
 });
 
+test("no markup, request-handling or browser source spells a wall display address outside the one declaration of them", () => {
+  const addresses = "browser/wall-addresses.ts";
+  const files = [...sourceFiles(), declaration].filter((file) => file !== addresses);
+  assert.match(readFileSync(new URL(addresses, source), "utf8"), /"\/wall"/, "The declaration was not found");
+
+  const found = files.flatMap((file) =>
+    (readFileSync(new URL(file, source), "utf8").match(/\/wall(?![\w-])[^\s"'`<]*/g) ?? []).map((address) => `${file}: ${address}`));
+
+  assert.deepEqual(found, []);
+});
+
 // The names by which a script reaches the browser's storage, timers, network and connectivity signals.
 const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setInterval|clearTimeout|clearInterval|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|navigator|onLine)\b|["'`](?:online|offline|storage)["'`]/g;
 // The only source that may use them: the connection module's browser adapters, the service worker, and the

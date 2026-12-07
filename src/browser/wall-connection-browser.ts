@@ -1,12 +1,11 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
+import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type {
   DisconnectedScreen, EventDetailsView, FormView, MonthView, WallClock, WallNetwork, WallPage, WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
-
-export const wallSnapshotWorkerPath = "/wall/snapshot-worker.js";
 
 export type PageElement = {
   dataset: Record<string, string | undefined>;
