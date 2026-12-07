@@ -15,8 +15,12 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // What the form shows now. Until the first reply it shows what the server rendered.
   let canSubmit = true;
   let showsDraft = true;
+  // The error line: what the server said when it refused the last change.
+  let error = "";
+  // Shows the form as it was last shown, with the error line as it is now.
+  let showAgain = (): void => undefined;
 
-  function show(message: string, shown: Partial<FormState> & Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
+  function show(message: string, shown: Partial<Omit<FormState, "error">> & Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
     const state = {
       message,
       canSubmit: message === "",
@@ -27,7 +31,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     };
     canSubmit = state.canSubmit;
     showsDraft = state.showsDraft;
-    view.show(state);
+    showAgain = () => view.show({ ...state, error });
+    showAgain();
   }
 
   /** The server answered, but not with what was asked for. The draft stays as visible as it was. */
@@ -53,6 +58,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
           ...panels, canSubmit: true, buttonReads: "Review current event", checksRequiredFields: false,
         });
       } else {
+        // Saving has come back: what the error line says was refused before the form could not be saved.
+        if (!canSubmit) error = "";
         show("", panels);
       }
       return "stay";
@@ -87,12 +94,14 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // No longer permitted, or no such event: the next snapshot reply says which, and what to show.
         await live.askServer();
       } else {
-        const reviewing = view.applyRefusal({
+        const refusal = view.applyRefusal({
           html: await reply.text(),
           reviewCurrent: reply.status === 409,
           fallbackMessage: "The calendar server did not accept this change.",
         });
-        if (reviewing) show("", { showsDraft: true, showsCurrentEvent: true });
+        error = refusal.message;
+        if (refusal.reviewing) show("", { showsDraft: true, showsCurrentEvent: true });
+        else showAgain();
       }
     } catch {
       // The change may or may not have reached the server. The next snapshot reply tells the household.
@@ -104,6 +113,11 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   async function save() {
     if (!canSubmit || saving || live.isLeaving()) return;
     saving = true;
+    // What the error line says was about the press before this one.
+    if (error !== "") {
+      error = "";
+      showAgain();
+    }
     try {
       const reply = await live.askServer();
       if (reply?.canEdit !== true || !canSubmit || live.isLeaving()) return;

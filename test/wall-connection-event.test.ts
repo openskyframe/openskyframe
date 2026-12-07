@@ -111,7 +111,7 @@ const deletionOf = (revision: string) => "month=2027-06&revision=" + revision + 
 /** A delete confirmation with nothing in the way: the reviewed event shown, the button enabled and reading "Delete event". */
 const deletingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
-  showsDraft: true, showsCurrentEvent: true,
+  showsDraft: true, showsCurrentEvent: true, error: "",
 };
 const connectionLost: FormState = {
   ...deletingAllowed, message: "Calendar connection lost. Deleting is unavailable.", canSubmit: false, showsCurrentEvent: false,
@@ -293,8 +293,7 @@ test("pressing \"Review current event\" shows the current event and the server's
 
   // The server's stale refusal has been read: the event as it is now, its message, and the button back to "Delete event".
   assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
-  assert.equal(form.error, "Another wall display changed this event. Review it before deleting.");
-  assert.deepEqual(form.shown, deletingAllowed);
+  assert.deepEqual(form.shown, { ...deletingAllowed, error: "Another wall display changed this event. Review it before deleting." });
   assert.equal(deletionRequests().length, 1);
 
   page.pressSubmit();
@@ -409,6 +408,46 @@ test("a deletion answered 200 with a body that cannot be read as JSON pauses del
   assert.deepEqual(form.shown, eventGone);
   assert.equal(display.snapshots.wasDisconnected(), false);
   assert.equal(deletionRequests().length, 1);
+});
+
+const cannotDeleteNow = "This event cannot be deleted right now.";
+
+/** A delete confirmation whose deletion the server has just refused: deleting is enabled and the error line carries the message. */
+async function refusedDeletion() {
+  const deleting = await deletingConfirmation();
+  deleting.deletion.reply(400, { message: cannotDeleteNow });
+  await settled();
+  assert.deepEqual(deleting.form.shown, { ...deletingAllowed, error: cannotDeleteNow });
+  return deleting;
+}
+
+test("the next press of delete empties a refused deletion's message as its snapshot request goes out", async () => {
+  const { network, page, form, snapshotRequests } = await refusedDeletion();
+
+  page.pressSubmit();
+
+  // Nothing was awaited: the snapshot request for this press has gone out and is not answered.
+  assert.equal(snapshotRequests().length, 3);
+  assert.equal(network.requests.length, 4);
+  assert.deepEqual(form.shown, deletingAllowed);
+});
+
+test("a refused deletion's message stays while the connection is lost and is emptied by the reply that allows deleting again", async () => {
+  const { display, network, form } = await refusedDeletion();
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[3].fail();
+  await settled();
+
+  assert.deepEqual(form.shown, { ...connectionLost, error: cannotDeleteNow });
+
+  display.clock.advance(3_000);
+  await settled();
+  network.requests[4].reply(200, snapshotReply({}, noon + 18_000));
+  await settled();
+
+  assert.deepEqual(form.shown, deletingAllowed);
 });
 
 test("a deletion sent as the connection drops shows the connection as lost and is never sent again by the display", async () => {

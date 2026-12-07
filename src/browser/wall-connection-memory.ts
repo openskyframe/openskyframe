@@ -187,8 +187,6 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     revision: rendered?.kind === "form" && rendered.event !== undefined ? "revision-1" : undefined,
     /** What the "Current event" panel holds, shown or not. */
     currentEvent: undefined as string | undefined,
-    /** The error line. */
-    error: undefined as string | undefined,
     /** The state the page was last told to show. Undefined while it shows what the server rendered. */
     shown: undefined as FormState | undefined,
     /** How many times the browser sent the form its own way. */
@@ -211,9 +209,8 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
           form.currentEvent = refusal.currentEvent;
           form.revision = refusal.revision;
         }
-        form.error = refusal.message || fallbackMessage;
         tell("apply refusal");
-        return reviewing;
+        return { message: refusal.message || fallbackMessage, reviewing };
       },
       onSubmit(listener) { submitListeners.push(listener); },
       submitNatively() { form.nativeSubmissions++; tell("submit natively"); },

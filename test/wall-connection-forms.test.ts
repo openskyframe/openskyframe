@@ -100,7 +100,7 @@ test("a form opened after a disconnection is revealed only once the old snapshot
 /** A form with nothing in the way of saving. */
 const savingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
-  showsDraft: true, showsCurrentEvent: true,
+  showsDraft: true, showsCurrentEvent: true, error: "",
 };
 const connectionLost: FormState = {
   ...savingAllowed, message: "Calendar connection lost. Saving is unavailable.", canSubmit: false, showsCurrentEvent: false,
@@ -552,12 +552,11 @@ test("a change refused as invalid shows the server's message and leaves the draf
   change.reply(400, { message: "The event must end after it starts." });
   await settled();
 
-  assert.equal(form.error, "The event must end after it starts.");
+  assert.deepEqual(form.shown, { ...savingAllowed, error: "The event must end after it starts." });
   assert.deepEqual(form.fields, typed);
-  assert.deepEqual(form.shown, savingAllowed);
   assert.equal(form.currentEvent, undefined);
   assert.equal(form.revision, "revision-1");
-  assert.deepEqual(told(moments), ["reveal", "show form", "show form", "apply refusal"]);
+  assert.deepEqual(told(moments), ["reveal", "show form", "show form", "apply refusal", "show form"]);
 });
 
 test("a refusal that carries no message is shown in the display's own words", async () => {
@@ -566,8 +565,7 @@ test("a refusal that carries no message is shown in the display's own words", as
   change.reply(500, {});
   await settled();
 
-  assert.equal(form.error, "The calendar server did not accept this change.");
-  assert.deepEqual(form.shown, savingAllowed);
+  assert.deepEqual(form.shown, { ...savingAllowed, error: "The calendar server did not accept this change." });
 });
 
 test("a stale change shows the current event and the server's message, and the form asks and saves with the new revision", async () => {
@@ -581,8 +579,7 @@ test("a stale change shows the current event and the server's message, and the f
   await settled();
 
   assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
-  assert.equal(form.error, "Another wall display changed this event. Review it, then save again.");
-  assert.deepEqual(form.shown, savingAllowed);
+  assert.deepEqual(form.shown, { ...savingAllowed, error: "Another wall display changed this event. Review it, then save again." });
   assert.deepEqual(form.fields, typed);
 
   display.clock.advance(15_000);
@@ -600,15 +597,157 @@ test("a stale change shows the current event and the server's message, and the f
   assert.deepEqual(changeRequests().map((request) => request.form), [draftBody("revision-1"), draftBody("revision-2")]);
 });
 
+const mustEndAfterStart = "The event must end after it starts.";
+
+/** An edit form whose change the server has just refused as invalid: saving is enabled and the error line carries the message. */
+async function refusedForm() {
+  const saving = await savingForm();
+  saving.change.reply(400, { message: mustEndAfterStart });
+  await settled();
+  assert.deepEqual(saving.form.shown, { ...savingAllowed, error: mustEndAfterStart });
+  return saving;
+}
+
+test("the next press of save empties the error line as its snapshot request goes out, and a second refusal's message takes its place", async () => {
+  const { network, page, form, changeRequests } = await refusedForm();
+
+  page.pressSubmit();
+
+  // Nothing was awaited: the snapshot request for this press has gone out and is not answered.
+  assert.equal(network.requests.length, 4);
+  assert.equal(network.requests[3].form, undefined);
+  assert.deepEqual(form.shown, savingAllowed);
+
+  await settled();
+  network.requests[3].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.equal(changeRequests().length, 2);
+  assert.deepEqual(form.shown, savingAllowed);
+  changeRequests()[1].reply(400, { message: "The event needs a title." });
+  await settled();
+
+  assert.deepEqual(form.shown, { ...savingAllowed, error: "The event needs a title." });
+  assert.deepEqual(form.fields, typed);
+});
+
+test("a press while the button is disabled leaves the error line as it was", async () => {
+  const { network, page, form, moments } = await refusedForm();
+  network.goOffline();
+  assert.deepEqual(form.shown, { ...connectionLost, error: mustEndAfterStart });
+  const toldBefore = told(moments).length;
+
+  page.pressSubmit();
+  await settled();
+
+  assert.deepEqual(form.shown, { ...connectionLost, error: mustEndAfterStart });
+  assert.equal(told(moments).length, toldBefore);
+  assert.equal(network.requests.length, 3);
+});
+
+test("a press while a save is under way leaves the error line as it was", async () => {
+  const { network, page, form, moments, changeRequests } = await refusedForm();
+  page.pressSubmit();
+  await settled();
+  network.requests[3].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.equal(changeRequests().length, 2);
+  const shownBefore = form.shown;
+  const toldBefore = told(moments).length;
+
+  page.pressSubmit();
+  await settled();
+
+  assert.equal(form.shown, shownBefore);
+  assert.equal(form.shown?.error, "");
+  assert.equal(told(moments).length, toldBefore);
+  assert.equal(network.requests.length, 5);
+});
+
+test("a periodic reply saying the event may still be saved leaves the error line of a form that could be saved throughout", async () => {
+  const { display, network, form } = await refusedForm();
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(network.requests.length, 4);
+
+  network.requests[3].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(form.shown, { ...savingAllowed, error: mustEndAfterStart });
+  assert.equal(display.snapshots.lastKept()?.refreshedAt, noon + 15_000);
+});
+
+for (const [stopped, stop, reads] of [
+  ["the connection is lost", (asked: { reply(status: number, body?: unknown): void; fail(): void }) => asked.fail(), connectionLost],
+  ["the server answers with an error", (asked: { reply(status: number, body?: unknown): void }) => asked.reply(503), savingPaused],
+  [
+    "wall editing is turned off",
+    (asked: { reply(status: number, body?: unknown): void }) => asked.reply(200, snapshotReply({ canEdit: false, eventState: "current" }, noon + 15_000)),
+    { ...savingAllowed, message: "Calendar is read-only. Saving is unavailable.", canSubmit: false },
+  ],
+] as const) {
+  test(`when ${stopped} after a refusal the form still carries the error line, and the reply that allows saving again empties it`, async () => {
+    const { display, network, form } = await refusedForm();
+    display.clock.advance(15_000);
+    await settled();
+
+    stop(network.requests[3]);
+    await settled();
+
+    assert.deepEqual(form.shown, { ...reads, error: mustEndAfterStart });
+
+    display.clock.advance(3_000);
+    await settled();
+    assert.equal(network.requests.length, 5);
+    assert.deepEqual(form.shown, { ...reads, error: mustEndAfterStart });
+    network.requests[4].reply(200, snapshotReply({ eventState: "current" }, noon + 18_000));
+    await settled();
+
+    assert.deepEqual(form.shown, savingAllowed);
+    assert.deepEqual(form.fields, typed);
+  });
+}
+
+// A choice made with #45: a review is offered, saving has not come back, so the line stays until the press.
+test("a reply after a lost connection that offers a review in place of saving leaves the error line", async () => {
+  const { display, network, form } = await refusedForm();
+  network.goOffline();
+  display.clock.advance(3_000);
+  await settled();
+
+  network.requests[3].reply(200, snapshotReply({ eventState: "changed" }, noon + 3_000));
+  await settled();
+
+  assert.equal(form.shown?.buttonReads, "Review current event");
+  assert.equal(form.shown.error, mustEndAfterStart);
+});
+
+test("the press of save after a stale change empties the error line as its snapshot request goes out", async () => {
+  const { network, page, change, form } = await savingForm();
+  change.reply(409, {
+    message: "Another wall display changed this event. Review it, then save again.",
+    currentEvent: "<h2>Dentist at 4 pm</h2>",
+    revision: "revision-2",
+  });
+  await settled();
+  assert.deepEqual(form.shown, { ...savingAllowed, error: "Another wall display changed this event. Review it, then save again." });
+  assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
+
+  page.pressSubmit();
+
+  assert.equal(network.requests.length, 4);
+  assert.equal(network.requests[3].url, editSnapshot + "revision-2");
+  assert.deepEqual(form.shown, savingAllowed);
+  assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
+});
+
 test("a stale refusal that carries no current event shows only its message", async () => {
   const { change, form } = await savingForm();
 
   change.reply(409, { message: "Another wall display changed this event." });
   await settled();
 
-  assert.equal(form.error, "Another wall display changed this event.");
   assert.equal(form.revision, "revision-1");
-  assert.deepEqual(form.shown, savingAllowed);
+  assert.deepEqual(form.shown, { ...savingAllowed, error: "Another wall display changed this event." });
 });
 
 test("a change refused because the event is gone is followed at once by a snapshot request, and its reply decides what the form shows", async () => {
@@ -627,7 +766,7 @@ test("a change refused because the event is gone is followed at once by a snapsh
   assert.equal(form.shown?.message, "Event no longer available.");
   assert.equal(form.shown.showsDraft, false);
   assert.equal(form.shown.offersReturn, true);
-  assert.equal(form.error, undefined);
+  assert.equal(form.shown.error, "");
   assert.equal(changeRequests().length, 1);
 });
 
@@ -673,7 +812,6 @@ test("a change answered 200 with a body that cannot be read as JSON pauses savin
   assert.deepEqual(form.fields, typed);
   assert.equal(moments[3].markedDisconnected, false);
   assert.equal(display.snapshots.wasDisconnected(), false);
-  assert.equal(form.error, undefined);
   assert.equal(changeRequests().length, 1);
 
   display.clock.advance(15_000);
@@ -687,7 +825,6 @@ test("a change answered 200 with a body that cannot be read as JSON pauses savin
     checksRequiredFields: false, showsCurrentEvent: false,
   });
   assert.deepEqual(form.fields, typed);
-  assert.equal(form.error, undefined);
   assert.equal(display.snapshots.wasDisconnected(), false);
   assert.equal(changeRequests().length, 1);
   assert.equal(told(moments).some((instruction) => instruction === "hide" || instruction.startsWith("go to")), false);

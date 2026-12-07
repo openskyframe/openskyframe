@@ -180,6 +180,10 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
       button.disabled = !state.canSubmit;
       button.textContent = state.buttonReads ?? buttonLabel;
       button.formNoValidate = !state.checksRequiredFields;
+      if (error) {
+        error.textContent = state.error;
+        error.hidden = state.error === "";
+      }
       if (!status) return;
       const message = status.querySelector("span");
       const returnLink = status.querySelector(hookSelector(wallHooks.returnToCalendar));
@@ -201,11 +205,8 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
         reviewedEvent.replaceChildren(...currentEvent.childNodes);
         revisionField.value = currentRevision.value;
       }
-      if (error) {
-        error.textContent = refused.querySelector(hookSelector(wallHooks.mutationError))?.textContent || fallbackMessage;
-        error.hidden = false;
-      }
-      return reviewing;
+      const message = refused.querySelector(hookSelector(wallHooks.mutationError))?.textContent || fallbackMessage;
+      return { message, reviewing };
     },
     onSubmit(listener) {
       form.addEventListener("submit", (event) => {
