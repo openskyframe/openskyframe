@@ -4,7 +4,7 @@ import {
   newWallEventPath, wallCalendarPath, wallCalendarUrl, wallEventDetailsPath, wallEventUrl,
 } from "./browser/wall-addresses.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
-import { calendarDateFormat, isCalendarMonth } from "./calendar-date.ts";
+import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { wallScript } from "./wall-view.ts";
@@ -58,18 +58,21 @@ export function monthPeriod(month: string, householdTimezone: string) {
   return householdPeriod(`${month}-01`, lastDay.toISOString().slice(0, 10), householdTimezone);
 }
 
-/** The month view of a calendar that was read for the same period, which is one calendar month. */
-export function wallMonth(monthShown: Period, calendar: WallCalendar, linkEvents = false) {
-  const timezone = monthShown.householdTimezone;
-  const today = calendarDateFormat(timezone).format(new Date());
-  const period = monthShown.firstDate.slice(0, 7);
+/**
+ * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
+ * household date the request read when it chose the month, so that the month, the date marked as today and the
+ * revision all come from one reading of the clock.
+ */
+export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
+  const timezone = period.householdTimezone;
+  const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
-  const firstDay = new Date(`${period}-01T00:00:00Z`);
+  const firstDay = new Date(`${shownMonth}-01T00:00:00Z`);
   const year = firstDay.getUTCFullYear();
   const month = firstDay.getUTCMonth();
   const offset = firstDay.getUTCDay();
   const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const occurrences = occurrencesIn(calendar.events, monthShown);
+  const occurrences = occurrencesIn(calendar.events, period);
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
       const date = new Date(Date.UTC(year, month, week * 7 + weekday - offset + 1));
@@ -77,7 +80,7 @@ export function wallMonth(monthShown: Period, calendar: WallCalendar, linkEvents
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
       const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
-        .map((occurrence) => eventCard(occurrence, linkEvents ? { month: period, date: isoDate } : undefined));
+        .map((occurrence) => eventCard(occurrence, linkEvents ? { month: shownMonth, date: isoDate } : undefined));
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
@@ -91,9 +94,9 @@ export function wallMonth(monthShown: Period, calendar: WallCalendar, linkEvents
       </table>
       ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
   const calendarRevision = createHash("sha256").update(JSON.stringify({
-    period, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
+    period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
   })).digest("hex");
-  return { title, period, year, month, calendarHtml, calendarRevision };
+  return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }
 
 function calendarDocument(title: string, content: string, script: string, guardLiveView = false) {
@@ -156,8 +159,10 @@ function calendarDocument(title: string, content: string, script: string, guardL
 </html>`;
 }
 
-export function monthPage(monthShown: Period, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind) {
-  const { title, period, year, month, calendarHtml, calendarRevision } = wallMonth(monthShown, calendar, true);
+export function monthPage(
+  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
+) {
+  const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
   return calendarDocument(title, `
     <header>
       <div>
@@ -169,10 +174,10 @@ export function monthPage(monthShown: Period, calendar: WallCalendar, refreshedA
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
         <a href="${wallCalendarPath}">Today</a>
         ${monthLink(new Date(Date.UTC(year, month + 1, 1)), "Next month")}
-        ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${period}">Add event</a>` : ""}
+        ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${shownMonth}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" ${wallHooks.pairedCalendar}="${period}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
+    <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
     `<script>${wallScript}</script>`, true);
 }
 

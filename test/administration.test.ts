@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -222,12 +223,20 @@ test("a paired wall can save a native event exactly once while both permissions 
   assert.equal((await post("/wall/events", event, admin)).status, 403);
   assert.equal((await post("/wall/events", event, wall, "https://other.example")).status, 403);
 
-  // Which dates and clock times are refused, and with which message, is asserted as table rows in test/event-timing.test.ts.
-  const refused = await post("/wall/events", { ...event, title: "Family\0picnic" }, wall);
-  assert.equal(refused.status, 400);
-  const invalid = await refused.text();
-  assert.match(invalid, /Remove null characters/);
-  assert.doesNotMatch(invalid, /Event saved/);
+  // Which dates and clock times are refused, and with which message, is asserted as table rows in
+  // test/event-timing.test.ts. One refusal of timing is posted here, to show that it reaches the add form.
+  for (const [fields, error] of [
+    [{ title: "Family\0picnic" }, /Remove null characters/],
+    [{ kind: "timed", month: "2027-03", startsAt: "2027-03-14T02:30", endsAt: "2027-03-14T03:30" },
+      /<p class="error" role="alert">Choose a valid start and end in the selected timezone\.<\/p>/],
+  ] as const) {
+    const refused = await post("/wall/events", { ...event, ...fields }, wall);
+    assert.equal(refused.status, 400);
+    const invalid = await refused.text();
+    assert.match(invalid, error);
+    assert.doesNotMatch(invalid, /Event saved/);
+  }
+  assert.doesNotMatch(await (await send("/wall/calendar?month=2027-03", wall)).text(), /Family picnic/);
 
   const before = await (await send("/wall/calendar?month=2027-05", wall)).text();
   assert.doesNotMatch(before, /Family picnic|Event saved/);
@@ -707,5 +716,78 @@ test("an add form posted with an event timezone that is not offered, or with non
     assert.doesNotMatch(page, /no longer available|US\/Pacific/, timezone);
     assert.doesNotMatch(page, /<option selected>/, timezone);
     assert.match(page, /name="title" required maxlength="\d+" value="Swimming"/, timezone);
+  }
+});
+
+/** Puts the clock every `new Date()` and `Date.now()` reads under the test's control, for a request that must read it once. */
+function clockFixture(t: TestContext) {
+  const SystemDate = Date;
+  let read = () => SystemDate.now();
+  class ControlledDate extends SystemDate {
+    constructor(...given: unknown[]) {
+      if (given.length) super(...(given as [number]));
+      else super(read());
+    }
+    static now() { return read(); }
+  }
+  globalThis.Date = ControlledDate as DateConstructor;
+  t.after(() => { globalThis.Date = SystemDate; });
+  return {
+    stopAt(instant: number) { read = () => instant; },
+    // Each reading of the clock is a millisecond after the one before it.
+    advanceFrom(instant: number) {
+      let next = instant;
+      read = () => next++;
+    },
+  };
+}
+
+test("a request for the current month that straddles household midnight shows one date's month, today and revision", async (t) => {
+  // The household date changes from May 31 to June 1, 2027 at 05:00 UTC in America/Chicago.
+  const midnight = Date.UTC(2027, 5, 1, 5);
+  const clock = clockFixture(t);
+  clock.stopAt(midnight - 60_000);
+  const { app } = householdFixture(t);
+  const send = (path: string, cookie: string) => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const post = (path: string, fields: Record<string, string>, cookie = "") => app.handle(form(path, fields, origin, cookie));
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const admin = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+  const wall = (await post("/wall/connect", { serverUrl: origin })).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(admin);
+  assert.ok(wall);
+  const code = (await (await send("/wall", wall)).text()).match(/<code>([A-F0-9-]+)<\/code>/)?.[1];
+  assert.ok(code);
+  assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
+
+  const today = (html: string) => html.match(/aria-current="date" datetime="([^"]+)"/)?.[1];
+  const snapshot = async () => {
+    const { month, revision, calendarHtml } = await (await send("/wall/snapshot", wall)).json();
+    return { month, revision, today: today(calendarHtml) };
+  };
+  const monthPage = async () => {
+    const page = await (await send("/wall/calendar", wall)).text();
+    return {
+      title: page.match(/<h1>([^<]+)<\/h1>/)?.[1],
+      revision: page.match(new RegExp(`${wallHooks.calendarRevision}="([^"]+)"`))?.[1],
+      today: today(page),
+    };
+  };
+  const may = { snapshot: await snapshot(), page: await monthPage() };
+  clock.stopAt(midnight);
+  const june = { snapshot: await snapshot(), page: await monthPage() };
+  assert.deepEqual(may.snapshot, { month: "2027-05", revision: may.page.revision, today: "2027-05-31" });
+  assert.deepEqual(may.page, { title: "May 2027", revision: may.snapshot.revision, today: "2027-05-31" });
+  assert.deepEqual(june.snapshot, { month: "2027-06", revision: june.page.revision, today: "2027-06-01" });
+  assert.deepEqual(june.page, { title: "June 2027", revision: june.snapshot.revision, today: "2027-06-01" });
+  assert.notEqual(may.snapshot.revision, june.snapshot.revision);
+
+  // Midnight falls after the first reading of the clock, then after the second, and so on past the last reading of a request.
+  for (let readingsBeforeMidnight = 1; readingsBeforeMidnight <= 40; readingsBeforeMidnight++) {
+    clock.advanceFrom(midnight - readingsBeforeMidnight);
+    const replied = await snapshot();
+    assert.deepEqual(replied, replied.month === "2027-05" ? may.snapshot : june.snapshot, `snapshot, ${readingsBeforeMidnight}`);
+    clock.advanceFrom(midnight - readingsBeforeMidnight);
+    const shown = await monthPage();
+    assert.deepEqual(shown, shown.title === "May 2027" ? may.page : june.page, `month view, ${readingsBeforeMidnight}`);
   }
 });
