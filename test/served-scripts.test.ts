@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setImmediate as settled } from "node:timers/promises";
 import { createContext, runInContext, runInNewContext, Script } from "node:vm";
 import { openAdministration } from "../src/administration.ts";
 
@@ -86,24 +87,34 @@ test("every script sent to a wall display's browser is valid JavaScript", async 
     /type annotation left in is not valid JavaScript/);
 });
 
-/** Runs a served page script the way its page would, on a display with the given storage and clock. */
-function openPage(script: string, clock: { now: number }) {
-  const stored = new Map<string, string>();
-  const element = (): object => ({
-    hidden: true,
-    querySelector: element,
-    querySelectorAll: () => [],
-    addEventListener() {},
-    replaceChildren() {},
-    removeAttribute() {},
-  });
+/**
+ * Runs a served page script the way its page would, on a display with the given storage and clock: on a live wall
+ * page that none of the wall's behaviours has a part in, or on the disconnected calendar page.
+ */
+function openPage(script: string, clock: { now: number }, shows: "live" | "disconnected" = "live", stored = new Map<string, string>()) {
+  type Element = Record<string, unknown> & { textContent: string; innerHTML: string; hidden: boolean };
+  const elements = new Map<string, Element>();
+  const element = (selector: string) => {
+    const found = elements.get(selector) ?? {
+      textContent: "",
+      innerHTML: "",
+      hidden: true,
+      querySelector: (inner: string) => element(selector + " " + inner),
+      querySelectorAll: () => [],
+      addEventListener() {},
+      replaceChildren() {},
+      removeAttribute() {},
+    };
+    elements.set(selector, found);
+    return found;
+  };
+  const absent = ["[data-paired", "[data-event", "[data-pairing", "[data-clear", "input"];
+  if (shows === "live") absent.push("[data-snapshot");
   const page = createContext({
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },
     document: {
-      querySelector: (selector: string) => selector.startsWith("[data-paired") || selector.startsWith("[data-event")
-        || selector.startsWith("[data-pairing") || selector.startsWith("[data-clear") || selector.startsWith("input")
-        ? null : element(),
+      querySelector: (selector: string) => absent.some((start) => selector.startsWith(start)) ? null : element(selector),
       addEventListener() {},
     },
     location: { search: "", origin },
@@ -120,37 +131,41 @@ function openPage(script: string, clock: { now: number }) {
     fetch: () => Promise.reject(new TypeError("The server is unreachable")),
   });
   runInContext(script, page);
-  return page;
+  return { page, element };
 }
 
-async function keepThenRead(script: string) {
-  const clock = { now: noon };
-  const page = openPage(script, clock);
-  clock.now = noon + 2_000;
-  const snapshot = {
-    version: 1, title: "June 2027", month: "2027-06", calendarHtml: "<table>Dentist</table>",
-    refreshedAt: noon + 1_000, expiresAt: noon + 1_000 + day,
-  };
-  const kept: boolean = await runInContext(`keepSnapshot(${JSON.stringify(snapshot)}, ${noon + 1_000}, true)`, page);
-  const read: string | undefined = runInContext("JSON.stringify(readSnapshot())", page);
-  return { kept, read: read === undefined ? undefined : JSON.parse(read), snapshot };
-}
+const juneSnapshot = {
+  version: 1, title: "June 2027", month: "2027-06", calendarHtml: "<table>Dentist</table>",
+  refreshedAt: noon + 1_000, expiresAt: noon + 1_000 + day,
+};
 
 test("the script served for a live wall page keeps a snapshot and reads it back", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
+  const clock = { now: noon };
+  const { page } = openPage(wallScript, clock);
+  clock.now = noon + 2_000;
 
-  const { kept, read, snapshot } = await keepThenRead(wallScript);
+  const kept: boolean = await runInContext(`keepSnapshot(${JSON.stringify(juneSnapshot)}, ${noon + 1_000}, true)`, page);
+  const read: string | undefined = runInContext("JSON.stringify(readSnapshot())", page);
 
   assert.equal(kept, true);
-  assert.deepEqual(read, { ...snapshot, requestedAt: noon + 1_000, checkedAt: noon + 2_000 });
+  assert.deepEqual(read === undefined ? undefined : JSON.parse(read), { ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 2_000 });
 });
 
-test("the script of the disconnected calendar page the service worker delivers keeps a snapshot and reads it back", async (t) => {
+test("the script of the disconnected calendar page the service worker delivers shows the kept snapshot and records that it looked", async (t) => {
   const [script, ...others] = inlineScripts((await servedToWallDisplay(t)).disconnectedPage);
   assert.deepEqual(others, []);
+  const snapshotKey = "openskyframe.disconnectedCalendar";
+  const stored = new Map([[snapshotKey, JSON.stringify({ ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 1_000 })]]);
 
-  const { kept, read, snapshot } = await keepThenRead(script);
+  const { element } = openPage(script, { now: noon + 2_000 }, "disconnected", stored);
+  await settled();
 
-  assert.equal(kept, true);
-  assert.deepEqual(read, { ...snapshot, requestedAt: noon + 1_000, checkedAt: noon + 2_000 });
+  assert.equal(element("h1").textContent, "June 2027");
+  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Read-only");
+  assert.equal(element("[data-refresh] time").dateTime, new Date(noon + 1_000).toISOString());
+  assert.equal(element("[data-snapshot-calendar]").innerHTML, "<table>Dentist</table>");
+  assert.equal(element("[data-snapshot-calendar]").hidden, false);
+  assert.deepEqual(JSON.parse(stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 2_000 });
+  assert.equal(stored.get(snapshotKey + ".disconnected"), String(noon + 2_000));
 });
