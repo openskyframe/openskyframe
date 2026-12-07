@@ -24,10 +24,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Install Node dependencies
         run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Application tests
-        run: npm test
+      - name: Typecheck and application tests
+        run: npm run check
       - name: Install Firefox and test dependencies
         run: |
           npx --no-install playwright-core install --with-deps firefox
