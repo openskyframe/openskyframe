@@ -347,8 +347,6 @@ export function openAdministration({ directory, origin }: { directory: string; o
       }
       const { calendar, event } = view;
       if (refreshingSnapshot) {
-        // The store reads the event for a display it has just found paired, so this only satisfies the declared reply.
-        if (event?.status === "unpaired") return new Response(null, { status: 403, headers });
         const eventState: SnapshotEventState | undefined = event?.status === "visible"
           ? event.event.revision === url.searchParams.get("revision") ? "current" : "changed"
           : event?.status;
