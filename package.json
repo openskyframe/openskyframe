@@ -8,10 +8,10 @@
   "scripts": {
     "start": "node src/server.ts",
     "prepare": "git config core.hooksPath .githooks || exit 0",
-    "check": "npm run typecheck && npm test",
+    "check": "timeout --signal=TERM --kill-after=10s 120s sh -c 'npm run typecheck && npm test'",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "node --test --experimental-test-isolation=none test/*.test.ts",
-    "test:browser": "node --test --experimental-test-isolation=none test/browser/*.test.ts"
+    "test:browser": "timeout --signal=TERM --kill-after=10s 400s node --test --experimental-test-isolation=none test/browser/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
