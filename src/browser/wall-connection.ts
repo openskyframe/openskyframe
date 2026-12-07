@@ -10,6 +10,9 @@ export const wallSnapshotPath = "/wall/snapshot";
 const pairingAddress = "/wall";
 const snapshotRequestTimeout = 4000;
 const refreshInterval = 15_000;
+// Forms (#35): how soon a form that cannot be saved asks again.
+const retryInterval = 3000;
+const changeRequestTimeout = 4000;
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -40,8 +43,11 @@ export type WallNetwork = {
    * service worker is active. Undefined in a browser that never can. Asking is what starts the installation.
    */
   whenDisconnectedPageReady(): Promise<unknown> | undefined;
-  /** Rejects when the server cannot be reached, or has not replied in full within `timeout` milliseconds. */
-  request(request: { url: string; timeout: number }): Promise<WallReply>;
+  /**
+   * Rejects when the server cannot be reached, or has not replied in full within `timeout` milliseconds.
+   * With `form` (#35), posts those fields, encoded as a form posts them, and asks for the reply as JSON.
+   */
+  request(request: { url: string; timeout: number; form?: string }): Promise<WallReply>;
   /** Calls the listener when the browser reports that it went offline (false) or came online (true). */
   onConnectivity(listener: (online: boolean) => void): void;
 };
@@ -62,8 +68,52 @@ export type MonthView = {
   requestedAt: number;
 };
 
+// --- Forms (#35) ---
+
+/** An open form that changes the calendar, as the server rendered it: the add form or the edit form. */
+export type FormView = {
+  kind: "form";
+  /** The word its status messages use for what it does: "Saving". */
+  action: string;
+  /** YYYY-MM: the month the household came from. */
+  month: string;
+  /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
+  event: string | undefined;
+  /** Where its change is posted. */
+  address: string;
+};
+
+/** What a form shows about the connection and the event, all of it decided by this module. */
+export type FormState = {
+  /** The status line. Empty shows none. */
+  message: string;
+  /** Whether the form's button can be pressed. */
+  canSubmit: boolean;
+  /** What the button reads in place of the form's own words. */
+  buttonReads: string | undefined;
+  /** Whether the browser refuses a press while a required field is empty. */
+  checksRequiredFields: boolean;
+  /** Whether the link back to the calendar is offered. */
+  offersReturn: boolean;
+  showsDraft: boolean;
+  /** The "Current event" panel, which the page shows only when it has an event to put in it. */
+  showsCurrentEvent: boolean;
+};
+
+/** A form's fields as they are at this moment. */
+export type FormFields = {
+  /** The revision of the event the form holds. Undefined on the add form. */
+  revision: string | undefined;
+  /** Every field, encoded as a form posts them. */
+  body: string;
+};
+
+// --- End of forms (#35) ---
+
 /** The pages the connection module has a part in. The other wall pages join here (#34, #35, #36). */
-export type WallView = MonthView;
+export type WallView =
+  | MonthView
+  | FormView;
 
 /** Page adapter: the one page this module was started on. */
 export type WallPage = {
@@ -80,6 +130,22 @@ export type WallPage = {
    * and when it restores the page from that cache.
    */
   listen(listener: (happened: "put away" | "restored") => void): void;
+
+  // --- Forms (#35): used only on a page whose view is a form ---
+  /** Shows the form in this state. The draft's fields are never touched. */
+  showForm(state: FormState): void;
+  readForm(): FormFields;
+  /**
+   * Shows the message of the page the server answered a refused change with, or `fallbackMessage` when it has none.
+   * With `reviewCurrent`, and when that page carries the event as it is now and its revision, also puts that event
+   * in the "Current event" panel and that revision in the form. Returns whether it did.
+   */
+  applyRefusal(html: string, how: { reviewCurrent: boolean; fallbackMessage: string }): boolean;
+  /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
+  onSubmit(listener: () => void): void;
+  /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
+  submitNatively(): void;
+  // --- End of forms (#35) ---
 };
 
 export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage };
@@ -91,7 +157,8 @@ export function disconnectedCalendarAddress(month: string) {
 /** Starts the connection behaviour of one page of a wall display. Everything after this reaches it through the adapters. */
 export function connectWallDisplay(adapters: WallDisplayAdapters) {
   const view = adapters.page.view;
-  if (view) connectMonthView(adapters, view);
+  if (view?.kind === "month") connectMonthView(adapters, view);
+  else if (view?.kind === "form") connectFormView(adapters, view);
 }
 
 function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters, view: MonthView) {
@@ -205,3 +272,190 @@ function connectMonthView({ storage, clock, network, page }: WallDisplayAdapters
     // The live calendar works without the disconnected calendar page.
   });
 }
+
+// --- Forms (#35) ---
+
+function monthViewAddress(month: string) {
+  return "/wall/calendar?month=" + month;
+}
+
+function connectFormView({ storage, clock, network, page }: WallDisplayAdapters, view: FormView) {
+  const snapshots = snapshotStore({
+    storage,
+    lock: (name, action) => storage.lock(name, action),
+    now: () => clock.now(),
+  });
+
+  // Nothing is applied once the page has started to leave.
+  let leaving = false;
+  let asking = false;
+  // From the press of the button until the save has an outcome. Nothing else is asked meanwhile.
+  let saving = false;
+  // Only the reply to the latest snapshot request is applied.
+  let latestRequest = 0;
+  let stopWaiting = (): void => undefined;
+  // What the form shows now. Until the first reply it shows what the server rendered.
+  let canSubmit = true;
+  let showsDraft = true;
+
+  function show(message: string, shown: Partial<FormState> & Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
+    const state = {
+      message,
+      canSubmit: message === "",
+      buttonReads: undefined,
+      checksRequiredFields: true,
+      offersReturn: false,
+      ...shown,
+    };
+    canSubmit = state.canSubmit;
+    showsDraft = state.showsDraft;
+    page.showForm(state);
+  }
+
+  function leave(url: string) {
+    leaving = true;
+    page.hide();
+    page.goTo(url);
+  }
+
+  /** The draft stays as visible as it was: the household can read it and go on typing through an outage. */
+  function loseConnection() {
+    snapshots.markDisconnected();
+    show("Calendar connection lost. " + view.action + " is unavailable.", { showsDraft, showsCurrentEvent: false });
+  }
+
+  /** Clears what a disconnection left behind before anyone sees the form. */
+  async function open() {
+    await snapshots.clearDisconnected();
+    page.reveal();
+  }
+
+  /** Asks the server and shows what it says. Resolves to whether the display may change the calendar. */
+  async function askServer() {
+    const about = new URLSearchParams({ month: view.month });
+    if (view.event !== undefined) {
+      about.set("event", view.event);
+      // The form holds a newer revision once the household has reviewed a stale change.
+      about.set("revision", String(page.readForm().revision));
+    }
+    const requestedAt = clock.now();
+    const request = ++latestRequest;
+    const isCurrent = () => request === latestRequest && !leaving;
+    try {
+      const reply = await network.request({ url: wallSnapshotPath + "?" + about, timeout: snapshotRequestTimeout });
+      if (!isCurrent()) return false;
+      if (reply.status === 403) {
+        // The pairing was revoked: nothing of the calendar may remain when the pairing page opens.
+        leaving = true;
+        page.hide();
+        await snapshots.clearDisconnected(true);
+        page.goTo(pairingAddress);
+        return false;
+      }
+      if (reply.status < 200 || reply.status > 299) {
+        show("The calendar server is unavailable. " + view.action + " is paused.", { showsDraft, showsCurrentEvent: false });
+        return false;
+      }
+      const snapshot: SnapshotReply = JSON.parse(await reply.text());
+      const eventState = snapshot.eventState;
+      const canEdit = snapshot.canEdit === true;
+      if (!isCurrent() || !await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return false;
+      const panels = { showsDraft: eventState !== "missing", showsCurrentEvent: eventState === "current" };
+      if (eventState === "restricted") {
+        leave(monthViewAddress(view.month));
+      } else if (eventState === "missing") {
+        show("Event no longer available.", { ...panels, offersReturn: true });
+      } else if (!canEdit) {
+        show("Calendar is read-only. " + view.action + " is unavailable.", panels);
+      } else if (eventState === "changed") {
+        show("Another wall display changed this event.", {
+          ...panels, canSubmit: true, buttonReads: "Review current event", checksRequiredFields: false,
+        });
+      } else {
+        show("", panels);
+      }
+      return canEdit;
+    } catch {
+      if (isCurrent()) loseConnection();
+      return false;
+    }
+  }
+
+  async function refresh() {
+    if (asking || leaving) return;
+    stopWaiting();
+    if (saving) {
+      stopWaiting = clock.wait(retryInterval, refresh);
+      return;
+    }
+    asking = true;
+    try {
+      await askServer();
+    } finally {
+      asking = false;
+      // A form that cannot be saved is waiting for the connection or the permission to come back.
+      if (!leaving) stopWaiting = clock.wait(canSubmit ? refreshInterval : retryInterval, refresh);
+    }
+  }
+
+  /** Sends the change once. Whatever becomes of it, the display never sends it again on its own. */
+  async function sendChange() {
+    try {
+      const reply = await network.request({ url: view.address, timeout: changeRequestTimeout, form: page.readForm().body });
+      if (reply.status >= 200 && reply.status <= 299) {
+        const applied: { location: string } = JSON.parse(await reply.text());
+        leave(applied.location);
+      } else if (reply.status === 403 || reply.status === 404) {
+        // No longer permitted, or no such event: the next snapshot reply says which, and what to show.
+        await askServer();
+      } else {
+        const reviewing = page.applyRefusal(await reply.text(), {
+          reviewCurrent: reply.status === 409,
+          fallbackMessage: "The calendar server did not accept this change.",
+        });
+        if (reviewing) show("", { showsDraft: true, showsCurrentEvent: true });
+      }
+    } catch {
+      // The change may or may not have reached the server. The next snapshot reply tells the household.
+      loseConnection();
+    }
+  }
+
+  async function save() {
+    if (!canSubmit || saving || leaving) return;
+    saving = true;
+    try {
+      if (!await askServer() || !canSubmit || leaving) return;
+      if (view.event === undefined) page.submitNatively();
+      else await sendChange();
+    } finally {
+      saving = false;
+    }
+  }
+
+  page.listen((happened) => {
+    if (happened === "put away") page.hide();
+    else page.reload();
+  });
+  const opened = open();
+  const disconnectedPageReady = network.whenDisconnectedPageReady();
+  // Without the disconnected calendar page the form is the server's own: the browser sends it.
+  if (disconnectedPageReady === undefined) return;
+  page.onSubmit(save);
+  Promise.all([disconnectedPageReady, opened]).then(() => {
+    network.onConnectivity((online) => {
+      if (online) {
+        refresh();
+      } else if (!leaving) {
+        // Whatever is in flight was asked before the connection went and must not be applied after it.
+        latestRequest++;
+        loseConnection();
+      }
+    });
+    refresh();
+  }).catch(() => {
+    // The form works without the disconnected calendar page.
+  });
+}
+
+// --- End of forms (#35) ---
