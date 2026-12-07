@@ -40,6 +40,9 @@ export function adminPage(title: string, content: string, scriptPath?: string) {
     fieldset label + label { margin-top: 10px; }
     textarea { resize: vertical; }
     .cancel { display: grid; place-items: center; min-height: 44px; }
+    .event-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    .event-actions a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px;
+      min-height: 48px; padding: 0 16px; border: 1px solid #869db2; border-radius: 100px; }
     button { color: white; border: 1px solid #214f81; border-radius: 100px;
       background: linear-gradient(155deg, #366ca0, #1c4e81); box-shadow: inset 0 1px 0 #b4d8ff80;
       font-weight: 650; cursor: pointer; }

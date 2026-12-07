@@ -25,6 +25,12 @@ function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, linkMon
     ? `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, linkMonth))}">${title}</a>`
     : title;
   const details = [event.location, event.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
+  // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
+  if (linkMonth && details) {
+    return `<li><strong>${label}</strong>
+    <div class="event-timing">${timing}</div>
+    <details><summary>Details</summary>${details}</details></li>`;
+  }
   return `<li>${details ? `<details><summary>${label}</summary>${details}</details>` : `<strong>${label}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
 }
@@ -121,9 +127,9 @@ function calendarDocument(title: string, content: string, script: string, guardL
     .access { margin: 0; color: #405a72; font-weight: 650; }
     .events { margin: 4px 0 0; padding: 0; list-style: none; font-size: .84rem; overflow-wrap: anywhere; }
     .events li { padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; background: #e7eff8; }
-    .events summary { cursor: pointer; font-weight: 650; }
-    .events a { color: #173e68; text-underline-offset: .15em; }
-    .events a:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
+    .events summary { min-height: 44px; padding: 12px 0; cursor: pointer; font-weight: 650; }
+    .events a { display: flex; align-items: center; min-height: 44px; color: #173e68; text-underline-offset: .15em; }
+    .events a:focus-visible, .events summary:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
     .events p { margin: 4px 0; white-space: pre-wrap; }
     .event-timing { color: #334f69; }
     .event-timing time { white-space: nowrap; }
