@@ -2,7 +2,7 @@
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type {
-  DisconnectedScreen, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView,
+  DisconnectedScreen, FormState, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -83,6 +83,8 @@ export function inMemoryClock(startingAt: number) {
 export type InMemoryRequest = {
   url: string;
   timeout: number;
+  /** The fields a change request posted (#35). Undefined for a snapshot request. */
+  form: string | undefined;
   /** The display's clock when the request was sent. */
   sentAt: number;
   /** The server answers. A body that is not a string is sent as JSON. */
@@ -108,12 +110,13 @@ export function inMemoryNetwork(
   });
   const network: WallNetwork = {
     whenDisconnectedPageReady: () => ready,
-    request({ url, timeout }) {
+    request({ url, timeout, form }) {
       return new Promise<WallReply>((resolve, reject) => {
         const stopWaiting = clock.wait(timeout, () => reject(new Error("The server did not reply in time")));
         requests.push({
           url,
           timeout,
+          form,
           sentAt: clock.now(),
           reply(status, body = "") {
             stopWaiting();
@@ -163,6 +166,27 @@ export function inMemoryPage(view: WallView | undefined, told: (instruction: Pag
     instructions.push(instruction);
     told(instruction);
   };
+  // --- Forms (#35) ---
+  const submitListeners: (() => void)[] = [];
+  /**
+   * The form of a page whose view is one. A test types into `fields`, and reads the rest.
+   * A refused change is answered in the test's own words: the JSON of `{ message?, currentEvent?, revision? }`.
+   */
+  const form = {
+    /** The draft: what the household has typed, by field name. */
+    fields: {} as Record<string, string>,
+    /** The revision the form holds. Undefined on the add form. */
+    revision: view?.kind === "form" && view.event !== undefined ? "revision-1" : undefined,
+    /** What the "Current event" panel holds, shown or not. */
+    currentEvent: undefined as string | undefined,
+    /** The error line. */
+    error: undefined as string | undefined,
+    /** The state the page was last told to show. Undefined while it shows what the server rendered. */
+    shown: undefined as FormState | undefined,
+    /** How many times the browser sent the form its own way. */
+    nativeSubmissions: 0,
+  };
+  // --- End of forms (#35) ---
   const page: WallPage = {
     view,
     reveal() { revealed = true; tell("reveal"); },
@@ -175,9 +199,38 @@ export function inMemoryPage(view: WallView | undefined, told: (instruction: Pag
       screen = shown;
       tell("show " + shown.title + ": " + shown.message);
     },
+    // --- Forms (#35) ---
+    showForm(state) { form.shown = state; tell("show form"); },
+    readForm() {
+      const fields: Record<string, string> = { month: view?.kind === "form" ? view.month : "" };
+      if (view?.kind === "form" && view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
+      return { revision: form.revision, body: new URLSearchParams({ ...fields, ...form.fields }).toString() };
+    },
+    applyRefusal(html, { reviewCurrent, fallbackMessage }) {
+      const refusal: { message?: string; currentEvent?: string; revision?: string } = JSON.parse(html);
+      const reviewing = reviewCurrent && refusal.currentEvent !== undefined && refusal.revision !== undefined;
+      if (reviewing) {
+        form.currentEvent = refusal.currentEvent;
+        form.revision = refusal.revision;
+      }
+      form.error = refusal.message || fallbackMessage;
+      tell("apply refusal");
+      return reviewing;
+    },
+    onSubmit(listener) { submitListeners.push(listener); },
+    submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
+    // --- End of forms (#35) ---
   };
   return {
     ...page,
+    // --- Forms (#35) ---
+    form,
+    /** The household presses the form's button. A form nobody listens to is sent by the browser. */
+    pressSubmit() {
+      if (submitListeners.length === 0) form.nativeSubmissions++;
+      for (const listener of submitListeners) listener();
+    },
+    // --- End of forms (#35) ---
     /** Every instruction so far, oldest first. */
     instructions,
     /** Whether the household can see the view. */

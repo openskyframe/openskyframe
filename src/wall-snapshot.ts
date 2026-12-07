@@ -36,13 +36,14 @@ function unwrapLinks(root) {
 }
 `;
 
-// The live month view runs on the connection module (src/browser/wall-connection.ts), started by the first line
-// below. The rest of this script is the connection behaviour of the wall pages that have not moved to it yet.
+// The live month view and the add and edit forms run on the connection module (src/browser/wall-connection.ts),
+// started by the first line below. The rest of this script is the connection behaviour of the wall pages that have
+// not moved to it yet: the delete confirmation, which is the one form that is not an editor, and event details.
 /** The browser module a live wall page's script is linked from, and the script that follows it. */
 export const wallConnectionEntry = "wall-connection-browser.ts";
 export const wallConnectionStart = snapshotStorage + `
 connectBrowserWallDisplay(globalThis);
-const wallMutation = document.querySelector("${hookSelector(wallHooks.eventMutation)}");
+const wallMutation = document.querySelector("${hookSelector(wallHooks.eventMutation)}:not(${hookSelector(wallHooks.eventEditor)})");
 const eventDetails = document.querySelector("${hookSelector(wallHooks.eventDetails)}");
 const liveView = wallMutation ?? eventDetails?.closest("main");
 let connectedViewReady = Promise.resolve(true);
@@ -75,7 +76,6 @@ if (liveView && "serviceWorker" in navigator) {
   const submitButton = wallMutation?.querySelector('[type="submit"]');
   const mutationStatus = document.querySelector("${hookSelector(wallHooks.mutationStatus)}");
   const mutationError = document.querySelector("${hookSelector(wallHooks.mutationError)}");
-  const draft = wallMutation?.querySelector("${hookSelector(wallHooks.eventDraft)}");
   const reviewedEvent = document.querySelector("${hookSelector(wallHooks.reviewedEvent)}");
   const submitLabel = submitButton?.textContent;
   const action = wallMutation?.dataset.${hookDataKey(wallHooks.eventMutation)};
@@ -104,15 +104,14 @@ if (liveView && "serviceWorker" in navigator) {
     mutationStatus.hidden = message === "";
   }
 
-  function showEventPanels(shown) {
-    if (draft) draft.hidden = !shown.draft;
-    if (reviewedEvent) reviewedEvent.hidden = !shown.reviewedEvent || !reviewedEvent.firstElementChild;
+  function showReviewedEvent(shown) {
+    if (reviewedEvent) reviewedEvent.hidden = !shown || !reviewedEvent.firstElementChild;
   }
 
   function signalConnectionLoss() {
     markDisconnected();
     if (wallMutation) {
-      showEventPanels({ draft: !draft?.hidden, reviewedEvent: false });
+      showReviewedEvent(false);
       showMutationStatus("Calendar connection lost. " + action + " is unavailable.");
     } else {
       leaveLiveView(disconnectedCalendarUrl(month));
@@ -143,7 +142,7 @@ if (liveView && "serviceWorker" in navigator) {
         return false;
       }
       if (!response.ok) {
-        showEventPanels({ draft: !draft?.hidden, reviewedEvent: false });
+        showReviewedEvent(false);
         showMutationStatus("The calendar server is unavailable. " + action + " is paused.");
         return false;
       }
@@ -154,7 +153,7 @@ if (liveView && "serviceWorker" in navigator) {
       } else if (eventDetails && (snapshot.eventState !== "current" || String(snapshot.canEdit) !== eventDetails.dataset.${hookDataKey(wallHooks.detailsCanEdit)})) {
         leaveLiveView();
       } else if (wallMutation) {
-        showEventPanels({ draft: snapshot.eventState !== "missing", reviewedEvent: snapshot.eventState === "current" });
+        showReviewedEvent(snapshot.eventState === "current");
         if (snapshot.eventState === "missing") {
           showMutationStatus("Event no longer available.", { blocked: true, offerReturn: true });
         } else if (snapshot.canEdit !== true) {
@@ -212,7 +211,7 @@ if (liveView && "serviceWorker" in navigator) {
       if (response.status === 409 && currentEvent && currentRevision) {
         reviewedEvent.replaceChildren(...currentEvent.childNodes);
         wallMutation.elements.${wallFormFields.revision}.value = currentRevision.value;
-        showEventPanels({ draft: true, reviewedEvent: true });
+        showReviewedEvent(true);
         showMutationStatus("");
       }
       mutationError.textContent = page.querySelector("${hookSelector(wallHooks.mutationError)}")?.textContent
@@ -224,23 +223,14 @@ if (liveView && "serviceWorker" in navigator) {
   }
 
   if (submitButton) {
-    let confirmedOnline = false;
     wallMutation.addEventListener("submit", async (event) => {
-      if (confirmedOnline) return;
       event.preventDefault();
       if (submitButton.disabled || confirmingSubmit || leaving) return;
       confirmingSubmit = true;
       try {
-        if (await requestSnapshot() && !submitButton.disabled && !leaving) {
-          if (wallMutation.elements.${wallFormFields.event}) {
-            await submitEventChange();
-          } else {
-            confirmedOnline = true;
-            wallMutation.requestSubmit(submitButton);
-          }
-        }
+        if (await requestSnapshot() && !submitButton.disabled && !leaving) await submitEventChange();
       } finally {
-        confirmedOnline = confirmingSubmit = false;
+        confirmingSubmit = false;
       }
     });
   }
