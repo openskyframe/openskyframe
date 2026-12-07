@@ -18,7 +18,7 @@ Target `openskyframe/openskyframe` explicitly in connector calls. When using `gh
 
 ## Restricted Git checkouts
 
-Check `git status --short --branch` before editing. Use a Git checkout with writable metadata for commits and reviews. If the workspace presents an empty or read-only `.git`, use a writable checkout under the temporary directory and compare its base tree with the target GitHub branch before copying the scoped changes. When shell Git cannot reach GitHub, use the connector to publish the reviewed changes from the verified base.
+Work and commit in the checkout you are in. In a sandboxed session where `git status` fails or `.git` is read-only, clone to a writable checkout under the temporary directory, confirm its base tree matches the target GitHub branch, and copy the scoped changes there. When shell Git cannot reach GitHub, publish the reviewed changes from that verified base with the connector.
 
 ## Pull requests as a triage surface
 

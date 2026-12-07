@@ -8,6 +8,10 @@ For specs, tickets, and GitHub issue operations, read [issue tracker](docs/agent
 
 When reading or applying triage labels, use the [default label mapping](docs/agents/triage-labels.md).
 
+### Coding standards
+
+When reviewing code, apply [CODING_STANDARDS.md](CODING_STANDARDS.md).
+
 ### Domain docs
 
 Before exploring domain behavior or terminology, read the [domain docs guide](docs/agents/domain.md).
