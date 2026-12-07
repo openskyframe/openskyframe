@@ -2,14 +2,19 @@ import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth, isCalendarMonth } from "./calendar-date.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { newWallEventPath, wallCalendarPath, wallEventDetailsPath, wallEventUrl, wallScript } from "./wall-view.ts";
+import {
+  newWallEventPath, wallCalendarPath, wallCalendarUrl, wallEventDetailsPath, wallEventUrl, wallScript,
+} from "./wall-view.ts";
+
+// What a wall display is told after its change to an event succeeds.
+export type EventReceiptKind = "saved" | "deleted";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
 
 function monthLink(date: Date, label: string) {
   const month = date.toISOString().slice(0, 7);
-  return isCalendarMonth(month) ? `<a href="${wallCalendarPath}?month=${month}">${label}</a>` : "";
+  return isCalendarMonth(month) ? `<a href="${wallCalendarUrl(month)}">${label}</a>` : "";
 }
 
 function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, linkMonth?: string) {
@@ -80,10 +85,10 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
         <tbody>${weeks.join("")}</tbody>
       </table>
       ${events.length ? "" : '<p class="empty">No events this month.</p>'}`;
-  const revision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = createHash("sha256").update(JSON.stringify({
     period, today, timezone, canEdit: calendar.canEdit, events: events.map(({ event }) => event),
   })).digest("hex");
-  return { title, period, year, month, calendarHtml, revision };
+  return { title, period, year, month, calendarHtml, calendarRevision };
 }
 
 function calendarDocument(title: string, content: string, script: string, guardLiveView = false) {
@@ -111,7 +116,7 @@ function calendarDocument(title: string, content: string, script: string, guardL
       font-weight: 650; text-decoration: none; box-shadow: inset 0 1px #fff, 0 3px 8px #28466d1a; }
     nav .add-event { color: #fff; background: #1e4e83; }
     nav .add-event:hover { background: #153f6e; }
-    .saved { margin: 4px 0 0; color: #205535; font-weight: 650; }
+    .receipt { margin: 4px 0 0; color: #205535; font-weight: 650; }
     nav a:hover, .retry:hover { background: #ecf5ff; }
     nav a:focus-visible, .retry:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
     .connection { margin: 4px 0 0; color: #405a72; }
@@ -146,15 +151,15 @@ function calendarDocument(title: string, content: string, script: string, guardL
 }
 
 export function monthPage(
-  timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, change?: "saved" | "deleted",
+  timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
 ) {
-  const { title, period, year, month, calendarHtml, revision } = wallMonth(timezone, requestedMonth, calendar, true);
+  const { title, period, year, month, calendarHtml, calendarRevision } = wallMonth(timezone, requestedMonth, calendar, true);
   return calendarDocument(title, `
     <header>
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
-        ${change ? `<p class="saved" role="status">Event ${change}.</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">Event ${receipt}.</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
@@ -163,7 +168,7 @@ export function monthPage(
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${period}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" data-paired-calendar="${period}" data-refreshed-at="${refreshedAt}" data-calendar-revision="${revision}">${calendarHtml}</div>`,
+    <div class="calendar" data-paired-calendar="${period}" data-refreshed-at="${refreshedAt}" data-calendar-revision="${calendarRevision}">${calendarHtml}</div>`,
     `<script>${wallScript}</script>`, true);
 }
 

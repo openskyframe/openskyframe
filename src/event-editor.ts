@@ -1,9 +1,9 @@
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
-import { calendarDateFormat, eventLocalTime, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
+import { calendarDateFormat, eventLocalDateTime, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
 import { householdTimezones } from "./household.ts";
 import { supportsEventEditing, type NativeEvent, type SavedNativeEvent } from "./native-calendar.ts";
 import {
-  wallCalendarPath, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
+  wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
 } from "./wall-view.ts";
 
 const titleLimit = 120;
@@ -90,7 +90,14 @@ export function validateEvent(
   return { event: { ...details, kind, startsAt, endsAt, timezone }, calendarDate };
 }
 
-function eventDetails(event: NativeEvent, householdTimezone: string) {
+// A saved event as a wall display sees it: in the household timezone, reached from one calendar month.
+export interface EventView {
+  event: SavedNativeEvent;
+  householdTimezone: string;
+  month: string;
+}
+
+function eventDetails({ event, householdTimezone }: EventView) {
   const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
   const time = new Intl.DateTimeFormat("en-US", {
     dateStyle: "medium", timeStyle: "short", timeZone: householdTimezone,
@@ -106,23 +113,25 @@ function eventDetails(event: NativeEvent, householdTimezone: string) {
     ${event.notes ? `<p style="white-space:pre-wrap">${escapeHtml(event.notes)}</p>` : ""}`;
 }
 
-export function wallEventDetailsPage(event: SavedNativeEvent, householdTimezone: string, month: string, canEdit: boolean) {
+export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
+  const { event, month } = view;
   const edit = wallEventUrl(wallEventEditPath, event.id, month);
   const deletion = wallEventUrl(wallEventDeletePath, event.id, month);
   return adminPage(escapeHtml(event.title), `
     <div data-event-details data-event="${escapeHtml(event.id)}" data-revision="${escapeHtml(event.revision)}"
       data-month="${month}" data-can-edit="${canEdit}">
-      ${eventDetails(event, householdTimezone)}
+      ${eventDetails(view)}
       ${canEdit ? `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${escapeHtml(edit)}">Edit</a>` : ""}
         <a href="${escapeHtml(deletion)}">Delete</a></p>` : ""}
-      <p class="event-actions"><a href="${wallCalendarPath}?month=${month}">Return to calendar</a></p>
+      <p class="event-actions"><a href="${wallCalendarUrl(month)}">Return to calendar</a></p>
     </div>`, wallScriptPath);
 }
 
 function mutationStatus(month: string) {
-  return `<p data-editor-disconnected role="status" hidden><span></span>
-      <a href="${wallCalendarPath}?month=${month}" data-return-to-calendar hidden>Return to the calendar</a>
-      <a href="${wallCalendarPath}?month=${month}" target="_blank" rel="noopener">View calendar in another tab</a>
+  const calendar = wallCalendarUrl(month);
+  return `<p data-mutation-status role="status" hidden><span></span>
+      <a href="${calendar}" data-return-to-calendar hidden>Return to the calendar</a>
+      <a href="${calendar}" target="_blank" rel="noopener">View calendar in another tab</a>
     </p>
     <noscript><style>form[data-event-mutation][hidden]{display:grid}</style></noscript>`;
 }
@@ -137,14 +146,15 @@ function mutationError(error?: string) {
   return `<p class="error" role="alert" data-mutation-error${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
 }
 
-export function wallEventDeletionPage(event: SavedNativeEvent, householdTimezone: string, month: string, changed = false) {
+export function wallEventDeletionPage(view: EventView, { conflict = false } = {}) {
+  const { event, month } = view;
   const back = wallEventUrl(wallEventDetailsPath, event.id, month);
   const action = wallEventUrl(wallEventDeletePath, event.id, month);
   return adminPage("Delete event", `
-    ${mutationError(changed ? "Another wall display changed this event. Review the current event before confirming deletion." : undefined)}
+    ${mutationError(conflict ? "Another wall display changed this event. Review the current event before confirming deletion." : undefined)}
     <div data-reviewed-event>
       <h2>${escapeHtml(event.title)}</h2>
-      ${eventDetails(event, householdTimezone)}
+      ${eventDetails(view)}
       <p>This removes only this event.</p>
     </div>
     ${mutationStatus(month)}
@@ -164,29 +174,39 @@ export function savedEventFields(event: NativeEvent, householdTimezone: string):
       startsAt: `${event.startsAt}T09:00`, endsAt: `${event.startsAt}T10:00`,
     };
   }
-  const startsAt = eventLocalTime(event.startsAt, timezone);
+  const startsAt = eventLocalDateTime(event.startsAt, timezone);
   return {
     requestId: "", kind, title, location, notes, timezone, date: startsAt.slice(0, 10),
-    startsAt, endsAt: eventLocalTime(event.endsAt, timezone),
+    startsAt, endsAt: eventLocalDateTime(event.endsAt, timezone),
   };
 }
 
 interface EventEditorOptions {
   error?: string;
-  editing?: { event: SavedNativeEvent; householdTimezone: string; showCurrent?: boolean };
+  showCurrent?: boolean;
 }
 
-export function eventEditorPage(fields: EventFields, month: string, { error, editing }: EventEditorOptions = {}) {
+export function newEventPage(fields: EventFields, month: string, error?: string) {
+  return eventEditorPage(fields, month, { error });
+}
+
+export function editEventPage(fields: EventFields, editing: EventView, options: EventEditorOptions = {}) {
+  return eventEditorPage(fields, editing.month, { ...options, editing });
+}
+
+function eventEditorPage(
+  fields: EventFields, month: string, { error, showCurrent, editing }: EventEditorOptions & { editing?: EventView },
+) {
   const allDay = fields.kind === "all-day";
-  const back = editing ? wallEventUrl(wallEventDetailsPath, editing.event.id, month) : `${wallCalendarPath}?month=${month}`;
+  const back = editing ? wallEventUrl(wallEventDetailsPath, editing.event.id, month) : wallCalendarUrl(month);
   const action = editing ? wallEventUrl(wallEventEditPath, editing.event.id, month) : wallEventsPath;
   return adminPage(editing ? "Edit event" : "Add event", `
     <p>Native calendar</p>
     ${editing ? mutationError(error) : errorMessage(error)}
-    ${editing ? `<div data-reviewed-event${editing.showCurrent ? "" : " hidden"}>
-      ${editing.showCurrent ? `<h2>Current event</h2>
+    ${editing ? `<div data-reviewed-event${showCurrent ? "" : " hidden"}>
+      ${showCurrent ? `<h2>Current event</h2>
         <p><strong>${escapeHtml(editing.event.title)}</strong></p>
-        ${eventDetails(editing.event, editing.householdTimezone)}` : ""}
+        ${eventDetails(editing)}` : ""}
     </div>` : ""}
     ${mutationStatus(month)}
     <form method="post" action="${escapeHtml(action)}" data-event-editor data-event-mutation="Saving" hidden>
