@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  eventTimingFields, eventTimingFromFields, eventTimingText, householdPeriod, occurrenceOn, occurrencesIn, recurrenceRuleText,
+  eventTimingFields, eventTimingFromFields, eventTimingText, householdPeriod, occurrenceDatesIn, occurrenceOn, occurrencesIn, recurrenceRuleText,
   seriesEndsBefore, supportsEventEditing,
   type EventTiming, type RecurrenceRule,
 } from "../src/event-timing.ts";
@@ -846,6 +846,303 @@ for (const row of occurrenceOnRows) {
     assert.deepEqual(occurrenceOn(row.series, row.date), row.occurrence);
   });
 }
+
+// Recurrence exceptions. Each row gives a stored series with the exceptions the native calendar read for the period,
+// and every occurrence in the period: its start, the date that identifies it, and whether it is a replacement.
+type Exception = NonNullable<EventTiming["exceptions"]>[number];
+
+function changed(occurrenceDate: string, startsAt: string, endsAt: string): Exception {
+  return { occurrenceDate, replacement: { startsAt, endsAt } };
+}
+
+function cancelled(occurrenceDate: string): Exception {
+  return { occurrenceDate };
+}
+
+function withExceptions(series: EventTiming, ...exceptions: Exception[]): EventTiming {
+  return { ...series, exceptions };
+}
+
+interface ExceptionRow {
+  name: string;
+  event: EventTiming;
+  householdTimezone: string;
+  period: [firstDate: string, lastDate: string];
+  /** Each occurrence in the period, in order: its start, its identifying date, and "changed" for a replacement. */
+  occurrences: [startsAt: string, occurrenceDate: string, changed?: "changed"][];
+  shownOn?: string[][];
+  clock?: [start: string, end: string][];
+}
+
+const january: ExceptionRow["period"] = ["2027-01-01", "2027-01-31"];
+// 8:00 AM in Australia/Sydney every day from June 1, 2027, which is 5:00 PM the day before in America/Chicago.
+const sydneyMorning = timedSeries("2027-05-31T22:00:00.000Z", "2027-05-31T23:00:00.000Z", "Australia/Sydney", rule("daily"));
+// An all-day series on Thursdays from June 10, 2027.
+const marketDay = allDaySeries("2027-06-10", "2027-06-11", rule("weekly"));
+
+const exceptionRows: ExceptionRow[] = [
+  {
+    name: "a changed occurrence is shown as its replacement, and its original date has no occurrence",
+    // The lesson of June 17 is moved to Friday June 18 from 4:00 PM to 5:30 PM.
+    event: withExceptions(lesson, changed("2027-06-17", "2027-06-18T21:00:00.000Z", "2027-06-18T22:30:00.000Z")),
+    householdTimezone: "America/Chicago", period: june,
+    occurrences: [
+      ["2027-06-10T19:00:00.000Z", "2027-06-10"], ["2027-06-18T21:00:00.000Z", "2027-06-17", "changed"], ["2027-06-24T19:00:00.000Z", "2027-06-24"],
+    ],
+    shownOn: [["2027-06-10"], ["2027-06-18"], ["2027-06-24"]],
+    clock: [["2:00 PM", "3:00 PM"], ["4:00 PM", "5:30 PM"], ["2:00 PM", "3:00 PM"]],
+  },
+  {
+    name: "a cancelled occurrence is left out, and the others stay",
+    event: withExceptions(lesson, cancelled("2027-06-17")), householdTimezone: "America/Chicago", period: june,
+    occurrences: [["2027-06-10T19:00:00.000Z", "2027-06-10"], ["2027-06-24T19:00:00.000Z", "2027-06-24"]],
+  },
+  {
+    name: "a count of 3 whose second occurrence is cancelled has two occurrences and no fourth date",
+    event: withExceptions(dailyUtc({ count: 3 }), cancelled("2027-01-02")), householdTimezone: "UTC", period: january,
+    occurrences: [["2027-01-01T09:00:00.000Z", "2027-01-01"], ["2027-01-03T09:00:00.000Z", "2027-01-03"]],
+  },
+  {
+    name: "a count of 3 whose every occurrence is cancelled has none",
+    event: withExceptions(dailyUtc({ count: 3 }), cancelled("2027-01-01"), cancelled("2027-01-02"), cancelled("2027-01-03")),
+    householdTimezone: "UTC", period: january, occurrences: [],
+  },
+  {
+    name: "a count of 3 whose second occurrence is changed still has three occurrences and no fourth date",
+    event: withExceptions(dailyUtc({ count: 3 }), changed("2027-01-02", "2027-01-10T14:00:00.000Z", "2027-01-10T15:00:00.000Z")),
+    householdTimezone: "UTC", period: january,
+    occurrences: [
+      ["2027-01-01T09:00:00.000Z", "2027-01-01"], ["2027-01-03T09:00:00.000Z", "2027-01-03"], ["2027-01-10T14:00:00.000Z", "2027-01-02", "changed"],
+    ],
+  },
+  {
+    name: "an occurrence moved to after the series' end date is shown in the period it now falls in",
+    event: withExceptions(dailyUtc({ endDate: "2027-01-05" }), changed("2027-01-05", "2027-03-20T09:00:00.000Z", "2027-03-20T10:00:00.000Z")),
+    householdTimezone: "UTC", period: march, occurrences: [["2027-03-20T09:00:00.000Z", "2027-01-05", "changed"]], shownOn: [["2027-03-20"]],
+  },
+  {
+    name: "an occurrence moved to after the series' end date leaves the period between empty",
+    event: withExceptions(dailyUtc({ endDate: "2027-01-05" }), changed("2027-01-05", "2027-03-20T09:00:00.000Z", "2027-03-20T10:00:00.000Z")),
+    householdTimezone: "UTC", period: ["2027-02-01", "2027-02-28"], occurrences: [],
+  },
+  {
+    name: "an occurrence moved to before the series' first occurrence is shown in the period it now falls in",
+    event: withExceptions(lesson, changed("2027-06-10", "2027-05-20T19:00:00.000Z", "2027-05-20T20:00:00.000Z")),
+    householdTimezone: "America/Chicago", period: may, occurrences: [["2027-05-20T19:00:00.000Z", "2027-06-10", "changed"]], shownOn: [["2027-05-20"]],
+  },
+  {
+    name: "the first occurrence moved to before the series began leaves its own date empty",
+    event: withExceptions(lesson, changed("2027-06-10", "2027-05-20T19:00:00.000Z", "2027-05-20T20:00:00.000Z")),
+    householdTimezone: "America/Chicago", period: ["2027-06-01", "2027-06-17"], occurrences: [["2027-06-17T19:00:00.000Z", "2027-06-17"]],
+  },
+  {
+    name: "an occurrence moved onto a date that has another occurrence of the series is shown beside it, each under its own date",
+    event: withExceptions(lesson, changed("2027-06-17", "2027-06-24T15:00:00.000Z", "2027-06-24T16:00:00.000Z")),
+    householdTimezone: "America/Chicago", period: june,
+    occurrences: [
+      ["2027-06-10T19:00:00.000Z", "2027-06-10"], ["2027-06-24T15:00:00.000Z", "2027-06-17", "changed"], ["2027-06-24T19:00:00.000Z", "2027-06-24"],
+    ],
+    shownOn: [["2027-06-10"], ["2027-06-24"], ["2027-06-24"]],
+  },
+  {
+    name: "an occurrence moved across the day the clocks go forward is at the instant it was given, read on the household's new clock",
+    // From 2:30 AM on March 12, at UTC-6, to 3:30 AM on March 14, which is at UTC-5.
+    event: withExceptions(chicagoNight(rule("daily", { count: 2 })), changed("2027-03-12", "2027-03-14T08:30:00.000Z", "2027-03-14T09:00:00.000Z")),
+    householdTimezone: "America/Chicago", period: march,
+    occurrences: [["2027-03-13T08:30:00.000Z", "2027-03-13"], ["2027-03-14T08:30:00.000Z", "2027-03-12", "changed"]],
+    shownOn: [["2027-03-13"], ["2027-03-14"]], clock: [["2:30 AM", "3:00 AM"], ["3:30 AM", "4:00 AM"]],
+  },
+  {
+    name: "a replacement that crosses midnight is one occurrence shown on both household dates",
+    // From 11:00 PM on June 17 to 1:00 AM on June 18 in America/Chicago.
+    event: withExceptions(lesson, cancelled("2027-06-10"), changed("2027-06-17", "2027-06-18T04:00:00.000Z", "2027-06-18T06:00:00.000Z")),
+    householdTimezone: "America/Chicago", period: ["2027-06-01", "2027-06-20"],
+    occurrences: [["2027-06-18T04:00:00.000Z", "2027-06-17", "changed"]],
+    shownOn: [["2027-06-17", "2027-06-18"]], clock: [["Jun 17, 11:00 PM", "Jun 18, 1:00 AM"]],
+  },
+  {
+    name: "a replacement that crosses the end of the period is shown on the dates inside it",
+    event: withExceptions(lesson, changed("2027-06-24", "2027-07-01T04:00:00.000Z", "2027-07-01T06:00:00.000Z")),
+    householdTimezone: "America/Chicago", period: ["2027-06-20", "2027-06-30"],
+    occurrences: [["2027-07-01T04:00:00.000Z", "2027-06-24", "changed"]], shownOn: [["2027-06-30"]],
+  },
+  {
+    name: "an exception is matched by the occurrence's date in the event timezone, not by the household date it is shown on",
+    // The occurrence of June 2 in Australia/Sydney is shown on June 1 in America/Chicago, and is the one cancelled.
+    event: withExceptions(sydneyMorning, cancelled("2027-06-02")), householdTimezone: "America/Chicago", period: ["2027-05-31", "2027-06-02"],
+    occurrences: [["2027-05-31T22:00:00.000Z", "2027-06-01"], ["2027-06-02T22:00:00.000Z", "2027-06-03"]],
+    shownOn: [["2027-05-31"], ["2027-06-02"]],
+  },
+  {
+    name: "a replacement is shown on the household date of its own instant, whatever its date in the event timezone",
+    // Moved to noon on June 5 in Australia/Sydney, which is 9:00 PM on June 4 in America/Chicago.
+    event: withExceptions(sydneyMorning, changed("2027-06-02", "2027-06-05T02:00:00.000Z", "2027-06-05T03:00:00.000Z")),
+    householdTimezone: "America/Chicago", period: ["2027-06-04", "2027-06-04"],
+    occurrences: [["2027-06-04T22:00:00.000Z", "2027-06-05"], ["2027-06-05T02:00:00.000Z", "2027-06-02", "changed"]],
+    shownOn: [["2027-06-04"], ["2027-06-04"]], clock: [["5:00 PM", "6:00 PM"], ["9:00 PM", "10:00 PM"]],
+  },
+  {
+    name: "an all-day series' changed occurrence is on its new date and its cancelled one is left out, in every household timezone",
+    event: withExceptions(marketDay, changed("2027-06-17", "2027-06-19", "2027-06-20"), cancelled("2027-06-24")),
+    householdTimezone: "Australia/Lord_Howe", period: june,
+    occurrences: [["2027-06-10", "2027-06-10"], ["2027-06-19", "2027-06-17", "changed"]], shownOn: [["2027-06-10"], ["2027-06-19"]],
+  },
+  {
+    name: "an exception on a date on which the series has no occurrence changes nothing",
+    // June 18, 2027 is a Friday, and June 3 is before the first lesson.
+    event: withExceptions(lesson, changed("2027-06-18", "2027-06-19T19:00:00.000Z", "2027-06-19T20:00:00.000Z"), cancelled("2027-06-03"),
+      changed("June 17", "2027-06-20T19:00:00.000Z", "2027-06-20T20:00:00.000Z")),
+    householdTimezone: "America/Chicago", period: june,
+    occurrences: [["2027-06-10T19:00:00.000Z", "2027-06-10"], ["2027-06-17T19:00:00.000Z", "2027-06-17"], ["2027-06-24T19:00:00.000Z", "2027-06-24"]],
+  },
+  {
+    name: "an occurrence past the series' count that has an exception is still no occurrence",
+    event: withExceptions(dailyUtc({ count: 3 }), changed("2027-01-04", "2027-01-20T09:00:00.000Z", "2027-01-20T10:00:00.000Z")),
+    householdTimezone: "UTC", period: january,
+    occurrences: [["2027-01-01T09:00:00.000Z", "2027-01-01"], ["2027-01-02T09:00:00.000Z", "2027-01-02"], ["2027-01-03T09:00:00.000Z", "2027-01-03"]],
+  },
+];
+
+for (const row of exceptionRows) {
+  test(`occurrences of a series with recurrence exceptions: ${row.name}`, () => {
+    const period = householdPeriod(...row.period, row.householdTimezone);
+
+    const occurrences = occurrencesIn([row.event], period);
+
+    assert.deepEqual(occurrences.map(({ startsAt, occurrenceDate, replacement }) =>
+      replacement ? [startsAt, occurrenceDate, "changed"] : [startsAt, occurrenceDate]), row.occurrences);
+    if (row.shownOn) assert.deepEqual(occurrences.map(({ dates }) => dates), row.shownOn);
+    if (row.clock) assert.deepEqual(occurrences.map(({ clock }) => [plainSpaces(clock?.start), plainSpaces(clock?.end)]), row.clock);
+    for (const occurrence of occurrences) assert.equal(occurrence.event, row.event);
+  });
+}
+
+test("a changed occurrence carries the replacement it was given, with whatever else the replacement holds, and its own end", () => {
+  const replacement = { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z", title: "Recital" };
+  const series = { ...lesson, exceptions: [{ occurrenceDate: "2027-06-17", replacement }] };
+
+  const occurrences = occurrencesIn([series], householdPeriod("2027-06-11", "2027-06-23", "America/Chicago"));
+
+  assert.equal(occurrences.length, 1);
+  assert.equal(occurrences[0].replacement, replacement);
+  assert.equal(occurrences[0].replacement?.title, "Recital");
+  assert.equal(occurrences[0].endsAt, "2027-06-18T22:30:00.000Z");
+});
+
+test("the date of a series with a count's last occurrence is found once for the series, whatever exceptions it is read with", () => {
+  // The same stored series read with and without exceptions ends on the same date: a cancelled occurrence is counted.
+  const series = dailyUtc({ count: 40 });
+  const february: ExceptionRow["period"] = ["2027-02-01", "2027-02-28"];
+  const starts = (event: EventTiming) => occurrencesIn([event], householdPeriod(...february, "UTC")).map(({ startsAt }) => startsAt);
+
+  const plain = starts(series);
+  const withCancelled = starts(withExceptions(series, cancelled("2027-01-15"), cancelled("2027-02-03")));
+  const plainAgain = starts(series);
+
+  assert.deepEqual(plain, on("2027-02", daysFrom(1, 9), "09:00"));
+  assert.deepEqual(withCancelled, on("2027-02", [1, 2, 4, 5, 6, 7, 8, 9], "09:00"));
+  assert.deepEqual(plainAgain, plain);
+});
+
+const exceptionOnRows: { name: string; series: EventTiming; date: string; occurrence: { startsAt: string; endsAt: string; replacement?: object } | undefined }[] = [
+  { name: "a cancelled occurrence", series: withExceptions(lesson, cancelled("2027-06-17")), date: "2027-06-17", occurrence: undefined },
+  {
+    name: "a changed occurrence, by its original date", date: "2027-06-17",
+    series: withExceptions(lesson, changed("2027-06-17", "2027-07-02T21:00:00.000Z", "2027-07-02T22:30:00.000Z")),
+    occurrence: {
+      startsAt: "2027-07-02T21:00:00.000Z", endsAt: "2027-07-02T22:30:00.000Z",
+      replacement: { startsAt: "2027-07-02T21:00:00.000Z", endsAt: "2027-07-02T22:30:00.000Z" },
+    },
+  },
+  {
+    name: "the date a changed occurrence moved to, which identifies no occurrence", date: "2027-07-02",
+    series: withExceptions(lesson, changed("2027-06-17", "2027-07-02T21:00:00.000Z", "2027-07-02T22:30:00.000Z")), occurrence: undefined,
+  },
+  {
+    name: "another occurrence of a series with exceptions", date: "2027-06-24",
+    series: withExceptions(lesson, cancelled("2027-06-17"), changed("2027-07-01", "2027-06-24T15:00:00.000Z", "2027-06-24T16:00:00.000Z")),
+    occurrence: { startsAt: "2027-06-24T19:00:00.000Z", endsAt: "2027-06-24T20:00:00.000Z" },
+  },
+  {
+    name: "a date with an exception on which the series has no occurrence", date: "2027-06-18",
+    series: withExceptions(lesson, changed("2027-06-18", "2027-06-19T19:00:00.000Z", "2027-06-19T20:00:00.000Z")), occurrence: undefined,
+  },
+  {
+    name: "a changed occurrence of an all-day series", date: "2027-06-17",
+    series: withExceptions(marketDay, changed("2027-06-17", "2027-06-19", "2027-06-20")),
+    occurrence: { startsAt: "2027-06-19", endsAt: "2027-06-20", replacement: { startsAt: "2027-06-19", endsAt: "2027-06-20" } },
+  },
+];
+
+for (const row of exceptionOnRows) {
+  test(`the occurrence of a series with recurrence exceptions on a date: ${row.name}`, () => {
+    assert.deepEqual(occurrenceOn(row.series, row.date), row.occurrence);
+  });
+}
+
+// The dates by which a reader keeps a series' exceptions: only those between them can identify an occurrence of the
+// rule that overlaps the period.
+const identifyingDatesRows: { name: string; series: EventTiming; householdTimezone: string; period: ExceptionRow["period"]; dates: [string, string] | undefined }[] = [
+  {
+    name: "a timed series: the period's dates in the event timezone with a date to spare on either side",
+    series: lesson, householdTimezone: "America/Chicago", period: june, dates: ["2027-05-30", "2027-07-02"],
+  },
+  {
+    name: "a timed series whose occurrences last two days: from two days earlier",
+    series: timedSeries("2027-06-10T19:00:00.000Z", "2027-06-12T19:00:00.000Z", "America/Chicago", rule("weekly")),
+    householdTimezone: "America/Chicago", period: june, dates: ["2027-05-29", "2027-07-02"],
+  },
+  {
+    name: "a timed series in an event timezone ahead of the household's: by the event timezone's dates",
+    series: sydneyMorning, householdTimezone: "America/Chicago", period: ["2027-06-04", "2027-06-04"], dates: ["2027-06-03", "2027-06-06"],
+  },
+  { name: "an all-day series: the period's dates and the date before", series: marketDay, householdTimezone: "Australia/Sydney", period: june, dates: ["2027-05-31", "2027-06-30"] },
+  {
+    name: "a period 500 years on is as narrow", series: dailyUtc(), householdTimezone: "UTC", period: ["2527-03-01", "2527-03-31"],
+    dates: ["2527-02-27", "2527-04-02"],
+  },
+  {
+    name: "the first month a wall display can show: no earlier than the first date an occurrence can be identified by",
+    series: allDaySeries("1000-01-01", "1000-01-02", rule("daily")), householdTimezone: "UTC", period: firstMonth, dates: ["1000-01-01", "1000-01-31"],
+  },
+  {
+    name: "the last month a wall display can show: no later than the calendar's last date",
+    series: dailyUtc(), householdTimezone: "UTC", period: lastMonth, dates: ["9999-11-29", "9999-12-31"],
+  },
+  { name: "a single event has none", series: dentist, householdTimezone: "UTC", period: june, dates: undefined },
+  {
+    name: "a timed series with no event timezone has none",
+    series: { kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z", recurrence: rule("daily") },
+    householdTimezone: "UTC", period: june, dates: undefined,
+  },
+];
+
+for (const row of identifyingDatesRows) {
+  test(`the dates that can identify an occurrence of a series in a period: ${row.name}`, () => {
+    const dates = occurrenceDatesIn(row.series, householdPeriod(...row.period, row.householdTimezone));
+
+    assert.deepEqual(dates && [dates.first, dates.last], row.dates);
+  });
+}
+
+test("every occurrence of a series in a period is identified by a date among those a reader keeps its exceptions by", () => {
+  const series = [lesson, sydneyMorning, marketDay, chicagoNight(rule("daily")), regatta(), rent(), training()];
+  for (const householdTimezone of householdTimezones) {
+    for (const period of [june, march, ["2027-08-20", "2027-08-20"], ["2027-01-15", "2027-01-15"]] as ExceptionRow["period"][]) {
+      const asked = householdPeriod(...period, householdTimezone);
+      for (const event of series) {
+        const dates = occurrenceDatesIn(event, asked);
+        assert.ok(dates);
+        for (const { occurrenceDate } of occurrencesIn([event], asked)) {
+          assert.ok(occurrenceDate);
+          const dayCount = Date.parse(occurrenceDate) / 86_400_000;
+          assert.ok(dayCount >= Date.parse(dates.first) / 86_400_000 && dayCount <= Date.parse(dates.last) / 86_400_000,
+            `${occurrenceDate} in ${householdTimezone}`);
+        }
+      }
+    }
+  }
+});
 
 const seriesEndRows: { name: string; series: EventTiming; householdTimezone: string; period: SeriesRow["period"]; ended: boolean }[] = [
   { name: "a series with no end has not", series: dailyUtc(), householdTimezone: "UTC", period: lastMonth, ended: false },
