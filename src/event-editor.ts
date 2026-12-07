@@ -196,14 +196,28 @@ export function editEventPage(fields: EventFields, editing: EventView, options: 
   return eventEditorPage(fields, editing.month, { ...options, editing });
 }
 
+/**
+ * The empty first option of the event timezone select when the draft's timezone is not offered, and nothing otherwise.
+ * Selecting nothing would let the browser send the first listed timezone unasked, so the option makes the required
+ * select wait for a choice. On the edit form the draft can hold a timezone the event has lost since the form was
+ * opened, and the option says so. The add form has no event that ever offered the timezone, and an empty value names
+ * none, so there the option only asks.
+ */
+function timezoneChoiceOption(drafted: string, offered: string[], editing: boolean) {
+  if (offered.includes(drafted)) return "";
+  const asks = editing && drafted
+    ? `Choose a timezone: ${drafted} is no longer available for this event`
+    : "Choose a timezone";
+  return `<option value="" selected>${escapeHtml(asks)}</option>
+          `;
+}
+
 function eventEditorPage(
   fields: EventFields, month: string, { error, showCurrent, editing }: EventEditorOptions & { editing?: EventView },
 ) {
   const allDay = fields.kind === "all-day";
   const back = editing ? wallEventUrl(wallEventDetailsPath, editing.event.id, month) : wallCalendarUrl(month);
   const action = editing ? wallEventUrl(wallEventEditPath, editing.event.id, month) : wallEventsPath;
-  // A draft can hold a timezone the event has lost since the form was opened. Selecting nothing would let the browser
-  // send the first listed timezone unasked, so an empty first option makes the required select wait for a choice.
   const timezones = eventTimezones(editing?.event.timezone);
   return adminPage(editing ? "Edit event" : "Add event", `
     <p>Native calendar</p>
@@ -228,9 +242,7 @@ function eventEditorPage(
         <label>Start<input type="datetime-local" name="startsAt" required value="${escapeHtml(fields.startsAt)}"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>
         <label>Event timezone<select name="timezone" required>
-          ${timezones.includes(fields.timezone) ? "" : `<option value="" selected>${escapeHtml(fields.timezone
-            ? `Choose a timezone: ${fields.timezone} is no longer available for this event` : "Choose a timezone")}</option>
-          `}${timezones.map((timezone) =>
+          ${timezoneChoiceOption(fields.timezone, timezones, editing !== undefined)}${timezones.map((timezone) =>
             `<option${timezone === fields.timezone ? " selected" : ""}>${escapeHtml(timezone)}</option>`).join("")}
         </select></label>
       </fieldset>

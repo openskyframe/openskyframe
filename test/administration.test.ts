@@ -682,7 +682,10 @@ test("a draft whose event timezone is no longer offered asks the household to ch
   // The form as the browser would send it if the required select were bypassed.
   const unchosen = await post(current.path, { ...draft, timezone: "", revision: current.revision }, wall);
   assert.equal(unchosen.status, 400);
-  assert.match(await unchosen.text(), /Choose a valid event type and timezone\./);
+  const unchosenPage = await unchosen.text();
+  assert.match(unchosenPage, /Choose a valid event type and timezone\./);
+  // No timezone was posted, so there is none to name.
+  assert.match(unchosenPage, /<select name="timezone" required>\s*<option value="" selected>Choose a timezone<\/option>/);
   const kept = await (await send(details, wall)).text();
   assert.match(kept, /Family picnic/);
   assert.match(kept, /Event timezone: America\/New_York/);
@@ -696,4 +699,24 @@ test("a draft whose event timezone is no longer offered asks the household to ch
   assert.match(listedPage, /<option selected>America\/Chicago<\/option>/);
   assert.equal(listedPage.match(/<option[^>]* selected>[^<]*\//g)?.length, 1);
   assert.doesNotMatch(listedPage, /<option value=""/);
+});
+
+test("an add form posted with an event timezone that is not offered, or with none, asks only for a timezone", async (t) => {
+  const { post, wall } = await nativeEventFixture(t);
+  const draft = {
+    requestId: "c1f0b6de-6d3f-4f4e-8a0a-1f3f5a6f9b02", title: "Swimming", kind: "timed", month: "2027-05",
+    startsAt: "2027-05-20T16:00", endsAt: "2027-05-20T17:00", location: "", notes: "",
+  };
+
+  for (const timezone of ["US/Pacific", ""]) {
+    const refused = await post("/wall/events", { ...draft, timezone }, wall);
+    assert.equal(refused.status, 400, timezone);
+    const page = await refused.text();
+    assert.match(page, /Choose a valid event type and timezone\./, timezone);
+    // There is no event yet, and the timezone was never offered: the option names neither.
+    assert.match(page, /<select name="timezone" required>\s*<option value="" selected>Choose a timezone<\/option>/, timezone);
+    assert.doesNotMatch(page, /no longer available|US\/Pacific/, timezone);
+    assert.doesNotMatch(page, /<option selected>/, timezone);
+    assert.match(page, /name="title" required maxlength="\d+" value="Swimming"/, timezone);
+  }
 });
