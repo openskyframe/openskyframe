@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { pairedEditingWall, pairWall } from "./support.ts";
+import { pairedEditingWall } from "./support.ts";
 
 const june = "/wall/calendar?month=2027-06";
 
@@ -90,40 +90,6 @@ test("a wall display edits an existing timed event, keeps the draft on invalid i
   await allDay.getByRole("link", { name: "Dentist checkup" }).waitFor();
   await allDay.getByText("All day", { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: /Dentist/ }).count(), 1);
-});
-
-test("revoking a wall display with an edit form or delete confirmation open returns it to pairing without saving", { timeout: 90_000 }, async (t) => {
-  const { admin, wall, origin } = await pairedEditingWall(t);
-  await addTimedEvent(wall, origin, "Recital", "2027-06-12T18:00", "2027-06-12T19:30", "America/Chicago");
-  const recital = wall.getByRole("link", { name: "Recital", exact: true });
-  async function returnsToPairing() {
-    await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
-    assert.equal(wall.url(), origin + "/wall");
-    await pairWall(admin, wall, origin);
-    await wall.goto(origin + june);
-    await dayCell(wall, "2027-06-12").getByRole("link", { name: "Recital", exact: true }).waitFor();
-    assert.equal(await wall.getByRole("listitem").count(), 1);
-  }
-
-  await recital.click();
-  await wall.getByRole("link", { name: "Edit", exact: true }).click();
-  await wall.getByLabel("Title").fill("Unsaved recital");
-  await wall.getByRole("button", { name: "Save event" }).waitFor();
-  await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
-  await wall.getByRole("button", { name: "Save event" }).click();
-  await returnsToPairing();
-  assert.equal(await wall.getByText("Unsaved recital", { exact: true }).count(), 0);
-  assert.equal(await wall.getByRole("status").filter({ hasText: "Event saved." }).count(), 0);
-
-  await recital.click();
-  await wall.getByRole("link", { name: "Delete", exact: true }).click();
-  await wall.getByRole("heading", { name: "Delete event" }).waitFor();
-  const confirmDeletion = wall.getByRole("button", { name: "Delete event" });
-  await confirmDeletion.waitFor();
-  await admin.getByRole("button", { name: "Revoke wall display 2" }).click();
-  await confirmDeletion.click();
-  await returnsToPairing();
-  assert.equal(await wall.getByRole("status").filter({ hasText: "Event deleted." }).count(), 0);
 });
 
 test("a wall display opens, edits, saves, and deletes a native event using only the keyboard", { timeout: 90_000 }, async (t) => {

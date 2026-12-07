@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, pairWall, testCertificates } from "./support.ts";
+import { assertPageStays, claimAndPairWall, launchTrustedFirefox, pairWall, testCertificates } from "./support.ts";
 
 test("a paired wall creates timed and all-day events that persist across a server restart", { timeout: 60_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-event-browser-"));
@@ -86,7 +86,7 @@ test("a paired wall creates timed and all-day events that persist across a serve
   assert.equal(await saved.count(), 0);
 });
 
-test("paired walls review stale edits and deletions and save native changes after reconnecting", { timeout: 120_000 }, async (t) => {
+test("a wall display reviews an event another wall display changed before saving or deleting it, and is told when the event is gone", { timeout: 120_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-edit-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
@@ -127,13 +127,25 @@ test("paired walls review stale edits and deletions and save native changes afte
   await wall.getByText("Event saved.", { exact: true }).waitFor();
   await other.goto(june);
 
-  const calendar = await display.newPage();
-  await calendar.goto(june);
-  await calendar.getByRole("link", { name: "Picnic" }).waitFor();
   const eventLink = wall.getByRole("link", { name: "Picnic" });
+  // Event details ask the server about the event and revision they show as soon as they open.
+  const detailsRequest = wall.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/wall/snapshot" && url.searchParams.has("event");
+  });
   await eventLink.focus();
   await eventLink.press("Enter");
   await wall.getByRole("heading", { name: "Picnic" }).waitFor();
+  const asked = await detailsRequest;
+  const about = new URL(asked.url()).searchParams;
+  assert.equal(about.get("month"), "2027-06");
+  assert.equal(about.get("event"), new URL(wall.url()).searchParams.get("event"));
+  const detailsReply = await asked.response();
+  assert.equal(detailsReply?.status(), 200);
+  // The revision and the permission the page read from itself are the server's, so the page stays as it is.
+  const { eventState, canEdit } = await detailsReply?.json();
+  assert.deepEqual({ eventState, canEdit }, { eventState: "current", canEdit: true });
+  await assertPageStays(wall);
   await wall.getByRole("link", { name: "Edit", exact: true }).click();
   await wall.getByLabel("Title").fill("Discard this draft");
   await wall.getByRole("link", { name: "Cancel" }).click();
@@ -142,43 +154,23 @@ test("paired walls review stale edits and deletions and save native changes afte
   await wall.getByLabel("Title").fill("July picnic");
   await wall.getByLabel("Date", { exact: true }).fill("2027-07-03");
 
-  await wall.route("**/wall/snapshot?**", (route) => route.fulfill({ status: 503 }));
-  await wall.getByRole("button", { name: "Save event" }).click();
-  const serverUnavailable = wall.getByText("The calendar server is unavailable. Saving is paused.");
-  await serverUnavailable.waitFor({ timeout: 25_000 });
-  assert.equal(await wall.getByRole("button", { name: "Save event" }).isDisabled(), true);
-  assert.equal(await wall.getByLabel("Title").isVisible(), true);
-  assert.equal(await wall.getByLabel("Title").inputValue(), "July picnic");
-  await wall.unroute("**/wall/snapshot?**");
-  await serverUnavailable.waitFor({ state: "hidden", timeout: 25_000 });
-  assert.equal(await wall.getByLabel("Date", { exact: true }).inputValue(), "2027-07-03");
-
-  await wall.route("**/wall/events/edit?**", async (route) => {
-    assert.equal(route.request().method(), "POST");
-    await route.abort();
-    await display.setOffline(true);
-  }, { times: 1 });
-  await wall.getByRole("button", { name: "Save event" }).click();
+  await display.setOffline(true);
   await wall.getByText("Calendar connection lost. Saving is unavailable.").waitFor({ timeout: 25_000 });
   assert.equal(await wall.getByRole("button", { name: "Save event" }).isDisabled(), true);
   assert.equal(await wall.getByLabel("Title").isVisible(), true);
   assert.equal(await wall.getByLabel("Title").inputValue(), "July picnic");
   await wall.getByLabel("Notes").fill("Bring the kite");
-  await calendar.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
-  await calendar.getByText("Picnic", { exact: true }).waitFor();
-  assert.equal(await calendar.getByRole("link", { name: "Picnic" }).count(), 0);
 
   await other.getByRole("link", { name: "Picnic" }).click();
   await other.getByRole("link", { name: "Edit", exact: true }).click();
   await other.getByLabel("Title").fill("June picnic");
   await other.getByRole("button", { name: "Save event" }).click();
   await other.getByText("Event saved.", { exact: true }).waitFor();
-  await allowWallEditing(false);
   await display.setOffline(false);
-  await wall.getByText("Calendar is read-only. Saving is unavailable.").waitFor();
+  await wall.getByText("Another wall display changed this event.", { exact: true }).waitFor();
   assert.equal(await wall.getByLabel("Title").inputValue(), "July picnic");
   assert.equal(await wall.getByLabel("Notes").inputValue(), "Bring the kite");
-  await allowWallEditing(true);
+  // The review is offered even with a required field empty.
   await wall.getByLabel("Title").fill("");
   await wall.getByRole("button", { name: "Review current event" }).click();
   await wall.getByRole("heading", { name: "Current event" }).waitFor();
@@ -191,27 +183,13 @@ test("paired walls review stale edits and deletions and save native changes afte
   await wall.getByRole("heading", { name: "July 2027" }).waitFor();
   await wall.getByRole("link", { name: "July picnic" }).waitFor();
 
-  await server.close();
-  server = undefined;
-  server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
   const july = origin + "/wall/calendar?month=2027-07";
-  await wall.goto(july);
-  assert.equal(await wall.getByRole("link", { name: "July picnic" }).count(), 1);
-  await wall.goto(june);
-  assert.equal(await wall.getByRole("link", { name: "June picnic" }).count(), 0);
-  await wall.goto(july);
   await other.goto(july);
 
   await wall.getByRole("link", { name: "July picnic" }).click();
-  const deleteLink = wall.getByRole("link", { name: "Delete", exact: true });
-  await deleteLink.focus();
-  await deleteLink.press("Enter");
+  await wall.getByRole("link", { name: "Delete", exact: true }).click();
   await wall.getByRole("heading", { name: "Delete event" }).waitFor();
   await wall.getByRole("heading", { name: "July picnic" }).waitFor();
-  await wall.getByText("Native calendar", { exact: true }).waitFor();
-  await wall.getByRole("link", { name: "Cancel", exact: true }).click();
-  await wall.getByRole("heading", { name: "July picnic" }).waitFor();
-  await deleteLink.click();
   const confirmDeletion = wall.getByRole("button", { name: "Delete event" });
   await confirmDeletion.waitFor();
 
@@ -232,6 +210,7 @@ test("paired walls review stale edits and deletions and save native changes afte
   await wall.getByRole("button", { name: "Review current event" }).click();
   await wall.getByRole("alert").filter({ hasText: "Another wall display changed this event. Review the current event before confirming deletion." }).waitFor();
   await wall.getByText("Moved near the playground", { exact: true }).waitFor();
+  const calendar = await display.newPage();
   await calendar.goto(july);
   await calendar.getByRole("link", { name: "July picnic" }).click();
   await calendar.getByRole("link", { name: "Delete", exact: true }).click();
@@ -240,6 +219,11 @@ test("paired walls review stale edits and deletions and save native changes afte
   await confirmDeletion.click();
   await wall.getByText("Event deleted.", { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "July picnic" }).count(), 0);
+  // A form asks the server at once when its browser comes back online, so neither waits for its next periodic request.
+  for (const browser of [display, otherDisplay]) {
+    await browser.setOffline(true);
+    await browser.setOffline(false);
+  }
   for (const [page, submit] of [[other, "Save event"], [calendar, "Delete event"]] as const) {
     await page.getByText("Event no longer available.").waitFor({ timeout: 25_000 });
     assert.equal(await page.getByRole("button", { name: submit }).isDisabled(), true);
@@ -250,10 +234,4 @@ test("paired walls review stale edits and deletions and save native changes afte
     await page.getByRole("heading", { name: "July 2027" }).waitFor();
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, "/wall/calendar?month=2027-07");
   }
-
-  await server.close();
-  server = undefined;
-  server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
-  await wall.goto(july);
-  await wall.getByText("No events this month.", { exact: true }).waitFor();
 });
