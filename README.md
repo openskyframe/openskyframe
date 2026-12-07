@@ -90,7 +90,7 @@ npm run check
 
 `npm run check` runs the typecheck and the application tests; `npm ci` enables a pre-commit hook (`.githooks/pre-commit`) that runs the same command.
 
-For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles.
+For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles. The suite needs Playwright's Firefox, which the first command installs, and takes about 2.5 minutes to run.
 
 ```bash
 npx playwright-core install firefox
