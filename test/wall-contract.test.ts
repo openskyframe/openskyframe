@@ -73,6 +73,36 @@ test("no markup, request-handling or browser source names a markup hook outside 
   assert.deepEqual(found, []);
 });
 
+test("each page shown to a wall display without access carries the hook that clears the kept snapshot", async () => {
+  const { pages } = await rendered();
+
+  for (const name of ["connect", "pairing-code", "display-access-required"]) {
+    assert.equal(pages[name].split(wallHooks.clearCalendarSnapshot).length - 1, 1, name);
+  }
+  const others = Object.keys(pages).filter((name) => pages[name].includes(wallHooks.clearCalendarSnapshot));
+  assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
+});
+
+test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, and the disconnected calendar page's own", async () => {
+  const { pages } = await rendered();
+  const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
+  const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
+
+  assert.deepEqual(scripts, {
+    "add-form": wallScriptAtItsAddress,
+    "connect": wallScriptAtItsAddress,
+    "delete-confirmation": wallScriptAtItsAddress,
+    "delete-confirmation-after-stale-delete": wallScriptAtItsAddress,
+    "disconnected-calendar": ["<script>"],
+    "display-access-required": wallScriptAtItsAddress,
+    "edit-form": wallScriptAtItsAddress,
+    "edit-form-after-stale-save": wallScriptAtItsAddress,
+    "event-details": wallScriptAtItsAddress,
+    "month-view": ["<script>"],
+    "pairing-code": wallScriptAtItsAddress,
+  });
+});
+
 test("a hook gives the selector and the dataset key that browser code finds it by", () => {
   assert.equal(hookSelector(wallHooks.pairedCalendar), "[data-paired-calendar]");
   assert.equal(hookDataKey(wallHooks.pairedCalendar), "pairedCalendar");
