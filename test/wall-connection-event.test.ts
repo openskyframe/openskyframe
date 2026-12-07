@@ -673,6 +673,30 @@ test("an event details page the browser puts away is hidden, and one restored fr
   assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
 });
 
+// #56: the browser cancels a page's requests in flight when it starts to leave the page.
+test("a snapshot request cancelled as the event details page is about to leave is not a lost connection, and the page asks again 3 seconds later", async () => {
+  const { display, network, page, asked, moments } = await askingEventDetails();
+
+  page.startLeaving();
+  asked.cancel();
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(page.revealed(), true);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  // The browser did not leave after all: the page asks again, and a server that still does not answer is a lost connection.
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  network.requests[1].fail();
+  await settled();
+  assert.deepEqual(told(moments), ["reveal", "hide", disconnectedJune]);
+});
+
 test("coming online makes an event details page ask at once instead of waiting for the interval", async () => {
   const { display, network, asked } = await askingEventDetails();
   asked.reply(200, snapshotReply());

@@ -290,6 +290,8 @@ function browserPage(browser: BrowserWindow): WallPage {
     goTo: (url) => browser.location.replace(url),
     reload: () => browser.location.reload(),
     listen(listener) {
+      // Firefox tells the page it is about to unload before it cancels the page's requests (#56).
+      browser.addEventListener("beforeunload", () => listener("about to leave"));
       browser.addEventListener("pagehide", () => listener("put away"));
       browser.addEventListener("pageshow", (event) => listener(event.persisted ? "restored" : "shown"));
       // Only the disconnected calendar page acts on its visibility and has a "Try again" link.

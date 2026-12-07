@@ -459,6 +459,100 @@ test("a month view the browser puts away is hidden, and one restored from the ba
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "hide", "reload"]);
 });
 
+// #56: the browser cancels a page's requests in flight when it starts to leave the page.
+test("a snapshot request cancelled as the month view is about to leave is not a lost connection, and the navigation is left alone", async () => {
+  const { display, network, page, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+
+  page.startLeaving();
+  network.requests[1].cancel();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+  assert.equal(page.revealed(), true);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
+test("a month view the browser did not leave after all asks again 3 seconds after the cancelled request and stays current", async () => {
+  const { display, network, page, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+  page.startLeaving();
+  network.requests[1].cancel();
+  await settled();
+
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+
+  // The page is as live as before: a calendar that changed replaces it, and the interval is 15 seconds again.
+  network.requests[2].reply(200, snapshotReply(june, display.clock.now()));
+  await settled();
+  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(network.requests.length, 4);
+  network.requests[3].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
+  await settled();
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+});
+
+test("a month view about to leave for a page the server never answers with drops to the disconnected calendar when its next request fails", async () => {
+  for (const serverIs of ["unreachable", "silent"] as const) {
+    const { display, network, page, moments } = await refreshedMonthView();
+    display.clock.advance(15_000);
+    await settled();
+    page.startLeaving();
+    network.requests[1].cancel();
+    await settled();
+
+    display.clock.advance(3_000);
+    await settled();
+    if (serverIs === "unreachable") network.requests[2].fail();
+    else display.clock.advance(4_000);
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune], serverIs);
+    assert.equal(display.snapshots.wasDisconnected(), true, serverIs);
+  }
+});
+
+test("only the request cancelled as the month view was about to leave is excused: one that fails after a later reply is a lost connection", async () => {
+  const { display, network, page, moments } = await refreshedMonthView();
+  // The browser starts to leave with nothing in flight, and does not leave.
+  page.startLeaving();
+  display.clock.advance(15_000);
+  await settled();
+  network.requests[1].reply(200, snapshotReply(june, display.clock.now()));
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[2].fail();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
+});
+
+test("a request that fails with the month view not about to leave is a lost connection, as is one after the browser reports it is offline", async () => {
+  const failed = await refreshedMonthView();
+  failed.display.clock.advance(15_000);
+  await settled();
+  failed.network.requests[1].cancel();
+  await settled();
+  assert.deepEqual(failed.moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
+
+  const offline = await refreshedMonthView();
+  offline.page.startLeaving();
+  offline.network.goOffline();
+  await settled();
+  assert.deepEqual(offline.moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
+});
+
 // Pinned as it is today, though the server did answer: see the ticket report.
 test("a snapshot reply that cannot be read is treated as a lost connection", async () => {
   const { display, network, moments } = await refreshedMonthView();

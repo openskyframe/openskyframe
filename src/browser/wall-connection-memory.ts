@@ -92,6 +92,11 @@ export type InMemoryRequest = {
   reply(status: number, body?: unknown): void;
   /** The request never reaches the server. */
   fail(): void;
+  /**
+   * The browser cancels the request, as it does to every request in flight when the page starts to leave
+   * (`startLeaving` on the page). The page is told nothing that sets this apart from an unreachable server.
+   */
+  cancel(): void;
 };
 
 /**
@@ -127,6 +132,10 @@ export function inMemoryNetwork(
           fail() {
             stopWaiting();
             reject(new Error("The server is unreachable"));
+          },
+          cancel() {
+            stopWaiting();
+            reject(new Error("The browser cancelled the request"));
           },
         });
       });
@@ -253,6 +262,11 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     instructions,
     /** Whether the household can see the view. */
     revealed: () => revealed,
+    /**
+     * The browser starts to leave the page: a link was pressed, a form sent, or the page told to load again. A test
+     * then cancels the requests in flight, as the browser does. Whether the page is in fact left is up to the test.
+     */
+    startLeaving() { happens("about to leave"); },
     /** The browser puts the page away: it is being left, or kept in the back-forward cache. */
     putAway() { for (const listener of listeners) listener("put away"); },
     /** The browser brings the page back from the back-forward cache. */
