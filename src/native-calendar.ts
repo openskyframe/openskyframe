@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { nextCalendarDate } from "./calendar-date.ts";
 
 export const calendarVisibilityLabels = {
   public: "Full details",
@@ -30,10 +32,15 @@ interface EventDetails {
 }
 
 export type NativeEvent = EventTiming & EventDetails & { id: string; timezone: string | null };
+export type SavedNativeEvent = NativeEvent & { revision: string };
+
+export function supportsEventEditing(event: NativeEvent) {
+  return event.kind === "timed" || nextCalendarDate(event.startsAt) === event.endsAt;
+}
 
 export type WallCalendarEvent = EventTiming & (
   | { visibility: "busy-only" }
-  | ({ visibility: "public" } & EventDetails)
+  | ({ visibility: "public"; id: string } & EventDetails)
 );
 
 export interface WallCalendar {
@@ -69,11 +76,18 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       title TEXT NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
       location TEXT NOT NULL DEFAULT '',
-      timezone TEXT
+      timezone TEXT,
+      revision TEXT NOT NULL DEFAULT 'initial'
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS native_calendar_deleted_events (
+      id TEXT PRIMARY KEY
     ) STRICT;
   `);
-  const timezoneColumn = database.prepare("SELECT 1 FROM pragma_table_info('native_calendar_events') WHERE name = 'timezone'");
-  if (!timezoneColumn.get()) database.exec("ALTER TABLE native_calendar_events ADD COLUMN timezone TEXT");
+  const eventColumn = database.prepare("SELECT 1 FROM pragma_table_info('native_calendar_events') WHERE name = ?");
+  if (!eventColumn.get("timezone")) database.exec("ALTER TABLE native_calendar_events ADD COLUMN timezone TEXT");
+  if (!eventColumn.get("revision")) {
+    database.exec("ALTER TABLE native_calendar_events ADD COLUMN revision TEXT NOT NULL DEFAULT 'initial'");
+  }
   database.exec("COMMIT");
 
   const readSettings = database.prepare("SELECT visibility, wall_editing FROM native_calendar WHERE singleton = 1");
@@ -81,15 +95,28 @@ export function prepareNativeCalendar(database: DatabaseSync) {
 
   // Timed events use UTC ISO timestamps. All-day events use ISO calendar dates. Both use exclusive ends.
   const readEvents = database.prepare(`
-    SELECT kind, starts_at, ends_at, title, notes, location
+    SELECT id, kind, starts_at, ends_at, title, notes, location
     FROM native_calendar_events
     ORDER BY starts_at, id
   `);
+  const readEvent = database.prepare(`
+    SELECT kind, starts_at, ends_at, title, notes, location, timezone, revision
+    FROM native_calendar_events WHERE id = ?
+  `);
 
   const insertEvent = database.prepare(`
-    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM native_calendar_deleted_events WHERE id = ?)
+    ON CONFLICT (id) DO NOTHING
   `);
+  const updateEvent = database.prepare(`
+    UPDATE native_calendar_events
+    SET kind = ?, starts_at = ?, ends_at = ?, title = ?, notes = ?, location = ?, timezone = ?, revision = ?
+    WHERE id = ? AND revision = ?
+  `);
+  const deleteEvent = database.prepare("DELETE FROM native_calendar_events WHERE id = ? AND revision = ?");
+  const rememberDeletedEvent = database.prepare("INSERT INTO native_calendar_deleted_events (id) VALUES (?)");
   const matchingEvent = database.prepare(`
     SELECT 1 FROM native_calendar_events
     WHERE id = ? AND kind = ? AND starts_at = ? AND ends_at = ? AND title = ? AND notes = ? AND location = ? AND timezone IS ?
@@ -110,22 +137,41 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   return {
     settings,
     wallCanEdit,
+    findEvent(id: string): SavedNativeEvent | undefined {
+      const row = readEvent.get(id);
+      if (!row) return undefined;
+      const { kind, starts_at: startsAt, ends_at: endsAt, title, notes, location, timezone, revision } = row;
+      if ((kind !== "timed" && kind !== "all-day")
+        || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind)
+        || typeof title !== "string" || typeof notes !== "string" || typeof location !== "string"
+        || (timezone !== null && typeof timezone !== "string") || typeof revision !== "string") return undefined;
+      return { id, kind, startsAt, endsAt, title, notes, location, timezone, revision };
+    },
     createEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent) {
       const values = [id, kind, startsAt, endsAt, title, notes, location, timezone];
-      return insertEvent.run(...values).changes === 1 || matchingEvent.get(...values) !== undefined;
+      return insertEvent.run(...values, randomUUID(), id).changes === 1 || matchingEvent.get(...values) !== undefined;
+    },
+    updateEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent, revision: string) {
+      return updateEvent.run(kind, startsAt, endsAt, title, notes, location, timezone, randomUUID(), id, revision).changes === 1;
+    },
+    deleteEvent(id: string, revision: string) {
+      if (deleteEvent.run(id, revision).changes !== 1) return false;
+      // A delayed retry of the original create request must not recreate a deleted event.
+      rememberDeletedEvent.run(id);
+      return true;
     },
     wallView(): WallCalendar {
       const policy = settings();
       const { visibility } = policy;
       if (visibility === "hidden") return { canEdit: false, events: [] };
       const events: WallCalendarEvent[] = [];
-      for (const { kind, starts_at: startsAt, ends_at: endsAt, title, notes, location } of readEvents.all()) {
+      for (const { id, kind, starts_at: startsAt, ends_at: endsAt, title, notes, location } of readEvents.all()) {
         if ((kind !== "timed" && kind !== "all-day") || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind)) continue;
         const timing: EventTiming = { kind, startsAt, endsAt };
         if (visibility === "busy-only") {
           events.push({ visibility, ...timing });
-        } else if (typeof title === "string" && typeof notes === "string" && typeof location === "string") {
-          events.push({ visibility, ...timing, title, notes, location });
+        } else if (typeof id === "string" && typeof title === "string" && typeof notes === "string" && typeof location === "string") {
+          events.push({ visibility, ...timing, id, title, notes, location });
         }
       }
       return { canEdit: wallCanEdit(policy), events };

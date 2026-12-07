@@ -34,7 +34,7 @@ function openWallPage(
   };
   const calendar = page === "pairing" ? null : {
     dataset: { pairedCalendar: "2027-06", refreshedAt: String(page.refreshedAt) },
-    innerHTML: page.calendarHtml,
+    cloneNode: () => ({ innerHTML: page.calendarHtml, querySelectorAll: () => [] }),
     closest: () => main,
   };
   const elements = new Map<string, unknown>([
@@ -66,6 +66,7 @@ function openWallPage(
     setTimeout: () => 0,
     clearTimeout: () => {},
     AbortSignal,
+    URLSearchParams,
     fetch: fetchSnapshot,
   });
   return visibleCalendarWrites;
