@@ -113,9 +113,9 @@ export function wallEventDetailsPage(event: SavedNativeEvent, householdTimezone:
     <div data-event-details data-event="${escapeHtml(event.id)}" data-revision="${escapeHtml(event.revision)}"
       data-month="${month}" data-can-edit="${canEdit}">
       ${eventDetails(event, householdTimezone)}
-      ${canEdit ? `<p>${supportsEventEditing(event) ? `<a href="${escapeHtml(edit)}">Edit</a> · ` : ""}
+      ${canEdit ? `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${escapeHtml(edit)}">Edit</a>` : ""}
         <a href="${escapeHtml(deletion)}">Delete</a></p>` : ""}
-      <a href="${wallCalendarPath}?month=${month}">Return to calendar</a>
+      <p class="event-actions"><a href="${wallCalendarPath}?month=${month}">Return to calendar</a></p>
     </div>`, wallScriptPath);
 }
 
