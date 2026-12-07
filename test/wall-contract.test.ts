@@ -40,6 +40,17 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
   for (const state of ["current", "changed", "missing", "restricted"]) {
     assert.ok(replies[`event-${state}`].endsWith(`,"eventState":"${state}"}`), state);
   }
+  // A request that names an occurrence of a series is answered with the same keys and the same version.
+  const eventReplyKeys = Object.keys(JSON.parse(replies["event-current"]));
+  for (const [name, state] of [
+    ["occurrence-current", "current"], ["occurrence-changed", "changed"],
+    ["occurrence-missing-without-a-date", "missing"], ["occurrence-missing-on-another-date", "missing"],
+  ]) {
+    const reply = JSON.parse(replies[name]);
+    assert.deepEqual(Object.keys(reply), eventReplyKeys, name);
+    assert.equal(reply.version, JSON.parse(replies["event-current"]).version, name);
+    assert.equal(reply.eventState, state, name);
+  }
 });
 
 function sourceFiles() {
@@ -121,6 +132,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
 
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
+    "add-form-after-refused-series": wallScriptAtItsAddress,
     "connect": wallScriptAtItsAddress,
     "delete-confirmation": wallScriptAtItsAddress,
     "delete-confirmation-after-stale-delete": wallScriptAtItsAddress,
@@ -130,6 +142,8 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
     "month-view": ["<script>"],
+    "month-view-with-series": ["<script>"],
+    "occurrence-details": wallScriptAtItsAddress,
     "pairing-code": wallScriptAtItsAddress,
   });
 });

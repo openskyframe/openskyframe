@@ -276,6 +276,60 @@ test("the wall script on an event editor shows the time fields of the chosen eve
   assert.deepEqual([timed.hidden, timed.disabled, allDay.hidden, allDay.disabled], [false, false, true, true]);
 });
 
+test("the wall script on the add form shows the recurrence controls that the chosen Repeats and Ends ask for, and says when some months have no occurrence", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  const listeners: Record<string, (() => void)[]> = {};
+  const field = (name: string, value: string) => ({
+    value, addEventListener(_type: string, listener: () => void) { (listeners[name] ??= []).push(listener); },
+  });
+  const fields: Record<string, ReturnType<typeof field>> = {
+    kind: field("kind", "timed"), startsAt: field("startsAt", "2027-05-31T09:00"), date: field("date", "2027-05-12"),
+    repeats: field("repeats", "none"), ends: field("ends", "never"),
+  };
+  // In the order of the week from Sunday, as the add form lists them.
+  const checkboxes = Array.from({ length: 7 }, () => ({ disabled: false, checked: false }));
+  const group = (controls: object[], recurrenceEnd?: string, inner: object[] = []) => ({
+    hidden: false, dataset: { recurrenceEnd },
+    querySelectorAll: (selector: string) => selector === "input, select" ? controls : selector === "[data-recurrence-end]" ? inner : [],
+  });
+  const endDate = group([{ disabled: false }], "on-date");
+  const count = group([{ disabled: false }], "after-count");
+  const weekdays = group(checkboxes);
+  const end = group([{ disabled: false }], "", [endDate, count]);
+  const message = { hidden: false, textContent: "" };
+  const editor = {
+    querySelector(selector: string) {
+      const named = selector.match(/^(?:select)?\[name="(\w+)"\]$/)?.[1];
+      if (named) return fields[named] ?? null;
+      return { "[data-recurrence-weekdays]": weekdays, "[data-recurrence-end]": end, "[data-months-without-occurrence]": message }[selector] ?? null;
+    },
+    querySelectorAll: () => [],
+  };
+  const choose = (name: string, value: string) => {
+    fields[name].value = value;
+    for (const listener of listeners[name] ?? []) listener();
+  };
+  const shown = () => ({ weekdays: !weekdays.hidden, end: !end.hidden, endDate: !endDate.hidden, count: !count.hidden });
+
+  openLiveWallPage(wallScript, { elements: { "[data-event-editor]": editor } });
+
+  assert.deepEqual(shown(), { weekdays: false, end: false, endDate: false, count: false });
+  assert.equal(message.hidden, true);
+
+  choose("repeats", "monthly");
+  assert.deepEqual(shown(), { weekdays: false, end: true, endDate: false, count: false });
+  assert.equal(message.hidden, false);
+  assert.equal(message.textContent, "Some months have no 31st. This series does not occur in those months.");
+
+  // An all-day event's date is the start date: May 12, 2027 is a Wednesday.
+  choose("kind", "all-day");
+  assert.equal(message.hidden, true);
+  choose("repeats", "weekly");
+  choose("ends", "after-count");
+  assert.deepEqual(shown(), { weekdays: true, end: true, endDate: false, count: true });
+  assert.deepEqual(checkboxes.map(({ checked, disabled }) => checked && disabled), [false, false, false, true, false, false, false]);
+});
+
 test("the script served with the month view keeps the calendar that page shows, and the script of the disconnected calendar page reads it back", async (t) => {
   const served = await servedToWallDisplay(t);
   const [monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);

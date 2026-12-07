@@ -791,3 +791,544 @@ test("a request for the current month that straddles household midnight shows on
     assert.deepEqual(shown, shown.title === "May 2027" ? may.page : june.page, `month view, ${readingsBeforeMidnight}`);
   }
 });
+
+// --- Series (#62) ---
+
+const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
+
+/** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its link. */
+function cardsByDate(page: string) {
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
+  return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
+    title: card.match(/<(?:strong|summary)>(?:<a [^>]*>)?([^<]+)/)?.[1],
+    repeats: card.includes(repeatMarker),
+    link: card.match(/<a [^>]*href="([^"]+)"/)?.[1].replaceAll("&amp;", "&"),
+  }))]));
+}
+
+/** The dates of a month view on which an event's title is on a card. */
+function datesShowing(page: string, title: string) {
+  return Object.entries(cardsByDate(page)).filter(([, cards]) => cards.some((card) => card.title === title)).map(([date]) => date);
+}
+
+function storedEvents(directory: string) {
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  try {
+    return database.prepare(`
+      SELECT id, kind, starts_at, ends_at, title, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count
+      FROM native_calendar_events ORDER BY title
+    `).all();
+  } finally {
+    database.close();
+  }
+}
+
+// A timed event from 4:00 PM to 5:00 PM on Thursday June 10, 2027 in America/Chicago, as the add form posts it.
+const lessonDraft = {
+  title: "Piano lesson", kind: "timed", month: "2027-06", timezone: "America/Chicago",
+  startsAt: "2027-06-10T16:00", endsAt: "2027-06-10T17:00", location: "", notes: "",
+};
+
+function multipleValues(fields: Record<string, string>, name: string, values: string[]) {
+  const body = new URLSearchParams(fields);
+  for (const value of values) body.append(name, value);
+  return body;
+}
+
+test("posting the add form with each Repeats value stores one event with the id the form sent, shown on each expected date of that month and of a later month", async (t) => {
+  const { send, post, wall, directory } = await nativeEventFixture(t);
+  const june = (days: number[]) => days.map((dayOfMonth) => `2027-06-${String(dayOfMonth).padStart(2, "0")}`);
+  const september = (days: number[]) => days.map((dayOfMonth) => `2027-09-${String(dayOfMonth).padStart(2, "0")}`);
+  const range = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  const rows = [
+    { repeats: "none", id: "11111111-1111-4111-8111-111111111110", stored: null, inJune: june([10]), inSeptember: [] },
+    { repeats: "daily", id: "11111111-1111-4111-8111-111111111111", stored: "daily", inJune: june(range(10, 30)), inSeptember: september(range(1, 30)) },
+    { repeats: "weekly", id: "11111111-1111-4111-8111-111111111112", stored: "weekly", inJune: june([10, 17, 24]), inSeptember: september([2, 9, 16, 23, 30]) },
+    { repeats: "monthly", id: "11111111-1111-4111-8111-111111111113", stored: "monthly", inJune: june([10]), inSeptember: september([10]) },
+    { repeats: "yearly", id: "11111111-1111-4111-8111-111111111114", stored: "yearly", inJune: june([10]), inSeptember: [] },
+  ];
+
+  for (const row of rows) {
+    const saved = await post("/wall/events", { ...lessonDraft, title: `Repeats ${row.repeats}`, requestId: row.id, repeats: row.repeats, ends: "never" }, wall);
+    assert.equal(saved.status, 303, row.repeats);
+    assert.match(saved.headers.get("location") ?? "", /^\/wall\/calendar\?month=2027-06&saved=/, row.repeats);
+  }
+
+  const stored = storedEvents(directory).filter(({ title }) => String(title).startsWith("Repeats "));
+  assert.deepEqual(stored.map(({ id, recurrence_frequency: frequency }) => [id, frequency]).sort(), rows.map((row) => [row.id, row.stored]));
+  const [juneView, septemberView, nextJune] = await Promise.all(["2027-06", "2027-09", "2028-06"].map(async (month) =>
+    (await send(`/wall/calendar?month=${month}`, wall)).text()));
+  for (const row of rows) {
+    assert.deepEqual(datesShowing(juneView, `Repeats ${row.repeats}`), row.inJune, row.repeats);
+    assert.deepEqual(datesShowing(septemberView, `Repeats ${row.repeats}`), row.inSeptember, row.repeats);
+  }
+  // A year on, the yearly series is on its date again, the monthly one too, and the single event is not.
+  assert.deepEqual(datesShowing(nextJune, "Repeats yearly"), ["2028-06-10"]);
+  assert.deepEqual(datesShowing(nextJune, "Repeats monthly"), ["2028-06-10"]);
+  assert.deepEqual(datesShowing(nextJune, "Repeats none"), []);
+});
+
+test("posting Weekly without the start date's weekday selected stores a rule that includes it", async (t) => {
+  const { send, wall, directory, app } = await nativeEventFixture(t);
+  const body = multipleValues({ ...lessonDraft, requestId: "22222222-2222-4222-8222-222222222221", repeats: "weekly", ends: "never" }, "weekdays", ["monday", "saturday"]);
+
+  const saved = await app.handle(new Request(origin + "/wall/events", { method: "POST", headers: { Origin: origin, Cookie: wall }, body }));
+
+  assert.equal(saved.status, 303);
+  // June 10, 2027 is a Thursday.
+  assert.equal(storedEvents(directory).find(({ title }) => title === "Piano lesson")?.recurrence_weekdays, "monday,thursday,saturday");
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-06", wall)).text(), "Piano lesson"),
+    ["2027-06-10", "2027-06-12", "2027-06-14", "2027-06-17", "2027-06-19", "2027-06-21", "2027-06-24", "2027-06-26", "2027-06-28"]);
+});
+
+test("posting a count of 0 or 1000 is refused with the draft kept, and a count of 1 and of 999 is accepted", async (t) => {
+  const { send, post, wall, directory } = await nativeEventFixture(t);
+  const draft = { ...lessonDraft, repeats: "daily", ends: "after-count" };
+
+  for (const count of ["0", "1000"]) {
+    const refused = await post("/wall/events", { ...draft, requestId: "33333333-3333-4333-8333-333333333330", count }, wall);
+    assert.equal(refused.status, 400, count);
+    const page = await refused.text();
+    assert.match(page, /<p class="error" role="alert">Enter a number of occurrences from 1 to 999\.<\/p>/, count);
+    assert.match(page, /name="title" required maxlength="\d+" value="Piano lesson"/, count);
+    assert.match(page, /name="startsAt" required value="2027-06-10T16:00"/, count);
+    assert.match(page, /<option value="daily" selected>Daily<\/option>/, count);
+    assert.match(page, /<option value="after-count" selected>After a number of occurrences<\/option>/, count);
+    assert.match(page, new RegExp(`name="count"[^>]* value="${count}"`), count);
+    assert.match(page, /name="requestId" value="33333333-3333-4333-8333-333333333330"/, count);
+  }
+  assert.equal(storedEvents(directory).some(({ title }) => title === "Piano lesson"), false);
+
+  assert.equal((await post("/wall/events", { ...draft, title: "Once", requestId: "33333333-3333-4333-8333-333333333331", count: "1" }, wall)).status, 303);
+  assert.equal((await post("/wall/events", { ...draft, title: "Often", requestId: "33333333-3333-4333-8333-333333333332", count: "999" }, wall)).status, 303);
+  assert.deepEqual(storedEvents(directory).filter(({ title }) => title === "Once" || title === "Often").map(({ title, recurrence_count: count }) => [title, count]),
+    [["Often", 999], ["Once", 1]]);
+  const june = await (await send("/wall/calendar?month=2027-06", wall)).text();
+  assert.deepEqual(datesShowing(june, "Once"), ["2027-06-10"]);
+  assert.equal(cardsByDate(june)["2027-06-10"].find((card) => card.title === "Once")?.repeats, true);
+});
+
+test("posting Ends \"On a date\" with a date before the start date is refused as a validation error with the draft kept, and nothing is stored", async (t) => {
+  const { post, wall, directory } = await nativeEventFixture(t);
+  const before = storedEvents(directory);
+
+  const refused = await post("/wall/events", {
+    ...lessonDraft, requestId: "44444444-4444-4444-8444-444444444441", repeats: "weekly", ends: "on-date", endDate: "2027-06-09",
+  }, wall);
+
+  assert.equal(refused.status, 400);
+  const page = await refused.text();
+  assert.match(page, /<p class="error" role="alert">The series cannot end before its first occurrence\.<\/p>/);
+  assert.match(page, /name="title" required maxlength="\d+" value="Piano lesson"/);
+  assert.match(page, /<option value="weekly" selected>Weekly<\/option>/);
+  assert.match(page, /<option value="on-date" selected>On a date<\/option>/);
+  assert.match(page, /name="endDate"[^>]* value="2027-06-09"/);
+  assert.deepEqual(storedEvents(directory), before);
+});
+
+test("for each frequency a series whose occurrence lasts exactly as long as the shortest gap of its rule is refused at save with the draft kept, and one a minute shorter is saved", async (t) => {
+  const { post, wall, directory, app } = await nativeEventFixture(t);
+  const before = storedEvents(directory);
+  // Each starts at 4:00 PM on Thursday June 10, 2027. The weekly one repeats on Thursday and Saturday, two days apart.
+  const rows = [
+    { repeats: "daily", weekdays: [], exactly: "2027-06-11T16:00", shorter: "2027-06-11T15:59" },
+    { repeats: "weekly", weekdays: ["saturday"], exactly: "2027-06-12T16:00", shorter: "2027-06-12T15:59" },
+    { repeats: "monthly", weekdays: [], exactly: "2027-07-08T16:00", shorter: "2027-07-08T15:59" },
+    { repeats: "yearly", weekdays: [], exactly: "2028-06-09T16:00", shorter: "2028-06-09T15:59" },
+  ];
+  const postDraft = (row: (typeof rows)[number], endsAt: string, requestId: string) => app.handle(new Request(origin + "/wall/events", {
+    method: "POST", headers: { Origin: origin, Cookie: wall },
+    body: multipleValues({ ...lessonDraft, title: `Long ${row.repeats}`, endsAt, requestId, repeats: row.repeats, ends: "never" }, "weekdays", row.weekdays),
+  }));
+
+  for (const [index, row] of rows.entries()) {
+    const refused = await postDraft(row, row.exactly, `55555555-5555-4555-8555-55555555555${index}`);
+    assert.equal(refused.status, 400, row.repeats);
+    const page = await refused.text();
+    assert.match(page, /<p class="error" role="alert">An occurrence of this series would still be going when the next one starts\. Shorten the event or repeat it less often\.<\/p>/, row.repeats);
+    assert.match(page, new RegExp(`name="title" required maxlength="\\d+" value="Long ${row.repeats}"`), row.repeats);
+    assert.match(page, new RegExp(`name="endsAt" required value="${row.exactly}"`), row.repeats);
+    assert.match(page, new RegExp(`<option value="${row.repeats}" selected>`), row.repeats);
+    for (const weekday of row.weekdays) assert.match(page, new RegExp(`name="weekdays" value="${weekday}" checked`), row.repeats);
+  }
+  assert.deepEqual(storedEvents(directory), before);
+
+  for (const [index, row] of rows.entries()) {
+    assert.equal((await postDraft(row, row.shorter, `55555555-5555-4555-8555-55555555556${index}`)).status, 303, row.repeats);
+  }
+  assert.deepEqual(storedEvents(directory).filter(({ title }) => String(title).startsWith("Long ")).map(({ recurrence_frequency: frequency }) => frequency),
+    ["daily", "monthly", "weekly", "yearly"]);
+});
+
+test("an all-day series is saved with a single date", async (t) => {
+  const { send, post, wall, directory } = await nativeEventFixture(t);
+
+  const saved = await post("/wall/events", {
+    requestId: "66666666-6666-4666-8666-666666666661", title: "Birthday", kind: "all-day", date: "2027-06-21", month: "2027-06",
+    repeats: "yearly", ends: "on-date", endDate: "2029-06-21",
+  }, wall);
+
+  assert.equal(saved.status, 303);
+  assert.deepEqual({ ...storedEvents(directory).find(({ title }) => title === "Birthday") }, {
+    id: "66666666-6666-4666-8666-666666666661", kind: "all-day", starts_at: "2027-06-21", ends_at: "2027-06-22", title: "Birthday",
+    recurrence_frequency: "yearly", recurrence_weekdays: null, recurrence_end_date: "2029-06-21", recurrence_count: null,
+  });
+  for (const [month, dates] of [["2028-06", ["2028-06-21"]], ["2029-06", ["2029-06-21"]], ["2030-06", []]] as const) {
+    assert.deepEqual(datesShowing(await (await send(`/wall/calendar?month=${month}`, wall)).text(), "Birthday"), dates, month);
+  }
+});
+
+test("events stored before series existed are shown as single events with no repeat marker, and their links are what they were", async (t) => {
+  const { send, wall, directory, restart } = await nativeEventFixture(t);
+  // The picnic the fixture saved, and a row written as the server wrote it before this work: no column of a recurrence rule is named.
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+    VALUES ('3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b', 'timed', '2027-05-10T19:00:00.000Z', '2027-05-10T20:00:00.000Z', 'Dentist', '', '', 'America/Chicago')
+  `);
+  database.close();
+  restart();
+
+  const may = await (await send("/wall/calendar?month=2027-05", wall)).text();
+
+  assert.deepEqual(cardsByDate(may), {
+    "2027-05-10": [{ title: "Dentist", repeats: false, link: "/wall/events/view?event=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b&month=2027-05" }],
+    "2027-05-14": [{ title: "Family picnic", repeats: false, link: "/wall/events/view?event=a84ad401-58aa-41b4-9834-df55a84ca64e&month=2027-05" }],
+  });
+  assert.doesNotMatch(may, /aria-label="Repeats"|occurrence=/);
+  const details = await (await send("/wall/events/view?event=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b&month=2027-05", wall)).text();
+  assert.match(details, />Edit<\/a>/);
+  assert.doesNotMatch(details, /Every |data-occurrence/);
+});
+
+async function seriesFixture(t: TestContext) {
+  const fixture = await nativeEventFixture(t);
+  const lesson = "77777777-7777-4777-8777-777777777771";
+  // Mondays and Thursdays from 4:00 PM to 5:00 PM in America/Chicago, from Thursday June 10 until June 30, 2027.
+  const body = multipleValues({ ...lessonDraft, notes: "Bring the blue book", requestId: lesson, repeats: "weekly", ends: "on-date", endDate: "2027-06-30" }, "weekdays", ["monday"]);
+  const saved = await fixture.app.handle(new Request(origin + "/wall/events", { method: "POST", headers: { Origin: origin, Cookie: fixture.wall }, body }));
+  assert.equal(saved.status, 303);
+  return { ...fixture, lesson };
+}
+
+const lessonDates = ["2027-06-10", "2027-06-14", "2027-06-17", "2027-06-21", "2027-06-24", "2027-06-28"];
+
+test("each occurrence's month card carries the repeat marker with its accessible name and a link with event, month and occurrence, and a single event's card and link are what they were", async (t) => {
+  const { send, post, wall, lesson } = await seriesFixture(t);
+  assert.equal((await post("/wall/events", {
+    requestId: "77777777-7777-4777-8777-777777777772", title: "Dentist", kind: "all-day", date: "2027-06-14", month: "2027-06",
+  }, wall)).status, 303);
+
+  const june = await (await send("/wall/calendar?month=2027-06", wall)).text();
+
+  const cards = cardsByDate(june);
+  assert.deepEqual(Object.keys(cards), lessonDates);
+  for (const date of lessonDates) {
+    assert.deepEqual(cards[date].find((card) => card.title === "Piano lesson"),
+      { title: "Piano lesson", repeats: true, link: `/wall/events/view?event=${lesson}&month=2027-06&occurrence=${date}` }, date);
+  }
+  assert.deepEqual(cards["2027-06-14"].find((card) => card.title === "Dentist"),
+    { title: "Dentist", repeats: false, link: "/wall/events/view?event=77777777-7777-4777-8777-777777777772&month=2027-06" });
+  assert.equal(june.split(repeatMarker).length - 1, lessonDates.length);
+  // Each occurrence's disclosure is named after its own title link.
+  const ids = Array.from(june.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, 2 * lessonDates.length);
+});
+
+test("the disconnected calendar snapshot kept by the wall display carries the same repeat marker on each occurrence", async (t) => {
+  const { send, wall } = await seriesFixture(t);
+
+  const reply = JSON.parse(await (await send("/wall/snapshot?month=2027-06", wall)).text());
+
+  const cards = cardsByDate(reply.calendarHtml);
+  assert.deepEqual(Object.keys(cards), lessonDates);
+  for (const date of lessonDates) assert.deepEqual(cards[date], [{ title: "Piano lesson", repeats: true, link: undefined }], date);
+});
+
+test("on a busy-only calendar an occurrence of a series is shown in the month view with no repeat marker, and its details contain no description of the rule in words", async (t) => {
+  const { send, wall, setAccess, lesson } = await seriesFixture(t);
+  await setAccess("busy-only", true);
+
+  // What the month view shows of the calendar: the page up to its script.
+  const [june] = (await (await send("/wall/calendar?month=2027-06", wall)).text()).split("<script>");
+  const details = await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall);
+  const snapshot = await (await send(`/wall/snapshot?event=${lesson}&month=2027-06&occurrence=2027-06-14&revision=x`, wall)).text();
+
+  const cards = cardsByDate(june);
+  assert.deepEqual(Object.keys(cards), lessonDates);
+  for (const date of lessonDates) assert.deepEqual(cards[date], [{ title: "Busy", repeats: false, link: undefined }], date);
+  assert.doesNotMatch(june, /Repeats|↻|Piano lesson|occurrence=/);
+  assert.equal(details.status, 403);
+  const page = await details.text();
+  assert.doesNotMatch(page, /Every |Monday|Thursday|until|Piano lesson|June/);
+  assert.doesNotMatch(snapshot, /Repeats|↻|Piano lesson|Every week/);
+  assert.equal(JSON.parse(snapshot).eventState, "restricted");
+});
+
+test("the details page of an occurrence contains the rule in words and that occurrence's own date and time, and offers no edit or delete action", async (t) => {
+  const { send, wall, lesson } = await seriesFixture(t);
+
+  const details = await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-21`, wall);
+
+  assert.equal(details.status, 200);
+  const page = await details.text();
+  assert.match(page, /<h1>Piano lesson<\/h1>/);
+  assert.match(page, /<p>Every week on Monday and Thursday, until June 30, 2027<\/p>/);
+  assert.match(page, /<p>Jun 21, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)<\/p>/);
+  assert.doesNotMatch(page, /Jun 10, 2027/);
+  assert.match(page, /Bring the blue book/);
+  assert.match(page, new RegExp(`${wallHooks.detailsOccurrence}="2027-06-21"`));
+  assert.doesNotMatch(page, />Edit<|>Delete<|events\/edit|events\/delete/);
+  assert.match(page, /<a href="\/wall\/calendar\?month=2027-06">Return to calendar<\/a>/);
+});
+
+test("a request for a series' details without occurrence, or with a date on which the series has no occurrence, is answered as missing", async (t) => {
+  const { send, wall, lesson } = await seriesFixture(t);
+  const noOccurrence = [
+    "", "&occurrence=", "&occurrence=2027-06-15", "&occurrence=2027-06-07", "&occurrence=2027-07-01", "&occurrence=2027-06-31",
+    "&occurrence=June%2014",
+  ];
+
+  for (const occurrence of noOccurrence) {
+    const answered = await send(`/wall/events/view?event=${lesson}&month=2027-06${occurrence}`, wall);
+    assert.equal(answered.status, 404, occurrence);
+    const page = await answered.text();
+    assert.match(page, /Event no longer available/, occurrence);
+    assert.doesNotMatch(page, /Piano lesson|Every week/, occurrence);
+  }
+  assert.equal((await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).status, 200);
+});
+
+test("a request for a single event's details with occurrence added is answered as it is without it", async (t) => {
+  const { send, wall, original } = await nativeEventFixture(t);
+  const address = `/wall/events/view?event=${original.requestId}&month=2027-05`;
+
+  const without = await send(address, wall);
+  const withOccurrence = await send(address + "&occurrence=2027-05-14", wall);
+  const withAnotherDate = await send(address + "&occurrence=2031-01-01", wall);
+
+  assert.equal(without.status, 200);
+  const page = await without.text();
+  assert.match(page, /Family picnic/);
+  assert.equal(withOccurrence.status, 200);
+  assert.equal(await withOccurrence.text(), page);
+  assert.equal(await withAnotherDate.text(), page);
+});
+
+test("a series cannot be changed or deleted through a single event's edit form or delete confirmation", async (t) => {
+  const { send, wall, lesson, directory, app } = await seriesFixture(t);
+  const before = storedEvents(directory);
+  assert.deepEqual({ ...before.find(({ id }) => id === lesson) }, {
+    id: lesson, kind: "timed", starts_at: "2027-06-10T21:00:00.000Z", ends_at: "2027-06-10T22:00:00.000Z", title: "Piano lesson",
+    recurrence_frequency: "weekly", recurrence_weekdays: "monday,thursday", recurrence_end_date: "2027-06-30", recurrence_count: null,
+  });
+  // The revision the series has now, so that no post is refused merely for being out of date.
+  const details = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
+  const revision = details.match(new RegExp(`${wallHooks.detailsRevision}="([^"]+)"`))?.[1];
+  assert.ok(revision && revision !== "initial");
+  const change = { ...lessonDraft, title: "Changed", startsAt: "2027-06-11T16:00", endsAt: "2027-06-11T17:00", event: lesson, revision };
+
+  for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
+    assert.equal((await send(`${path}?event=${lesson}&month=2027-06`, wall)).status, 404, path);
+    const opened = await send(`${path}?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall);
+    assert.equal(opened.status, 409, path);
+    const page = await opened.text();
+    assert.match(page, /An occurrence of a series cannot be changed or removed here yet\./, path);
+    assert.doesNotMatch(page, /<form/, path);
+    for (const [occurrence, status] of [["", 404], ["&occurrence=2027-06-14", 409]] as const) {
+      for (const accept of ["text/html", "application/json"]) {
+        const posted = await app.handle(new Request(`${origin}${path}?event=${lesson}&month=2027-06${occurrence}`, {
+          method: "POST", headers: { Origin: origin, Cookie: wall, Accept: accept }, body: new URLSearchParams(change),
+        }));
+        const body = await posted.text();
+        assert.equal(posted.status, status, `${path}${occurrence} as ${accept}`);
+        assert.equal(posted.headers.get("location"), null, `${path}${occurrence} as ${accept}`);
+        assert.doesNotMatch(body, /"location"|Another wall display changed this event/, `${path}${occurrence} as ${accept}`);
+        // The series is as it was after each post: its timing, its title and the four columns of its recurrence rule.
+        assert.deepEqual(storedEvents(directory), before, `${path}${occurrence} as ${accept}`);
+      }
+    }
+  }
+  const after = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
+  assert.match(after, new RegExp(`${wallHooks.detailsRevision}="${revision}"`));
+});
+
+test("the add form posted without JavaScript saves the same series as the form its script has tidied", async (t) => {
+  const { post, wall, directory, app } = await nativeEventFixture(t);
+  const rule = (title: string) => {
+    const { recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count, starts_at, ends_at } =
+      storedEvents(directory).find((event) => event.title === title) ?? {};
+    return { recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count, starts_at, ends_at };
+  };
+  const send = (fields: Record<string, string>, weekdays: string[]) => app.handle(new Request(origin + "/wall/events", {
+    method: "POST", headers: { Origin: origin, Cookie: wall }, body: multipleValues(fields, "weekdays", weekdays),
+  }));
+
+  // Without JavaScript every control is posted: an empty end date beside the count, and the start date's weekday
+  // only if the person ticked it. With it, the hidden controls are disabled and the start date's weekday is too.
+  assert.equal((await send({
+    ...lessonDraft, title: "Without JavaScript", requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+    date: "2027-06-10", repeats: "weekly", ends: "after-count", endDate: "", count: "8",
+  }, ["monday", "thursday"])).status, 303);
+  assert.equal((await send({
+    ...lessonDraft, title: "With JavaScript", requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", repeats: "weekly", ends: "after-count", count: "8",
+  }, ["monday"])).status, 303);
+  // Without JavaScript a field of a choice that was not made can hold anything: it is not read.
+  assert.equal((await post("/wall/events", {
+    ...lessonDraft, title: "Stray fields", requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+    repeats: "daily", weekdays: "someday", ends: "never", endDate: "not a date", count: "0",
+  }, wall)).status, 303);
+  assert.equal((await post("/wall/events", {
+    ...lessonDraft, title: "Not repeating", requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4",
+    repeats: "none", weekdays: "someday", ends: "after-count", endDate: "not a date", count: "0",
+  }, wall)).status, 303);
+
+  assert.deepEqual(rule("Without JavaScript"), rule("With JavaScript"));
+  assert.equal(rule("With JavaScript").recurrence_weekdays, "monday,thursday");
+  assert.equal(rule("With JavaScript").recurrence_count, 8);
+  assert.deepEqual(rule("Stray fields"), { ...rule("With JavaScript"), recurrence_frequency: "daily", recurrence_weekdays: null, recurrence_count: null });
+  assert.deepEqual(rule("Not repeating"), { ...rule("Stray fields"), recurrence_frequency: null });
+});
+
+test("a number left in the count field does not stop a series that never ends, or an event that does not repeat, from being saved", async (t) => {
+  const { post, wall, directory } = await nativeEventFixture(t);
+  const stray = { ends: "never", endDate: "", count: "1000" };
+
+  assert.equal((await post("/wall/events", { ...lessonDraft, title: "Never ends", requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", repeats: "daily", ...stray }, wall)).status, 303);
+  assert.equal((await post("/wall/events", { ...lessonDraft, title: "Once only", requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2", repeats: "none", ...stray, count: "2.5" }, wall)).status, 303);
+  // The same number is refused where it is read.
+  assert.equal((await post("/wall/events", { ...lessonDraft, title: "Counted", requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3", repeats: "daily", ...stray, ends: "after-count" }, wall)).status, 400);
+
+  assert.deepEqual(storedEvents(directory).filter(({ title }) => ["Never ends", "Once only", "Counted"].includes(String(title)))
+    .map(({ title, recurrence_frequency: frequency, recurrence_count: count }) => [title, frequency, count]),
+    [["Never ends", "daily", null], ["Once only", null, null]]);
+});
+
+test("the edit form of a single event leaves it a single event, whatever recurrence fields are posted with it", async (t) => {
+  const { send, post, wall, directory, original } = await nativeEventFixture(t);
+  const address = `/wall/events/edit?event=${original.requestId}&month=2027-05`;
+  const revision = (await (await send(address, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
+
+  const saved = await post(address, {
+    month: "2027-05", event: original.requestId, revision, kind: "all-day", title: "Family picnic", date: "2027-05-15",
+    repeats: "daily", ends: "after-count", count: "5",
+  }, wall);
+
+  assert.equal(saved.status, 303);
+  const stored = storedEvents(directory).find(({ title }) => title === "Family picnic");
+  assert.deepEqual([stored?.starts_at, stored?.recurrence_frequency, stored?.recurrence_count], ["2027-05-15", null, null]);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-05", wall)).text(), "Family picnic"), ["2027-05-15"]);
+});
+
+test("with a start date on the 31st and Monthly chosen, the editor's message about months without an occurrence is present", async (t) => {
+  const { send, post, wall } = await nativeEventFixture(t);
+  const message = /<p class="help" role="status" data-months-without-occurrence>Some months have no 31st\. This series does not occur in those months\.<\/p>/;
+  const draft = {
+    ...lessonDraft, requestId: "88888888-8888-4888-8888-888888888881", month: "2027-05", startsAt: "2027-05-31T16:00", endsAt: "2027-05-31T17:00",
+    repeats: "monthly", ends: "after-count", count: "0",
+  };
+
+  // The form is shown again with the draft: here because its count is refused.
+  const monthlyOn31st = await (await post("/wall/events", draft, wall)).text();
+  const monthlyOn28th = await (await post("/wall/events", { ...draft, startsAt: "2027-05-28T16:00", endsAt: "2027-05-28T17:00" }, wall)).text();
+  const weeklyOn31st = await (await post("/wall/events", { ...draft, repeats: "weekly" }, wall)).text();
+  const allDayOn30th = await (await post("/wall/events", { ...draft, kind: "all-day", date: "2027-05-30" }, wall)).text();
+  const opened = await (await send("/wall/events/new?month=2027-05", wall)).text();
+
+  assert.match(monthlyOn31st, message);
+  assert.match(allDayOn30th, /data-months-without-occurrence>Some months have no 30th\. This series does not occur in those months\.<\/p>/);
+  for (const page of [monthlyOn28th, weeklyOn31st, opened]) assert.match(page, /<p class="help" role="status" data-months-without-occurrence hidden><\/p>/);
+  // Without JavaScript nothing shows or hides that message as the person chooses, so the form says the rule itself.
+  for (const page of [monthlyOn31st, opened]) {
+    assert.match(page, /<noscript><p class="help">A monthly series on the 29th, 30th or 31st does not occur in a month without that date\.<\/p><\/noscript>/);
+  }
+  // The series is saved all the same once its count is valid, and has no occurrence in June.
+  assert.equal((await post("/wall/events", { ...draft, count: "3" }, wall)).status, 303);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-06", wall)).text(), "Piano lesson"), []);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-07", wall)).text(), "Piano lesson"), ["2027-07-31"]);
+});
+
+test("the add form offers the recurrence controls, each with its own accessible name, and the edit form of a single event has none", async (t) => {
+  const { send, wall, original } = await nativeEventFixture(t);
+
+  const add = await (await send("/wall/events/new?month=2027-06", wall)).text();
+  const edit = await (await send(`/wall/events/edit?event=${original.requestId}&month=2027-05`, wall)).text();
+
+  assert.deepEqual(Array.from(add.match(/<label>Repeats<select name="repeats"[^>]*>(.*?)<\/select>/s)?.[1].matchAll(/<option value="([^"]+)"( selected)?>([^<]+)</g) ?? [],
+    ([, value, selected, label]) => [value, label, selected !== undefined]),
+    [["none", "Does not repeat", true], ["daily", "Daily", false], ["weekly", "Weekly", false], ["monthly", "Monthly", false], ["yearly", "Yearly", false]]);
+  assert.deepEqual(Array.from(add.matchAll(/<label class="checkbox"[^>]*><input type="checkbox" name="weekdays" value="([a-z]+)">([A-Za-z]+)<\/label>/g), ([, value, label]) => [value, label]),
+    [["sunday", "Sunday"], ["monday", "Monday"], ["tuesday", "Tuesday"], ["wednesday", "Wednesday"], ["thursday", "Thursday"], ["friday", "Friday"], ["saturday", "Saturday"]]);
+  assert.deepEqual(Array.from(add.match(/<label>Ends<select name="ends"[^>]*>(.*?)<\/select>/s)?.[1].matchAll(/<option value="([^"]+)"( selected)?>([^<]+)</g) ?? [],
+    ([, value, selected, label]) => [value, label, selected !== undefined]),
+    [["never", "Never", true], ["on-date", "On a date", false], ["after-count", "After a number of occurrences", false]]);
+  assert.match(add, /<label>End date<input type="date" name="endDate"/);
+  assert.match(add, /<label>Number of occurrences<input name="count" inputmode="numeric"[^>]* aria-describedby="count-help"/);
+  assert.match(add, /<div id="count-help" class="help">From 1 to 999\.<\/div>/);
+  // Without JavaScript every recurrence control is sent whatever it holds, so the browser must have no reason to
+  // hold the form back over one of them: none is required, and none limits what it holds.
+  const recurrenceControls = Array.from(add.matchAll(/<(?:input|select)[^>]* name="(?:repeats|weekdays|ends|endDate|count)"[^>]*>/g), ([control]) => control);
+  assert.equal(recurrenceControls.length, 11);
+  for (const control of recurrenceControls) {
+    assert.doesNotMatch(control, /\b(?:required|min|max|step|pattern|minlength|maxlength)\b(?!-)|type="number"/, control);
+  }
+  assert.doesNotMatch(add, /name="(?:dayOfMonth|monthDay|interval)"/);
+  assert.doesNotMatch(edit, /name="(?:repeats|weekdays|ends|endDate|count|password)"|Repeats|Weekdays/);
+});
+
+test("a snapshot request with event, month and occurrence is answered with the keys and version the snapshot reply has today", async (t) => {
+  const { send, wall, lesson } = await seriesFixture(t);
+  const ask = async (query: string) => JSON.parse(await (await send("/wall/snapshot?" + query, wall)).text());
+  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "eventState"];
+  const occurrence = `event=${lesson}&month=2027-06&occurrence=2027-06-14`;
+  const { revision } = await ask("month=2027-06");
+  const details = await (await send("/wall/events/view?" + occurrence, wall)).text();
+  const seriesRevision = details.match(new RegExp(`${wallHooks.detailsRevision}="([^"]+)"`))?.[1];
+  assert.ok(seriesRevision);
+
+  const current = await ask(`${occurrence}&revision=${seriesRevision}`);
+  const changed = await ask(`${occurrence}&revision=out-of-date`);
+
+  for (const reply of [current, changed]) {
+    assert.deepEqual(Object.keys(reply), keys);
+    assert.equal(reply.version, 1);
+    assert.equal(reply.month, "2027-06");
+    assert.equal(reply.revision, revision);
+  }
+  assert.equal(current.eventState, "current");
+  assert.equal(changed.eventState, "changed");
+  // A series asked about without an occurrence, or on a date it has none, is missing, as its details page is.
+  assert.equal((await ask(`event=${lesson}&month=2027-06&revision=x`)).eventState, "missing");
+  assert.equal((await ask(`event=${lesson}&month=2027-06&occurrence=2027-06-15&revision=x`)).eventState, "missing");
+  assert.deepEqual(Object.keys(await ask(`event=${lesson}&month=2027-06&occurrence=2027-06-15&revision=x`)), keys);
+});
+
+test("a wall display whose calendar is not wall-editable cannot create a series, as it cannot create an event", async (t) => {
+  const { send, post, wall, setAccess, directory, pairWall } = await nativeEventFixture(t);
+  const before = storedEvents(directory);
+  const series = { ...lessonDraft, requestId: "99999999-9999-4999-8999-999999999991", repeats: "weekly", ends: "never" };
+
+  for (const [visibility, wallEditing] of [["public", false], ["busy-only", true], ["hidden", true]] as const) {
+    await setAccess(visibility, wallEditing);
+    const refused = await post("/wall/events", series, wall);
+    assert.equal(refused.status, 403, visibility);
+    assert.match(await refused.text(), /Calendar is read-only/, visibility);
+    assert.equal((await send("/wall/events/new?month=2027-06", wall)).status, 403, visibility);
+  }
+  await setAccess("public", true);
+  // A display that is not paired, and a request from another origin.
+  assert.equal((await post("/wall/events", series, "")).status, 403);
+  assert.equal((await post("/wall/events", series, wall, "https://other.example")).status, 403);
+  assert.deepEqual(storedEvents(directory), before);
+
+  assert.equal((await post("/wall/events", series, await pairWall())).status, 303);
+  assert.equal(storedEvents(directory).length, before.length + 1);
+});
+
+test("package.json has no dependencies field", async () => {
+  const { readFileSync } = await import("node:fs");
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+  assert.equal(Object.hasOwn(manifest, "dependencies"), false);
+});

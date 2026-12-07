@@ -572,7 +572,7 @@ test("in a browser that can never open the disconnected calendar page a delete c
 // --- The event details page ---
 
 /** Opens the details of event-7 at revision-1, rendered for a display that may edit it unless the test says otherwise. */
-function openEventDetails(display = wallDisplay(), rendered: { canEdit?: boolean } = {}, browser: Browser = {}) {
+function openEventDetails(display = wallDisplay(), rendered: { canEdit?: boolean; occurrence?: string } = {}, browser: Browser = {}) {
   return openPage(display, {
     kind: "event details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true, ...rendered,
   }, browser);
@@ -610,6 +610,20 @@ test("an event details page asks about the event and the revision it shows, on o
     [eventSnapshot + "revision-1", noon + 15_000],
     [eventSnapshot + "revision-1", noon + 30_000],
   ]);
+});
+
+test("the details page of an occurrence of a series asks about that occurrence, and the details page of a single event names none", async () => {
+  const occurrence = openEventDetails(wallDisplay(), { occurrence: "2027-06-14" });
+  const single = openEventDetails();
+  await settled();
+
+  assert.deepEqual(occurrence.network.requests.map((request) => request.url), [eventSnapshot + "revision-1&occurrence=2027-06-14"]);
+  assert.deepEqual(single.network.requests.map((request) => request.url), [eventSnapshot + "revision-1"]);
+
+  // An occurrence the series no longer has is answered as missing: the page is replaced by the server's answer.
+  occurrence.network.requests[0].reply(200, snapshotReply({ eventState: "missing" }));
+  await settled();
+  assert.deepEqual(told(occurrence.moments).filter((each) => each === "reload"), ["reload"]);
 });
 
 test("an event details page opened after a disconnection is revealed only once the old snapshot and the disconnected mark are gone", async () => {

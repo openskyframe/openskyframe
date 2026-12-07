@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { EventTiming, Period } from "./event-timing.ts";
+import {
+  largestCount, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames, type EventTiming, type Period, type RecurrenceRule, type Weekday,
+} from "./event-timing.ts";
 
 export const calendarVisibilityLabels = {
   public: "Full details",
@@ -51,10 +53,39 @@ function validEndpoint(value: unknown, kind: EventTiming["kind"]): value is stri
 
 type EventRow = Record<string, unknown>;
 
-function rowTiming({ kind, starts_at: startsAt, ends_at: endsAt }: EventRow): EventTiming | undefined {
-  return (kind === "timed" || kind === "all-day") && validEndpoint(startsAt, kind) && validEndpoint(endsAt, kind)
-    ? { kind, startsAt, endsAt }
-    : undefined;
+/**
+ * A series' recurrence rule as its row holds it, nothing for a single event, whose row holds none, and "invalid"
+ * for a row whose rule cannot be read.
+ */
+function rowRecurrence(row: EventRow): RecurrenceRule | undefined | "invalid" {
+  const { recurrence_frequency: frequency, recurrence_weekdays: listed, recurrence_end_date: endDate, recurrence_count: count } = row;
+  if (frequency === null) return undefined;
+  const weekdays = typeof listed === "string" ? listed.split(",") : [];
+  const known = recurrenceFrequencies.find((offered) => offered === frequency);
+  if (!known || !weekdays.every((weekday): weekday is Weekday => (weekdayNames as readonly string[]).includes(weekday))) return "invalid";
+  if (endDate !== null && !validEndpoint(endDate, "all-day")) return "invalid";
+  if (count !== null && (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > largestCount)) return "invalid";
+  return { frequency: known, weekdays, endDate, count };
+}
+
+/** A row's timing: a single event's start and end, and with them a series' event timezone and recurrence rule. */
+function rowTiming(row: EventRow): EventTiming | undefined {
+  const { kind, starts_at: startsAt, ends_at: endsAt, timezone } = row;
+  if ((kind !== "timed" && kind !== "all-day") || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind)) return undefined;
+  const recurrence = rowRecurrence(row);
+  if (recurrence === undefined) return { kind, startsAt, endsAt };
+  if (recurrence === "invalid" || (timezone !== null && typeof timezone !== "string")) return undefined;
+  // A timed series' occurrences are worked out in its event timezone, so a timed series that has none, or one
+  // this runtime does not know, cannot be read. A single timed event's timing does not depend on its timezone.
+  if (kind === "timed" && (timezone === null || !supportsEventTimezone(timezone))) return undefined;
+  return { kind, startsAt, endsAt, timezone, recurrence };
+}
+
+/** What a recurrence rule's columns hold, in their order: a single event's hold nothing. */
+function recurrenceColumns(recurrence: RecurrenceRule | undefined) {
+  return recurrence
+    ? [recurrence.frequency, recurrence.weekdays.length ? recurrence.weekdays.join(",") : null, recurrence.endDate, recurrence.count]
+    : [null, null, null, null];
 }
 
 function rowDetails({ title, notes, location }: EventRow): EventDetails | undefined {
@@ -84,7 +115,13 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       notes TEXT NOT NULL DEFAULT '',
       location TEXT NOT NULL DEFAULT '',
       timezone TEXT,
-      revision TEXT NOT NULL DEFAULT '${initialRevision}'
+      revision TEXT NOT NULL DEFAULT '${initialRevision}',
+      -- A series is an event with a recurrence rule: these four hold it, and a single event's hold nothing.
+      -- The weekdays of a weekly series are their English names in lower case, separated by commas.
+      recurrence_frequency TEXT CHECK (recurrence_frequency IN ('daily', 'weekly', 'monthly', 'yearly')),
+      recurrence_weekdays TEXT,
+      recurrence_end_date TEXT,
+      recurrence_count INTEGER
     ) STRICT;
     -- Deleted events are remembered indefinitely and never pruned (#24). A create request's id is the event's id
     -- and create forms never expire, so any finite retention reopens the window in which a delayed create retry
@@ -98,29 +135,40 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   if (!eventColumn.get("revision")) {
     database.exec(`ALTER TABLE native_calendar_events ADD COLUMN revision TEXT NOT NULL DEFAULT '${initialRevision}'`);
   }
+  if (!eventColumn.get("recurrence_frequency")) {
+    database.exec(`
+      ALTER TABLE native_calendar_events
+        ADD COLUMN recurrence_frequency TEXT CHECK (recurrence_frequency IN ('daily', 'weekly', 'monthly', 'yearly'));
+      ALTER TABLE native_calendar_events ADD COLUMN recurrence_weekdays TEXT;
+      ALTER TABLE native_calendar_events ADD COLUMN recurrence_end_date TEXT;
+      ALTER TABLE native_calendar_events ADD COLUMN recurrence_count INTEGER;
+    `);
+  }
   database.exec("COMMIT");
 
   const readSettings = database.prepare("SELECT visibility, wall_editing FROM native_calendar WHERE singleton = 1");
   const saveSettings = database.prepare("UPDATE native_calendar SET visibility = ?, wall_editing = ? WHERE singleton = 1");
 
-  // The events that overlap a period. Timing is stored as EventTiming describes, so an all-day event is compared
-  // with the period's dates and a timed event with its instants, and an event overlaps when it ends after the
-  // period begins.
+  const recurrenceRule = "recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count";
+  // The single events that overlap a period, and the series that start before it ends. Timing is stored as
+  // EventTiming describes, so an all-day event is compared with the period's dates and a timed event with its
+  // instants, and a single event overlaps when it ends after the period begins. When a series ends is for the
+  // event timing module to say, so the series that ended before the period are left out once the rows are read.
   const readEvents = database.prepare(`
-    SELECT id, kind, starts_at, ends_at, title, notes, location
+    SELECT id, kind, starts_at, ends_at, title, notes, location, timezone, ${recurrenceRule}
     FROM native_calendar_events
-    WHERE (kind = 'all-day' AND starts_at <= :lastDate AND ends_at > :firstDate)
-       OR (kind = 'timed' AND starts_at < :endsAt AND ends_at > :startsAt)
+    WHERE (kind = 'all-day' AND starts_at <= :lastDate AND (ends_at > :firstDate OR recurrence_frequency IS NOT NULL))
+       OR (kind = 'timed' AND starts_at < :endsAt AND (ends_at > :startsAt OR recurrence_frequency IS NOT NULL))
     ORDER BY starts_at, id
   `);
   const readEvent = database.prepare(`
-    SELECT kind, starts_at, ends_at, title, notes, location, timezone, revision
+    SELECT kind, starts_at, ends_at, title, notes, location, timezone, revision, ${recurrenceRule}
     FROM native_calendar_events WHERE id = ?
   `);
 
   const insertEvent = database.prepare(`
-    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, ${recurrenceRule}, revision)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE NOT EXISTS (SELECT 1 FROM native_calendar_deleted_events WHERE id = ?)
     ON CONFLICT (id) DO NOTHING
   `);
@@ -134,6 +182,7 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   const matchingEvent = database.prepare(`
     SELECT 1 FROM native_calendar_events
     WHERE id = ? AND kind = ? AND starts_at = ? AND ends_at = ? AND title = ? AND notes = ? AND location = ? AND timezone IS ?
+      AND recurrence_frequency IS ? AND recurrence_weekdays IS ? AND recurrence_end_date IS ? AND recurrence_count IS ?
   `);
 
   function settings(): CalendarSettings {
@@ -162,8 +211,8 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       }
       return { id, ...timing, ...details, timezone, revision };
     },
-    createEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent) {
-      const values = [id, kind, startsAt, endsAt, title, notes, location, timezone];
+    createEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence }: NativeEvent) {
+      const values = [id, kind, startsAt, endsAt, title, notes, location, timezone, ...recurrenceColumns(recurrence)];
       return insertEvent.run(...values, randomUUID(), id).changes === 1 || matchingEvent.get(...values) !== undefined;
     },
     updateEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent, revision: string) {
@@ -175,15 +224,19 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       rememberDeletedEvent.run(id);
       return true;
     },
-    /** The calendar as a wall display may see it: the events that overlap the period, in the order of their starts. */
-    wallView({ firstDate, lastDate, startsAt, endsAt }: Period): WallCalendar {
+    /**
+     * The calendar as a wall display may see it: the single events that overlap the period, and every series that
+     * starts before the period ends and has not ended before it begins, in the order of their starts.
+     */
+    wallView(period: Period): WallCalendar {
+      const { firstDate, lastDate, startsAt, endsAt } = period;
       const policy = settings();
       const { visibility } = policy;
       if (visibility === "hidden") return { canEdit: false, events: [] };
       const events: WallCalendarEvent[] = [];
       for (const row of readEvents.all({ firstDate, lastDate, startsAt, endsAt })) {
         const timing = rowTiming(row);
-        if (!timing) continue;
+        if (!timing || seriesEndsBefore(timing, period)) continue;
         if (visibility === "busy-only") {
           events.push({ visibility, ...timing });
           continue;

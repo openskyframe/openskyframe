@@ -20,32 +20,39 @@ function monthLink(date: Date, label: string) {
   return isCalendarMonth(month) ? `<a href="${wallCalendarUrl(month)}">${label}</a>` : "";
 }
 
+const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
+
 // A card is rendered once for each day its occurrence is shown on, so a linked card takes the day to keep its ids unique.
 function eventCard(
-  { event, startsAt, endsAt, clock }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
+  { event, startsAt, endsAt, clock, occurrenceDate }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
 ) {
-  const timing = clock ? `
+  const clockTimes = clock ? `
     <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
     <span aria-hidden="true">–</span>
     <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : "All day";
   if (event.visibility === "busy-only") {
-    return `<li><strong>Busy</strong><div class="event-timing">${timing}</div></li>`;
+    // A busy-only calendar shows time and availability: not that the time is part of a series.
+    return `<li><strong>Busy</strong><div class="event-timing">${clockTimes}</div></li>`;
   }
+  // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
+  const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
   const title = escapeHtml(event.title);
   const details = [event.location, event.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
   if (!link) {
     return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
   }
-  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month));
+  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month, occurrenceDate));
   if (!details) {
     return `<li><strong><a href="${href}">${title}</a></strong>
     <div class="event-timing">${timing}</div></li>`;
   }
   // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
   // The disclosure is named after its event by reference, so the title is written once.
-  const titleId = escapeHtml(`event-title-${event.id}-${link.date}`);
-  const disclosureId = escapeHtml(`event-disclosure-${event.id}-${link.date}`);
+  // Two occurrences of one series can be shown on the same day, so an occurrence's ids take its own date too.
+  const card = occurrenceDate === undefined ? `${event.id}-${link.date}` : `${event.id}-${occurrenceDate}-${link.date}`;
+  const titleId = escapeHtml(`event-title-${card}`);
+  const disclosureId = escapeHtml(`event-disclosure-${card}`);
   return `<li><strong><a id="${titleId}" href="${href}">${title}</a></strong>
     <div class="event-timing">${timing}</div>
     <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;

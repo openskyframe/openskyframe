@@ -20,6 +20,13 @@ export const wallHooks = {
   eventEditor: "data-event-editor",
   // A group of timing fields: its value is the event type it belongs to.
   eventKind: "data-event-kind",
+  // The add form's weekday checkboxes, in the order of the week from Sunday: shown for a weekly series.
+  recurrenceWeekdays: "data-recurrence-weekdays",
+  // The add form's fields about a series' end. Without a value: the whole group, shown for an event that repeats.
+  // With one: the field that belongs to that choice of Ends.
+  recurrenceEnd: "data-recurrence-end",
+  // The add form's message that some months have no occurrence, empty and hidden when the draft has no such month.
+  monthsWithoutOccurrence: "data-months-without-occurrence",
   // The edit form's fields, hidden once the event no longer exists.
   eventDraft: "data-event-draft",
   // The event as it is now, shown for review and replaced from a refused change.
@@ -37,6 +44,8 @@ export const wallHooks = {
   detailsRevision: "data-revision",
   detailsMonth: "data-month",
   detailsCanEdit: "data-can-edit",
+  // Only on the details of an occurrence of a series: the date that identifies the occurrence.
+  detailsOccurrence: "data-occurrence",
 
   // Pages shown to a display without access: any kept snapshot is cleared.
   clearCalendarSnapshot: "data-clear-calendar-snapshot",
@@ -65,6 +74,17 @@ export const wallFormFields = {
   revision: "revision",
   // The event type control of the add and edit forms, which decides the timing fields that are shown.
   kind: "kind",
+  // The start of a timed event and the date of an all-day event, from which the add form's script reads the
+  // start date that a series repeats from.
+  startsAt: "startsAt",
+  date: "date",
+  // The recurrence controls of the add form: how often the event repeats, the weekdays of a weekly series, how the
+  // series ends, and the end date or the number of occurrences that choice asks for.
+  repeats: "repeats",
+  weekdays: "weekdays",
+  ends: "ends",
+  endDate: "endDate",
+  count: "count",
   // The connect page's server address field, which is offered the address the wall display last used.
   serverUrl: "serverUrl",
 } as const;

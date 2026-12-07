@@ -4,7 +4,7 @@ import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
-  newWallEventPath, wallCalendarPath, wallCalendarUrl, wallConnectPath, wallEventDeletePath, wallEventDetailsPath,
+  newWallEventPath, occurrenceParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath, wallEventDeletePath, wallEventDetailsPath,
   wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath, wallScriptPath, wallSnapshotPath,
   wallSnapshotWorkerPath,
 } from "./browser/wall-addresses.ts";
@@ -13,7 +13,7 @@ import {
   editEventPage, isEventRequestId, newEventPage, readEventFields, savedEventFields, validateEvent, wallEventDeletionPage,
   wallEventDetailsPage, type EventView,
 } from "./event-editor.ts";
-import { supportsEventEditing } from "./event-timing.ts";
+import { occurrenceOn, supportsEventEditing } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
@@ -217,7 +217,22 @@ export function openAdministration({ directory, origin }: { directory: string; o
   }
 
   type WallEventAccess = ReturnType<typeof store.readWallEvent>;
-  type ReadableWallEvent = Exclude<WallEventAccess, { status: "unpaired" | "restricted" }>;
+  type StoredWallEvent = Exclude<WallEventAccess, { status: "unpaired" | "restricted" }>;
+  /** A visible series is read with the occurrence that was asked about. A single event has none. */
+  type ReadableWallEvent = StoredWallEvent & { occurrence?: EventView["occurrence"] };
+
+  /**
+   * What was asked about, given the occurrence date the request named. A series is asked about one occurrence at
+   * a time, so without the date of one of its occurrences there is nothing to show: it is answered as missing.
+   * A single event is its own occurrence, and whatever date the request names is ignored.
+   */
+  function withOccurrence<Access extends WallEventAccess>(access: Access, date: string | null) {
+    if (access.status !== "visible" || !access.event.recurrence) return access;
+    const occurrence = occurrenceOn(access.event, date ?? "");
+    return occurrence
+      ? { ...access, occurrence: { date: date ?? "", ...occurrence } }
+      : { status: "missing", canEdit: access.canEdit } as const;
+  }
   type WallEventChange = ReturnType<typeof store.updateWallEvent>;
 
   interface SavedEventRequest {
@@ -238,7 +253,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const id = url.searchParams.get("event") ?? "";
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const acceptsJson = request.headers.get("accept") === "application/json";
-    const access = store.readWallEvent(display, id);
+    const access = withOccurrence(store.readWallEvent(display, id), url.searchParams.get(occurrenceParameter));
     if (access.status === "unpaired") return form ? restrictedEvent(month) : redirect(wallPairingPath);
     if (access.status === "restricted") return restrictedEvent(month);
     return respond({
@@ -252,7 +267,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
 
   function showWallEvent({ timezone, month }: SavedEventRequest, access: ReadableWallEvent) {
     return access.status === "visible"
-      ? wallHtml(wallEventDetailsPage({ event: access.event, householdTimezone: timezone, month }, access.canEdit))
+      ? wallHtml(wallEventDetailsPage({ event: access.event, householdTimezone: timezone, month, occurrence: access.occurrence }, access.canEdit))
       : missingEvent(month);
   }
 
@@ -261,6 +276,12 @@ export function openAdministration({ directory, origin }: { directory: string; o
       const { timezone, month } = opened;
       if (!access.canEdit) return readOnlyCalendar(month);
       if (access.status === "missing") return missingEvent(month);
+      // The edit form and the delete confirmation are a single event's. An occurrence of a series has neither yet.
+      if (access.occurrence) {
+        return wallHtml(adminPage("Changes to a series are unavailable", `
+          <p>An occurrence of a series cannot be changed or removed here yet.</p>
+          <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
+      }
       return respond(opened, { event: access.event, householdTimezone: timezone, month });
     };
   }
@@ -350,8 +371,9 @@ export function openAdministration({ directory, origin }: { directory: string; o
       if (!view) {
         return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
       }
-      const { calendar, event } = view;
+      const { calendar } = view;
       if (refreshingSnapshot) {
+        const event = view.event && withOccurrence(view.event, url.searchParams.get(occurrenceParameter));
         const eventState: SnapshotEventState | undefined = event?.status === "visible"
           ? event.event.revision === url.searchParams.get("revision") ? "current" : "changed"
           : event?.status;
