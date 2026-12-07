@@ -172,12 +172,13 @@ if (liveView && "serviceWorker" in navigator) {
     else location.reload();
   }
 
-  function showEditorStatus(message, blocked = message !== "", needsReview = false) {
+  function showEditorStatus(message, blocked = message !== "", needsReview = false, offerReturn = false) {
     if (!saveButton) return;
     saveButton.disabled = blocked;
     saveButton.textContent = needsReview ? "Review current event" : submitLabel;
     saveButton.formNoValidate = needsReview;
     editorStatus.querySelector("span").textContent = message;
+    editorStatus.querySelector("[data-return-to-calendar]").hidden = !offerReturn;
     editorStatus.hidden = message === "";
   }
 
@@ -234,7 +235,7 @@ if (liveView && "serviceWorker" in navigator) {
       } else if (wallMutation) {
         showEventPanels(snapshot.eventState !== "missing", snapshot.eventState === "current");
         if (snapshot.eventState === "missing") {
-          showEditorStatus("Event no longer available. Return to the calendar.");
+          showEditorStatus("Event no longer available.", true, false, true);
         } else if (snapshot.canEdit !== true) {
           showEditorStatus("Calendar is read-only. " + action + " is unavailable.");
         } else if (snapshot.eventState === "changed") {
