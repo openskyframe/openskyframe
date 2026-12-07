@@ -238,7 +238,7 @@ if (liveView && "serviceWorker" in navigator) {
         } else if (snapshot.canEdit !== true) {
           showEditorStatus("Calendar is read-only. " + action + " is unavailable.");
         } else if (snapshot.eventState === "changed") {
-          showEditorStatus("Another wall changed this event.", false, true);
+          showEditorStatus("Another wall display changed this event.", false, true);
         } else {
           showEditorStatus("");
         }
