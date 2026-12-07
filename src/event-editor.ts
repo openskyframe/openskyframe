@@ -204,6 +204,8 @@ function timezoneChoiceOption(drafted: string, offered: string[], editing: boole
 
 // A recurrence control is a frequent control on a touch screen, so it is 48 px high where the page's fields are 44 px.
 const touchSized = 'style="min-height:48px"';
+// A field that the form's script hides is wrapped: the page's styles lay a label out as a grid, hidden or not.
+const belowField = 'style="margin-top:10px"';
 
 function choices(offered: Record<string, string>, chosen: string) {
   return Object.entries(offered).map(([value, label]) =>
@@ -234,8 +236,8 @@ function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
         <label>Ends<select name="${wallFormFields.ends}" ${touchSized}>
         ${choices({ never: "Never", "on-date": "On a date", "after-count": "After a number of occurrences" }, ends)}
         </select></label>
-        <label ${wallHooks.recurrenceEnd}="on-date">End date<input type="date" name="${wallFormFields.endDate}" ${touchSized} value="${escapeHtml(endDate)}"></label>
-        <label ${wallHooks.recurrenceEnd}="after-count">Number of occurrences<input type="number" name="${wallFormFields.count}" min="1" max="999" step="1" inputmode="numeric" ${touchSized} value="${escapeHtml(count)}"></label>
+        <div ${wallHooks.recurrenceEnd}="on-date" ${belowField}><label>End date<input type="date" name="${wallFormFields.endDate}" ${touchSized} value="${escapeHtml(endDate)}"></label></div>
+        <div ${wallHooks.recurrenceEnd}="after-count" ${belowField}><label>Number of occurrences<input type="number" name="${wallFormFields.count}" min="1" max="999" step="1" inputmode="numeric" ${touchSized} value="${escapeHtml(count)}"></label></div>
       </fieldset>`;
 }
 

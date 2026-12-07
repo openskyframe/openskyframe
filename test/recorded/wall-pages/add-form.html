@@ -109,8 +109,8 @@
         <option value="on-date">On a date</option>
         <option value="after-count">After a number of occurrences</option>
         </select></label>
-        <label data-recurrence-end="on-date">End date<input type="date" name="endDate" style="min-height:48px" value=""></label>
-        <label data-recurrence-end="after-count">Number of occurrences<input type="number" name="count" min="1" max="999" step="1" inputmode="numeric" style="min-height:48px" value=""></label>
+        <div data-recurrence-end="on-date" style="margin-top:10px"><label>End date<input type="date" name="endDate" style="min-height:48px" value=""></label></div>
+        <div data-recurrence-end="after-count" style="margin-top:10px"><label>Number of occurrences<input type="number" name="count" min="1" max="999" step="1" inputmode="numeric" style="min-height:48px" value=""></label></div>
       </fieldset>
       <label>Location<input name="location" maxlength="160" value=""></label>
       <label>Notes<textarea name="notes" rows="3" maxlength="500">

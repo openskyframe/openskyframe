@@ -637,7 +637,7 @@ const seriesRows: SeriesRow[] = [
     starts: ["2027-05-22T04:00:00.000Z"], shownOn: [["2027-05-22"]],
   },
   // A period far from the series' first occurrence. Each of these is answered from the period, not by stepping
-  // through the occurrences since the first: a row that did would run for minutes.
+  // through the occurrences since the first. The test after the table asks it of enough series to show the difference.
   {
     name: "a daily series is answered for a month 500 years after it began",
     event: dailyUtc(), householdTimezone: "UTC", period: ["2527-03-01", "2527-03-31"], starts: on("2527-03", daysFrom(1, 31), "09:00"),
@@ -708,6 +708,26 @@ for (const row of seriesRows) {
     }
   });
 }
+
+// Stepping from each series' first occurrence would take some three million steps for each of these series, and
+// several billion in all: the test would not finish within the limit the suite is run under.
+test("occurrences for the last month a wall display can show are worked out from that month, however long the series have run", () => {
+  const sinceTheYear1000 = [
+    ...Array.from({ length: 2000 }, () => allDaySeries("1000-01-01", "1000-01-02", rule("daily"))),
+    ...Array.from({ length: 2000 }, () => allDaySeries("1000-01-01", "1000-01-02", rule("weekly", undefined, ["saturday"]))),
+    ...Array.from({ length: 2000 }, () => allDaySeries("1000-01-31", "1000-02-01", rule("monthly"))),
+    ...Array.from({ length: 2000 }, () => allDaySeries("1004-02-29", "1004-03-01", rule("yearly"))),
+    ...Array.from({ length: 100 }, () => timedSeries("1000-01-01T10:00:00.000Z", "1000-01-01T11:00:00.000Z", "America/Chicago", rule("daily"))),
+    ...Array.from({ length: 100 }, () => timedSeries("1000-01-01T10:00:00.000Z", "1000-01-01T11:00:00.000Z", "Australia/Lord_Howe", rule("daily", { count: 999 }))),
+  ];
+
+  const occurrences = occurrencesIn(sinceTheYear1000, householdPeriod(...lastMonth, "UTC"));
+
+  // Daily on December 1 to 30, weekly on five Wednesdays and four Saturdays, and nothing on the 31st or on
+  // February 29, for the all-day series; daily on 31 dates for the timed series with no end, and none for those that ended.
+  assert.equal(occurrences.length, 2000 * 30 + 2000 * 9 + 100 * 31);
+  assert.equal(occurrences.at(-1)?.occurrenceDate, "9999-12-31");
+});
 
 test("the same stored timed series read with two household timezones has the same instants, and an occurrence on a different household date", () => {
   const inChicago = occurrencesIn([lesson], householdPeriod(...june, "America/Chicago"));
@@ -1252,10 +1272,10 @@ const ruleTextRows: { name: string; series: EventTiming; text: string | undefine
     text: "Every week on Monday and Wednesday, until June 30, 2027",
   },
   {
-    name: "weekly names the first occurrence's weekday in the event timezone, and the weekdays from Monday",
+    name: "weekly names the first occurrence's weekday in the event timezone, and the weekdays in the order of the week from Sunday",
     // 8:00 AM on Friday June 11 in Australia/Sydney is still Thursday in UTC.
     series: timedSeries("2027-06-10T22:00:00.000Z", "2027-06-10T23:00:00.000Z", "Australia/Sydney", rule("weekly", undefined, ["sunday", "tuesday"])),
-    text: "Every week on Tuesday, Friday, and Sunday",
+    text: "Every week on Sunday, Tuesday, and Friday",
   },
   { name: "monthly", series: rent(), text: "Every month on the 15th" },
   {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
-  recurrenceFrequencies, seriesEndsBefore, weekdayNames, type EventTiming, type Period, type RecurrenceRule, type Weekday,
+  largestCount, recurrenceFrequencies, seriesEndsBefore, weekdayNames, type EventTiming, type Period, type RecurrenceRule, type Weekday,
 } from "./event-timing.ts";
 
 export const calendarVisibilityLabels = {
@@ -64,7 +64,7 @@ function rowRecurrence(row: EventRow): RecurrenceRule | undefined | "invalid" {
   const known = recurrenceFrequencies.find((offered) => offered === frequency);
   if (!known || !weekdays.every((weekday): weekday is Weekday => (weekdayNames as readonly string[]).includes(weekday))) return "invalid";
   if (endDate !== null && !validEndpoint(endDate, "all-day")) return "invalid";
-  if (count !== null && (typeof count !== "number" || !Number.isInteger(count) || count < 1)) return "invalid";
+  if (count !== null && (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > largestCount)) return "invalid";
   return { frequency: known, weekdays, endDate, count };
 }
 

@@ -1136,6 +1136,59 @@ test("a series cannot be changed or deleted through a single event's edit form o
   assert.deepEqual(storedEvents(directory), before);
 });
 
+test("the add form posted without JavaScript saves the same series as the form its script has tidied", async (t) => {
+  const { post, wall, directory, app } = await nativeEventFixture(t);
+  const rule = (title: string) => {
+    const { recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count, starts_at, ends_at } =
+      storedEvents(directory).find((event) => event.title === title) ?? {};
+    return { recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count, starts_at, ends_at };
+  };
+  const send = (fields: Record<string, string>, weekdays: string[]) => app.handle(new Request(origin + "/wall/events", {
+    method: "POST", headers: { Origin: origin, Cookie: wall }, body: multipleValues(fields, "weekdays", weekdays),
+  }));
+
+  // Without JavaScript every control is posted: an empty end date beside the count, and the start date's weekday
+  // only if the person ticked it. With it, the hidden controls are disabled and the start date's weekday is too.
+  assert.equal((await send({
+    ...lessonDraft, title: "Without JavaScript", requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+    date: "2027-06-10", repeats: "weekly", ends: "after-count", endDate: "", count: "8",
+  }, ["monday", "thursday"])).status, 303);
+  assert.equal((await send({
+    ...lessonDraft, title: "With JavaScript", requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", repeats: "weekly", ends: "after-count", count: "8",
+  }, ["monday"])).status, 303);
+  // Without JavaScript a field of a choice that was not made can hold anything: it is not read.
+  assert.equal((await post("/wall/events", {
+    ...lessonDraft, title: "Stray fields", requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+    repeats: "daily", weekdays: "someday", ends: "never", endDate: "not a date", count: "0",
+  }, wall)).status, 303);
+  assert.equal((await post("/wall/events", {
+    ...lessonDraft, title: "Not repeating", requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4",
+    repeats: "none", weekdays: "someday", ends: "after-count", endDate: "not a date", count: "0",
+  }, wall)).status, 303);
+
+  assert.deepEqual(rule("Without JavaScript"), rule("With JavaScript"));
+  assert.equal(rule("With JavaScript").recurrence_weekdays, "monday,thursday");
+  assert.equal(rule("With JavaScript").recurrence_count, 8);
+  assert.deepEqual(rule("Stray fields"), { ...rule("With JavaScript"), recurrence_frequency: "daily", recurrence_weekdays: null, recurrence_count: null });
+  assert.deepEqual(rule("Not repeating"), { ...rule("Stray fields"), recurrence_frequency: null });
+});
+
+test("the edit form of a single event leaves it a single event, whatever recurrence fields are posted with it", async (t) => {
+  const { send, post, wall, directory, original } = await nativeEventFixture(t);
+  const address = `/wall/events/edit?event=${original.requestId}&month=2027-05`;
+  const revision = (await (await send(address, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
+
+  const saved = await post(address, {
+    month: "2027-05", event: original.requestId, revision, kind: "all-day", title: "Family picnic", date: "2027-05-15",
+    repeats: "daily", ends: "after-count", count: "5",
+  }, wall);
+
+  assert.equal(saved.status, 303);
+  const stored = storedEvents(directory).find(({ title }) => title === "Family picnic");
+  assert.deepEqual([stored?.starts_at, stored?.recurrence_frequency, stored?.recurrence_count], ["2027-05-15", null, null]);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-05", wall)).text(), "Family picnic"), ["2027-05-15"]);
+});
+
 test("with a start date on the 31st and Monthly chosen, the editor's message about months without an occurrence is present", async (t) => {
   const { send, post, wall } = await nativeEventFixture(t);
   const message = /<p class="help" role="status" data-months-without-occurrence>Some months have no 31st\. This series does not occur in those months\.<\/p>/;
@@ -1178,8 +1231,8 @@ test("the add form offers the recurrence controls, each with its own accessible 
   assert.deepEqual(Array.from(add.match(/<label>Ends<select name="ends"[^>]*>(.*?)<\/select>/s)?.[1].matchAll(/<option value="([^"]+)"( selected)?>([^<]+)</g) ?? [],
     ([, value, selected, label]) => [value, label, selected !== undefined]),
     [["never", "Never", true], ["on-date", "On a date", false], ["after-count", "After a number of occurrences", false]]);
-  assert.match(add, /<label[^>]*>End date<input type="date" name="endDate"/);
-  assert.match(add, /<label[^>]*>Number of occurrences<input type="number" name="count" min="1" max="999"/);
+  assert.match(add, /<label>End date<input type="date" name="endDate"/);
+  assert.match(add, /<label>Number of occurrences<input type="number" name="count" min="1" max="999"/);
   assert.doesNotMatch(add, /name="(?:dayOfMonth|monthDay|interval)"/);
   assert.doesNotMatch(edit, /name="(?:repeats|weekdays|ends|endDate|count|password)"|Repeats|Weekdays/);
 });

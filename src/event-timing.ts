@@ -442,9 +442,8 @@ export function recurrenceRuleText(series: EventTiming, householdTimezone: strin
   let repeats = "Every day";
   if (rule.frequency === "weekly") {
     const selected = new Set([weekdayOf(firstDay), ...rule.weekdays.map((weekday) => weekdayNames.indexOf(weekday))]);
-    // Read from Monday: the day counted as four, January 5, 1970, was one.
-    const names = [1, 2, 3, 4, 5, 6, 0].filter((weekday) => selected.has(weekday))
-      .map((weekday) => weekdayName.format((weekday + 3) * day));
+    // In the order of the week as the month view lays it out, from Sunday: the day counted as three, January 4, 1970, was one.
+    const names = weekdayNames.flatMap((_, weekday) => selected.has(weekday) ? [weekdayName.format((weekday + 3) * day)] : []);
     repeats = `Every week on ${listed.format(names)}`;
   } else if (rule.frequency === "monthly") {
     const dayOfMonth = first.getUTCDate();
@@ -488,6 +487,9 @@ function isFrequency(value: string): value is RecurrenceRule["frequency"] {
   return (recurrenceFrequencies as readonly string[]).includes(value);
 }
 
+/** The most occurrences a series with a count can have. */
+export const largestCount = 999;
+
 /** The fewest days from one occurrence to the next that a rule can produce. */
 function shortestGapDays({ frequency, weekdays }: RecurrenceRule) {
   if (frequency === "daily") return 1;
@@ -519,7 +521,7 @@ function recurrenceFromFields(
     if (dayOf(endDate) < dayOf(firstDate)) return { error: "The series cannot end before its first occurrence." };
     rule.endDate = endDate;
   } else if (ends === "after-count") {
-    if (!/^[1-9]\d{0,2}$/.test(count)) return { error: "Enter a number of occurrences from 1 to 999." };
+    if (!/^[1-9]\d{0,2}$/.test(count)) return { error: `Enter a number of occurrences from 1 to ${largestCount}.` };
     rule.count = Number(count);
   } else if (ends !== "never") {
     return { error: "Choose when the series ends." };
