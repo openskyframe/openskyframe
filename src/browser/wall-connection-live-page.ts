@@ -47,10 +47,16 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   let latestRequest = 0;
   let stopWaiting = (): void => undefined;
 
+  /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
+  function startLeaving() {
+    leaving = true;
+    stopWaiting();
+    page.hide();
+  }
+
   /** Replaces the page with the one at `url`, or with the server's current answer for its own address. */
   function leave(url?: string) {
-    leaving = true;
-    page.hide();
+    startLeaving();
     if (url === undefined) page.reload();
     else page.goTo(url);
   }
@@ -67,8 +73,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
 
   /** The pairing was revoked: nothing of the calendar may remain on screen or in storage when the pairing page opens. */
   async function returnToPairing() {
-    leaving = true;
-    page.hide();
+    startLeaving();
     await snapshots.clearDisconnected(true);
     page.goTo(wallPairingPath);
   }
@@ -146,10 +151,9 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
           // Whatever is in flight was asked before the connection went and must not be applied after it.
           latestRequest++;
           loseConnection();
-          // A page that leaves asks no more. One that stays asks as soon as it does after a failed request; a request
-          // in flight sets that wait as it settles.
-          if (leaving) stopWaiting();
-          else if (!asking) waitForNextRequest();
+          // A page that stays asks as soon as it does after a failed request; a request in flight sets that wait as
+          // it settles.
+          if (!leaving && !asking) waitForNextRequest();
         }
       });
       refresh();

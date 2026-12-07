@@ -370,60 +370,6 @@ test("a form the browser puts away is hidden, and one restored from the back-for
   assert.deepEqual(told(moments), ["reveal", "show form", "hide", "hide", "reload"]);
 });
 
-test("a reply that arrives after a form was restored from the back-forward cache changes neither storage nor the form, and nothing more is asked", async () => {
-  const { display, network, page, form, moments } = await connectedForm();
-  display.clock.advance(15_000);
-  await settled();
-  page.putAway();
-  page.restore();
-  const storedOnRestore = new Map(display.storage.entries);
-
-  network.requests[1].reply(200, snapshotReply({ canEdit: false, eventState: "current" }, noon + 15_000));
-  await settled();
-  assert.equal(display.clock.waiting(), 0);
-  display.clock.advance(60_000);
-  await settled();
-
-  assert.deepEqual(display.storage.entries, storedOnRestore);
-  assert.deepEqual(form.shown, savingAllowed);
-  assert.deepEqual(told(moments), ["reveal", "show form", "hide", "hide", "reload"]);
-  assert.equal(network.requests.length, 2);
-});
-
-test("a form that goes offline with no snapshot request in flight asks 3 seconds after the signal and 3 seconds after each failure, until a reply enables saving", async () => {
-  const { display, network, form } = await connectedForm();
-  display.clock.advance(5_000);
-  await settled();
-
-  network.goOffline();
-  assert.deepEqual(form.shown, connectionLost);
-
-  display.clock.advance(2_999);
-  await settled();
-  assert.equal(network.requests.length, 1);
-  display.clock.advance(1);
-  await settled();
-  assert.equal(network.requests.length, 2);
-  network.requests[1].fail();
-  await settled();
-  display.clock.advance(3_000);
-  await settled();
-  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000]);
-  assert.deepEqual(form.shown, connectionLost);
-
-  network.requests[2].reply(200, snapshotReply({ eventState: "current" }, noon + 11_000));
-  await settled();
-  assert.deepEqual(form.shown, savingAllowed);
-
-  // With saving enabled again the form is back to asking every 15 seconds.
-  display.clock.advance(14_999);
-  await settled();
-  assert.equal(network.requests.length, 3);
-  display.clock.advance(1);
-  await settled();
-  assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000, noon + 26_000]);
-});
-
 test("coming online makes a form ask at once", async () => {
   const { display, network, form } = await connectedForm();
   network.goOffline();

@@ -459,25 +459,6 @@ test("a month view the browser puts away is hidden, and one restored from the ba
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "hide", "reload"]);
 });
 
-test("a reply that arrives after a month view was restored from the back-forward cache changes neither storage nor the page, and nothing more is asked", async () => {
-  const { display, network, page, moments } = await refreshedMonthView();
-  display.clock.advance(15_000);
-  await settled();
-  page.putAway();
-  page.restore();
-  const storedOnRestore = new Map(display.storage.entries);
-
-  network.requests[1].reply(200, snapshotReply(juneWithSwimming, noon + 15_000, "revision-2"));
-  await settled();
-  assert.equal(display.clock.waiting(), 0);
-  display.clock.advance(60_000);
-  await settled();
-
-  assert.deepEqual(display.storage.entries, storedOnRestore);
-  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "hide", "reload"]);
-  assert.equal(network.requests.length, 2);
-});
-
 // Pinned as it is today, though the server did answer: see the ticket report.
 test("a snapshot reply that cannot be read is treated as a lost connection", async () => {
   const { display, network, moments } = await refreshedMonthView();
@@ -1048,5 +1029,110 @@ for (const { view, told, requests } of everyView) {
     assert.deepEqual(outcome.requests, requests);
     // What the module kept went to the storage adapter, which is the only storage there was.
     assert.equal(outcome.kept.includes(snapshotKey), told.includes(disconnectedJune) || told.includes("show form"));
+  });
+}
+
+// The kinds that stay current by asking for snapshots: the month view, event details and the forms.
+const livePages = everyView.filter(({ requests }) => requests[0]?.startsWith("/wall/snapshot"));
+/** A snapshot reply that would change a live page of any kind, were it applied. */
+const changedReply = { ...snapshotReply(juneWithSwimming, noon + 15_000, "revision-2"), canEdit: false, eventState: "changed" };
+
+/** Opens a live page on a new wall display and answers its first snapshot request with what the page already shows. */
+async function connectedLivePage(view: object) {
+  const storage = inMemoryStorage();
+  const clock = inMemoryClock(noon);
+  const network = inMemoryNetwork(clock);
+  const page = inMemoryPage(view as Parameters<typeof inMemoryPage>[0]);
+  connectWallDisplay({ storage, clock, network, page });
+  await settled();
+  network.requests[0].reply(200, { ...snapshotReply(june, noon), eventState: "current" });
+  await settled();
+  return { storage, clock, network, page };
+}
+
+for (const { view } of livePages) {
+  const kind = (view as { kind: string }).kind;
+
+  test(`a page of kind "${kind}" restored from the back-forward cache with no snapshot request in flight leaves no timer waiting and asks nothing more`, async () => {
+    const { clock, network, page } = await connectedLivePage(view);
+    clock.advance(5_000);
+    await settled();
+
+    page.putAway();
+    page.restore();
+
+    assert.deepEqual(page.instructions.slice(-3), ["hide", "hide", "reload"]);
+    assert.equal(clock.waiting(), 0);
+    clock.advance(60_000);
+    await settled();
+    assert.equal(network.requests.length, 1);
+  });
+
+  test(`a reply that arrives after a page of kind "${kind}" was restored from the back-forward cache changes neither storage nor the page, and nothing more is asked`, async () => {
+    const { storage, clock, network, page } = await connectedLivePage(view);
+    clock.advance(15_000);
+    await settled();
+    page.putAway();
+    page.restore();
+    const storedOnRestore = new Map(storage.entries);
+    const toldOnRestore = [...page.instructions];
+    const shownOnRestore = page.form.shown;
+    assert.deepEqual(toldOnRestore.slice(-3), ["hide", "hide", "reload"]);
+
+    network.requests[1].reply(200, changedReply);
+    await settled();
+    assert.equal(clock.waiting(), 0);
+    clock.advance(60_000);
+    await settled();
+
+    assert.deepEqual(storage.entries, storedOnRestore);
+    assert.deepEqual(page.instructions, toldOnRestore);
+    assert.deepEqual(page.form.shown, shownOnRestore);
+    assert.equal(network.requests.length, 2);
+  });
+}
+
+// The forms stay on screen through a lost connection. The delete confirmation is a form with another word.
+for (const [name, action, address] of [
+  ["an edit form", "Saving", "/wall/events/edit"],
+  ["a delete confirmation", "Deleting", "/wall/events/delete"],
+] as const) {
+  test(`${name} that goes offline with no snapshot request in flight asks 3 seconds after the signal and 3 seconds after each failure, until a reply enables ${action.toLowerCase()}`, async () => {
+    const { clock, network, page } = await connectedLivePage({ kind: "form", action, month: "2027-06", event: "event-7", address });
+    const allowed = page.form.shown;
+    assert.equal(allowed?.canSubmit, true);
+    const connectionLost = {
+      ...allowed, message: `Calendar connection lost. ${action} is unavailable.`, canSubmit: false, showsCurrentEvent: false,
+    };
+    clock.advance(5_000);
+    await settled();
+
+    network.goOffline();
+    assert.deepEqual(page.form.shown, connectionLost);
+
+    clock.advance(2_999);
+    await settled();
+    assert.equal(network.requests.length, 1);
+    clock.advance(1);
+    await settled();
+    assert.equal(network.requests.length, 2);
+    network.requests[1].fail();
+    await settled();
+    clock.advance(3_000);
+    await settled();
+    assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000]);
+    assert.deepEqual(page.form.shown, connectionLost);
+
+    network.requests[2].reply(200, { ...snapshotReply(june, noon + 11_000), eventState: "current" });
+    await settled();
+    assert.deepEqual(page.form.shown, allowed);
+
+    // With the button enabled again the form is back to asking every 15 seconds.
+    clock.advance(14_999);
+    await settled();
+    assert.equal(network.requests.length, 3);
+    clock.advance(1);
+    await settled();
+    assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000, noon + 26_000]);
   });
 }
