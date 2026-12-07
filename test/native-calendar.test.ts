@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { householdPeriod } from "../src/event-timing.ts";
+import { householdPeriod, occurrencesIn, type RecurrenceRule } from "../src/event-timing.ts";
 import { prepareNativeCalendar, type NativeEvent } from "../src/native-calendar.ts";
 
 function nativeCalendarFixture(t: TestContext) {
   const database = new DatabaseSync(":memory:");
   t.after(() => database.close());
   const nativeCalendar = prepareNativeCalendar(database);
-  function store(id: string, kind: NativeEvent["kind"], startsAt: string, endsAt: string) {
-    const timezone = kind === "timed" ? "America/Chicago" : null;
-    assert.ok(nativeCalendar.createEvent({ id, kind, startsAt, endsAt, title: id, notes: "", location: "", timezone }));
+  function store(id: string, kind: NativeEvent["kind"], startsAt: string, endsAt: string, recurrence?: RecurrenceRule, eventTimezone = "America/Chicago") {
+    const timezone = kind === "timed" ? eventTimezone : null;
+    assert.ok(nativeCalendar.createEvent({
+      id, kind, startsAt, endsAt, title: id, notes: "", location: "", timezone, ...(recurrence ? { recurrence } : {}),
+    }));
   }
-  return { nativeCalendar, store };
+  return { database, nativeCalendar, store };
 }
 
 // June 2027 in America/Chicago runs from 05:00 UTC on June 1 to 05:00 UTC on July 1.
@@ -117,4 +119,204 @@ test("the native calendar answers the first and the last month a wall display ca
   assert.deepEqual(ids("9999-12-01", "9999-12-31", "America/Chicago"),
     ["all-day-december-30-of-9999", "timed-last-of-9999", "timed-late-on-last-of-9999"]);
   assert.deepEqual(ids("9999-12-01", "9999-12-31", "Australia/Sydney"), ["all-day-december-30-of-9999", "timed-last-of-9999"]);
+});
+
+function rule(frequency: RecurrenceRule["frequency"], end: { endDate: string } | { count: number } | undefined = undefined, weekdays: RecurrenceRule["weekdays"] = []): RecurrenceRule {
+  return { frequency, weekdays, endDate: null, count: null, ...end };
+}
+
+test("the native calendar stores a series as the same event with its recurrence rule, and reads a single event back with none", (t) => {
+  const { nativeCalendar, store } = nativeCalendarFixture(t);
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly", { endDate: "2027-12-23" }, ["monday", "thursday"]));
+  store("birthday", "all-day", "2027-06-21", "2027-06-22", rule("yearly"));
+  store("rent", "timed", "2027-06-15T14:00:00.000Z", "2027-06-15T15:00:00.000Z", rule("monthly", { count: 12 }));
+  store("walk", "all-day", "2027-06-01", "2027-06-02", rule("daily"));
+  store("dentist", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z");
+
+  assert.deepEqual(nativeCalendar.findEvent("lesson")?.recurrence, rule("weekly", { endDate: "2027-12-23" }, ["monday", "thursday"]));
+  assert.deepEqual(nativeCalendar.findEvent("birthday")?.recurrence, rule("yearly"));
+  assert.deepEqual(nativeCalendar.findEvent("rent")?.recurrence, rule("monthly", { count: 12 }));
+  assert.deepEqual(nativeCalendar.findEvent("walk")?.recurrence, rule("daily"));
+  const { revision, ...dentist } = nativeCalendar.findEvent("dentist") ?? {};
+  assert.deepEqual(dentist, {
+    id: "dentist", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z",
+    title: "dentist", notes: "", location: "", timezone: "America/Chicago",
+  });
+});
+
+test("a repeat of the request that created a series is the same series, and the same request with another recurrence rule is not", (t) => {
+  const { nativeCalendar } = nativeCalendarFixture(t);
+  const walk: NativeEvent = {
+    id: "walk", kind: "all-day", startsAt: "2027-06-01", endsAt: "2027-06-02", title: "Walk", notes: "", location: "", timezone: null,
+    recurrence: rule("weekly", { count: 10 }, ["tuesday", "friday"]),
+  };
+
+  assert.equal(nativeCalendar.createEvent(walk), true);
+  assert.equal(nativeCalendar.createEvent(walk), true);
+  assert.equal(nativeCalendar.createEvent({ ...walk, recurrence: rule("weekly", { count: 11 }, ["tuesday", "friday"]) }), false);
+  assert.equal(nativeCalendar.createEvent({ ...walk, recurrence: rule("weekly", { count: 10 }, ["tuesday"]) }), false);
+  assert.equal(nativeCalendar.createEvent({ ...walk, recurrence: undefined }), false);
+  assert.deepEqual(nativeCalendar.findEvent("walk")?.recurrence, rule("weekly", { count: 10 }, ["tuesday", "friday"]));
+});
+
+test("events stored before series existed are read back unchanged, as single events", (t) => {
+  // The events table as it was before this work: no column of a recurrence rule.
+  const database = new DatabaseSync(":memory:");
+  t.after(() => database.close());
+  database.exec(`
+    CREATE TABLE native_calendar_events (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('timed', 'all-day')),
+      starts_at TEXT NOT NULL,
+      ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      timezone TEXT,
+      revision TEXT NOT NULL DEFAULT 'initial'
+    ) STRICT;
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision)
+    VALUES ('dentist', 'timed', '2027-06-10T19:00:00.000Z', '2027-06-10T20:00:00.000Z', 'Dentist', 'Bring forms', 'Main Street', 'America/Chicago', 'r1'),
+           ('old-timed', 'timed', '2027-06-11T19:00:00.000Z', '2027-06-11T20:00:00.000Z', 'Before event timezones', '', '', NULL, 'initial'),
+           ('holiday', 'all-day', '2027-06-21', '2027-06-22', 'School holiday', '', '', NULL, 'r2');
+  `);
+  const before = database.prepare("SELECT id, kind, starts_at, ends_at, title, notes, location, timezone, revision FROM native_calendar_events ORDER BY id").all();
+
+  const nativeCalendar = prepareNativeCalendar(database);
+  // Opening the same household again changes nothing more.
+  prepareNativeCalendar(database);
+
+  assert.deepEqual(database.prepare("SELECT id, kind, starts_at, ends_at, title, notes, location, timezone, revision FROM native_calendar_events ORDER BY id").all(), before);
+  assert.deepEqual(nativeCalendar.findEvent("dentist"), {
+    id: "dentist", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z",
+    title: "Dentist", notes: "Bring forms", location: "Main Street", timezone: "America/Chicago", revision: "r1",
+  });
+  assert.deepEqual(nativeCalendar.findEvent("old-timed"), {
+    id: "old-timed", kind: "timed", startsAt: "2027-06-11T19:00:00.000Z", endsAt: "2027-06-11T20:00:00.000Z",
+    title: "Before event timezones", notes: "", location: "", timezone: null, revision: "initial",
+  });
+  assert.deepEqual(nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events, [
+    { visibility: "public", id: "dentist", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z", title: "Dentist", notes: "Bring forms", location: "Main Street" },
+    { visibility: "public", id: "old-timed", kind: "timed", startsAt: "2027-06-11T19:00:00.000Z", endsAt: "2027-06-11T20:00:00.000Z", title: "Before event timezones", notes: "", location: "" },
+    { visibility: "public", id: "holiday", kind: "all-day", startsAt: "2027-06-21", endsAt: "2027-06-22", title: "School holiday", notes: "", location: "" },
+  ]);
+});
+
+test("the native calendar answers a period with the single events that overlap it and every series that starts before it ends and has not ended before it begins, and with no other event", (t) => {
+  const fixture = nativeCalendarFixture(t);
+  const { store } = fixture;
+  storeEventsAroundJune(fixture);
+  // Each timed series is from 2:00 PM to 3:00 PM in America/Chicago unless it says otherwise.
+  store("series-with-no-end-from-2020", "timed", "2020-01-06T20:00:00.000Z", "2020-01-06T21:00:00.000Z", rule("weekly"));
+  // It has no occurrence in June, and is part of the answer all the same: it has started and has not ended.
+  store("series-yearly-in-december", "timed", "2020-12-01T20:00:00.000Z", "2020-12-01T21:00:00.000Z", rule("yearly"));
+  store("series-ended-on-may-31", "timed", "2027-05-01T19:00:00.000Z", "2027-05-01T20:00:00.000Z", rule("daily", { endDate: "2027-05-31" }));
+  store("series-ending-on-june-1", "timed", "2027-05-01T19:00:00.000Z", "2027-05-01T20:00:00.000Z", rule("daily", { endDate: "2027-06-01" }));
+  // 11:00 PM to 1:00 AM: the occurrence of May 31 is still going when June begins.
+  store("series-ended-on-may-31-running-into-june", "timed", "2027-05-02T04:00:00.000Z", "2027-05-02T06:00:00.000Z", rule("daily", { endDate: "2027-05-31" }));
+  store("series-of-3-ended-in-may", "timed", "2027-05-01T19:00:00.000Z", "2027-05-01T20:00:00.000Z", rule("daily", { count: 3 }));
+  store("series-of-5-ending-in-june", "timed", "2027-05-30T19:00:00.000Z", "2027-05-30T20:00:00.000Z", rule("daily", { count: 5 }));
+  store("series-starting-late-on-june-30", "timed", "2027-07-01T04:30:00.000Z", "2027-07-01T04:45:00.000Z", rule("daily"));
+  store("series-starting-as-june-ends", "timed", "2027-07-01T05:00:00.000Z", "2027-07-01T06:00:00.000Z", rule("daily"));
+  store("series-all-day-ended-on-may-31", "all-day", "2027-05-01", "2027-05-02", rule("weekly", { endDate: "2027-05-31" }));
+  store("series-all-day-ending-on-june-1", "all-day", "2027-05-01", "2027-05-02", rule("weekly", { endDate: "2027-06-01" }));
+  store("series-all-day-of-1-ended-in-may", "all-day", "2027-05-01", "2027-05-02", rule("monthly", { count: 1 }));
+  store("series-all-day-starting-june-30", "all-day", "2027-06-30", "2027-07-01", rule("monthly"));
+  store("series-all-day-starting-july-1", "all-day", "2027-07-01", "2027-07-02", rule("monthly"));
+
+  const { events } = fixture.nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+
+  assert.deepEqual(events.map((event) => event.visibility === "public" && event.id).sort(), [
+    ...overlappingJune,
+    "series-with-no-end-from-2020",
+    "series-yearly-in-december",
+    "series-ending-on-june-1",
+    "series-ended-on-may-31-running-into-june",
+    "series-of-5-ending-in-june",
+    "series-starting-late-on-june-30",
+    "series-all-day-ending-on-june-1",
+    "series-all-day-starting-june-30",
+  ].sort());
+});
+
+test("a busy-only native calendar answers a period with a series' timing and recurrence rule and none of its details", (t) => {
+  const { nativeCalendar, store } = nativeCalendarFixture(t);
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
+  nativeCalendar.saveSettings({ visibility: "busy-only", wallEditing: true });
+
+  const { events } = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+
+  assert.deepEqual(events, [{
+    visibility: "busy-only", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z",
+    timezone: "America/Chicago", recurrence: rule("weekly"),
+  }]);
+});
+
+// The PRD's benchmark, held as a period query: 2,000 events, of which 500 are series, asked for one month.
+// It asserts what is returned and sets no time limit.
+test("the native calendar and the event timing module answer one month of 2,000 stored events, series among them, with exactly its occurrences", (t) => {
+  const { nativeCalendar, store } = nativeCalendarFixture(t);
+  const number = (index: number) => String(index).padStart(4, "0");
+  const dayAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+  // 1,200 single timed events, one at noon UTC on each day from January 1, 2025: 30 of them are in June 2027.
+  for (let index = 0; index < 1200; index++) {
+    const date = dayAfter("2025-01-01", index);
+    store(`noon-${number(index)}`, "timed", `${date}T12:00:00.000Z`, `${date}T12:30:00.000Z`, undefined, "UTC");
+  }
+  // 300 single all-day events, one on each day from January 1, 2026: all of them are before June 2027.
+  for (let index = 0; index < 300; index++) {
+    store(`holiday-${number(index)}`, "all-day", dayAfter("2026-01-01", index), dayAfter("2026-01-01", index + 1));
+  }
+  for (let index = 0; index < 50; index++) {
+    // Mondays at 8:00 AM UTC from January 4, 2027: June 7, 14, 21 and 28.
+    store(`weekly-${number(index)}`, "timed", "2027-01-04T08:00:00.000Z", "2027-01-04T09:00:00.000Z", rule("weekly"), "UTC");
+    // Mondays and Thursdays, all day, until June 17: June 3, 7, 10, 14 and 17.
+    store(`twice-weekly-${number(index)}`, "all-day", "2027-05-03", "2027-05-04", rule("weekly", { endDate: "2027-06-17" }, ["thursday"]));
+    // Daily in 2026, ended on its last day: nothing in June 2027.
+    store(`ended-${number(index)}`, "timed", "2026-01-01T08:00:00.000Z", "2026-01-01T09:00:00.000Z", rule("daily", { endDate: "2026-12-31" }), "UTC");
+    // Daily for 5 occurrences from June 1: June 1 to 5.
+    store(`five-${number(index)}`, "timed", "2027-06-01T10:00:00.000Z", "2027-06-01T11:00:00.000Z", rule("daily", { count: 5 }), "UTC");
+    // Daily with no end from June 21: June 21 to 30.
+    store(`daily-${number(index)}`, "all-day", "2027-06-21", "2027-06-22", rule("daily"));
+    // Monthly on the 31st: June has none.
+    store(`monthly-31st-${number(index)}`, "timed", "2027-01-31T08:00:00.000Z", "2027-01-31T09:00:00.000Z", rule("monthly"), "UTC");
+    // Monthly on the 15th from 2020.
+    store(`monthly-15th-${number(index)}`, "timed", "2020-01-15T08:00:00.000Z", "2020-01-15T09:00:00.000Z", rule("monthly"), "UTC");
+    // Yearly on June 10 from 2000.
+    store(`yearly-${number(index)}`, "all-day", "2000-06-10", "2000-06-11", rule("yearly"));
+    // Yearly on February 29: never in June.
+    store(`leap-day-${number(index)}`, "all-day", "2028-02-29", "2028-03-01", rule("yearly"));
+    // Weekly from July 2027: not yet started.
+    store(`later-${number(index)}`, "timed", "2027-07-05T08:00:00.000Z", "2027-07-05T09:00:00.000Z", rule("weekly"), "UTC");
+  }
+  const june = householdPeriod("2027-06-01", "2027-06-30", "UTC");
+
+  const { events } = nativeCalendar.wallView(june);
+  const occurrences = occurrencesIn(events, june);
+
+  const startsByGroup: Record<string, Set<string>> = {};
+  const countByEvent: Record<string, number> = {};
+  for (const { event, startsAt } of occurrences) {
+    assert.ok(event.visibility === "public");
+    (startsByGroup[event.id.slice(0, -5)] ??= new Set()).add(startsAt);
+    countByEvent[event.id] = (countByEvent[event.id] ?? 0) + 1;
+  }
+  const june2027 = (days: number[], time = "") => days.map((dayOfMonth) => `2027-06-${String(dayOfMonth).padStart(2, "0")}${time}`);
+  const everyDay = Array.from({ length: 30 }, (_, index) => index + 1);
+  assert.deepEqual(Object.fromEntries(Object.entries(startsByGroup).map(([group, starts]) => [group, [...starts].sort()])), {
+    "noon": june2027(everyDay, "T12:00:00.000Z"),
+    "weekly": june2027([7, 14, 21, 28], "T08:00:00.000Z"),
+    "twice-weekly": june2027([3, 7, 10, 14, 17]),
+    "five": june2027([1, 2, 3, 4, 5], "T10:00:00.000Z"),
+    "daily": june2027([21, 22, 23, 24, 25, 26, 27, 28, 29, 30]),
+    "monthly-15th": june2027([15], "T08:00:00.000Z"),
+    "yearly": june2027([10]),
+  });
+  // Each single event once, and each of the 50 series of a kind as often as its kind: 30 + 50 * (4 + 5 + 5 + 10 + 1 + 1).
+  assert.equal(occurrences.length, 30 + 50 * 26);
+  for (const [prefix, count] of Object.entries({ "noon": 1, "weekly": 4, "twice-weekly": 5, "five": 5, "daily": 10, "monthly-15th": 1, "yearly": 1 })) {
+    const counts = Object.entries(countByEvent).filter(([id]) => id.slice(0, -5) === prefix).map(([, occurrenceCount]) => occurrenceCount);
+    assert.deepEqual([...new Set(counts)], [count], prefix);
+    assert.equal(counts.length, prefix === "noon" ? 30 : 50, prefix);
+  }
 });
