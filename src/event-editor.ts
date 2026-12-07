@@ -105,6 +105,7 @@ export function wallEventDetailsPage(event: SavedNativeEvent, householdTimezone:
 
 function mutationStatus(month: string) {
   return `<p data-editor-disconnected role="status" hidden><span></span>
+      <a href="${wallCalendarPath}?month=${month}" data-return-to-calendar hidden>Return to the calendar</a>
       <a href="${wallCalendarPath}?month=${month}" target="_blank" rel="noopener">View calendar in another tab</a>
     </p>
     <noscript><style>form[data-event-mutation][hidden]{display:grid}</style></noscript>`;
