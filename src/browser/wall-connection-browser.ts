@@ -155,6 +155,7 @@ function eventDetailsView(details: PageElement): EventDetailsView {
     event: details.dataset[hookDataKey(wallHooks.detailsEvent)] ?? "",
     revision: details.dataset[hookDataKey(wallHooks.detailsRevision)] ?? "",
     canEdit: details.dataset[hookDataKey(wallHooks.detailsCanEdit)] === "true",
+    occurrence: details.dataset[hookDataKey(wallHooks.detailsOccurrence)],
   };
 }
 

@@ -32,7 +32,13 @@ export function disconnectedCalendarUrl(month: string) {
   return wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value + "&month=" + month;
 }
 
-/** A page about one saved event, reached from one month (YYYY-MM). */
-export function wallEventUrl(path: string, id: string, month: string) {
-  return path + "?" + new URLSearchParams({ event: id, month });
+/**
+ * A page about one saved event, reached from one month (YYYY-MM). A page about an occurrence of a series also
+ * carries the date that identifies the occurrence (YYYY-MM-DD): its start date in the event timezone.
+ */
+export function wallEventUrl(path: string, id: string, month: string, occurrence?: string) {
+  return path + "?" + new URLSearchParams(occurrence === undefined ? { event: id, month } : { event: id, month, occurrence });
 }
+
+/** The query parameter of a snapshot request and of an event's address that names an occurrence of a series. */
+export const occurrenceParameter = "occurrence";

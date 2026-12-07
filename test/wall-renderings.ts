@@ -11,6 +11,8 @@ const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
 const dentist = "3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b";
 const eventQuery = `event=${dentist}&month=2027-06`;
+const lesson = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
+const occurrenceQuery = `event=${lesson}&month=2027-07&occurrence=2027-07-14`;
 
 /** Removes what differs between two runs on purpose: script text, and the two values the server draws at random. */
 function comparable(page: string) {
@@ -67,6 +69,14 @@ export async function wallRenderings() {
         VALUES ('${dentist}', 'timed', '2027-06-10T19:00:00.000Z', '2027-06-10T20:00:00.000Z',
                 'Dentist & "checkup"', 'Bring <forms>', 'Main Street', 'America/Chicago'),
                ('7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f', 'all-day', '2027-06-21', '2027-06-22', 'School holiday', '', '', NULL);
+        -- Two series, both from July 2027 so that June shows single events only: a lesson on Mondays and Wednesdays
+        -- from 4:00 PM to 5:00 PM in America/Chicago until July 21, and a birthday every year.
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
+          recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count)
+        VALUES ('${lesson}', 'timed', '2027-07-05T21:00:00.000Z', '2027-07-05T22:00:00.000Z',
+                'Piano lesson', 'Bring the blue book', '', 'America/Chicago', 'weekly', 'monday,wednesday', '2027-07-21', NULL),
+               ('9c8b7a6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d', 'all-day', '2027-07-10', '2027-07-11', 'Birthday', '', '', NULL,
+                'yearly', NULL, NULL, NULL);
       `);
     } finally {
       database.close();
@@ -84,12 +94,24 @@ export async function wallRenderings() {
       month: "2027-06", event: dentist, revision: "out-of-date",
     }, wall), 409);
     await page("event-details", send("/wall/events/view?" + eventQuery, wall));
+    await page("month-view-with-series", send("/wall/calendar?month=2027-07", wall));
+    await page("occurrence-details", send("/wall/events/view?" + occurrenceQuery, wall));
+    await page("add-form-after-refused-series", post("/wall/events", {
+      month: "2027-07", requestId: "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", kind: "timed", title: "Rent", location: "", notes: "",
+      timezone: "America/Chicago", startsAt: "2027-07-31T09:00", endsAt: "2027-07-31T09:30",
+      repeats: "monthly", weekdays: "friday", ends: "after-count", endDate: "", count: "1000",
+    }, wall), 400);
     pages["disconnected-calendar"] = comparable(disconnectedMonthPage("the page's script"));
 
     await reply("no-event", "month=2027-06");
     await reply("event-current", eventQuery + "&revision=initial");
     await reply("event-changed", eventQuery + "&revision=out-of-date");
     await reply("event-missing", "event=00000000-0000-4000-8000-000000000000&month=2027-06&revision=initial");
+    await reply("occurrence-current", occurrenceQuery + "&revision=initial");
+    await reply("occurrence-changed", occurrenceQuery + "&revision=out-of-date");
+    // A series asked about with no occurrence, and on a date on which it has none.
+    await reply("occurrence-missing-without-a-date", `event=${lesson}&month=2027-07&revision=initial`);
+    await reply("occurrence-missing-on-another-date", `event=${lesson}&month=2027-07&occurrence=2027-07-13&revision=initial`);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
     return { pages, replies };

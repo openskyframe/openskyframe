@@ -82,6 +82,36 @@
         <legend>Event date</legend>
         <label>Date<input type="date" name="date" required value="2027-06-10"></label>
       </fieldset>
+      <label>Repeats<select name="repeats" style="min-height:48px">
+        <option value="none" selected>Does not repeat</option>
+        <option value="daily">Daily</option>
+        <option value="weekly">Weekly</option>
+        <option value="monthly">Monthly</option>
+        <option value="yearly">Yearly</option>
+      </select></label>
+      <p class="help" role="status" data-months-without-occurrence hidden></p>
+      <noscript><p class="help">A monthly series on the 29th, 30th or 31st does not occur in a month without that date.</p></noscript>
+      <fieldset data-recurrence-weekdays>
+        <legend>Weekdays, for a weekly series</legend>
+        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="sunday">Sunday</label>
+        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="monday">Monday</label>
+        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="tuesday">Tuesday</label>
+        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="wednesday">Wednesday</label>
+        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="thursday">Thursday</label>
+        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="friday">Friday</label>
+        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="saturday">Saturday</label>
+        <div class="help">The start date's weekday is always included.</div>
+      </fieldset>
+      <fieldset data-recurrence-end>
+        <legend>End of the series</legend>
+        <label>Ends<select name="ends" style="min-height:48px">
+        <option value="never" selected>Never</option>
+        <option value="on-date">On a date</option>
+        <option value="after-count">After a number of occurrences</option>
+        </select></label>
+        <label data-recurrence-end="on-date">End date<input type="date" name="endDate" style="min-height:48px" value=""></label>
+        <label data-recurrence-end="after-count">Number of occurrences<input type="number" name="count" min="1" max="999" step="1" inputmode="numeric" style="min-height:48px" value=""></label>
+      </fieldset>
       <label>Location<input name="location" maxlength="160" value=""></label>
       <label>Notes<textarea name="notes" rows="3" maxlength="500">
 </textarea></label>

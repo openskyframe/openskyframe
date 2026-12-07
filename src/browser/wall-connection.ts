@@ -82,6 +82,8 @@ export type EventDetailsView = {
   revision: string;
   /** Whether the page was rendered for a wall display that may change the event. */
   canEdit: boolean;
+  /** On the details of an occurrence of a series: the date that identifies the occurrence (YYYY-MM-DD). */
+  occurrence?: string;
 };
 
 /**
