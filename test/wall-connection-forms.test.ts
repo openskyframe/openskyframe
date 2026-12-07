@@ -432,6 +432,25 @@ test("a snapshot request cancelled as a form is about to leave shows no lost con
   assert.deepEqual(form.shown, connectionLost);
 });
 
+test("a snapshot reply whose body is cancelled as a form is about to leave shows no lost connection", async () => {
+  const { display, network, page, form } = await connectedForm();
+  const connected = form.shown;
+  display.clock.advance(15_000);
+  await settled();
+
+  page.startLeaving();
+  network.requests[1].startReply(200);
+  await settled();
+  network.requests[1].cancel();
+  await settled();
+
+  assert.deepEqual(form.shown, connected);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  display.clock.advance(3_000);
+  await settled();
+  assert.equal(network.requests.length, 3);
+});
+
 test("the request a press of the button makes, cancelled as the form is about to leave, sends no change and shows no lost connection, and the form asks again 3 seconds later", async () => {
   const { display, page, form, moments, snapshotRequests, changeRequests } = await connectedForm();
   const connected = form.shown;
@@ -900,6 +919,59 @@ test("a change request cancelled as the form is about to leave shows no lost con
   assert.equal(changeRequests().length, 1);
 });
 
+test("a change refused after the browser said the form was about to leave, and did not leave, excuses nothing: the next request that fails is a lost connection", async () => {
+  const { display, page, change, form, snapshotRequests } = await savingForm();
+  page.startLeaving();
+  change.reply(400, { message: "The event must end after it starts." });
+  await settled();
+  const asked = snapshotRequests().length;
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(snapshotRequests().length, asked + 1);
+
+  snapshotRequests()[asked].fail();
+  await settled();
+
+  assert.deepEqual(form.shown, { ...connectionLost, error: "The event must end after it starts." });
+  assert.equal(display.snapshots.wasDisconnected(), true);
+});
+
+test("a refusal whose body is cancelled as the form is about to leave shows no lost connection", async () => {
+  const { display, page, change, form } = await savingForm();
+  const shownWhileSending = form.shown;
+
+  page.startLeaving();
+  change.startReply(400);
+  await settled();
+  change.cancel();
+  await settled();
+
+  assert.deepEqual(form.shown, shownWhileSending);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
+// #45 with #46: the line was set while the form could not be saved, so saving coming back is not what it waited for.
+test("a refusal that arrives after the offline signal keeps its error line when saving comes back, until the next press", async () => {
+  const { display, network, page, change, form, snapshotRequests } = await savingFormGoneOffline();
+  change.reply(400, { message: "The event must end after it starts." });
+  await settled();
+  assert.deepEqual(form.shown, { ...connectionLost, error: "The event must end after it starts." });
+
+  display.clock.advance(3_000);
+  await settled();
+  const asked = snapshotRequests();
+  asked[asked.length - 1].reply(200, snapshotReply({ eventState: "current" }, noon + 3_000));
+  await settled();
+
+  assert.deepEqual(form.shown, { ...savingAllowed, error: "The event must end after it starts." });
+  assert.deepEqual(form.fields, typed);
+
+  page.pressSubmit();
+  await settled();
+  assert.deepEqual(form.shown, savingAllowed);
+  assert.equal(network.requests.length > 0, true);
+});
+
 test("a change sent as the connection drops is never sent again by the display", async () => {
   const { display, network, change, form, changeRequests } = await savingForm();
 
@@ -977,7 +1049,7 @@ test("the offline signal with a change in flight at once shows the connection as
   assert.equal(changeRequests().length, 1);
 });
 
-test("a change answered as applied after the offline signal sends the display to the address the server returned", async () => {
+test("a change answered as applied after the offline signal sends the wall display to the address the server returned", async () => {
   const { display, change, moments, changeRequests } = await savingFormGoneOffline();
 
   change.reply(200, { location: "/wall/calendar?month=2027-07&saved=1" });

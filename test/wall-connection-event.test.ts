@@ -451,7 +451,7 @@ test("a refused deletion's message stays while the connection is lost and is emp
 });
 
 // #46: the reply to a deletion is acted on whenever it arrives, also after the offline signal.
-test("a deletion answered as applied after the offline signal sends the display to the address the server returned", async () => {
+test("a deletion answered as applied after the offline signal sends the wall display to the address the server returned", async () => {
   const { display, network, deletion, form, moments, deletionRequests } = await deletingConfirmation();
 
   network.goOffline();
@@ -832,6 +832,22 @@ test("a snapshot request cancelled as the event details page is about to leave i
   network.requests[1].fail();
   await settled();
   assert.deepEqual(told(moments), ["reveal", "hide", disconnectedJune]);
+});
+
+test("a snapshot reply whose body is cancelled as the event details page is about to leave is not a lost connection", async () => {
+  const { display, network, page, asked, moments } = await askingEventDetails();
+
+  page.startLeaving();
+  asked.startReply(200);
+  await settled();
+  asked.cancel();
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  display.clock.advance(3_000);
+  await settled();
+  assert.equal(network.requests.length, 2);
 });
 
 test("coming online makes an event details page ask at once instead of waiting for the interval", async () => {

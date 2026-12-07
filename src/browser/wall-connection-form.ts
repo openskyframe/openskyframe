@@ -17,6 +17,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   let showsDraft = true;
   // The error line: what the server said when it refused the last change.
   let error = "";
+  // Whether that refusal arrived while the form could not be saved, as one does after the offline signal.
+  let refusedWhileUnavailable = false;
   // Shows the form as it was last shown, with the error line as it is now.
   let showAgain = (): void => undefined;
 
@@ -36,7 +38,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   }
 
   /** The server answered, but not with what was asked for. The draft stays as visible as it was. */
-  function pause() {
+  function showServerUnavailable() {
     show("The calendar server is unavailable. " + view.action + " is paused.", { showsDraft, showsCurrentEvent: false });
   }
 
@@ -58,8 +60,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
           ...panels, canSubmit: true, buttonReads: "Review current event", checksRequiredFields: false,
         });
       } else {
-        // Saving has come back: what the error line says was refused before the form could not be saved.
-        if (!canSubmit) error = "";
+        // Saving has come back. An error line from before the form could not be saved is about a draft the household
+        // has since been unable to send, and goes. One that arrived while it could not be saved has not had its press
+        // yet, and stays until that press.
+        if (!canSubmit && !refusedWhileUnavailable) error = "";
         show("", panels);
       }
       return "stay";
@@ -69,7 +73,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       show("Calendar connection lost. " + view.action + " is unavailable.", { showsDraft, showsCurrentEvent: false });
       return "stay";
     },
-    afterServerError: pause,
+    afterServerError: showServerUnavailable,
     isSendingChange: () => saving,
     // A form that cannot be sent is waiting for the connection or the permission to come back.
     nextRequestAfter: () => canSubmit ? refreshInterval : retryInterval,
@@ -77,6 +81,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
 
   /** Sends the change once. Whatever becomes of it, the display never sends it again on its own. */
   async function sendChange() {
+    const requestFailed = live.sendingRequest();
     try {
       const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read().body });
       // Acted on even after the offline signal, unlike a snapshot reply: the server has answered about this very change.
@@ -87,7 +92,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
           applied = JSON.parse(body);
         } catch {
           // The server answered, and may have applied the change. The next snapshot reply tells the household.
-          pause();
+          showServerUnavailable();
           return;
         }
         live.leave(applied.location);
@@ -101,12 +106,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
           fallbackMessage: "The calendar server did not accept this change.",
         });
         error = refusal.message;
+        refusedWhileUnavailable = !canSubmit;
         if (refusal.reviewing) show("", { showsDraft: true, showsCurrentEvent: true });
         else showAgain();
       }
     } catch {
       // The change may or may not have reached the server. The next snapshot reply tells the household.
-      live.requestFailed();
+      requestFailed();
     }
   }
 

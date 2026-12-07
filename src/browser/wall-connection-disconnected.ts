@@ -14,6 +14,9 @@ const longestWaitBetweenExpiryChecks = 60_000;
 const clockTolerance = 1000;
 const checkingAccess = "Checking calendar access\u2026";
 
+/** A screen of the page before it is said whether "Try again" can be pressed: one predicate says that for all of them. */
+type Screen = Omit<DisconnectedScreen, "canRetry">;
+
 export function connectDisconnectedView(
   { storage, clock, network, page }: WallDisplayAdapters,
   snapshots: SnapshotStore,
@@ -31,16 +34,19 @@ export function connectDisconnectedView(
   let stopWaitingToLook = (): void => undefined;
   // From a press of "Try again" until the attempt it belongs to has its outcome: the one in flight at the press, or
   // the one the press started.
-  let asked = false;
+  let retryPressed = false;
   // What the page shows when no attempt the household asked for is under way. Undefined until its first look at the snapshot.
-  let resting: DisconnectedScreen | undefined;
+  let screenWhenIdle: Screen | undefined;
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
 
+  /** Whether a press of "Try again" starts an attempt. Every screen shows the link as this says. */
+  const canRetry = () => !reconnecting && !putAway && !retryPressed;
+
   /** Shows the screen, saying instead of its message that an attempt the household asked for is under way while one is. */
-  function show(screen: DisconnectedScreen) {
-    resting = screen;
-    view.show(asked ? { ...screen, message: checkingAccess, canRetry: false } : screen);
+  function show(screen: Screen) {
+    screenWhenIdle = screen;
+    view.show({ ...screen, message: retryPressed ? checkingAccess : screen.message, canRetry: canRetry() });
   }
 
   function showConnectionLoss() {
@@ -51,7 +57,6 @@ export function connectDisconnectedView(
       tabTitle: "Connection lost \u00b7 OpenSkyframe",
       message: "The local server is unreachable.",
       calendar: undefined,
-      canRetry: true,
     });
   }
 
@@ -77,7 +82,7 @@ export function connectDisconnectedView(
         message: checkingAccess,
         calendar: undefined,
         // A press does nothing more: the page only clears up and leaves.
-        canRetry: false,
+        canRetry: canRetry(),
       });
       await snapshots.clearDisconnected(true);
       if (putAway) return;
@@ -91,9 +96,9 @@ export function connectDisconnectedView(
       if (!reconnecting && !putAway) {
         stopWaitingToLook = clock.wait(retryInterval, lookForServer);
         // The attempt the household asked for kept the snapshot: the page goes back to what it would otherwise show.
-        if (asked) {
-          asked = false;
-          if (resting) show(resting);
+        if (retryPressed) {
+          retryPressed = false;
+          if (screenWhenIdle) show(screenWhenIdle);
         }
       }
     }
@@ -127,7 +132,6 @@ export function connectDisconnectedView(
         tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
         message: "Disconnected \u00b7 Read-only",
         calendar: { refreshedAt: snapshot.refreshedAt, html: snapshot.calendarHtml },
-        canRetry: true,
       });
       shownRefresh = snapshot.refreshedAt;
     }
@@ -140,9 +144,9 @@ export function connectDisconnectedView(
   page.listen((happened) => {
     if (happened === "retry") {
       // A press while "Try again" cannot be pressed does nothing.
-      if (reconnecting || putAway || asked) return;
-      asked = true;
-      if (resting) show(resting);
+      if (!canRetry()) return;
+      retryPressed = true;
+      if (screenWhenIdle) show(screenWhenIdle);
       lookForServer();
     } else if (happened === "restored") {
       page.reload();

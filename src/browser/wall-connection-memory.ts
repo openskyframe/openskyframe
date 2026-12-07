@@ -90,7 +90,12 @@ export type InMemoryRequest = {
   sentAt: number;
   /** The server answers. A body that is not a string is sent as JSON. */
   reply(status: number, body?: unknown): void;
-  /** The request never reaches the server. */
+  /**
+   * The server's reply starts to arrive, with this status, and its body has not: reading the body waits. `fail`,
+   * `cancel` or the timeout then ends the request there, and reading the body fails.
+   */
+  startReply(status: number): void;
+  /** The request never reaches the server, or the connection drops before the reply has arrived in full. */
   fail(): void;
   /**
    * The browser cancels the request, as it does to every request in flight when the page starts to leave
@@ -118,7 +123,9 @@ export function inMemoryNetwork(
     whenDisconnectedPageReady: () => ready,
     request({ url, timeout, form }) {
       return new Promise<WallReply>((resolve, reject) => {
-        const stopWaiting = clock.wait(timeout, () => reject(new Error("The server did not reply in time")));
+        // Ends the request without a full reply: before any of it has arrived, or while its body is being read.
+        let end = reject;
+        const stopWaiting = clock.wait(timeout, () => end(new Error("The server did not reply in time")));
         requests.push({
           url,
           timeout,
@@ -129,13 +136,19 @@ export function inMemoryNetwork(
             const text = typeof body === "string" ? body : JSON.stringify(body);
             resolve({ status, text: () => Promise.resolve(text) });
           },
+          startReply(status) {
+            const body = new Promise<string>((_, endBody) => { end = endBody; });
+            // Nobody may be reading the body when the request ends.
+            body.catch(() => undefined);
+            resolve({ status, text: () => body });
+          },
           fail() {
             stopWaiting();
-            reject(new Error("The server is unreachable"));
+            end(new Error("The server is unreachable"));
           },
           cancel() {
             stopWaiting();
-            reject(new Error("The browser cancelled the request"));
+            end(new Error("The browser cancelled the request"));
           },
         });
       });

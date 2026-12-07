@@ -121,7 +121,7 @@ function calendarDocument(title: string, content: string, script: string, guardL
       box-shadow: inset 0 1px #fff, 0 10px 34px #28466d24; }
     h1 { margin: 0; font-size: clamp(24px, 4vw, 46px); letter-spacing: -.035em; line-height: 1.1; }
     nav { display: flex; flex-wrap: wrap; gap: 6px; }
-    nav a, .retry { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px;
+    nav a, .retry { display: inline-flex; align-items: center; min-width: 48px; min-height: 48px; padding: 0 12px;
       border: 1px solid #7c98b8; border-radius: 100px; background: #fcfdffe6; color: #173e68;
       font-weight: 650; text-decoration: none; box-shadow: inset 0 1px #fff, 0 3px 8px #28466d1a; }
     nav .add-event { color: #fff; background: #1e4e83; }

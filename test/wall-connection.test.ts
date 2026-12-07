@@ -521,6 +521,53 @@ test("a month view about to leave for a page the server never answers with drops
   }
 });
 
+test("a snapshot reply whose body is cancelled as the month view is about to leave is not a lost connection, whichever the page hears of first", async () => {
+  for (const first of ["about to leave", "the reply starts"] as const) {
+    const { display, network, page, moments } = await refreshedMonthView();
+    display.clock.advance(15_000);
+    await settled();
+
+    if (first === "about to leave") page.startLeaving();
+    network.requests[1].startReply(200);
+    await settled();
+    if (first === "the reply starts") page.startLeaving();
+    network.requests[1].cancel();
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), ["reveal"], first);
+    assert.equal(display.snapshots.wasDisconnected(), false, first);
+    display.clock.advance(3_000);
+    await settled();
+    assert.equal(network.requests.length, 3, first);
+  }
+});
+
+test("a snapshot reply whose body stops arriving with the month view not about to leave is a lost connection", async () => {
+  const { display, network, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[1].startReply(200);
+  await settled();
+  network.requests[1].fail();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
+});
+
+test("a request sent after the browser said the month view was about to leave, and did not leave, is a lost connection when it fails", async () => {
+  const { display, network, page, moments } = await refreshedMonthView();
+  // Nothing is in flight for the browser to cancel.
+  page.startLeaving();
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[1].fail();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
+});
+
 test("only the request cancelled as the month view was about to leave is excused: one that fails after a later reply is a lost connection", async () => {
   const { display, network, page, moments } = await refreshedMonthView();
   // The browser starts to leave with nothing in flight, and does not leave.
