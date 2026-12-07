@@ -75,9 +75,11 @@ export function openHouseholdStore(directory: string) {
       // Pairing, permissions and the revision check stay in the same transaction as the change.
       return transaction("IMMEDIATE", () => {
         const access = readWallEvent(display, id);
-        if (!("canEdit" in access) || !access.canEdit) return { status: "denied" } as const;
+        if (access.status === "unpaired" || access.status === "restricted" || !access.canEdit) {
+          return { status: "denied" } as const;
+        }
         if (access.status === "missing") return access;
-        return applyChange() ? { status: "applied" } as const : { status: "changed", event: access.event } as const;
+        return applyChange() ? { status: "applied" } as const : { status: "conflict", event: access.event } as const;
       });
     }
 
