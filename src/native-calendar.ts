@@ -96,6 +96,9 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       timezone TEXT,
       revision TEXT NOT NULL DEFAULT '${initialRevision}'
     ) STRICT;
+    -- Deleted events are remembered indefinitely and never pruned (#24). A create request's id is the event's id
+    -- and create forms never expire, so any finite retention reopens the window in which a delayed create retry
+    -- brings a deleted event back. To be revisited when Google sync is designed.
     CREATE TABLE IF NOT EXISTS native_calendar_deleted_events (
       id TEXT PRIMARY KEY
     ) STRICT;

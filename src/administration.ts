@@ -5,7 +5,7 @@ import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
   newWallEventPath, wallCalendarPath, wallCalendarUrl, wallConnectPath, wallEventDeletePath, wallEventDetailsPath,
-  wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallScriptPath, wallSnapshotPath,
+  wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath, wallScriptPath, wallSnapshotPath,
   wallSnapshotWorkerPath,
 } from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -430,7 +430,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
         && request.headers.get("content-type")?.split(";")[0].trim() !== "application/x-www-form-urlencoded") {
         return html(adminPage("Form unavailable", "<p>Submit the form from OpenSkyframe.</p>"), 415);
       }
-      if (url.pathname === wallPairingPath || url.pathname.startsWith(wallPairingPath + "/")) return handleWall(request, url);
+      if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
         return manageDisplay(request, url.pathname);
