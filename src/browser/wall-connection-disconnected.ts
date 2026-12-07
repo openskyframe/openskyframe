@@ -120,9 +120,10 @@ export function connectDisconnectedView(
       check();
     }
   });
-  // Another page of this wall display cleared the snapshot: a pairing page did, or the snapshot's time ran out there.
+  // Another page of this wall display cleared the snapshot: a pairing page did, or the snapshot's time ran out there,
+  // or everything kept was cleared at once, which the browser reports with no key.
   storage.onChange((key, value) => {
-    if (key === invalidationKey || (key === snapshotKey && value === null)) check();
+    if (key === null || key === invalidationKey || (key === snapshotKey && value === null)) check();
   });
   network.onConnectivity((online) => { if (online) lookForServer(); });
   check();

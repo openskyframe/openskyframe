@@ -809,7 +809,7 @@ test("the disconnected calendar page never has more than one attempt to reach th
   assert.equal(display.clock.waiting(), 2);
 });
 
-test("once reconnecting has begun, neither an expiry check nor a storage change redraws the disconnected calendar page", async () => {
+test("once reconnecting has begun, neither an expiry check nor a storage change, of one key or of all, redraws the disconnected calendar page", async () => {
   const display = await displayWithSnapshot();
   const { moments, network, page } = display.openDisconnectedPage();
   await settled();
@@ -821,6 +821,7 @@ test("once reconnecting has begun, neither an expiry check nor a storage change 
   page.changeVisibility();
   display.storage.changedElsewhere(invalidationKey);
   display.storage.changedElsewhere(snapshotKey);
+  display.storage.clearedElsewhere();
   network.comeOnline();
   page.pressTryAgain();
   display.clock.advance(day);
@@ -846,6 +847,36 @@ test("a disconnected calendar page stops showing the snapshot when another page 
   assert.deepEqual(moments.map((each) => each.told), [showJune, showConnectionLost]);
   assert.equal(moments[1].at, noon + 1_000);
   assert.deepEqual(page.screen(), connectionLost);
+});
+
+test("a disconnected calendar page shows the connection-loss screen at the moment another page of the wall display clears all storage", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, page } = display.openDisconnectedPage();
+  await settled();
+  display.clock.advance(1_000);
+  assert.deepEqual(page.screen(), juneScreen);
+
+  display.storage.clearedElsewhere();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showConnectionLost]);
+  assert.equal(moments[1].at, noon + 1_000);
+  assert.deepEqual(page.screen(), connectionLost);
+});
+
+test("a disconnected calendar page does not look at its snapshot when another page changes an unrelated key", async () => {
+  const display = await displayWithSnapshot();
+  const { moments, page } = display.openDisconnectedPage();
+  await settled();
+  // Past its 24 hours with no timer run: a check now would take the calendar off the screen.
+  display.clock.setBack(-day);
+
+  display.storage.setItem("something-else", "1");
+  display.storage.changedElsewhere("something-else");
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), [showJune]);
+  assert.deepEqual(page.screen(), juneScreen);
 });
 
 test("opening a page shown to a wall display without access clears the snapshot, and a reply to a request a live page made before that stores nothing", async () => {
