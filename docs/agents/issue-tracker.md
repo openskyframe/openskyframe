@@ -40,6 +40,18 @@ Create a GitHub issue.
 
 Read it as in **Read an issue** above.
 
+## Acceptance criteria
+
+Each criterion names a behaviour and the moment a test asserts it. CI already holds every change to the check on Node 22 and 24 and to the Firefox suite, so those stay out of the criteria.
+
+## Triage recommendations
+
+Check a recommendation's premises against the code before putting it to the owner, and say in it what was checked.
+
+## Loose ends
+
+Before a run ends, file an issue for everything the implementer left unfixed or flagged as questionable.
+
 ## Wayfinding operations
 
 Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.

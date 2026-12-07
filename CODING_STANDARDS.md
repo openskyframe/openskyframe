@@ -8,7 +8,7 @@ User-visible copy, identifiers and test names use the [GLOSSARY.md](GLOSSARY.md)
 
 ## Touch targets
 
-Frequent controls are 48 x 48 CSS px or larger; a smaller one needs a stated reason ([DESIGN.md](docs/product/DESIGN.md) §6 "Proposed design tokens", Touch row; §9 "Touch, accessibility and ambient behavior").
+Frequent controls are 48 x 48 CSS px or larger ([DESIGN.md](docs/product/DESIGN.md) §6 "Proposed design tokens", Touch row; §9 "Touch, accessibility and ambient behavior"). `test/browser/touch-targets.test.ts` enforces this on the wall pages it opens. A wall page or state the change adds is measured there, and a new `smallerForAReason` entry gives a reason worth accepting.
 
 ## Accessible names
 
@@ -25,3 +25,17 @@ A refactor keeps every name the browser or stored data sees: query parameters, J
 ## Tests assert the criterion
 
 Every acceptance criterion in the ticket has a test asserting the observable the criterion names, at the moment it names. A criterion covered only by an indirect or later assertion is partial. Example: the criterion says the draft stays in the open editor when LAN access is lost; a test that only reads the field value after reconnect passes with the draft hidden, so it covers the criterion partially.
+
+## Adapter fidelity
+
+When a change handles something the browser can do to the wall display's connection module (a failure, an event, an ordering), an in-memory adapter (`src/browser/wall-connection-memory.ts`) can produce it and a fast test uses it. A branch in `src/browser/wall-connection*.ts` that no in-memory adapter can reach is a finding. Example breach: handling for a storage event with a null key, shown only by a Firefox test.
+
+## Test seams
+
+A behaviour is tested at its seam:
+
+- The wall display's connection module: `connectWallDisplay` (`src/browser/wall-connection.ts`) with the in-memory adapters, in `test/wall-connection*.test.ts`.
+- Request handling: requests to the app's handler, as in `test/administration.test.ts`.
+- Script text as served: `test/served-scripts.test.ts`.
+- Wall pages and snapshot replies, byte for byte: `test/recorded/`, compared by `test/wall-contract.test.ts`.
+- What a browser alone proves: Firefox, in `test/browser/`.
