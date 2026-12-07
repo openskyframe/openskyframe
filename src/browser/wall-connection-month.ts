@@ -13,23 +13,19 @@ export function connectMonthView(adapters: WallDisplayAdapters, snapshots: Snaps
   keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery: () => ({ month: view.month }),
     /** Keeps the page's own calendar before anyone sees it. */
-    async open(canWorkDisconnected) {
-      if (canWorkDisconnected) {
-        const retained = await snapshots.keep({
-          version: 1,
-          title: view.title,
-          month: view.month,
-          calendarHtml: view.calendarHtml,
-          refreshedAt: view.refreshedAt,
-          expiresAt: view.refreshedAt + snapshotLifetime,
-        }, view.requestedAt, true);
-        // A page older than the disconnection is not the display's current authorization.
-        if (!retained && snapshots.wasDisconnected()) {
-          page.goTo(disconnectedCalendarUrl(view.month));
-          return false;
-        }
-      } else {
-        await snapshots.clearDisconnected();
+    async open() {
+      const retained = await snapshots.keep({
+        version: 1,
+        title: view.title,
+        month: view.month,
+        calendarHtml: view.calendarHtml,
+        refreshedAt: view.refreshedAt,
+        expiresAt: view.refreshedAt + snapshotLifetime,
+      }, view.requestedAt, true);
+      // A page older than the disconnection is not the display's current authorization.
+      if (!retained && snapshots.wasDisconnected()) {
+        page.goTo(disconnectedCalendarUrl(view.month));
+        return false;
       }
       page.reveal();
       return true;

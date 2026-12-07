@@ -18,10 +18,10 @@ export type LivePage = {
   snapshotQuery(): Record<string, string>;
   /**
    * Readies storage, then lets the household see the page. Resolves to false when the page left instead.
-   * `canWorkDisconnected` says whether this browser can ever open the disconnected calendar page.
-   * Left out, the page clears what a disconnection left behind and is revealed.
+   * Left out, or in a browser that can never open the disconnected calendar page, the page clears what a
+   * disconnection left behind and is revealed.
    */
-  open?(canWorkDisconnected: boolean): Promise<boolean>;
+  open?(): Promise<boolean>;
   /** Shows what a snapshot reply means for the page, once the reply has been kept, and says what becomes of the page. */
   afterReply(reply: SnapshotReply): PageOutcome;
   /** Shows that the connection is lost, once the display has been marked disconnected, and says what becomes of the page. */
@@ -129,7 +129,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
   const canWorkDisconnected = disconnectedPageReady !== undefined;
-  const opened = live.open ? live.open(canWorkDisconnected) : openAfterDisconnection();
+  const opened = live.open && canWorkDisconnected ? live.open() : openAfterDisconnection();
   // Without the disconnected calendar page the live page is the server's own: it is shown and never asks.
   if (disconnectedPageReady !== undefined) {
     Promise.all([disconnectedPageReady, opened]).then(([, revealed]) => {

@@ -130,10 +130,18 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
   const refused = wall.waitForResponse((response) =>
     new URL(response.url()).pathname === "/wall/snapshot" && response.status() === 403, { timeout: 25_000 });
+  // Records what the wall display has kept when the pairing page starts to load, before that page's own script
+  // runs and clears the snapshot itself.
+  await wall.addInitScript((key) => {
+    if (location.pathname === "/wall" && sessionStorage.getItem("kept-when-returned-to-pairing") === null) {
+      sessionStorage.setItem("kept-when-returned-to-pairing", localStorage.getItem(key) ?? "nothing");
+    }
+  }, snapshotKey);
   await admin.getByRole("button", { name: "Revoke wall display 2" }).click();
   await refused;
   await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
   assert.equal(wall.url(), origin + "/wall");
+  assert.equal(await wall.evaluate(() => sessionStorage.getItem("kept-when-returned-to-pairing")), "nothing");
   assert.equal(await wall.evaluate((key) => localStorage.getItem(key), snapshotKey), null);
   assert.equal(await title.count(), 0);
 });

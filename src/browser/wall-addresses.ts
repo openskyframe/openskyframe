@@ -2,16 +2,18 @@
 // Browser source (ADR-0013): the wall scripts are linked with it, and the server's pages and request handling take
 // the addresses from here too, so neither side spells one of its own.
 
+/** The root every address of the wall display is under. */
+export const wallRootPath = "/wall";
 /** Where a wall display starts: the calendar when it is paired, the connect or pairing code page when it is not. */
-export const wallPairingPath = "/wall";
-export const wallConnectPath = wallPairingPath + "/connect";
+export const wallPairingPath = wallRootPath;
+export const wallConnectPath = wallRootPath + "/connect";
 /** Answers whether this wall display is paired, waiting for approval, or neither. */
-export const wallPairingStatusPath = wallPairingPath + "/pairing-status";
-export const wallCalendarPath = wallPairingPath + "/calendar";
-export const wallSnapshotPath = wallPairingPath + "/snapshot";
-export const wallSnapshotWorkerPath = wallPairingPath + "/snapshot-worker.js";
-export const wallScriptPath = wallPairingPath + "/client.js";
-export const wallEventsPath = wallPairingPath + "/events";
+export const wallPairingStatusPath = wallRootPath + "/pairing-status";
+export const wallCalendarPath = wallRootPath + "/calendar";
+export const wallSnapshotPath = wallRootPath + "/snapshot";
+export const wallSnapshotWorkerPath = wallRootPath + "/snapshot-worker.js";
+export const wallScriptPath = wallRootPath + "/client.js";
+export const wallEventsPath = wallRootPath + "/events";
 export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
 export const wallEventEditPath = wallEventsPath + "/edit";
