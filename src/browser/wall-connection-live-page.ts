@@ -26,7 +26,10 @@ export type LivePage = {
   afterReply(reply: SnapshotReply): PageOutcome;
   /** Shows that the connection is lost, once the display has been marked disconnected, and says what becomes of the page. */
   afterConnectionLoss(): PageOutcome;
-  /** Shows that the server answered a snapshot request with an error. Left out, the page stays as it is. */
+  /**
+   * Shows that the server answered a snapshot request with an error, or with a body that is not JSON. Left out, the
+   * page stays as it is.
+   */
   afterServerError?(): void;
   /** Whether the page is sending a change. Nothing else is asked meanwhile. Left out, it never is. */
   isSendingChange?(): boolean;
@@ -45,6 +48,12 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   let asking = false;
   // Only the reply to the latest snapshot request is applied.
   let latestRequest = 0;
+  // How many times the browser has said it is about to leave the page. As it starts to, it cancels the requests in
+  // flight, and each fails as one to an unreachable server does: while its reply has yet to arrive, or while the
+  // reply's body is read. That explains the failure of a request sent before the browser said so, and of no other (#56).
+  let timesAboutToLeave = 0;
+  // The cancelled request said nothing about the connection, and the browser may not leave after all.
+  let askAgainSoon = false;
   let stopWaiting = (): void => undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
@@ -71,6 +80,23 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     follow(live.afterConnectionLoss());
   }
 
+  /**
+   * Called as a request is sent, a snapshot request or a change. Returns what to call if the request fails: the
+   * connection is lost, unless the browser has said since the request was sent that it is about to leave the page.
+   */
+  function sendingRequest() {
+    const sentAfter = timesAboutToLeave;
+    return function requestFailed() {
+      if (timesAboutToLeave === sentAfter) {
+        loseConnection();
+        return;
+      }
+      // The page stays as it is: a lost connection would replace the page the browser is leaving for.
+      askAgainSoon = true;
+      if (!asking && !leaving) waitForNextRequest();
+    };
+  }
+
   /** The pairing was revoked: nothing of the calendar may remain on screen or in storage when the pairing page opens. */
   async function returnToPairing() {
     startLeaving();
@@ -84,6 +110,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     const requestedAt = clock.now();
     const request = ++latestRequest;
     const isCurrent = () => request === latestRequest && !leaving;
+    const requestFailed = sendingRequest();
     try {
       const reply = await network.request({ url: wallSnapshotPath + "?" + query, timeout: serverAnswerTimeout });
       if (!isCurrent()) return undefined;
@@ -95,12 +122,21 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
         live.afterServerError?.();
         return undefined;
       }
-      const snapshot: SnapshotReply = JSON.parse(await reply.text());
-      if (!isCurrent() || !await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
+      const body = await reply.text();
+      if (!isCurrent()) return undefined;
+      let snapshot: SnapshotReply;
+      try {
+        snapshot = JSON.parse(body);
+      } catch {
+        // The server answered, with something that is not a snapshot: a server error, not a lost connection.
+        live.afterServerError?.();
+        return undefined;
+      }
+      if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
       follow(live.afterReply(snapshot));
       return snapshot;
     } catch {
-      if (isCurrent()) loseConnection();
+      if (isCurrent()) requestFailed();
       return undefined;
     }
   }
@@ -123,7 +159,8 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
 
   function waitForNextRequest() {
     stopWaiting();
-    stopWaiting = clock.wait(live.nextRequestAfter?.() ?? refreshInterval, refresh);
+    stopWaiting = clock.wait(askAgainSoon ? retryInterval : live.nextRequestAfter?.() ?? refreshInterval, refresh);
+    askAgainSoon = false;
   }
 
   /** Clears what a disconnection left behind before anyone sees the page. */
@@ -134,7 +171,8 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   }
 
   page.listen((happened) => {
-    if (happened === "put away") page.hide();
+    if (happened === "about to leave") timesAboutToLeave++;
+    else if (happened === "put away") page.hide();
     else if (happened === "restored") leave();
   });
   const disconnectedPageReady = network.whenDisconnectedPageReady();
@@ -168,6 +206,6 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     isLeaving: () => leaving,
     askServer,
     leave,
-    loseConnection,
+    sendingRequest,
   };
 }

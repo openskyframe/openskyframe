@@ -47,7 +47,8 @@ export type WallNetwork = {
    */
   whenDisconnectedPageReady(): Promise<unknown> | undefined;
   /**
-   * Rejects when the server cannot be reached, or has not replied in full within `timeout` milliseconds.
+   * Rejects when the server cannot be reached, or has not replied in full within `timeout` milliseconds, and also
+   * when the browser cancels the request because the page is about to leave.
    * With `form`, posts those fields, encoded as a form posts them, and asks for the reply as JSON.
    */
   request(request: { url: string; timeout: number; form?: string }): Promise<WallReply>;
@@ -102,11 +103,12 @@ export type FormView = {
   show(state: FormState): void;
   read(): FormFields;
   /**
-   * Shows the message of the page the server answered a refused change with (`html`), or `fallbackMessage` when
-   * that page has none. With `reviewCurrent`, and when that page carries the event as it is now and its revision,
-   * also puts that event in the "Current event" panel and that revision in the form. Returns whether it did.
+   * Reads the page the server answered a refused change with (`html`). With `reviewCurrent`, and when that page
+   * carries the event as it is now and its revision, puts that event in the "Current event" panel and that revision
+   * in the form: `reviewing` says whether it did. `message` is that page's message, or `fallbackMessage` when it has
+   * none; showing it is left to the module.
    */
-  applyRefusal(refusal: { html: string; reviewCurrent: boolean; fallbackMessage: string }): boolean;
+  applyRefusal(refusal: { html: string; reviewCurrent: boolean; fallbackMessage: string }): { message: string; reviewing: boolean };
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
   /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
@@ -128,6 +130,8 @@ export type FormState = {
   showsDraft: boolean;
   /** The "Current event" panel, which the page shows only when it has an event to put in it. */
   showsCurrentEvent: boolean;
+  /** The error line: what the server said when it refused the form's last change. Empty shows none. */
+  error: string;
 };
 
 /** A form's fields as they are at this moment. */
@@ -155,6 +159,8 @@ export type DisconnectedScreen = {
   message: string;
   /** The snapshot's calendar and the server's clock at its last refresh. Undefined shows no calendar and no refresh time. */
   calendar: { refreshedAt: number; html: string } | undefined;
+  /** Whether "Try again" can be pressed. */
+  canRetry: boolean;
 };
 
 /**
@@ -183,6 +189,9 @@ export type WallPage = {
 export type WallPageEvent =
   // The browser puts the page away: it is being left, or kept in the back-forward cache.
   | "put away"
+  // The browser starts to leave the page for another, or to load it again. It cancels the page's requests in flight,
+  // and each fails as if the server were unreachable. The page may still stay: not every navigation replaces it.
+  | "about to leave"
   // The browser brings the page back from that cache.
   | "restored"
   // The browser has shown the page, other than from that cache.

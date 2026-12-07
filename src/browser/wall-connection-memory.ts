@@ -90,8 +90,18 @@ export type InMemoryRequest = {
   sentAt: number;
   /** The server answers. A body that is not a string is sent as JSON. */
   reply(status: number, body?: unknown): void;
-  /** The request never reaches the server. */
+  /**
+   * The server's reply starts to arrive, with this status, and its body has not: reading the body waits. `fail`,
+   * `cancel` or the timeout then ends the request there, and reading the body fails.
+   */
+  startReply(status: number): void;
+  /** The request never reaches the server, or the connection drops before the reply has arrived in full. */
   fail(): void;
+  /**
+   * The browser cancels the request, as it does to every request in flight when the page starts to leave
+   * (`startLeaving` on the page). The page is told nothing that sets this apart from an unreachable server.
+   */
+  cancel(): void;
 };
 
 /**
@@ -113,7 +123,9 @@ export function inMemoryNetwork(
     whenDisconnectedPageReady: () => ready,
     request({ url, timeout, form }) {
       return new Promise<WallReply>((resolve, reject) => {
-        const stopWaiting = clock.wait(timeout, () => reject(new Error("The server did not reply in time")));
+        // Ends the request without a full reply: before any of it has arrived, or while its body is being read.
+        let end = reject;
+        const stopWaiting = clock.wait(timeout, () => end(new Error("The server did not reply in time")));
         requests.push({
           url,
           timeout,
@@ -124,9 +136,19 @@ export function inMemoryNetwork(
             const text = typeof body === "string" ? body : JSON.stringify(body);
             resolve({ status, text: () => Promise.resolve(text) });
           },
+          startReply(status) {
+            const body = new Promise<string>((_, endBody) => { end = endBody; });
+            // Nobody may be reading the body when the request ends.
+            body.catch(() => undefined);
+            resolve({ status, text: () => body });
+          },
           fail() {
             stopWaiting();
-            reject(new Error("The server is unreachable"));
+            end(new Error("The server is unreachable"));
+          },
+          cancel() {
+            stopWaiting();
+            end(new Error("The browser cancelled the request"));
           },
         });
       });
@@ -187,8 +209,6 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     revision: rendered?.kind === "form" && rendered.event !== undefined ? "revision-1" : undefined,
     /** What the "Current event" panel holds, shown or not. */
     currentEvent: undefined as string | undefined,
-    /** The error line. */
-    error: undefined as string | undefined,
     /** The state the page was last told to show. Undefined while it shows what the server rendered. */
     shown: undefined as FormState | undefined,
     /** How many times the browser sent the form its own way. */
@@ -211,9 +231,8 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
           form.currentEvent = refusal.currentEvent;
           form.revision = refusal.revision;
         }
-        form.error = refusal.message || fallbackMessage;
         tell("apply refusal");
-        return reviewing;
+        return { message: refusal.message || fallbackMessage, reviewing };
       },
       onSubmit(listener) { submitListeners.push(listener); },
       submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
@@ -253,6 +272,11 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     instructions,
     /** Whether the household can see the view. */
     revealed: () => revealed,
+    /**
+     * The browser starts to leave the page: a link was pressed, a form sent, or the page told to load again. A test
+     * then cancels the requests in flight, as the browser does. Whether the page is in fact left is up to the test.
+     */
+    startLeaving() { happens("about to leave"); },
     /** The browser puts the page away: it is being left, or kept in the back-forward cache. */
     putAway() { for (const listener of listeners) listener("put away"); },
     /** The browser brings the page back from the back-forward cache. */

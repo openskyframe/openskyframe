@@ -23,6 +23,7 @@ export type PageElement = {
   querySelector(selector: string): PageElement | null;
   replaceChildren(...nodes: unknown[]): void;
   removeAttribute(name: string): void;
+  setAttribute(name: string, value: string): void;
   addEventListener(type: string, listener: (event: { preventDefault(): void }) => void): void;
   firstElementChild: unknown;
 };
@@ -180,6 +181,10 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
       button.disabled = !state.canSubmit;
       button.textContent = state.buttonReads ?? buttonLabel;
       button.formNoValidate = !state.checksRequiredFields;
+      if (error) {
+        error.textContent = state.error;
+        error.hidden = state.error === "";
+      }
       if (!status) return;
       const message = status.querySelector("span");
       const returnLink = status.querySelector(hookSelector(wallHooks.returnToCalendar));
@@ -201,11 +206,8 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
         reviewedEvent.replaceChildren(...currentEvent.childNodes);
         revisionField.value = currentRevision.value;
       }
-      if (error) {
-        error.textContent = refused.querySelector(hookSelector(wallHooks.mutationError))?.textContent || fallbackMessage;
-        error.hidden = false;
-      }
-      return reviewing;
+      const message = refused.querySelector(hookSelector(wallHooks.mutationError))?.textContent || fallbackMessage;
+      return { message, reviewing };
     },
     onSubmit(listener) {
       form.addEventListener("submit", (event) => {
@@ -235,6 +237,10 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
   title.textContent = screen.title;
   if (screen.tabTitle !== undefined) browser.document.title = screen.tabTitle;
   message.textContent = screen.message;
+  // The link stays a link with its address; the connection module ignores a press while it cannot be pressed.
+  const retry = browser.document.querySelector(hookSelector(wallHooks.retryWall));
+  if (screen.canRetry) retry?.removeAttribute("aria-disabled");
+  else retry?.setAttribute("aria-disabled", "true");
   if (screen.calendar) {
     const refreshedAt = new Date(screen.calendar.refreshedAt);
     refreshTime.dateTime = refreshedAt.toISOString();
@@ -290,6 +296,8 @@ function browserPage(browser: BrowserWindow): WallPage {
     goTo: (url) => browser.location.replace(url),
     reload: () => browser.location.reload(),
     listen(listener) {
+      // Firefox tells the page it is about to unload before it cancels the page's requests (#56).
+      browser.addEventListener("beforeunload", () => listener("about to leave"));
       browser.addEventListener("pagehide", () => listener("put away"));
       browser.addEventListener("pageshow", (event) => listener(event.persisted ? "restored" : "shown"));
       // Only the disconnected calendar page acts on its visibility and has a "Try again" link.

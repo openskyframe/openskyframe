@@ -102,19 +102,31 @@ test("no script sent to a wall display's browser contains the in-memory adapters
 });
 
 /** Runs the disconnected calendar page's script the way that page would, on a display with the given storage and clock. */
-function openDisconnectedPage(script: string, clock: { now: number }, stored: Map<string, string>, search = "") {
-  type Element = Record<string, unknown> & { textContent: string; innerHTML: string; hidden: boolean };
+function openDisconnectedPage(
+  script: string, clock: { now: number }, stored: Map<string, string>, search = "",
+  fetch: () => Promise<unknown> = () => Promise.reject(new TypeError("The server is unreachable")),
+) {
+  type Element = Record<string, unknown> & {
+    textContent: string; innerHTML: string; hidden: boolean;
+    attributes: Record<string, string>;
+    listeners: Record<string, ((event: { preventDefault(): void }) => void)[]>;
+  };
   const elements = new Map<string, Element>();
   const element = (selector: string) => {
-    const found = elements.get(selector) ?? {
+    const found: Element = elements.get(selector) ?? {
       textContent: "",
       innerHTML: "",
       hidden: true,
       querySelector: (inner: string) => element(selector + " " + inner),
       querySelectorAll: () => [],
-      addEventListener() {},
+      attributes: {},
+      listeners: {},
+      addEventListener(type: string, listener: (event: { preventDefault(): void }) => void) {
+        (found.listeners[type] ??= []).push(listener);
+      },
       replaceChildren() {},
-      removeAttribute() {},
+      setAttribute(name: string, value: string) { found.attributes[name] = value; },
+      removeAttribute(name: string) { delete found.attributes[name]; },
     };
     elements.set(selector, found);
     return found;
@@ -138,7 +150,7 @@ function openDisconnectedPage(script: string, clock: { now: number }, stored: Ma
     setTimeout: () => 0,
     clearTimeout() {},
     AbortSignal, URLSearchParams,
-    fetch: () => Promise.reject(new TypeError("The server is unreachable")),
+    fetch,
   });
   runInContext(script, page);
   return { page, element };
@@ -317,4 +329,42 @@ test("the script of the disconnected calendar page the service worker delivers s
   assert.equal(element("[data-snapshot-calendar]").hidden, false);
   assert.deepEqual(JSON.parse(stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 2_000 });
   assert.equal(stored.get(snapshotKey + ".disconnected"), String(noon + 2_000));
+});
+
+// #47
+test("on the disconnected calendar page the \"Try again\" link carries aria-disabled=\"true\" while it cannot be pressed, a press then sends nothing, and otherwise the attribute is absent", async (t) => {
+  const [script] = inlineScripts((await servedToWallDisplay(t)).disconnectedPage);
+  const stored = new Map([[snapshotKey, JSON.stringify({ ...juneSnapshot, requestedAt: noon + 1_000, checkedAt: noon + 1_000 })]]);
+  const attempts: { fail(): void }[] = [];
+  const fetch = () => new Promise((_resolve, reject) => {
+    attempts.push({ fail: () => reject(new TypeError("The server is unreachable")) });
+  });
+  const { element } = openDisconnectedPage(script, { now: noon + 2_000 }, stored, "", fetch);
+  await settled();
+  const link = element("[data-retry-wall]");
+  let navigated = 0;
+  const press = () => {
+    navigated++;
+    for (const listener of link.listeners.click) listener({ preventDefault() { navigated--; } });
+  };
+  // Opening: the first attempt is in flight, nobody asked for it.
+  assert.equal(attempts.length, 1);
+  assert.equal("aria-disabled" in link.attributes, false);
+
+  press();
+  assert.equal(link.attributes["aria-disabled"], "true");
+  assert.equal(element("[data-connection-message]").textContent, "Checking calendar access\u2026");
+  assert.equal(element("h1").textContent, "June 2027");
+  assert.equal(element("[data-snapshot-calendar]").hidden, false);
+  press();
+  await settled();
+  assert.equal(attempts.length, 1);
+  assert.equal(link.attributes["aria-disabled"], "true");
+
+  attempts[0].fail();
+  await settled();
+  assert.equal("aria-disabled" in link.attributes, false);
+  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Read-only");
+  // The link never takes the wall display anywhere by itself.
+  assert.equal(navigated, 0);
 });
