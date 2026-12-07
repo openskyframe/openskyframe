@@ -5,8 +5,7 @@
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { rememberServerAddress } from "./server-address.ts";
-import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
-import { connectBrowserWallDisplay } from "./wall-connection-browser.ts";
+import { connectBrowserWallDisplay, installDisconnectedCalendarPage } from "./wall-connection-browser.ts";
 import { hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 
@@ -31,8 +30,7 @@ export function startWallPage(browser: WallPageWindow) {
 
   if (find(hookSelector(wallHooks.pairingCode))) {
     // The disconnected calendar page is installed while the display waits, so that it is there once the display is paired.
-    const serviceWorker = "serviceWorker" in browser.navigator ? browser.navigator.serviceWorker : undefined;
-    serviceWorker?.register(wallSnapshotWorkerPath, { scope: "/" }).catch(() => {
+    installDisconnectedCalendarPage(browser)?.catch(() => {
       // Pairing does not depend on it.
     });
     awaitPairingApproval({

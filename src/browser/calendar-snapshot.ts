@@ -132,3 +132,6 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
 
   return { keep, read, lastKept, clear, clearDisconnected, markDisconnected, wasDisconnected, withLock };
 }
+
+/** The disconnected calendar snapshot as one wall display keeps it. */
+export type SnapshotStore = ReturnType<typeof snapshotStore>;

@@ -1,0 +1,160 @@
+// What every live wall page does to stay truthful: it asks the server for a snapshot every 15 seconds, applies only
+// the reply to its latest request, and stops applying anything once it has started to leave. The month view, event
+// details and the forms each say what a reply and a lost connection mean for them (wall-connection-month.ts,
+// wall-connection-event-details.ts, wall-connection-form.ts).
+// Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
+import { wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
+import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
+import type { SnapshotStore } from "./calendar-snapshot.ts";
+import type { SnapshotReply } from "./snapshot-reply.ts";
+import type { WallDisplayAdapters } from "./wall-connection.ts";
+
+/** What becomes of a live wall page: it stays, is replaced by the server's current answer, or by another page. */
+export type PageOutcome = "stay" | "reload" | { goTo: string };
+
+/** What one kind of live wall page does at the points where the kinds differ. */
+export type LivePage = {
+  /** What the next snapshot request says the page shows. */
+  snapshotQuery(): Record<string, string>;
+  /**
+   * Readies storage, then lets the household see the page. Resolves to false when the page left instead.
+   * `canWorkDisconnected` says whether this browser can ever open the disconnected calendar page.
+   * Left out, the page clears what a disconnection left behind and is revealed.
+   */
+  open?(canWorkDisconnected: boolean): Promise<boolean>;
+  /** Shows what a snapshot reply means for the page, once the reply has been kept, and says what becomes of the page. */
+  afterReply(reply: SnapshotReply): PageOutcome;
+  /** Shows that the connection is lost, once the display has been marked disconnected, and says what becomes of the page. */
+  afterConnectionLoss(): PageOutcome;
+  /** Shows that the server answered a snapshot request with an error. Left out, the page stays as it is. */
+  afterServerError?(): void;
+  /** Whether the page is sending a change. Nothing else is asked meanwhile. Left out, it never is. */
+  isSendingChange?(): boolean;
+  /** How long after a snapshot request has its outcome the page asks again. Left out, the refresh interval. */
+  nextRequestAfter?(): number;
+};
+
+/**
+ * Opens a live wall page and keeps it current. Returns what the page needs for a change it sends itself.
+ * Only here is a reply checked against the latest request, a revoked pairing followed to the pairing page, and
+ * the page put away, restored, or told that the connection went or came back.
+ */
+export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapters, snapshots: SnapshotStore, live: LivePage) {
+  // Nothing is applied once the page has started to leave.
+  let leaving = false;
+  let asking = false;
+  // Only the reply to the latest snapshot request is applied.
+  let latestRequest = 0;
+  let stopWaiting = (): void => undefined;
+
+  /** Replaces the page with the one at `url`, or with the server's current answer for its own address. */
+  function leave(url?: string) {
+    leaving = true;
+    page.hide();
+    if (url === undefined) page.reload();
+    else page.goTo(url);
+  }
+
+  function follow(outcome: PageOutcome) {
+    if (outcome === "reload") leave();
+    else if (outcome !== "stay") leave(outcome.goTo);
+  }
+
+  function loseConnection() {
+    snapshots.markDisconnected();
+    follow(live.afterConnectionLoss());
+  }
+
+  /** The pairing was revoked: nothing of the calendar may remain on screen or in storage when the pairing page opens. */
+  async function returnToPairing() {
+    leaving = true;
+    page.hide();
+    await snapshots.clearDisconnected(true);
+    page.goTo(wallPairingPath);
+  }
+
+  /** Asks the server for a snapshot. Resolves to the reply once it has been kept and shown, and to undefined otherwise. */
+  async function askServer() {
+    const query = new URLSearchParams(live.snapshotQuery());
+    const requestedAt = clock.now();
+    const request = ++latestRequest;
+    const isCurrent = () => request === latestRequest && !leaving;
+    try {
+      const reply = await network.request({ url: wallSnapshotPath + "?" + query, timeout: serverAnswerTimeout });
+      if (!isCurrent()) return undefined;
+      if (reply.status === 403) {
+        await returnToPairing();
+        return undefined;
+      }
+      if (reply.status < 200 || reply.status > 299) {
+        live.afterServerError?.();
+        return undefined;
+      }
+      const snapshot: SnapshotReply = JSON.parse(await reply.text());
+      if (!isCurrent() || !await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
+      follow(live.afterReply(snapshot));
+      return snapshot;
+    } catch {
+      if (isCurrent()) loseConnection();
+      return undefined;
+    }
+  }
+
+  async function refresh() {
+    if (asking || leaving) return;
+    stopWaiting();
+    if (live.isSendingChange?.()) {
+      stopWaiting = clock.wait(retryInterval, refresh);
+      return;
+    }
+    asking = true;
+    try {
+      await askServer();
+    } finally {
+      asking = false;
+      if (!leaving) stopWaiting = clock.wait(live.nextRequestAfter?.() ?? refreshInterval, refresh);
+    }
+  }
+
+  /** Clears what a disconnection left behind before anyone sees the page. */
+  async function openAfterDisconnection() {
+    await snapshots.clearDisconnected();
+    page.reveal();
+    return true;
+  }
+
+  page.listen((happened) => {
+    if (happened === "put away") page.hide();
+    else if (happened === "restored") page.reload();
+  });
+  const disconnectedPageReady = network.whenDisconnectedPageReady();
+  const canWorkDisconnected = disconnectedPageReady !== undefined;
+  const opened = live.open ? live.open(canWorkDisconnected) : openAfterDisconnection();
+  // Without the disconnected calendar page the live page is the server's own: it is shown and never asks.
+  if (disconnectedPageReady !== undefined) {
+    Promise.all([disconnectedPageReady, opened]).then(([, revealed]) => {
+      if (!revealed) return;
+      network.onConnectivity((online) => {
+        if (online) {
+          refresh();
+        } else if (!leaving) {
+          // Whatever is in flight was asked before the connection went and must not be applied after it.
+          latestRequest++;
+          loseConnection();
+        }
+      });
+      refresh();
+    }).catch(() => {
+      // The live page works without the disconnected calendar page.
+    });
+  }
+
+  return {
+    /** Whether this browser can ever open the disconnected calendar page. */
+    canWorkDisconnected,
+    isLeaving: () => leaving,
+    askServer,
+    leave,
+    loseConnection,
+  };
+}

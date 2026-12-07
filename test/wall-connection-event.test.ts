@@ -457,7 +457,7 @@ test("in a browser that can never open the disconnected calendar page a delete c
 /** Opens the details of event-7 at revision-1, rendered for a display that may edit it unless the test says otherwise. */
 function openEventDetails(display = wallDisplay(), rendered: { canEdit?: boolean } = {}, browser: Browser = {}) {
   return openPage(display, {
-    kind: "event-details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true, ...rendered,
+    kind: "event details", month: "2027-06", event: "event-7", revision: "revision-1", canEdit: true, ...rendered,
   }, browser);
 }
 

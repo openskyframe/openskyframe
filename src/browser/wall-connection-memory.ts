@@ -2,14 +2,14 @@
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type {
-  DisconnectedScreen, FormState, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView,
+  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, MonthView, WallClock, WallNetwork,
+  WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
 export function inMemoryStorage() {
   const entries = new Map<string, string>();
   let lastHolder: Promise<unknown> = Promise.resolve();
-  // #34
   let available = true;
   const changeListeners: ((key: string | null, value: string | null) => void)[] = [];
   const whileAvailable = <T>(action: () => T) => {
@@ -25,13 +25,11 @@ export function inMemoryStorage() {
       lastHolder = held.catch(() => undefined);
       return held;
     },
-    // #34
     onChange(listener) { changeListeners.push(listener); },
   };
   return {
     ...storage,
     entries,
-    // #34
     /** The browser refuses every read and write from now on, as one with storage turned off does. */
     refuse() { available = false; },
     /** The browser tells this display's open pages that another of its pages changed what is kept under `key`. */
@@ -52,7 +50,6 @@ export function inMemoryClock(startingAt: number) {
       timers.push(timer);
       return () => { timers = timers.filter((other) => other !== timer); };
     },
-    // #34
     monotonic: () => time,
   };
   return {
@@ -74,7 +71,6 @@ export function inMemoryClock(startingAt: number) {
     },
     /** How many timers are waiting. */
     waiting: () => timers.length,
-    // #34
     /** Someone, or a time server, sets the display's clock back. No time passes and no timer moves. */
     setBack(duration: number) { setBackBy += duration; },
   };
@@ -83,7 +79,7 @@ export function inMemoryClock(startingAt: number) {
 export type InMemoryRequest = {
   url: string;
   timeout: number;
-  /** The fields a change request posted (#35). Undefined for a snapshot request. */
+  /** The fields a change request posted. Undefined for a snapshot request. */
   form: string | undefined;
   /** The display's clock when the request was sent. */
   sentAt: number;
@@ -146,27 +142,34 @@ export function inMemoryNetwork(
 }
 
 /**
- * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>" or
- * (#34) "show <title>: <message>".
+ * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
+ * "show <title>: <message>" on the disconnected calendar page, and "show form", "apply refusal" and
+ * "submit natively" on a form.
  */
 export type PageInstruction = string;
 
+/** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
+export type RenderedView =
+  | MonthView
+  | EventDetailsView
+  | Pick<FormView, "kind" | "action" | "month" | "event" | "address">
+  | Pick<DisconnectedView, "kind" | "month">
+  | WithoutAccessView;
+
 /**
- * One page as the server rendered it (`view`; undefined for a page the connection module has no part in).
+ * One page as the server rendered it (`rendered`; undefined for a page the connection module has no part in).
  * `told` is called at the moment of each instruction, so a test can record what was true just then.
  */
-export function inMemoryPage(view: WallView | undefined, told: (instruction: PageInstruction) => void = () => undefined) {
+export function inMemoryPage(rendered: RenderedView | undefined, told: (instruction: PageInstruction) => void = () => undefined) {
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
-  // #34
   let screen: DisconnectedScreen | undefined;
   const happens = (happened: WallPageEvent) => { for (const listener of listeners) listener(happened); };
   const tell = (instruction: PageInstruction) => {
     instructions.push(instruction);
     told(instruction);
   };
-  // --- Forms (#35) ---
   const submitListeners: (() => void)[] = [];
   /**
    * The form of a page whose view is one. A test types into `fields`, and reads the rest.
@@ -176,7 +179,7 @@ export function inMemoryPage(view: WallView | undefined, told: (instruction: Pag
     /** The draft: what the household has typed, by field name. */
     fields: {} as Record<string, string>,
     /** The revision the form holds. Undefined on the add form. */
-    revision: view?.kind === "form" && view.event !== undefined ? "revision-1" : undefined,
+    revision: rendered?.kind === "form" && rendered.event !== undefined ? "revision-1" : undefined,
     /** What the "Current event" panel holds, shown or not. */
     currentEvent: undefined as string | undefined,
     /** The error line. */
@@ -186,7 +189,45 @@ export function inMemoryPage(view: WallView | undefined, told: (instruction: Pag
     /** How many times the browser sent the form its own way. */
     nativeSubmissions: 0,
   };
-  // --- End of forms (#35) ---
+
+  function formView(view: Pick<FormView, "kind" | "action" | "month" | "event" | "address">): FormView {
+    return {
+      ...view,
+      show(state) { form.shown = state; tell("show form"); },
+      read() {
+        const fields: Record<string, string> = { month: view.month };
+        if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
+        return { revision: form.revision, body: new URLSearchParams({ ...fields, ...form.fields }).toString() };
+      },
+      applyRefusal({ html, reviewCurrent, fallbackMessage }) {
+        const refusal: { message?: string; currentEvent?: string; revision?: string } = JSON.parse(html);
+        const reviewing = reviewCurrent && refusal.currentEvent !== undefined && refusal.revision !== undefined;
+        if (reviewing) {
+          form.currentEvent = refusal.currentEvent;
+          form.revision = refusal.revision;
+        }
+        form.error = refusal.message || fallbackMessage;
+        tell("apply refusal");
+        return reviewing;
+      },
+      onSubmit(listener) { submitListeners.push(listener); },
+      submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
+    };
+  }
+
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "month">): DisconnectedView {
+    return {
+      ...view,
+      show(shown) {
+        screen = shown;
+        tell("show " + shown.title + ": " + shown.message);
+      },
+    };
+  }
+
+  const view: WallView | undefined = rendered?.kind === "form" ? formView(rendered)
+    : rendered?.kind === "disconnected" ? disconnectedView(rendered)
+    : rendered;
   const page: WallPage = {
     view,
     reveal() { revealed = true; tell("reveal"); },
@@ -194,43 +235,15 @@ export function inMemoryPage(view: WallView | undefined, told: (instruction: Pag
     goTo(url) { tell("go to " + url); },
     reload() { tell("reload"); },
     listen(listener) { listeners.push(listener); },
-    // #34
-    showDisconnected(shown) {
-      screen = shown;
-      tell("show " + shown.title + ": " + shown.message);
-    },
-    // --- Forms (#35) ---
-    showForm(state) { form.shown = state; tell("show form"); },
-    readForm() {
-      const fields: Record<string, string> = { month: view?.kind === "form" ? view.month : "" };
-      if (view?.kind === "form" && view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
-      return { revision: form.revision, body: new URLSearchParams({ ...fields, ...form.fields }).toString() };
-    },
-    applyRefusal(html, { reviewCurrent, fallbackMessage }) {
-      const refusal: { message?: string; currentEvent?: string; revision?: string } = JSON.parse(html);
-      const reviewing = reviewCurrent && refusal.currentEvent !== undefined && refusal.revision !== undefined;
-      if (reviewing) {
-        form.currentEvent = refusal.currentEvent;
-        form.revision = refusal.revision;
-      }
-      form.error = refusal.message || fallbackMessage;
-      tell("apply refusal");
-      return reviewing;
-    },
-    onSubmit(listener) { submitListeners.push(listener); },
-    submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
-    // --- End of forms (#35) ---
   };
   return {
     ...page,
-    // --- Forms (#35) ---
     form,
     /** The household presses the form's button. A form nobody listens to is sent by the browser. */
     pressSubmit() {
       if (submitListeners.length === 0) form.nativeSubmissions++;
       for (const listener of submitListeners) listener();
     },
-    // --- End of forms (#35) ---
     /** Every instruction so far, oldest first. */
     instructions,
     /** Whether the household can see the view. */
@@ -239,7 +252,6 @@ export function inMemoryPage(view: WallView | undefined, told: (instruction: Pag
     putAway() { for (const listener of listeners) listener("put away"); },
     /** The browser brings the page back from the back-forward cache. */
     restore() { for (const listener of listeners) listener("restored"); },
-    // #34: the disconnected calendar page.
     /** What the disconnected calendar page shows now. Undefined until it is told what to show. */
     screen: () => screen,
     /** The browser has shown the page after loading it. */
