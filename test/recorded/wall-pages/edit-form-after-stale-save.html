@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="/wall/client.js" defer></script>
+  <title>Edit event · OpenSkyframe</title>
+  <style>
+    :root { color: #142638; background: #e5eff8; font: 17px/1.5 system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+      background: radial-gradient(ellipse at 16% 24%, #bdd2f8, transparent 58%),
+        radial-gradient(ellipse at 90% 83%, #c5e9e5, transparent 54%); }
+    main { width: min(100%, 480px); }
+    .brand { width: fit-content; margin: 0 0 14px; padding: 5px 14px; font-weight: 700; border-radius: 100px;
+      border: 1px solid #fff; background: #ffffff91; box-shadow: inset 0 1px 0 #fff, 0 3px 12px #28466d24;
+      backdrop-filter: blur(16px) saturate(145%); }
+    section { background: #f9fcff; padding: clamp(20px, 5vw, 32px); border: 1px solid #fff;
+      border-radius: 26px; box-shadow: 0 16px 45px #28466d29; }
+    h1 { margin: 0 0 12px; font-size: clamp(24px, 6vw, 33px); line-height: 1.1; letter-spacing: -.035em; }
+    p { margin: 0 0 16px; }
+    form, label { display: grid; gap: 7px; }
+    form { gap: 15px; }
+    .event-fields:not([hidden]) { display: grid; gap: 15px; }
+    form[data-event-mutation][hidden] { display: none; }
+    label { font-weight: 650; }
+    input, select, textarea, button { padding: 8px 12px; min-height: 44px; border-radius: 10px; font: inherit; }
+    label.checkbox { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+    input[type="checkbox"] { width: 20px; min-height: 20px; margin: 0; }
+    input, select, textarea { width: 100%; border: 1px solid #869db2; color: inherit; background: white; }
+    fieldset { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid #869db2; border-radius: 10px; }
+    fieldset label + label { margin-top: 10px; }
+    textarea { resize: vertical; }
+    .cancel { display: grid; place-items: center; min-height: 44px; }
+    .event-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    .event-actions a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px;
+      min-height: 48px; padding: 0 16px; border: 1px solid #869db2; border-radius: 100px; }
+    button { color: white; border: 1px solid #214f81; border-radius: 100px;
+      background: linear-gradient(155deg, #366ca0, #1c4e81); box-shadow: inset 0 1px 0 #b4d8ff80;
+      font-weight: 650; cursor: pointer; }
+    button.delete-event { background: #8a2529; border-color: #6c1720; }
+    button:disabled { opacity: .65; cursor: default; }
+    :focus-visible { outline: 3px solid #2973af; outline-offset: 3px; }
+    .help { color: #445d73; font-size: .9rem; }
+    .error { padding: 8px 12px; border-radius: 8px; background: #fceaea; color: #7d242a; }
+    .actions { margin-top: 24px; }
+    .displays { list-style: none; padding: 0; }
+    .displays li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .displays li + li { margin-top: 8px; }
+    output { display: block; margin-bottom: 16px; font-size: 1.5rem; font-weight: 700; }
+    @media (prefers-reduced-transparency: reduce) { .brand { background: #f4f8fc; backdrop-filter: none; } }
+  </style>
+</head>
+<body><main><p class="brand">OpenSkyframe</p><section><h1>Edit event</h1>
+    <p>Native calendar</p>
+    <p class="error" role="alert" data-mutation-error>Another wall display changed this event. Review the current event before saving your changes.</p>
+    <div data-reviewed-event>
+      <h2>Current event</h2>
+        <p><strong>Dentist &amp; &quot;checkup&quot;</strong></p>
+        <p>Native calendar</p>
+    <p>Jun 10, 2027, 2:00 – 3:00 PM (America/Chicago)</p>
+    <p>Event timezone: America/Chicago</p>
+    <p>Location: Main Street</p>
+    <p style="white-space:pre-wrap">Bring &lt;forms&gt;</p>
+    </div>
+    <p data-mutation-status role="status" hidden><span></span>
+      <a href="/wall/calendar?month=2027-06" data-return-to-calendar hidden>Return to the calendar</a>
+      <a href="/wall/calendar?month=2027-06" target="_blank" rel="noopener">View calendar in another tab</a>
+    </p>
+    <noscript><style>form[data-event-mutation][hidden]{display:grid}</style></noscript>
+    <form method="post" action="/wall/events/edit?event=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b&amp;month=2027-06" data-event-editor data-event-mutation="Saving" hidden>
+      <input type="hidden" name="month" value="2027-06">
+    <input type="hidden" name="revision" value="initial">
+    <input type="hidden" name="event" value="3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b">
+      
+      <div class="event-fields" data-event-draft>
+      <label>Title<input name="title" required maxlength="120" value="Dentist, moved"></label>
+      <label>Event type<select name="kind">
+        <option value="timed">Timed</option>
+        <option value="all-day">All day</option>
+      </select></label>
+      <fieldset data-event-kind="timed">
+        <legend>Event time</legend>
+        <label>Start<input type="datetime-local" name="startsAt" required value="2027-06-11T14:00"></label>
+        <label>End<input type="datetime-local" name="endsAt" required value="2027-06-11T15:00"></label>
+        <label>Event timezone<select name="timezone" required>
+          <option>UTC</option><option>Africa/Abidjan</option><option>Africa/Accra</option><option>Africa/Addis_Ababa</option><option>Africa/Algiers</option><option>Africa/Asmera</option><option>Africa/Bamako</option><option>Africa/Bangui</option><option>Africa/Banjul</option><option>Africa/Bissau</option><option>Africa/Blantyre</option><option>Africa/Brazzaville</option><option>Africa/Bujumbura</option><option>Africa/Cairo</option><option>Africa/Casablanca</option><option>Africa/Ceuta</option><option>Africa/Conakry</option><option>Africa/Dakar</option><option>Africa/Dar_es_Salaam</option><option>Africa/Djibouti</option><option>Africa/Douala</option><option>Africa/El_Aaiun</option><option>Africa/Freetown</option><option>Africa/Gaborone</option><option>Africa/Harare</option><option>Africa/Johannesburg</option><option>Africa/Juba</option><option>Africa/Kampala</option><option>Africa/Khartoum</option><option>Africa/Kigali</option><option>Africa/Kinshasa</option><option>Africa/Lagos</option><option>Africa/Libreville</option><option>Africa/Lome</option><option>Africa/Luanda</option><option>Africa/Lubumbashi</option><option>Africa/Lusaka</option><option>Africa/Malabo</option><option>Africa/Maputo</option><option>Africa/Maseru</option><option>Africa/Mbabane</option><option>Africa/Mogadishu</option><option>Africa/Monrovia</option><option>Africa/Nairobi</option><option>Africa/Ndjamena</option><option>Africa/Niamey</option><option>Africa/Nouakchott</option><option>Africa/Ouagadougou</option><option>Africa/Porto-Novo</option><option>Africa/Sao_Tome</option><option>Africa/Tripoli</option><option>Africa/Tunis</option><option>Africa/Windhoek</option><option>America/Adak</option><option>America/Anchorage</option><option>America/Anguilla</option><option>America/Antigua</option><option>America/Araguaina</option><option>America/Argentina/La_Rioja</option><option>America/Argentina/Rio_Gallegos</option><option>America/Argentina/Salta</option><option>America/Argentina/San_Juan</option><option>America/Argentina/San_Luis</option><option>America/Argentina/Tucuman</option><option>America/Argentina/Ushuaia</option><option>America/Aruba</option><option>America/Asuncion</option><option>America/Bahia</option><option>America/Bahia_Banderas</option><option>America/Barbados</option><option>America/Belem</option><option>America/Belize</option><option>America/Blanc-Sablon</option><option>America/Boa_Vista</option><option>America/Bogota</option><option>America/Boise</option><option>America/Buenos_Aires</option><option>America/Cambridge_Bay</option><option>America/Campo_Grande</option><option>America/Cancun</option><option>America/Caracas</option><option>America/Catamarca</option><option>America/Cayenne</option><option>America/Cayman</option><option selected>America/Chicago</option><option>America/Chihuahua</option><option>America/Ciudad_Juarez</option><option>America/Coral_Harbour</option><option>America/Cordoba</option><option>America/Costa_Rica</option><option>America/Coyhaique</option><option>America/Creston</option><option>America/Cuiaba</option><option>America/Curacao</option><option>America/Danmarkshavn</option><option>America/Dawson</option><option>America/Dawson_Creek</option><option>America/Denver</option><option>America/Detroit</option><option>America/Dominica</option><option>America/Edmonton</option><option>America/Eirunepe</option><option>America/El_Salvador</option><option>America/Fort_Nelson</option><option>America/Fortaleza</option><option>America/Glace_Bay</option><option>America/Godthab</option><option>America/Goose_Bay</option><option>America/Grand_Turk</option><option>America/Grenada</option><option>America/Guadeloupe</option><option>America/Guatemala</option><option>America/Guayaquil</option><option>America/Guyana</option><option>America/Halifax</option><option>America/Havana</option><option>America/Hermosillo</option><option>America/Indiana/Knox</option><option>America/Indiana/Marengo</option><option>America/Indiana/Petersburg</option><option>America/Indiana/Tell_City</option><option>America/Indiana/Vevay</option><option>America/Indiana/Vincennes</option><option>America/Indiana/Winamac</option><option>America/Indianapolis</option><option>America/Inuvik</option><option>America/Iqaluit</option><option>America/Jamaica</option><option>America/Jujuy</option><option>America/Juneau</option><option>America/Kentucky/Monticello</option><option>America/Kralendijk</option><option>America/La_Paz</option><option>America/Lima</option><option>America/Los_Angeles</option><option>America/Louisville</option><option>America/Lower_Princes</option><option>America/Maceio</option><option>America/Managua</option><option>America/Manaus</option><option>America/Marigot</option><option>America/Martinique</option><option>America/Matamoros</option><option>America/Mazatlan</option><option>America/Mendoza</option><option>America/Menominee</option><option>America/Merida</option><option>America/Metlakatla</option><option>America/Mexico_City</option><option>America/Miquelon</option><option>America/Moncton</option><option>America/Monterrey</option><option>America/Montevideo</option><option>America/Montserrat</option><option>America/Nassau</option><option>America/New_York</option><option>America/Nome</option><option>America/Noronha</option><option>America/North_Dakota/Beulah</option><option>America/North_Dakota/Center</option><option>America/North_Dakota/New_Salem</option><option>America/Ojinaga</option><option>America/Panama</option><option>America/Paramaribo</option><option>America/Phoenix</option><option>America/Port-au-Prince</option><option>America/Port_of_Spain</option><option>America/Porto_Velho</option><option>America/Puerto_Rico</option><option>America/Punta_Arenas</option><option>America/Rankin_Inlet</option><option>America/Recife</option><option>America/Regina</option><option>America/Resolute</option><option>America/Rio_Branco</option><option>America/Santarem</option><option>America/Santiago</option><option>America/Santo_Domingo</option><option>America/Sao_Paulo</option><option>America/Scoresbysund</option><option>America/Sitka</option><option>America/St_Barthelemy</option><option>America/St_Johns</option><option>America/St_Kitts</option><option>America/St_Lucia</option><option>America/St_Thomas</option><option>America/St_Vincent</option><option>America/Swift_Current</option><option>America/Tegucigalpa</option><option>America/Thule</option><option>America/Tijuana</option><option>America/Toronto</option><option>America/Tortola</option><option>America/Vancouver</option><option>America/Whitehorse</option><option>America/Winnipeg</option><option>America/Yakutat</option><option>Antarctica/Casey</option><option>Antarctica/Davis</option><option>Antarctica/DumontDUrville</option><option>Antarctica/Macquarie</option><option>Antarctica/Mawson</option><option>Antarctica/McMurdo</option><option>Antarctica/Palmer</option><option>Antarctica/Rothera</option><option>Antarctica/Syowa</option><option>Antarctica/Troll</option><option>Antarctica/Vostok</option><option>Arctic/Longyearbyen</option><option>Asia/Aden</option><option>Asia/Almaty</option><option>Asia/Amman</option><option>Asia/Anadyr</option><option>Asia/Aqtau</option><option>Asia/Aqtobe</option><option>Asia/Ashgabat</option><option>Asia/Atyrau</option><option>Asia/Baghdad</option><option>Asia/Bahrain</option><option>Asia/Baku</option><option>Asia/Bangkok</option><option>Asia/Barnaul</option><option>Asia/Beirut</option><option>Asia/Bishkek</option><option>Asia/Brunei</option><option>Asia/Calcutta</option><option>Asia/Chita</option><option>Asia/Colombo</option><option>Asia/Damascus</option><option>Asia/Dhaka</option><option>Asia/Dili</option><option>Asia/Dubai</option><option>Asia/Dushanbe</option><option>Asia/Famagusta</option><option>Asia/Gaza</option><option>Asia/Hebron</option><option>Asia/Hong_Kong</option><option>Asia/Hovd</option><option>Asia/Irkutsk</option><option>Asia/Jakarta</option><option>Asia/Jayapura</option><option>Asia/Jerusalem</option><option>Asia/Kabul</option><option>Asia/Kamchatka</option><option>Asia/Karachi</option><option>Asia/Katmandu</option><option>Asia/Khandyga</option><option>Asia/Krasnoyarsk</option><option>Asia/Kuala_Lumpur</option><option>Asia/Kuching</option><option>Asia/Kuwait</option><option>Asia/Macau</option><option>Asia/Magadan</option><option>Asia/Makassar</option><option>Asia/Manila</option><option>Asia/Muscat</option><option>Asia/Nicosia</option><option>Asia/Novokuznetsk</option><option>Asia/Novosibirsk</option><option>Asia/Omsk</option><option>Asia/Oral</option><option>Asia/Phnom_Penh</option><option>Asia/Pontianak</option><option>Asia/Pyongyang</option><option>Asia/Qatar</option><option>Asia/Qostanay</option><option>Asia/Qyzylorda</option><option>Asia/Rangoon</option><option>Asia/Riyadh</option><option>Asia/Saigon</option><option>Asia/Sakhalin</option><option>Asia/Samarkand</option><option>Asia/Seoul</option><option>Asia/Shanghai</option><option>Asia/Singapore</option><option>Asia/Srednekolymsk</option><option>Asia/Taipei</option><option>Asia/Tashkent</option><option>Asia/Tbilisi</option><option>Asia/Tehran</option><option>Asia/Thimphu</option><option>Asia/Tokyo</option><option>Asia/Tomsk</option><option>Asia/Ulaanbaatar</option><option>Asia/Urumqi</option><option>Asia/Ust-Nera</option><option>Asia/Vientiane</option><option>Asia/Vladivostok</option><option>Asia/Yakutsk</option><option>Asia/Yekaterinburg</option><option>Asia/Yerevan</option><option>Atlantic/Azores</option><option>Atlantic/Bermuda</option><option>Atlantic/Canary</option><option>Atlantic/Cape_Verde</option><option>Atlantic/Faeroe</option><option>Atlantic/Madeira</option><option>Atlantic/Reykjavik</option><option>Atlantic/South_Georgia</option><option>Atlantic/St_Helena</option><option>Atlantic/Stanley</option><option>Australia/Adelaide</option><option>Australia/Brisbane</option><option>Australia/Broken_Hill</option><option>Australia/Darwin</option><option>Australia/Eucla</option><option>Australia/Hobart</option><option>Australia/Lindeman</option><option>Australia/Lord_Howe</option><option>Australia/Melbourne</option><option>Australia/Perth</option><option>Australia/Sydney</option><option>Europe/Amsterdam</option><option>Europe/Andorra</option><option>Europe/Astrakhan</option><option>Europe/Athens</option><option>Europe/Belgrade</option><option>Europe/Berlin</option><option>Europe/Bratislava</option><option>Europe/Brussels</option><option>Europe/Bucharest</option><option>Europe/Budapest</option><option>Europe/Busingen</option><option>Europe/Chisinau</option><option>Europe/Copenhagen</option><option>Europe/Dublin</option><option>Europe/Gibraltar</option><option>Europe/Guernsey</option><option>Europe/Helsinki</option><option>Europe/Isle_of_Man</option><option>Europe/Istanbul</option><option>Europe/Jersey</option><option>Europe/Kaliningrad</option><option>Europe/Kiev</option><option>Europe/Kirov</option><option>Europe/Lisbon</option><option>Europe/Ljubljana</option><option>Europe/London</option><option>Europe/Luxembourg</option><option>Europe/Madrid</option><option>Europe/Malta</option><option>Europe/Mariehamn</option><option>Europe/Minsk</option><option>Europe/Monaco</option><option>Europe/Moscow</option><option>Europe/Oslo</option><option>Europe/Paris</option><option>Europe/Podgorica</option><option>Europe/Prague</option><option>Europe/Riga</option><option>Europe/Rome</option><option>Europe/Samara</option><option>Europe/San_Marino</option><option>Europe/Sarajevo</option><option>Europe/Saratov</option><option>Europe/Simferopol</option><option>Europe/Skopje</option><option>Europe/Sofia</option><option>Europe/Stockholm</option><option>Europe/Tallinn</option><option>Europe/Tirane</option><option>Europe/Ulyanovsk</option><option>Europe/Vaduz</option><option>Europe/Vatican</option><option>Europe/Vienna</option><option>Europe/Vilnius</option><option>Europe/Volgograd</option><option>Europe/Warsaw</option><option>Europe/Zagreb</option><option>Europe/Zurich</option><option>Indian/Antananarivo</option><option>Indian/Chagos</option><option>Indian/Christmas</option><option>Indian/Cocos</option><option>Indian/Comoro</option><option>Indian/Kerguelen</option><option>Indian/Mahe</option><option>Indian/Maldives</option><option>Indian/Mauritius</option><option>Indian/Mayotte</option><option>Indian/Reunion</option><option>Pacific/Apia</option><option>Pacific/Auckland</option><option>Pacific/Bougainville</option><option>Pacific/Chatham</option><option>Pacific/Easter</option><option>Pacific/Efate</option><option>Pacific/Enderbury</option><option>Pacific/Fakaofo</option><option>Pacific/Fiji</option><option>Pacific/Funafuti</option><option>Pacific/Galapagos</option><option>Pacific/Gambier</option><option>Pacific/Guadalcanal</option><option>Pacific/Guam</option><option>Pacific/Honolulu</option><option>Pacific/Kiritimati</option><option>Pacific/Kosrae</option><option>Pacific/Kwajalein</option><option>Pacific/Majuro</option><option>Pacific/Marquesas</option><option>Pacific/Midway</option><option>Pacific/Nauru</option><option>Pacific/Niue</option><option>Pacific/Norfolk</option><option>Pacific/Noumea</option><option>Pacific/Pago_Pago</option><option>Pacific/Palau</option><option>Pacific/Pitcairn</option><option>Pacific/Ponape</option><option>Pacific/Port_Moresby</option><option>Pacific/Rarotonga</option><option>Pacific/Saipan</option><option>Pacific/Tahiti</option><option>Pacific/Tarawa</option><option>Pacific/Tongatapu</option><option>Pacific/Truk</option><option>Pacific/Wake</option><option>Pacific/Wallis</option>
+        </select></label>
+      </fieldset>
+      <fieldset data-event-kind="all-day" hidden disabled>
+        <legend>Event date</legend>
+        <label>Date<input type="date" name="date" required value=""></label>
+      </fieldset>
+      <label>Location<input name="location" maxlength="160" value="Main Street"></label>
+      <label>Notes<textarea name="notes" rows="3" maxlength="500">
+</textarea></label>
+      </div>
+      <button type="submit">Save event</button>
+      <a class="cancel" href="/wall/events/view?event=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b&amp;month=2027-06">Cancel</a>
+    </form></section></main></body>
+</html>

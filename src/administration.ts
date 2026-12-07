@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
+import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
+import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   editEventPage, isEventRequestId, newEventPage, readEventFields, savedEventFields, validateEvent, wallEventDeletionPage,
   wallEventDetailsPage, type EventView,
@@ -183,7 +185,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
   async function createWallEvent(request: Request, url: URL, display: string, timezone: string) {
     const today = calendarDateFormat(timezone).format(new Date());
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
-    const month = calendarMonth(form ? form.get("month") : url.searchParams.get("month"), today);
+    const month = calendarMonth(form ? form.get(wallFormFields.month) : url.searchParams.get("month"), today);
     if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(month);
 
     if (!form) {
@@ -272,7 +274,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
 
   const deleteWallEvent = changingWallEvent(({ display, id, month, form, respondWithReceipt }, current) => {
     if (!form) return wallHtml(wallEventDeletionPage(current));
-    const result = store.deleteWallEvent(display, id, form.get("revision") ?? "");
+    const result = store.deleteWallEvent(display, id, form.get(wallFormFields.revision) ?? "");
     return refusedChange(result, current, (changed) => wallHtml(wallEventDeletionPage(changed, { stale: true }), 409))
       ?? respondWithReceipt(month, "deleted");
   });
@@ -286,7 +288,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (!form) return wallHtml(editEventPage(savedEventFields(current.event, timezone), current));
 
     const fields = readEventFields(form, timezone);
-    const revision = form.get("revision") ?? "";
+    const revision = form.get(wallFormFields.revision) ?? "";
     const staleRevision = (changed: EventView) => wallHtml(editEventPage(fields, changed, {
       error: "Another wall display changed this event. Review the current event before saving your changes.",
       showCurrent: true,
@@ -334,7 +336,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
         if (household && display && !store.displays.pendingCode(display)
           && request.method === "GET" && !refreshingSnapshot) return redirect("/wall");
         return wallHtml(adminPage("Display access required",
-          '<p data-clear-calendar-snapshot><a href="/wall">Connect a wall display</a></p>', wallScriptPath), 403);
+          `<p ${wallHooks.clearCalendarSnapshot}><a href="/wall">Connect a wall display</a></p>`, wallScriptPath), 403);
       }
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
@@ -345,15 +347,18 @@ export function openAdministration({ directory, origin }: { directory: string; o
       }
       const { calendar, event } = view;
       if (refreshingSnapshot) {
-        const eventState = event?.status === "visible"
+        // The store reads the event for a display it has just found paired, so this only satisfies the declared reply.
+        if (event?.status === "unpaired") return new Response(null, { status: 403, headers });
+        const eventState: SnapshotEventState | undefined = event?.status === "visible"
           ? event.event.revision === url.searchParams.get("revision") ? "current" : "changed"
           : event?.status;
         const { title, period, calendarHtml, calendarRevision } = wallMonth(household.timezone, url.searchParams.get("month"), calendar);
-        return Response.json({
+        const reply: SnapshotReply = {
           version: 1, title, month: period, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
           revision: calendarRevision, eventState,
-        }, { headers });
+        };
+        return Response.json(reply, { headers });
       }
       const token = url.searchParams.get("saved") ?? "";
       const receipt = eventReceipts.get(token);
