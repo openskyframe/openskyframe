@@ -155,6 +155,8 @@ export type DisconnectedScreen = {
   message: string;
   /** The snapshot's calendar and the server's clock at its last refresh. Undefined shows no calendar and no refresh time. */
   calendar: { refreshedAt: number; html: string } | undefined;
+  /** Whether "Try again" can be pressed. */
+  canRetry: boolean;
 };
 
 /**
