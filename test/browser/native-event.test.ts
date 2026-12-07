@@ -213,14 +213,28 @@ test("paired walls review stale edits and deletions and save native changes afte
   await other.getByRole("link", { name: "Edit", exact: true }).click();
   await other.getByLabel("Title").fill("Pending edit");
   await display.setOffline(false);
+  await wall.getByText("Another wall display changed this event.", { exact: true }).waitFor();
   await wall.getByRole("button", { name: "Review current event" }).click();
-  await wall.getByRole("alert").filter({ hasText: "Review the current event" }).waitFor();
+  await wall.getByRole("alert").filter({ hasText: "Another wall display changed this event. Review the current event before confirming deletion." }).waitFor();
   await wall.getByText("Moved near the playground", { exact: true }).waitFor();
+  await calendar.goto(july);
+  await calendar.getByRole("link", { name: "July picnic" }).click();
+  await calendar.getByRole("link", { name: "Delete", exact: true }).click();
+  await calendar.getByRole("button", { name: "Delete event" }).waitFor();
+  assert.equal(await other.getByRole("link", { name: "Return to the calendar" }).count(), 0);
   await confirmDeletion.click();
   await wall.getByText("Event deleted.", { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "July picnic" }).count(), 0);
-  await other.getByText("Event no longer available. Return to the calendar.").waitFor({ timeout: 25_000 });
-  assert.equal(await other.getByRole("button", { name: "Save event" }).isDisabled(), true);
+  for (const [page, submit] of [[other, "Save event"], [calendar, "Delete event"]] as const) {
+    await page.getByText("Event no longer available.").waitFor({ timeout: 25_000 });
+    assert.equal(await page.getByRole("button", { name: submit }).isDisabled(), true);
+    const returnLink = page.getByRole("link", { name: "Return to the calendar" });
+    assert.equal(await returnLink.getAttribute("target"), null);
+    await returnLink.focus();
+    await returnLink.press("Enter");
+    await page.getByRole("heading", { name: "July 2027" }).waitFor();
+    assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, "/wall/calendar?month=2027-07");
+  }
 
   await server.close();
   server = undefined;
