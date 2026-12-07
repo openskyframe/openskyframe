@@ -1,0 +1,108 @@
+// A form's part in the connection behaviour, for the add form, the edit form and the delete confirmation: what the
+// form shows about the connection and the event, whether its button can be pressed, and how its change is sent.
+// The draft stays as the household typed it throughout.
+// Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
+import { wallCalendarUrl } from "./wall-addresses.ts";
+import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
+import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
+import type { SnapshotStore } from "./calendar-snapshot.ts";
+import type { FormState, FormView, WallDisplayAdapters } from "./wall-connection.ts";
+
+export function connectFormView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: FormView) {
+  const { network } = adapters;
+  // From the press of the button until the change has an outcome. Nothing else is asked meanwhile.
+  let saving = false;
+  // What the form shows now. Until the first reply it shows what the server rendered.
+  let canSubmit = true;
+  let showsDraft = true;
+
+  function show(message: string, shown: Partial<FormState> & Pick<FormState, "showsDraft" | "showsCurrentEvent">) {
+    const state = {
+      message,
+      canSubmit: message === "",
+      buttonReads: undefined,
+      checksRequiredFields: true,
+      offersReturn: false,
+      ...shown,
+    };
+    canSubmit = state.canSubmit;
+    showsDraft = state.showsDraft;
+    view.show(state);
+  }
+
+  const live = keepLivePageCurrent(adapters, snapshots, {
+    snapshotQuery(): Record<string, string> {
+      if (view.event === undefined) return { month: view.month };
+      // The form holds a newer revision once the household has reviewed a stale change.
+      return { month: view.month, event: view.event, revision: String(view.read().revision) };
+    },
+    afterReply(reply) {
+      const panels = { showsDraft: reply.eventState !== "missing", showsCurrentEvent: reply.eventState === "current" };
+      if (reply.eventState === "restricted") return { goTo: wallCalendarUrl(view.month) };
+      if (reply.eventState === "missing") {
+        show("Event no longer available.", { ...panels, offersReturn: true });
+      } else if (reply.canEdit !== true) {
+        show("Calendar is read-only. " + view.action + " is unavailable.", panels);
+      } else if (reply.eventState === "changed") {
+        show("Another wall display changed this event.", {
+          ...panels, canSubmit: true, buttonReads: "Review current event", checksRequiredFields: false,
+        });
+      } else {
+        show("", panels);
+      }
+      return "stay";
+    },
+    /** The draft stays as visible as it was: the household can read it and go on typing through an outage. */
+    afterConnectionLoss() {
+      show("Calendar connection lost. " + view.action + " is unavailable.", { showsDraft, showsCurrentEvent: false });
+      return "stay";
+    },
+    afterServerError() {
+      show("The calendar server is unavailable. " + view.action + " is paused.", { showsDraft, showsCurrentEvent: false });
+    },
+    isSendingChange: () => saving,
+    // A form that cannot be sent is waiting for the connection or the permission to come back.
+    nextRequestAfter: () => canSubmit ? refreshInterval : retryInterval,
+  });
+
+  /** Sends the change once. Whatever becomes of it, the display never sends it again on its own. */
+  async function sendChange() {
+    try {
+      const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read().body });
+      if (reply.status >= 200 && reply.status <= 299) {
+        const applied: { location: string } = JSON.parse(await reply.text());
+        live.leave(applied.location);
+      } else if (reply.status === 403 || reply.status === 404) {
+        // No longer permitted, or no such event: the next snapshot reply says which, and what to show.
+        await live.askServer();
+      } else {
+        const reviewing = view.applyRefusal({
+          html: await reply.text(),
+          reviewCurrent: reply.status === 409,
+          fallbackMessage: "The calendar server did not accept this change.",
+        });
+        if (reviewing) show("", { showsDraft: true, showsCurrentEvent: true });
+      }
+    } catch {
+      // The change may or may not have reached the server. The next snapshot reply tells the household.
+      live.loseConnection();
+    }
+  }
+
+  /** The household pressed the button: the change is sent only if the server says, now, that the display may make it. */
+  async function save() {
+    if (!canSubmit || saving || live.isLeaving()) return;
+    saving = true;
+    try {
+      const reply = await live.askServer();
+      if (reply?.canEdit !== true || !canSubmit || live.isLeaving()) return;
+      if (view.event === undefined) view.submitNatively();
+      else await sendChange();
+    } finally {
+      saving = false;
+    }
+  }
+
+  // Without the disconnected calendar page the form is the server's own: the browser sends it.
+  if (live.canWorkDisconnected) view.onSubmit(save);
+}

@@ -1,0 +1,214 @@
+// The wall display's connection behaviour: when to ask the server, when to drop to the disconnected calendar,
+// and which reply may still be applied. It is told what happened through four adapters (storage, clock, network,
+// page) and decides what the wall display shows. It touches nothing else, so Node tests can describe a sequence
+// of events with the in-memory adapters (wall-connection-memory.ts) and read what the household would see.
+// Browser source (ADR-0013). The browser adapters are in wall-connection-browser.ts.
+//
+// This file is the module's interface: the adapters, the views a page can be, and the one function that starts it.
+// The behaviour of each kind of view is in the wall-connection-*.ts file named after it, and what the live pages
+// share is in wall-connection-live-page.ts.
+import { snapshotStore } from "./calendar-snapshot.ts";
+import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
+import { connectEventDetailsView } from "./wall-connection-event-details.ts";
+import { connectFormView } from "./wall-connection-form.ts";
+import { connectMonthView } from "./wall-connection-month.ts";
+
+/** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
+export type WallStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  /** Runs the action while no other page of this wall display runs one under the same name. */
+  lock<T>(name: string, action: () => T): Promise<T>;
+  /** Calls the listener when another page of this wall display changes what is kept: the key, and its value now. */
+  onChange(listener: (key: string | null, value: string | null) => void): void;
+};
+
+/** Clock adapter: the wall display's own time. */
+export type WallClock = {
+  /** Milliseconds, on the wall display's clock. */
+  now(): number;
+  /** Runs the action once, `delay` milliseconds from now. Returns a function that calls it off. */
+  wait(delay: number, action: () => void): () => void;
+  /** Milliseconds that have passed since some fixed moment, whatever the wall display's clock was set to meanwhile. */
+  monotonic(): number;
+};
+
+export type WallReply = {
+  status: number;
+  text(): Promise<string>;
+};
+
+/** Network adapter: requests to the server and what the browser says about the connection. */
+export type WallNetwork = {
+  /**
+   * Resolves once this browser can open the disconnected calendar page without the server, which is when its
+   * service worker is active. Undefined in a browser that never can. Asking is what starts the installation.
+   */
+  whenDisconnectedPageReady(): Promise<unknown> | undefined;
+  /**
+   * Rejects when the server cannot be reached, or has not replied in full within `timeout` milliseconds.
+   * With `form`, posts those fields, encoded as a form posts them, and asks for the reply as JSON.
+   */
+  request(request: { url: string; timeout: number; form?: string }): Promise<WallReply>;
+  /** Calls the listener when the browser reports that it went offline (false) or came online (true). */
+  onConnectivity(listener: (online: boolean) => void): void;
+};
+
+/** The live month view as the server rendered it. */
+export type MonthView = {
+  kind: "month";
+  /** YYYY-MM. */
+  month: string;
+  title: string;
+  /** The month's calendar without its event links: a snapshot is read-only. */
+  calendarHtml: string;
+  /** The server's clock when it rendered the page. */
+  refreshedAt: number;
+  /** What the server calls this state of the calendar. A snapshot reply that names another means the view is stale. */
+  revision: string | undefined;
+  /** The wall display's clock when it asked for this page. */
+  requestedAt: number;
+};
+
+/** The details of one event as the server rendered them, from where the household reaches the edit form and the delete confirmation. */
+export type EventDetailsView = {
+  kind: "event details";
+  /** YYYY-MM: the month the household came from. */
+  month: string;
+  event: string;
+  /** The revision of the event the page shows. */
+  revision: string;
+  /** Whether the page was rendered for a wall display that may change the event. */
+  canEdit: boolean;
+};
+
+/**
+ * An open form that changes the calendar, as the server rendered it, and what only a form can do: the add form,
+ * the edit form, or the delete confirmation, which has no draft and shows the event it deletes in the
+ * "Current event" panel.
+ */
+export type FormView = {
+  kind: "form";
+  /** The word its status messages use for what it does: "Saving", "Deleting". */
+  action: string;
+  /** YYYY-MM: the month the household came from. */
+  month: string;
+  /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
+  event: string | undefined;
+  /** Where its change is posted. */
+  address: string;
+  /** Shows the form in this state. The draft's fields are never touched. */
+  show(state: FormState): void;
+  read(): FormFields;
+  /**
+   * Shows the message of the page the server answered a refused change with (`html`), or `fallbackMessage` when
+   * that page has none. With `reviewCurrent`, and when that page carries the event as it is now and its revision,
+   * also puts that event in the "Current event" panel and that revision in the form. Returns whether it did.
+   */
+  applyRefusal(refusal: { html: string; reviewCurrent: boolean; fallbackMessage: string }): boolean;
+  /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
+  onSubmit(listener: () => void): void;
+  /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
+  submitNatively(): void;
+};
+
+/** What a form shows about the connection and the event, all of it decided by this module. */
+export type FormState = {
+  /** The status line. Empty shows none. */
+  message: string;
+  /** Whether the form's button can be pressed. */
+  canSubmit: boolean;
+  /** What the button reads in place of the form's own words. */
+  buttonReads: string | undefined;
+  /** Whether the browser refuses a press while a required field is empty. */
+  checksRequiredFields: boolean;
+  /** Whether the link back to the calendar is offered. */
+  offersReturn: boolean;
+  showsDraft: boolean;
+  /** The "Current event" panel, which the page shows only when it has an event to put in it. */
+  showsCurrentEvent: boolean;
+};
+
+/** A form's fields as they are at this moment. */
+export type FormFields = {
+  /** The revision of the event the form holds. Undefined on the add form. */
+  revision: string | undefined;
+  /** Every field, encoded as a form posts them. */
+  body: string;
+};
+
+/** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
+export type DisconnectedView = {
+  kind: "disconnected";
+  /** The month in the page's address, as written there. Null when the address names none. */
+  month: string | null;
+  /** Replaces what the page shows. */
+  show(screen: DisconnectedScreen): void;
+};
+
+/** Everything the disconnected calendar page shows at one time. */
+export type DisconnectedScreen = {
+  title: string;
+  /** The browser tab's title. Undefined leaves it as it is. */
+  tabTitle: string | undefined;
+  message: string;
+  /** The snapshot's calendar and the server's clock at its last refresh. Undefined shows no calendar and no refresh time. */
+  calendar: { refreshedAt: number; html: string } | undefined;
+};
+
+/**
+ * A page shown to a wall display without access: connect, pairing code, or "Display access required".
+ * Nothing of the calendar may be kept once it opens.
+ */
+export type WithoutAccessView = { kind: "without access" };
+
+/** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
+export type WallView = MonthView | EventDetailsView | FormView | DisconnectedView | WithoutAccessView;
+
+/** Page adapter: the one page this module was started on, and what every page can do. */
+export type WallPage = {
+  /** What the page is, read once. Undefined on a page the module has no part in. */
+  view: WallView | undefined;
+  /** Lets the household see the view. Pages are served hidden. */
+  reveal(): void;
+  hide(): void;
+  /** Replaces this page with the one at `url`. */
+  goTo(url: string): void;
+  reload(): void;
+  /** Calls the listener when one of these happens to the page. */
+  listen(listener: (happened: WallPageEvent) => void): void;
+};
+
+export type WallPageEvent =
+  // The browser puts the page away: it is being left, or kept in the back-forward cache.
+  | "put away"
+  // The browser brings the page back from that cache.
+  | "restored"
+  // The browser has shown the page, other than from that cache.
+  | "shown"
+  // The page became visible, or stopped being visible.
+  | "visibility changed"
+  // Someone pressed "Try again" on the disconnected calendar page.
+  | "retry";
+
+export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage };
+
+/** Starts the connection behaviour of one page of a wall display. Everything after this reaches it through the adapters. */
+export function connectWallDisplay(adapters: WallDisplayAdapters) {
+  const { storage, clock, page } = adapters;
+  const view = page.view;
+  if (view === undefined) return;
+  const snapshots = snapshotStore({
+    storage,
+    lock: (name, action) => storage.lock(name, action),
+    now: () => clock.now(),
+  });
+
+  if (view.kind === "month") connectMonthView(adapters, snapshots, view);
+  else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
+  else if (view.kind === "form") connectFormView(adapters, snapshots, view);
+  else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
+  // A wall display without access keeps nothing of the calendar.
+  else if (view.kind === "without access") snapshots.clearDisconnected(true);
+}

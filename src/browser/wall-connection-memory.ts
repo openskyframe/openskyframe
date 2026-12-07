@@ -1,0 +1,264 @@
+// In-memory adapters for the wall display's connection module: a wall display that exists only in a test.
+// A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
+// Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
+import type {
+  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, MonthView, WallClock, WallNetwork,
+  WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+} from "./wall-connection.ts";
+
+/** What a wall display keeps between pages. Pages opened on the same display share one of these. */
+export function inMemoryStorage() {
+  const entries = new Map<string, string>();
+  let lastHolder: Promise<unknown> = Promise.resolve();
+  let available = true;
+  const changeListeners: ((key: string | null, value: string | null) => void)[] = [];
+  const whileAvailable = <T>(action: () => T) => {
+    if (!available) throw new Error("This browser refuses storage");
+    return action();
+  };
+  const storage: WallStorage = {
+    getItem: (key) => whileAvailable(() => entries.get(key) ?? null),
+    setItem: (key, value) => whileAvailable(() => { entries.set(key, value); }),
+    removeItem: (key) => whileAvailable(() => { entries.delete(key); }),
+    lock(_name, action) {
+      const held = lastHolder.then(action);
+      lastHolder = held.catch(() => undefined);
+      return held;
+    },
+    onChange(listener) { changeListeners.push(listener); },
+  };
+  return {
+    ...storage,
+    entries,
+    /** The browser refuses every read and write from now on, as one with storage turned off does. */
+    refuse() { available = false; },
+    /** The browser tells this display's open pages that another of its pages changed what is kept under `key`. */
+    changedElsewhere(key: string) { for (const listener of changeListeners) listener(key, entries.get(key) ?? null); },
+  };
+}
+
+/** A clock that moves only when the test says so. */
+export function inMemoryClock(startingAt: number) {
+  // Timers run on the time that has passed, as a browser's do, not on what the clock reads.
+  let time = 0;
+  let setBackBy = 0;
+  let timers: { due: number; action: () => void }[] = [];
+  const clock: WallClock = {
+    now: () => startingAt + time - setBackBy,
+    wait(delay, action) {
+      const timer = { due: time + delay, action };
+      timers.push(timer);
+      return () => { timers = timers.filter((other) => other !== timer); };
+    },
+    monotonic: () => time,
+  };
+  return {
+    ...clock,
+    /**
+     * Lets time pass, running each timer that comes due at its own moment. What a timer starts continues
+     * only when the test next awaits, so let the display settle before reading what it did.
+     */
+    advance(duration: number) {
+      const end = time + duration;
+      for (;;) {
+        const next = timers.filter((timer) => timer.due <= end).sort((a, b) => a.due - b.due)[0];
+        if (!next) break;
+        timers = timers.filter((timer) => timer !== next);
+        time = next.due;
+        next.action();
+      }
+      time = end;
+    },
+    /** How many timers are waiting. */
+    waiting: () => timers.length,
+    /** Someone, or a time server, sets the display's clock back. No time passes and no timer moves. */
+    setBack(duration: number) { setBackBy += duration; },
+  };
+}
+
+export type InMemoryRequest = {
+  url: string;
+  timeout: number;
+  /** The fields a change request posted. Undefined for a snapshot request. */
+  form: string | undefined;
+  /** The display's clock when the request was sent. */
+  sentAt: number;
+  /** The server answers. A body that is not a string is sent as JSON. */
+  reply(status: number, body?: unknown): void;
+  /** The request never reaches the server. */
+  fail(): void;
+};
+
+/**
+ * The network of one page. `disconnectedPage` says whether the browser can open the disconnected calendar page
+ * without the server: "ready", "installing" (until `installed()` is called) or "unsupported".
+ */
+export function inMemoryNetwork(
+  clock: WallClock,
+  { disconnectedPage = "ready" }: { disconnectedPage?: "ready" | "installing" | "unsupported" } = {},
+) {
+  const requests: InMemoryRequest[] = [];
+  const listeners: ((online: boolean) => void)[] = [];
+  let installed = (): void => undefined;
+  const ready = disconnectedPage === "unsupported" ? undefined : new Promise<void>((resolve) => {
+    installed = resolve;
+    if (disconnectedPage === "ready") resolve();
+  });
+  const network: WallNetwork = {
+    whenDisconnectedPageReady: () => ready,
+    request({ url, timeout, form }) {
+      return new Promise<WallReply>((resolve, reject) => {
+        const stopWaiting = clock.wait(timeout, () => reject(new Error("The server did not reply in time")));
+        requests.push({
+          url,
+          timeout,
+          form,
+          sentAt: clock.now(),
+          reply(status, body = "") {
+            stopWaiting();
+            const text = typeof body === "string" ? body : JSON.stringify(body);
+            resolve({ status, text: () => Promise.resolve(text) });
+          },
+          fail() {
+            stopWaiting();
+            reject(new Error("The server is unreachable"));
+          },
+        });
+      });
+    },
+    onConnectivity(listener) { listeners.push(listener); },
+  };
+  return {
+    ...network,
+    /** Every request sent so far, oldest first. */
+    requests,
+    /** The browser's service worker becomes active. */
+    installed: () => installed(),
+    /** The browser reports that it is offline. */
+    goOffline() { for (const listener of listeners) listener(false); },
+    /** The browser reports that it is online. */
+    comeOnline() { for (const listener of listeners) listener(true); },
+  };
+}
+
+/**
+ * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
+ * "show <title>: <message>" on the disconnected calendar page, and "show form", "apply refusal" and
+ * "submit natively" on a form.
+ */
+export type PageInstruction = string;
+
+/** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
+export type RenderedView =
+  | MonthView
+  | EventDetailsView
+  | Pick<FormView, "kind" | "action" | "month" | "event" | "address">
+  | Pick<DisconnectedView, "kind" | "month">
+  | WithoutAccessView;
+
+/**
+ * One page as the server rendered it (`rendered`; undefined for a page the connection module has no part in).
+ * `told` is called at the moment of each instruction, so a test can record what was true just then.
+ */
+export function inMemoryPage(rendered: RenderedView | undefined, told: (instruction: PageInstruction) => void = () => undefined) {
+  const instructions: PageInstruction[] = [];
+  const listeners: ((happened: WallPageEvent) => void)[] = [];
+  let revealed = false;
+  let screen: DisconnectedScreen | undefined;
+  const happens = (happened: WallPageEvent) => { for (const listener of listeners) listener(happened); };
+  const tell = (instruction: PageInstruction) => {
+    instructions.push(instruction);
+    told(instruction);
+  };
+  const submitListeners: (() => void)[] = [];
+  /**
+   * The form of a page whose view is one. A test types into `fields`, and reads the rest.
+   * A refused change is answered in the test's own words: the JSON of `{ message?, currentEvent?, revision? }`.
+   */
+  const form = {
+    /** The draft: what the household has typed, by field name. */
+    fields: {} as Record<string, string>,
+    /** The revision the form holds. Undefined on the add form. */
+    revision: rendered?.kind === "form" && rendered.event !== undefined ? "revision-1" : undefined,
+    /** What the "Current event" panel holds, shown or not. */
+    currentEvent: undefined as string | undefined,
+    /** The error line. */
+    error: undefined as string | undefined,
+    /** The state the page was last told to show. Undefined while it shows what the server rendered. */
+    shown: undefined as FormState | undefined,
+    /** How many times the browser sent the form its own way. */
+    nativeSubmissions: 0,
+  };
+
+  function formView(view: Pick<FormView, "kind" | "action" | "month" | "event" | "address">): FormView {
+    return {
+      ...view,
+      show(state) { form.shown = state; tell("show form"); },
+      read() {
+        const fields: Record<string, string> = { month: view.month };
+        if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
+        return { revision: form.revision, body: new URLSearchParams({ ...fields, ...form.fields }).toString() };
+      },
+      applyRefusal({ html, reviewCurrent, fallbackMessage }) {
+        const refusal: { message?: string; currentEvent?: string; revision?: string } = JSON.parse(html);
+        const reviewing = reviewCurrent && refusal.currentEvent !== undefined && refusal.revision !== undefined;
+        if (reviewing) {
+          form.currentEvent = refusal.currentEvent;
+          form.revision = refusal.revision;
+        }
+        form.error = refusal.message || fallbackMessage;
+        tell("apply refusal");
+        return reviewing;
+      },
+      onSubmit(listener) { submitListeners.push(listener); },
+      submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
+    };
+  }
+
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "month">): DisconnectedView {
+    return {
+      ...view,
+      show(shown) {
+        screen = shown;
+        tell("show " + shown.title + ": " + shown.message);
+      },
+    };
+  }
+
+  const view: WallView | undefined = rendered?.kind === "form" ? formView(rendered)
+    : rendered?.kind === "disconnected" ? disconnectedView(rendered)
+    : rendered;
+  const page: WallPage = {
+    view,
+    reveal() { revealed = true; tell("reveal"); },
+    hide() { revealed = false; tell("hide"); },
+    goTo(url) { tell("go to " + url); },
+    reload() { tell("reload"); },
+    listen(listener) { listeners.push(listener); },
+  };
+  return {
+    ...page,
+    form,
+    /** The household presses the form's button. A form nobody listens to is sent by the browser. */
+    pressSubmit() {
+      if (submitListeners.length === 0) form.nativeSubmissions++;
+      for (const listener of submitListeners) listener();
+    },
+    /** Every instruction so far, oldest first. */
+    instructions,
+    /** Whether the household can see the view. */
+    revealed: () => revealed,
+    /** The browser puts the page away: it is being left, or kept in the back-forward cache. */
+    putAway() { for (const listener of listeners) listener("put away"); },
+    /** The browser brings the page back from the back-forward cache. */
+    restore() { for (const listener of listeners) listener("restored"); },
+    /** What the disconnected calendar page shows now. Undefined until it is told what to show. */
+    screen: () => screen,
+    /** The browser has shown the page after loading it. */
+    show() { happens("shown"); },
+    /** The page became visible, or stopped being visible. */
+    changeVisibility() { happens("visibility changed"); },
+    /** Someone presses "Try again". */
+    pressTryAgain() { happens("retry"); },
+  };
+}

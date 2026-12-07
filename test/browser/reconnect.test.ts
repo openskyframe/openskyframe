@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, signInTestAdministrator, testCertificates } from "./support.ts";
+import { assertPageStays, claimAndPairWall, launchTrustedFirefox, pairWall, testCertificates } from "./support.ts";
 
 const snapshotKey = "openskyframe.disconnectedCalendar";
 const eventTitle = "Household appointment";
 const eventNotes = "Bring the private paperwork";
 
-test("the native calendar checkpoint rechecks display access and editing after the wall reconnects", { timeout: 90_000 }, async (t) => {
+test("a wall display drops to the disconnected calendar when its browser goes offline, returns to what it may now show, pairs again after being revoked, and returns to pairing when revoked with the month view open", { timeout: 120_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-reconnect-"));
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   let administrator: BrowserContext | undefined;
@@ -59,33 +59,26 @@ test("the native calendar checkpoint rechecks display access and editing after t
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
   await title.waitFor();
 
-  await server.close();
-  server = undefined;
-  server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
+  // The month view asks the server as soon as it opens. The reply names the calendar it already shows, so it stays.
+  const firstReply = wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
   await wall.goto(monthUrl);
-  await title.waitFor();
-  assert.equal(await title.count(), 1);
-  await admin.goto(origin + "/sign-in");
-  await signInTestAdministrator(admin);
+  assert.equal((await firstReply).status(), 200);
+  await assertPageStays(wall);
   await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
 
-  const editor = await display.newPage();
-  await editor.goto(origin + "/wall/events/new?month=2027-06");
-  await editor.getByLabel("Title").fill("Unsaved follow-up");
-  const saveDraft = editor.getByRole("button", { name: "Save event" });
-
-  // Capture what was in storage before the reconnected calendar's own scripts run.
+  // Records what the wall display has kept when the reconnected calendar starts to load, before that page's own
+  // script runs and keeps the calendar it shows.
   await wall.addInitScript((key) => {
-    if (location.pathname === "/wall/calendar") {
-      sessionStorage.setItem("snapshot-before-navigation", localStorage.getItem(key) ?? "");
+    const reconnected = location.pathname === "/wall/calendar" && !location.search.includes("disconnected");
+    if (reconnected && sessionStorage.getItem("kept-when-reconnected") === null) {
+      sessionStorage.setItem("kept-when-reconnected", localStorage.getItem(key) ?? "nothing");
     }
   }, snapshotKey);
   await display.setOffline(true);
   await disconnected.waitFor({ timeout: 25_000 });
   await title.waitFor();
   assert.equal(await addEvent.count(), 0);
-  await editor.getByText("Calendar connection lost. Saving is unavailable.").waitFor();
-  assert.equal(await saveDraft.isDisabled(), true);
+  assert.equal(await wall.getByRole("link", { name: eventTitle }).count(), 0);
   await applySettings("Busy only", false);
   await display.setOffline(false);
 
@@ -93,43 +86,33 @@ test("the native calendar checkpoint rechecks display access and editing after t
   await wall.getByText("Busy", { exact: true }).waitFor();
   await wall.getByText("Read-only", { exact: true }).waitFor();
   assert.equal(wall.url(), monthUrl);
-  const beforeNavigation = await wall.evaluate(() => sessionStorage.getItem("snapshot-before-navigation"));
-  assert.notEqual(beforeNavigation, null);
-  assert.doesNotMatch(beforeNavigation ?? "", /Household appointment|private paperwork/);
-  await editor.getByText("Calendar is read-only. Saving is unavailable.").waitFor();
-  assert.equal(await saveDraft.isDisabled(), true);
-  assert.equal(await editor.getByLabel("Title").inputValue(), "Unsaved follow-up");
+  assert.equal(await wall.evaluate(() => sessionStorage.getItem("kept-when-reconnected")), "nothing");
   assert.equal(await title.count(), 0);
   assert.equal(await addEvent.count(), 0);
   await wall.waitForFunction((key) => localStorage.getItem(key)?.includes("Busy"), snapshotKey);
   const busySnapshot = await wall.evaluate((key) => localStorage.getItem(key), snapshotKey);
   assert.ok(busySnapshot);
-  assert.match(busySnapshot, /Busy/);
   assert.doesNotMatch(busySnapshot, /Household appointment|private paperwork/);
 
-  const denied = await wall.evaluate(async () => {
-    const response = await fetch("/wall/events", {
-      method: "POST",
-      body: new URLSearchParams({
-        requestId: "0ab4a840-193a-4a96-b24a-6b861207cd20",
-        title: "Denied event", kind: "all-day", date: "2027-06-06", month: "2027-06",
-      }),
-    });
-    return response.status;
-  });
-  assert.equal(denied, 403);
-
+  // The open month view replaces itself once the server's calendar is no longer the one it shows.
   await applySettings("Full details", true);
   await title.waitFor({ timeout: 25_000 });
   assert.equal(await title.count(), 1);
-  assert.equal(await wall.getByText("Denied event", { exact: true }).count(), 0);
-  await editor.locator('button[type="submit"]:enabled').waitFor();
-  assert.equal(await editor.getByLabel("Title").inputValue(), "Unsaved follow-up");
   await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
 
+  const secondPage = await display.newPage();
+  await secondPage.goto(monthUrl);
+  await secondPage.getByText(eventTitle, { exact: true }).waitFor();
   await display.setOffline(true);
   await disconnected.waitFor({ timeout: 25_000 });
   await title.waitFor();
+  await secondPage.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  // Another page of the display clears the snapshot: the page that still shows it is told by the browser and blanks.
+  await secondPage.evaluate((key) => localStorage.removeItem(key), snapshotKey);
+  await wall.getByRole("heading", { name: "Connection lost" }).waitFor();
+  assert.equal(await title.count(), 0);
+  await secondPage.close();
+
   await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
   await display.setOffline(false);
 
@@ -138,7 +121,27 @@ test("the native calendar checkpoint rechecks display access and editing after t
   assert.equal(await wall.getByLabel("Server URL").inputValue(), origin);
   assert.equal(await wall.evaluate((key) => localStorage.getItem(key), snapshotKey), null);
   assert.equal(await title.count(), 0);
-  await wall.getByRole("button", { name: "Connect display" }).click();
-  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
-  assert.equal(await wall.locator("[data-paired-calendar]").count(), 0);
+  await pairWall(admin, wall, origin);
+  await wall.goto(monthUrl);
+  await title.waitFor();
+
+  // Revoked with the month view open: its next snapshot request is refused, and the display clears what it kept
+  // and returns to pairing.
+  await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
+  const refused = wall.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/wall/snapshot" && response.status() === 403, { timeout: 25_000 });
+  // Records what the wall display has kept when the pairing page starts to load, before that page's own script
+  // runs and clears the snapshot itself.
+  await wall.addInitScript((key) => {
+    if (location.pathname === "/wall" && sessionStorage.getItem("kept-when-returned-to-pairing") === null) {
+      sessionStorage.setItem("kept-when-returned-to-pairing", localStorage.getItem(key) ?? "nothing");
+    }
+  }, snapshotKey);
+  await admin.getByRole("button", { name: "Revoke wall display 2" }).click();
+  await refused;
+  await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
+  assert.equal(wall.url(), origin + "/wall");
+  assert.equal(await wall.evaluate(() => sessionStorage.getItem("kept-when-returned-to-pairing")), "nothing");
+  assert.equal(await wall.evaluate((key) => localStorage.getItem(key), snapshotKey), null);
+  assert.equal(await title.count(), 0);
 });

@@ -31,6 +31,15 @@ export function launchTrustedFirefox(profile: string, caPath: string) {
   return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false });
 }
 
+/**
+ * Fails when the wall page is replaced within half a second of a snapshot reply it had no reason to act on.
+ * A page that misread what it shows would reload on every reply, and each load asks again at once.
+ */
+export async function assertPageStays(page: Page) {
+  await page.evaluate(() => { document.documentElement.dataset.stayed = "yes"; });
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.stayed), "yes", "The page was replaced");
+}
 
 const testAdministratorPassword = "window garden night lamp";
 

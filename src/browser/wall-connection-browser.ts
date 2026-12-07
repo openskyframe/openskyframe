@@ -1,0 +1,314 @@
+// Browser adapters for the wall display's connection module: the real storage, clock, network and page.
+// Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
+import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import { connectWallDisplay } from "./wall-connection.ts";
+import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
+import type {
+  DisconnectedScreen, DisconnectedView, EventDetailsView, FormView, MonthView, WallClock, WallNetwork, WallPage, WallReply,
+  WallStorage, WallView,
+} from "./wall-connection.ts";
+import type { WallHook } from "./wall-markup.ts";
+
+export type PageElement = {
+  dataset: Record<string, string | undefined>;
+  hidden: boolean;
+  textContent: string | null;
+  innerHTML: string;
+  childNodes: Iterable<unknown>;
+  cloneNode(deep: boolean): PageElement;
+  closest(selector: string): PageElement | null;
+  querySelectorAll(selector: string): Iterable<PageElement>;
+  replaceWith(...nodes: unknown[]): void;
+  dateTime?: string;
+  querySelector(selector: string): PageElement | null;
+  replaceChildren(...nodes: unknown[]): void;
+  removeAttribute(name: string): void;
+  addEventListener(type: string, listener: (event: { preventDefault(): void }) => void): void;
+  firstElementChild: unknown;
+};
+
+type FormElement = PageElement & {
+  action: string;
+  elements: Record<string, { value: string } | undefined>;
+  requestSubmit(submitter: unknown): void;
+};
+type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
+type ParsedPage = { querySelector(selector: string): (PageElement & { value: string }) | null };
+
+/** The parts of a browser window the adapters use. A page passes its own global object. */
+export type BrowserWindow = {
+  document: {
+    querySelector(selector: string): PageElement | null;
+    title: string;
+    addEventListener(type: string, listener: () => void): void;
+  };
+  FormData: new (form: unknown) => unknown;
+  URLSearchParams: new (fields: unknown) => { toString(): string };
+  DOMParser: new () => { parseFromString(html: string, type: "text/html"): ParsedPage };
+  location: {
+    replace(url: string): void;
+    reload(): void;
+    search: string;
+  };
+  navigator: {
+    serviceWorker?: { register(path: string, options: { scope: string }): Promise<unknown>; ready: Promise<unknown> };
+    locks?: { request<T>(name: string, action: () => T): Promise<T> };
+  };
+  localStorage: Pick<WallStorage, "getItem" | "setItem" | "removeItem">;
+  performance: { now(): number };
+  Date: { now(): number };
+  AbortSignal: { timeout(duration: number): unknown };
+  fetch(
+    url: string,
+    options: { cache: "no-store"; signal: unknown; method?: "POST"; headers?: Record<string, string>; body?: unknown },
+  ): Promise<WallReply>;
+  setTimeout(action: () => void, delay: number): unknown;
+  clearTimeout(timer: unknown): void;
+  addEventListener(
+    type: string,
+    // `persisted` is that of a page show, `key` and `newValue` those of a storage event.
+    listener: (event: { persisted?: boolean; key?: string | null; newValue?: string | null }) => void,
+  ): void;
+};
+
+function browserStorage(browser: BrowserWindow): WallStorage {
+  return {
+    // Reading `localStorage` itself can throw, so it is read at each use, where the caller expects that.
+    getItem: (key) => browser.localStorage.getItem(key),
+    setItem: (key, value) => browser.localStorage.setItem(key, value),
+    removeItem: (key) => browser.localStorage.removeItem(key),
+    lock: (name, action) => browser.navigator.locks
+      ? browser.navigator.locks.request(name, action)
+      : Promise.resolve().then(action),
+    onChange(listener) {
+      browser.addEventListener("storage", (event) => listener(event.key ?? null, event.newValue ?? null));
+    },
+  };
+}
+
+function browserClock(browser: BrowserWindow): WallClock {
+  return {
+    now: () => browser.Date.now(),
+    wait(delay, action) {
+      const timer = browser.setTimeout(action, delay);
+      return () => browser.clearTimeout(timer);
+    },
+    monotonic: () => browser.performance.now(),
+  };
+}
+
+/**
+ * Has the browser install the service worker that delivers the disconnected calendar page. Resolves once that
+ * worker is active. Undefined in a browser that has no service workers.
+ */
+export function installDisconnectedCalendarPage(browser: BrowserWindow) {
+  const serviceWorker = "serviceWorker" in browser.navigator ? browser.navigator.serviceWorker : undefined;
+  return serviceWorker?.register(wallSnapshotWorkerPath, { scope: "/" }).then(() => serviceWorker.ready);
+}
+
+function browserNetwork(browser: BrowserWindow): WallNetwork {
+  return {
+    whenDisconnectedPageReady: () => installDisconnectedCalendarPage(browser),
+    request({ url, timeout, form }) {
+      const signal = browser.AbortSignal.timeout(timeout);
+      if (form === undefined) return browser.fetch(url, { cache: "no-store", signal });
+      // The change a form makes, sent in the encoding the browser itself would post it in.
+      return browser.fetch(url, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: new browser.URLSearchParams(form),
+        cache: "no-store",
+        signal,
+      });
+    },
+    onConnectivity(listener) {
+      browser.addEventListener("offline", () => listener(false));
+      browser.addEventListener("online", () => listener(true));
+    },
+  };
+}
+
+/** A disconnected calendar snapshot is read-only, so its events do not link anywhere. */
+function unwrapLinks(calendar: PageElement) {
+  for (const link of calendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
+}
+
+function monthView(browser: BrowserWindow, calendar: PageElement): MonthView {
+  const withoutLinks = calendar.cloneNode(true);
+  unwrapLinks(withoutLinks);
+  return {
+    kind: "month",
+    month: calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? "",
+    title: browser.document.querySelector("h1")?.textContent ?? "",
+    calendarHtml: withoutLinks.innerHTML,
+    refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),
+    revision: calendar.dataset[hookDataKey(wallHooks.calendarRevision)],
+    requestedAt: Math.floor(browser.Date.now() - browser.performance.now()),
+  };
+}
+
+function eventDetailsView(details: PageElement): EventDetailsView {
+  return {
+    kind: "event details",
+    month: details.dataset[hookDataKey(wallHooks.detailsMonth)] ?? "",
+    event: details.dataset[hookDataKey(wallHooks.detailsEvent)] ?? "",
+    revision: details.dataset[hookDataKey(wallHooks.detailsRevision)] ?? "",
+    canEdit: details.dataset[hookDataKey(wallHooks.detailsCanEdit)] === "true",
+  };
+}
+
+/** A form page as the server rendered it, with the DOM work of what the connection module shows on it and reads from it. */
+function formView(browser: BrowserWindow, form: FormElement): FormView {
+  const find = (selector: string) => browser.document.querySelector(selector);
+  const button = form.querySelector('[type="submit"]') as SubmitButton;
+  const buttonLabel = button.textContent;
+  const status = find(hookSelector(wallHooks.mutationStatus));
+  const error = find(hookSelector(wallHooks.mutationError));
+  const draft = form.querySelector(hookSelector(wallHooks.eventDraft));
+  const reviewedEvent = find(hookSelector(wallHooks.reviewedEvent));
+  // True only while the browser is sending the form at this script's own request.
+  let sendingNatively = false;
+  return {
+    kind: "form",
+    action: form.dataset[hookDataKey(wallHooks.eventMutation)] ?? "",
+    month: form.elements[wallFormFields.month]?.value ?? "",
+    event: form.elements[wallFormFields.event]?.value,
+    address: form.action,
+    show(state) {
+      if (draft) draft.hidden = !state.showsDraft;
+      if (reviewedEvent) reviewedEvent.hidden = !state.showsCurrentEvent || !reviewedEvent.firstElementChild;
+      button.disabled = !state.canSubmit;
+      button.textContent = state.buttonReads ?? buttonLabel;
+      button.formNoValidate = !state.checksRequiredFields;
+      if (!status) return;
+      const message = status.querySelector("span");
+      const returnLink = status.querySelector(hookSelector(wallHooks.returnToCalendar));
+      if (message) message.textContent = state.message;
+      if (returnLink) returnLink.hidden = !state.offersReturn;
+      status.hidden = state.message === "";
+    },
+    read: () => ({
+      revision: form.elements[wallFormFields.revision]?.value,
+      body: new browser.URLSearchParams(new browser.FormData(form)).toString(),
+    }),
+    applyRefusal({ html, reviewCurrent, fallbackMessage }) {
+      const refused = new browser.DOMParser().parseFromString(html, "text/html");
+      const currentEvent = refused.querySelector(hookSelector(wallHooks.reviewedEvent));
+      const currentRevision = refused.querySelector('input[name="' + wallFormFields.revision + '"]');
+      const revisionField = form.elements[wallFormFields.revision];
+      const reviewing = reviewCurrent && currentEvent !== null && currentRevision !== null;
+      if (reviewing && reviewedEvent && revisionField) {
+        reviewedEvent.replaceChildren(...currentEvent.childNodes);
+        revisionField.value = currentRevision.value;
+      }
+      if (error) {
+        error.textContent = refused.querySelector(hookSelector(wallHooks.mutationError))?.textContent || fallbackMessage;
+        error.hidden = false;
+      }
+      return reviewing;
+    },
+    onSubmit(listener) {
+      form.addEventListener("submit", (event) => {
+        if (sendingNatively) return;
+        event.preventDefault();
+        listener();
+      });
+    },
+    submitNatively() {
+      sendingNatively = true;
+      try {
+        form.requestSubmit(button);
+      } finally {
+        sendingNatively = false;
+      }
+    },
+  };
+}
+
+/** Puts a screen of the disconnected calendar page into its markup. */
+function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement, screen: DisconnectedScreen) {
+  const title = browser.document.querySelector("h1");
+  const message = browser.document.querySelector(hookSelector(wallHooks.connectionMessage));
+  const refresh = browser.document.querySelector(hookSelector(wallHooks.refresh));
+  const refreshTime = refresh?.querySelector("time");
+  if (!title || !message || !refresh || !refreshTime) return;
+  title.textContent = screen.title;
+  if (screen.tabTitle !== undefined) browser.document.title = screen.tabTitle;
+  message.textContent = screen.message;
+  if (screen.calendar) {
+    const refreshedAt = new Date(screen.calendar.refreshedAt);
+    refreshTime.dateTime = refreshedAt.toISOString();
+    refreshTime.textContent = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(refreshedAt);
+    snapshotCalendar.innerHTML = screen.calendar.html;
+    unwrapLinks(snapshotCalendar);
+    refresh.hidden = snapshotCalendar.hidden = false;
+  } else {
+    refresh.hidden = snapshotCalendar.hidden = true;
+    refreshTime.removeAttribute("datetime");
+    refreshTime.textContent = "";
+    snapshotCalendar.replaceChildren();
+  }
+}
+
+function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement): DisconnectedView {
+  return {
+    kind: "disconnected",
+    month: new URLSearchParams(browser.location.search).get("month"),
+    show: (screen) => drawDisconnected(browser, snapshotCalendar, screen),
+  };
+}
+
+function browserPage(browser: BrowserWindow): WallPage {
+  const find = (hook: WallHook) => browser.document.querySelector(hookSelector(hook));
+  const calendar = find(wallHooks.pairedCalendar);
+  const snapshotCalendar = calendar ? null : find(wallHooks.snapshotCalendar);
+  const withoutAccess = find(wallHooks.clearCalendarSnapshot) !== null;
+  // The add and edit forms and the delete confirmation.
+  const form = find(wallHooks.eventMutation);
+  const eventDetails = find(wallHooks.eventDetails);
+  let view: WallView | undefined;
+  if (calendar) view = monthView(browser, calendar);
+  else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
+  else if (withoutAccess) view = { kind: "without access" };
+  else if (form) view = formView(browser, form as FormElement);
+  else if (eventDetails) view = eventDetailsView(eventDetails);
+  // The month view and event details are served hidden as a whole. Of the disconnected calendar page only the
+  // calendar is hidden.
+  // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
+  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main");
+  const formPage = form?.closest("main");
+  return {
+    view,
+    reveal() {
+      if (form) form.hidden = false;
+      else if (hidden) hidden.hidden = false;
+    },
+    hide() {
+      if (formPage) formPage.hidden = true;
+      else if (hidden) hidden.hidden = true;
+    },
+    goTo: (url) => browser.location.replace(url),
+    reload: () => browser.location.reload(),
+    listen(listener) {
+      browser.addEventListener("pagehide", () => listener("put away"));
+      browser.addEventListener("pageshow", (event) => listener(event.persisted ? "restored" : "shown"));
+      // Only the disconnected calendar page acts on its visibility and has a "Try again" link.
+      if (!snapshotCalendar) return;
+      browser.document.addEventListener("visibilitychange", () => listener("visibility changed"));
+      find(wallHooks.retryWall)?.addEventListener("click", (event) => {
+        event.preventDefault();
+        listener("retry");
+      });
+    },
+  };
+}
+
+/** Starts the connection behaviour of the page this runs on, on the wall display it runs on. */
+export function connectBrowserWallDisplay(browser: BrowserWindow) {
+  connectWallDisplay({
+    storage: browserStorage(browser),
+    clock: browserClock(browser),
+    network: browserNetwork(browser),
+    page: browserPage(browser),
+  });
+}

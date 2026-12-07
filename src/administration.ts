@@ -1,6 +1,14 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
+import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
+import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
+import {
+  newWallEventPath, wallCalendarPath, wallCalendarUrl, wallConnectPath, wallEventDeletePath, wallEventDetailsPath,
+  wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath, wallScriptPath, wallSnapshotPath,
+  wallSnapshotWorkerPath,
+} from "./browser/wall-addresses.ts";
+import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   editEventPage, isEventRequestId, newEventPage, readEventFields, savedEventFields, validateEvent, wallEventDeletionPage,
   wallEventDetailsPage, type EventView,
@@ -9,17 +17,11 @@ import { administratorPasswordLength, householdTimezones, validAdministratorPass
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, supportsEventEditing } from "./native-calendar.ts";
-import {
-  connectDisplayPage, newWallEventPath, waitingForDisplayApprovalPage, wallCalendarPath, wallCalendarUrl, wallEventDeletePath,
-  wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallScript, wallScriptPath,
-} from "./wall-view.ts";
-
-import {
-  snapshotLifetime, wallSnapshotPath, wallSnapshotWorker, wallSnapshotWorkerPath,
-} from "./wall-snapshot.ts";
+import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
+import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
-  "/", "/wall", wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
+  "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
 ]);
 
 const headers = {
@@ -66,7 +68,7 @@ function matchesServerAddress(value: string, origin: string) {
   try {
     const url = new URL(value);
     return url.origin === origin && url.protocol === "https:" && !url.username && !url.password
-      && !url.search && !url.hash && (url.pathname === "/" || url.pathname === "/wall");
+      && !url.search && !url.hash && (url.pathname === "/" || url.pathname === wallPairingPath);
   } catch {
     return false;
   }
@@ -183,7 +185,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
   async function createWallEvent(request: Request, url: URL, display: string, timezone: string) {
     const today = calendarDateFormat(timezone).format(new Date());
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
-    const month = calendarMonth(form ? form.get("month") : url.searchParams.get("month"), today);
+    const month = calendarMonth(form ? form.get(wallFormFields.month) : url.searchParams.get("month"), today);
     if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(month);
 
     if (!form) {
@@ -236,7 +238,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const acceptsJson = request.headers.get("accept") === "application/json";
     const access = store.readWallEvent(display, id);
-    if (access.status === "unpaired") return form ? restrictedEvent(month) : redirect("/wall");
+    if (access.status === "unpaired") return form ? restrictedEvent(month) : redirect(wallPairingPath);
     if (access.status === "restricted") return restrictedEvent(month);
     return respond({
       display, timezone, month, id, form,
@@ -272,7 +274,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
 
   const deleteWallEvent = changingWallEvent(({ display, id, month, form, respondWithReceipt }, current) => {
     if (!form) return wallHtml(wallEventDeletionPage(current));
-    const result = store.deleteWallEvent(display, id, form.get("revision") ?? "");
+    const result = store.deleteWallEvent(display, id, form.get(wallFormFields.revision) ?? "");
     return refusedChange(result, current, (changed) => wallHtml(wallEventDeletionPage(changed, { stale: true }), 409))
       ?? respondWithReceipt(month, "deleted");
   });
@@ -286,7 +288,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (!form) return wallHtml(editEventPage(savedEventFields(current.event, timezone), current));
 
     const fields = readEventFields(form, timezone);
-    const revision = form.get("revision") ?? "";
+    const revision = form.get(wallFormFields.revision) ?? "";
     const staleRevision = (changed: EventView) => wallHtml(editEventPage(fields, changed, {
       error: "Another wall display changed this event. Review the current event before saving your changes.",
       showCurrent: true,
@@ -316,7 +318,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const household = store.household();
     const display = credentialHash(request, displayCookie);
     const paired = display !== undefined && store.displays.paired(display);
-    if (request.method === "GET" && path === "/wall/pairing-status") {
+    if (request.method === "GET" && path === wallPairingStatusPath) {
       const status = paired ? 200 : display && store.displays.pendingCode(display) ? 204 : 410;
       return new Response(null, { status, headers });
     }
@@ -332,28 +334,29 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler) {
       if (!household || !paired) {
         if (household && display && !store.displays.pendingCode(display)
-          && request.method === "GET" && !refreshingSnapshot) return redirect("/wall");
+          && request.method === "GET" && !refreshingSnapshot) return redirect(wallPairingPath);
         return wallHtml(adminPage("Display access required",
-          '<p data-clear-calendar-snapshot><a href="/wall">Connect a wall display</a></p>', wallScriptPath), 403);
+          `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
       }
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       const refreshedAt = Date.now();
       const view = store.readWallCalendar(display, refreshingSnapshot ? url.searchParams.get("event") : null);
       if (!view) {
-        return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect("/wall");
+        return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
       }
       const { calendar, event } = view;
       if (refreshingSnapshot) {
-        const eventState = event?.status === "visible"
+        const eventState: SnapshotEventState | undefined = event?.status === "visible"
           ? event.event.revision === url.searchParams.get("revision") ? "current" : "changed"
           : event?.status;
         const { title, period, calendarHtml, calendarRevision } = wallMonth(household.timezone, url.searchParams.get("month"), calendar);
-        return Response.json({
+        const reply: SnapshotReply = {
           version: 1, title, month: period, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
           revision: calendarRevision, eventState,
-        }, { headers });
+        };
+        return Response.json(reply, { headers });
       }
       const token = url.searchParams.get("saved") ?? "";
       const receipt = eventReceipts.get(token);
@@ -365,20 +368,20 @@ export function openAdministration({ directory, origin }: { directory: string; o
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
     }
-    if (request.method === "GET" && path === "/wall") {
+    if (request.method === "GET" && path === wallPairingPath) {
       if (paired) return redirect(wallCalendarPath);
       const code = display && store.displays.pendingCode(display);
       return wallHtml(code ? waitingForDisplayApprovalPage(code) : connectDisplayPage());
     }
-    if (request.method === "POST" && path === "/wall/connect") {
+    if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
-      if (!matchesServerAddress(form.get("serverUrl") ?? "", origin)) {
+      if (!matchesServerAddress(form.get(wallFormFields.serverUrl) ?? "", origin)) {
         return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
       }
-      if (paired || (display && store.displays.pendingCode(display))) return redirect("/wall");
+      if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
       const token = randomBytes(32).toString("base64url");
       store.displays.request(digest(token).toString("hex"));
-      return redirect("/wall", cookie(displayCookie, token, displayCookieDuration));
+      return redirect(wallPairingPath, cookie(displayCookie, token, displayCookieDuration));
     }
     return html(adminPage("Page unavailable", ""), 404);
   }
@@ -427,7 +430,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
         && request.headers.get("content-type")?.split(";")[0].trim() !== "application/x-www-form-urlencoded") {
         return html(adminPage("Form unavailable", "<p>Submit the form from OpenSkyframe.</p>"), 415);
       }
-      if (url.pathname === "/wall" || url.pathname.startsWith("/wall/")) return handleWall(request, url);
+      if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
         return manageDisplay(request, url.pathname);
@@ -437,7 +440,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
         if (activeSession(request)) return redirect("/admin");
         const display = credentialHash(request, displayCookie);
         if (!display) return redirect("/sign-in");
-        return redirect(store.displays.paired(display) ? wallCalendarPath : "/wall");
+        return redirect(store.displays.paired(display) ? wallCalendarPath : wallPairingPath);
       }
       if (request.method === "GET" && url.pathname === "/setup") {
         return store.household() ? redirect("/sign-in") : html(setupPage());

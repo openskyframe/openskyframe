@@ -1,0 +1,31 @@
+// The text of the wall display's service worker: the worker, and inside it the whole disconnected calendar page
+// that it delivers when the server cannot be reached.
+import { createHash } from "node:crypto";
+import { linkBrowserScript } from "./browser-script.ts";
+import { disconnectedCalendarMark, wallCalendarPath } from "./browser/wall-addresses.ts";
+import { serverAnswerTimeout } from "./browser/wall-connection-timing.ts";
+
+// The disconnected calendar page runs on the connection module, as the live wall pages do. Its script is the module
+// and its browser adapters, whole and inline, because the page has to work with the server unreachable.
+const disconnectedCalendarScript = linkBrowserScript("wall-connection-browser.ts") + "\nconnectBrowserWallDisplay(globalThis);\n";
+
+// The service worker is browser source (ADR-0013). The server hands it the page to deliver and the browser hands it `self`.
+const snapshotWorkerSource = linkBrowserScript("disconnected-calendar.worker.ts");
+
+export function wallSnapshotWorker(renderDisconnectedPage: (script: string) => string, wallDisplayPaths: string[]) {
+  const disconnectedPage = renderDisconnectedPage(disconnectedCalendarScript);
+  const scriptHash = createHash("sha256").update(disconnectedCalendarScript).digest("base64");
+  const disconnectedPageHeaders = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${scriptHash}'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
+  };
+  const delivery = {
+    wallDisplayPaths,
+    disconnectedCalendar: { path: wallCalendarPath, ...disconnectedCalendarMark },
+    page: disconnectedPage,
+    pageHeaders: disconnectedPageHeaders,
+    networkTimeout: serverAnswerTimeout,
+  };
+  return `${snapshotWorkerSource}\ndeliverDisconnectedCalendar(self, ${JSON.stringify(delivery)});\n`;
+}

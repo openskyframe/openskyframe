@@ -1,10 +1,11 @@
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
+import {
+  wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
+} from "./browser/wall-addresses.ts";
+import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { calendarDateFormat, eventLocalDateTime, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
 import { householdTimezones } from "./household.ts";
 import { supportsEventEditing, type NativeEvent, type SavedNativeEvent } from "./native-calendar.ts";
-import {
-  wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
-} from "./wall-view.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;
@@ -17,7 +18,7 @@ export function isEventRequestId(value: string) {
 export function readEventFields(form: URLSearchParams, householdTimezone: string) {
   return {
     requestId: form.get("requestId") ?? "",
-    kind: form.get("kind") ?? "",
+    kind: form.get(wallFormFields.kind) ?? "",
     title: form.get("title") ?? "",
     location: form.get("location") ?? "",
     notes: form.get("notes") ?? "",
@@ -119,8 +120,8 @@ export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
   const edit = wallEventUrl(wallEventEditPath, event.id, month);
   const deletion = wallEventUrl(wallEventDeletePath, event.id, month);
   return adminPage(escapeHtml(event.title), `
-    <div data-event-details data-event="${escapeHtml(event.id)}" data-revision="${escapeHtml(event.revision)}"
-      data-month="${month}" data-can-edit="${canEdit}">
+    <div ${wallHooks.eventDetails} ${wallHooks.detailsEvent}="${escapeHtml(event.id)}" ${wallHooks.detailsRevision}="${escapeHtml(event.revision)}"
+      ${wallHooks.detailsMonth}="${month}" ${wallHooks.detailsCanEdit}="${canEdit}">
       ${eventDetails(view)}
       ${canEdit ? `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${escapeHtml(edit)}">Edit</a>` : ""}
         <a href="${escapeHtml(deletion)}">Delete</a></p>` : ""}
@@ -130,21 +131,21 @@ export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
 
 function mutationStatus(month: string) {
   const calendar = wallCalendarUrl(month);
-  return `<p data-mutation-status role="status" hidden><span></span>
-      <a href="${calendar}" data-return-to-calendar hidden>Return to the calendar</a>
+  return `<p ${wallHooks.mutationStatus} role="status" hidden><span></span>
+      <a href="${calendar}" ${wallHooks.returnToCalendar} hidden>Return to the calendar</a>
       <a href="${calendar}" target="_blank" rel="noopener">View calendar in another tab</a>
     </p>
-    <noscript><style>form[data-event-mutation][hidden]{display:grid}</style></noscript>`;
+    <noscript><style>form[${wallHooks.eventMutation}][hidden]{display:grid}</style></noscript>`;
 }
 
 function mutationFields(month: string, event?: SavedNativeEvent) {
-  return `<input type="hidden" name="month" value="${month}">
-    ${event ? `<input type="hidden" name="revision" value="${escapeHtml(event.revision)}">
-    <input type="hidden" name="event" value="${escapeHtml(event.id)}">` : ""}`;
+  return `<input type="hidden" name="${wallFormFields.month}" value="${month}">
+    ${event ? `<input type="hidden" name="${wallFormFields.revision}" value="${escapeHtml(event.revision)}">
+    <input type="hidden" name="${wallFormFields.event}" value="${escapeHtml(event.id)}">` : ""}`;
 }
 
 function mutationError(error?: string) {
-  return `<p class="error" role="alert" data-mutation-error${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
+  return `<p class="error" role="alert" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
 }
 
 export function wallEventDeletionPage(view: EventView, { stale = false } = {}) {
@@ -153,13 +154,13 @@ export function wallEventDeletionPage(view: EventView, { stale = false } = {}) {
   const action = wallEventUrl(wallEventDeletePath, event.id, month);
   return adminPage("Delete event", `
     ${mutationError(stale ? "Another wall display changed this event. Review the current event before confirming deletion." : undefined)}
-    <div data-reviewed-event>
+    <div ${wallHooks.reviewedEvent}>
       <h2>${escapeHtml(event.title)}</h2>
       ${eventDetails(view)}
       <p>This removes only this event.</p>
     </div>
     ${mutationStatus(month)}
-    <form method="post" action="${escapeHtml(action)}" data-event-mutation="Deleting" hidden>
+    <form method="post" action="${escapeHtml(action)}" ${wallHooks.eventMutation}="Deleting" hidden>
       ${mutationFields(month, event)}
       <button class="delete-event" type="submit">Delete event</button>
       <a class="cancel" href="${escapeHtml(back)}">Cancel</a>
@@ -204,22 +205,22 @@ function eventEditorPage(
   return adminPage(editing ? "Edit event" : "Add event", `
     <p>Native calendar</p>
     ${editing ? mutationError(error) : errorMessage(error)}
-    ${editing ? `<div data-reviewed-event${showCurrent ? "" : " hidden"}>
+    ${editing ? `<div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
       ${showCurrent ? `<h2>Current event</h2>
         <p><strong>${escapeHtml(editing.event.title)}</strong></p>
         ${eventDetails(editing)}` : ""}
     </div>` : ""}
     ${mutationStatus(month)}
-    <form method="post" action="${escapeHtml(action)}" data-event-editor data-event-mutation="Saving" hidden>
+    <form method="post" action="${escapeHtml(action)}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
       ${mutationFields(month, editing?.event)}
       ${editing ? "" : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
-      <div class="event-fields"${editing ? " data-event-draft" : ""}>
+      <div class="event-fields"${editing ? ` ${wallHooks.eventDraft}` : ""}>
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
-      <label>Event type<select name="kind">
+      <label>Event type<select name="${wallFormFields.kind}">
         <option value="timed">Timed</option>
         <option value="all-day"${allDay ? " selected" : ""}>All day</option>
       </select></label>
-      <fieldset data-event-kind="timed"${allDay ? " hidden disabled" : ""}>
+      <fieldset ${wallHooks.eventKind}="timed"${allDay ? " hidden disabled" : ""}>
         <legend>Event time</legend>
         <label>Start<input type="datetime-local" name="startsAt" required value="${escapeHtml(fields.startsAt)}"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>
@@ -228,7 +229,7 @@ function eventEditorPage(
             `<option${timezone === fields.timezone ? " selected" : ""}>${escapeHtml(timezone)}</option>`).join("")}
         </select></label>
       </fieldset>
-      <fieldset data-event-kind="all-day"${allDay ? "" : " hidden disabled"}>
+      <fieldset ${wallHooks.eventKind}="all-day"${allDay ? "" : " hidden disabled"}>
         <legend>Event date</legend>
         <label>Date<input type="date" name="date" required value="${escapeHtml(fields.date)}"></label>
       </fieldset>
