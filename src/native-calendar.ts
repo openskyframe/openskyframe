@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { nextCalendarDate } from "./calendar-date.ts";
+import type { EventTiming, Period } from "./event-timing.ts";
 
 export const calendarVisibilityLabels = {
   public: "Full details",
@@ -17,12 +18,6 @@ export function isCalendarVisibility(value: string | null): value is CalendarVis
 export interface CalendarSettings {
   visibility: CalendarVisibility;
   wallEditing: boolean;
-}
-
-interface EventTiming {
-  kind: "timed" | "all-day";
-  startsAt: string;
-  endsAt: string;
 }
 
 interface EventDetails {
@@ -113,10 +108,14 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   const readSettings = database.prepare("SELECT visibility, wall_editing FROM native_calendar WHERE singleton = 1");
   const saveSettings = database.prepare("UPDATE native_calendar SET visibility = ?, wall_editing = ? WHERE singleton = 1");
 
-  // Timed events use UTC ISO timestamps. All-day events use ISO calendar dates. Both use exclusive ends.
+  // The events that overlap a period. Timing is stored as EventTiming describes, so an all-day event is compared
+  // with the period's dates and a timed event with its instants, and an event overlaps when it ends after the
+  // period begins.
   const readEvents = database.prepare(`
     SELECT id, kind, starts_at, ends_at, title, notes, location
     FROM native_calendar_events
+    WHERE (kind = 'all-day' AND starts_at <= :lastDate AND ends_at > :firstDate)
+       OR (kind = 'timed' AND starts_at < :endsAt AND ends_at > :startsAt)
     ORDER BY starts_at, id
   `);
   const readEvent = database.prepare(`
@@ -181,12 +180,13 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       rememberDeletedEvent.run(id);
       return true;
     },
-    wallView(): WallCalendar {
+    /** The calendar as a wall display may see it: the events that overlap the period, in the order of their starts. */
+    wallView({ firstDate, lastDate, startsAt, endsAt }: Period): WallCalendar {
       const policy = settings();
       const { visibility } = policy;
       if (visibility === "hidden") return { canEdit: false, events: [] };
       const events: WallCalendarEvent[] = [];
-      for (const row of readEvents.all()) {
+      for (const row of readEvents.all({ firstDate, lastDate, startsAt, endsAt })) {
         const timing = rowTiming(row);
         if (!timing) continue;
         if (visibility === "busy-only") {

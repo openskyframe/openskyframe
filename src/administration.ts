@@ -15,7 +15,7 @@ import {
 } from "./event-editor.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
-import { disconnectedMonthPage, monthPage, wallMonth, type EventReceiptKind } from "./month-view.ts";
+import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, supportsEventEditing } from "./native-calendar.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
@@ -341,7 +341,9 @@ export function openAdministration({ directory, origin }: { directory: string; o
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       const refreshedAt = Date.now();
-      const view = store.readWallCalendar(display, refreshingSnapshot ? url.searchParams.get("event") : null);
+      const today = calendarDateFormat(household.timezone).format(new Date());
+      const monthShown = monthPeriod(calendarMonth(url.searchParams.get("month"), today), household.timezone);
+      const view = store.readWallCalendar(display, monthShown, refreshingSnapshot ? url.searchParams.get("event") : null);
       if (!view) {
         return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
       }
@@ -350,7 +352,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
         const eventState: SnapshotEventState | undefined = event?.status === "visible"
           ? event.event.revision === url.searchParams.get("revision") ? "current" : "changed"
           : event?.status;
-        const { title, period, calendarHtml, calendarRevision } = wallMonth(household.timezone, url.searchParams.get("month"), calendar);
+        const { title, period, calendarHtml, calendarRevision } = wallMonth(monthShown, calendar);
         const reply: SnapshotReply = {
           version: 1, title, month: period, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
@@ -363,7 +365,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
       const matches = receipt?.display === display;
       if (matches) eventReceipts.delete(token);
       const shownReceipt = calendar.canEdit && matches && Date.now() < receipt.expires ? receipt.kind : undefined;
-      return wallHtml(monthPage(household.timezone, url.searchParams.get("month"), calendar, refreshedAt, shownReceipt));
+      return wallHtml(monthPage(monthShown, calendar, refreshedAt, shownReceipt));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);

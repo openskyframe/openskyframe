@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from 
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { prepareDisplayPairing } from "./display-pairing.ts";
+import type { Period } from "./event-timing.ts";
 import { prepareNativeCalendar, type NativeEvent } from "./native-calendar.ts";
 
 interface Household {
@@ -90,11 +91,11 @@ export function openHouseholdStore(directory: string) {
     return {
       displays,
       nativeCalendar,
-      readWallCalendar(display: string, eventId: string | null) {
+      readWallCalendar(display: string, period: Period, eventId: string | null) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
           return {
-            calendar: nativeCalendar.wallView(),
+            calendar: nativeCalendar.wallView(period),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId),
           };
         });
