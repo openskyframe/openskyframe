@@ -111,7 +111,7 @@ const deletionOf = (revision: string) => "month=2027-06&revision=" + revision + 
 /** A delete confirmation with nothing in the way: the reviewed event shown, the button enabled and reading "Delete event". */
 const deletingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
-  showsDraft: true, showsCurrentEvent: true,
+  showsDraft: true, showsCurrentEvent: true, error: "",
 };
 const connectionLost: FormState = {
   ...deletingAllowed, message: "Calendar connection lost. Deleting is unavailable.", canSubmit: false, showsCurrentEvent: false,
@@ -220,6 +220,38 @@ test("a server error reply pauses deleting and hides the reviewed event, without
   assert.equal(display.snapshots.wasDisconnected(), false);
 });
 
+const unreadable = "<html>not a snapshot</html>";
+const deletingPaused: FormState = {
+  ...deletingAllowed, message: "The calendar server is unavailable. Deleting is paused.", canSubmit: false, showsCurrentEvent: false,
+};
+
+test("a snapshot reply that cannot be read as JSON pauses deleting as a server error does, and the confirmation asks again 3 seconds later", async () => {
+  const { display, network, form, asked, moments } = await askingDeleteConfirmation();
+
+  asked.reply(200, unreadable);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "show form", "show form"]);
+  assert.deepEqual(moments[2].shown, deletingPaused);
+  assert.equal(moments[2].markedDisconnected, false);
+  assert.equal(form.shown, moments[2].shown);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  assert.equal(network.requests[2].sentAt, noon + 18_000);
+
+  network.requests[2].reply(200, snapshotReply({}, noon + 18_000));
+  await settled();
+
+  assert.deepEqual(form.shown, deletingAllowed);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
 test("a reply saying wall editing is off makes the delete confirmation read-only with deleting disabled", async () => {
   const { form, asked } = await askingDeleteConfirmation();
 
@@ -261,8 +293,7 @@ test("pressing \"Review current event\" shows the current event and the server's
 
   // The server's stale refusal has been read: the event as it is now, its message, and the button back to "Delete event".
   assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
-  assert.equal(form.error, "Another wall display changed this event. Review it before deleting.");
-  assert.deepEqual(form.shown, deletingAllowed);
+  assert.deepEqual(form.shown, { ...deletingAllowed, error: "Another wall display changed this event. Review it before deleting." });
   assert.equal(deletionRequests().length, 1);
 
   page.pressSubmit();
@@ -352,6 +383,91 @@ test("an applied deletion sends the display to the address the server returned",
   display.clock.advance(60_000);
   await settled();
   assert.equal(network.requests.length, 3);
+  assert.equal(deletionRequests().length, 1);
+});
+
+test("a deletion answered 200 with a body that cannot be read as JSON pauses deleting, and the next snapshot reply says the event is gone", async () => {
+  const { display, network, deletion, form, moments, deletionRequests } = await deletingConfirmation();
+
+  deletion.reply(200, unreadable);
+  await settled();
+
+  assert.deepEqual(told(moments).slice(3), ["show form"]);
+  assert.deepEqual(moments[3].shown, deletingPaused);
+  assert.equal(moments[3].markedDisconnected, false);
+  assert.equal(form.shown, moments[3].shown);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  assert.equal(deletionRequests().length, 1);
+
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(network.requests.length, 4);
+  network.requests[3].reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(form.shown, eventGone);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  assert.equal(deletionRequests().length, 1);
+});
+
+const cannotDeleteNow = "This event cannot be deleted right now.";
+
+/** A delete confirmation whose deletion the server has just refused: deleting is enabled and the error line carries the message. */
+async function refusedDeletion() {
+  const deleting = await deletingConfirmation();
+  deleting.deletion.reply(400, { message: cannotDeleteNow });
+  await settled();
+  assert.deepEqual(deleting.form.shown, { ...deletingAllowed, error: cannotDeleteNow });
+  return deleting;
+}
+
+test("the next press of delete empties a refused deletion's message as its snapshot request goes out", async () => {
+  const { network, page, form, snapshotRequests } = await refusedDeletion();
+
+  page.pressSubmit();
+
+  // Nothing was awaited: the snapshot request for this press has gone out and is not answered.
+  assert.equal(snapshotRequests().length, 3);
+  assert.equal(network.requests.length, 4);
+  assert.deepEqual(form.shown, deletingAllowed);
+});
+
+test("a refused deletion's message stays while the connection is lost and is emptied by the reply that allows deleting again", async () => {
+  const { display, network, form } = await refusedDeletion();
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[3].fail();
+  await settled();
+
+  assert.deepEqual(form.shown, { ...connectionLost, error: cannotDeleteNow });
+
+  display.clock.advance(3_000);
+  await settled();
+  network.requests[4].reply(200, snapshotReply({}, noon + 18_000));
+  await settled();
+
+  assert.deepEqual(form.shown, deletingAllowed);
+});
+
+// #46: the reply to a deletion is acted on whenever it arrives, also after the offline signal.
+test("a deletion answered as applied after the offline signal sends the display to the address the server returned", async () => {
+  const { display, network, deletion, form, moments, deletionRequests } = await deletingConfirmation();
+
+  network.goOffline();
+
+  // Nothing was awaited and no time has passed since the signal.
+  assert.deepEqual(form.shown, connectionLost);
+  assert.equal(moments.at(-1)?.told, "show form");
+  assert.equal(moments.at(-1)?.markedDisconnected, true);
+
+  deletion.reply(200, { location: "/wall/calendar?month=2027-06&deleted=1" });
+  await settled();
+
+  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-06&deleted=1"]);
+  assert.equal(deletionRequests().length, 1);
+  display.clock.advance(60_000);
+  await settled();
   assert.equal(deletionRequests().length, 1);
 });
 
@@ -658,6 +774,27 @@ test("a server error reply leaves the event details page as it is and the next r
   display.clock.advance(1);
   await settled();
   assert.equal(network.requests.length, 2);
+});
+
+test("a snapshot reply that cannot be read as JSON leaves the event details page as it is and the next request goes out 15 seconds later", async () => {
+  const { display, network, asked, moments } = await askingEventDetails();
+  display.clock.advance(1_000);
+
+  asked.reply(200, "<html>not a snapshot</html>");
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(display.snapshots.lastKept(), undefined);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  display.clock.advance(14_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  assert.equal(network.requests[1].sentAt, noon + 16_000);
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(display.snapshots.wasDisconnected(), false);
 });
 
 test("an event details page the browser puts away is hidden, and one restored from the back-forward cache is told to reload", async () => {

@@ -459,17 +459,30 @@ test("a month view the browser puts away is hidden, and one restored from the ba
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "hide", "reload"]);
 });
 
-// Pinned as it is today, though the server did answer: see the ticket report.
-test("a snapshot reply that cannot be read is treated as a lost connection", async () => {
+// #42: the server answered, so this is a server error and not a lost connection.
+test("a snapshot reply that cannot be read as JSON leaves the month view as it is and the next request goes out 15 seconds later", async () => {
   const { display, network, moments } = await refreshedMonthView();
   display.clock.advance(15_000);
   await settled();
+  const keptBefore = display.snapshots.lastKept();
+  display.clock.advance(1_000);
 
   network.requests[1].reply(200, "<html>not a snapshot</html>");
   await settled();
 
-  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedJune]);
-  assert.equal(display.snapshots.wasDisconnected(), true);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+  assert.deepEqual(display.snapshots.lastKept(), keptBefore);
+
+  display.clock.advance(14_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  assert.equal(network.requests[2].sentAt, noon + 31_000);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+  assert.equal(display.snapshots.wasDisconnected(), false);
 });
 
 // Pinned as it is today: the offline signal is only listened for once the view has started asking.

@@ -102,11 +102,12 @@ export type FormView = {
   show(state: FormState): void;
   read(): FormFields;
   /**
-   * Shows the message of the page the server answered a refused change with (`html`), or `fallbackMessage` when
-   * that page has none. With `reviewCurrent`, and when that page carries the event as it is now and its revision,
-   * also puts that event in the "Current event" panel and that revision in the form. Returns whether it did.
+   * Reads the page the server answered a refused change with (`html`). With `reviewCurrent`, and when that page
+   * carries the event as it is now and its revision, puts that event in the "Current event" panel and that revision
+   * in the form: `reviewing` says whether it did. `message` is that page's message, or `fallbackMessage` when it has
+   * none; showing it is left to the module.
    */
-  applyRefusal(refusal: { html: string; reviewCurrent: boolean; fallbackMessage: string }): boolean;
+  applyRefusal(refusal: { html: string; reviewCurrent: boolean; fallbackMessage: string }): { message: string; reviewing: boolean };
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
   /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
@@ -128,6 +129,8 @@ export type FormState = {
   showsDraft: boolean;
   /** The "Current event" panel, which the page shows only when it has an event to put in it. */
   showsCurrentEvent: boolean;
+  /** The error line: what the server said when it refused the form's last change. Empty shows none. */
+  error: string;
 };
 
 /** A form's fields as they are at this moment. */
