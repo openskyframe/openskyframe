@@ -4,7 +4,8 @@ import {
   newWallEventPath, wallCalendarPath, wallCalendarUrl, wallEventDetailsPath, wallEventUrl,
 } from "./browser/wall-addresses.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
-import { calendarDateFormat, calendarMonth, isCalendarMonth } from "./calendar-date.ts";
+import { isCalendarMonth } from "./calendar-date.ts";
+import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { wallScript } from "./wall-view.ts";
 
@@ -19,12 +20,14 @@ function monthLink(date: Date, label: string) {
   return isCalendarMonth(month) ? `<a href="${wallCalendarUrl(month)}">${label}</a>` : "";
 }
 
-// A card is rendered once for each day its event occupies, so a linked card takes the day to keep its ids unique.
-function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, link?: { month: string; date: string }) {
-  const timing = event.kind === "all-day" ? "All day" : `
-    <time datetime="${escapeHtml(event.startsAt)}">${clock.format(new Date(event.startsAt))}</time>
+// A card is rendered once for each day its occurrence is shown on, so a linked card takes the day to keep its ids unique.
+function eventCard(
+  { event, startsAt, endsAt, clock }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
+) {
+  const timing = clock ? `
+    <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
     <span aria-hidden="true">–</span>
-    <time datetime="${escapeHtml(event.endsAt)}">${clock.format(new Date(event.endsAt))}</time>`;
+    <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : "All day";
   if (event.visibility === "busy-only") {
     return `<li><strong>Busy</strong><div class="event-timing">${timing}</div></li>`;
   }
@@ -48,41 +51,36 @@ function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, link?: 
     <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;
 }
 
-export function wallMonth(timezone: string, requestedMonth: string | null, calendar: WallCalendar, linkEvents = false) {
-  const householdDate = calendarDateFormat(timezone);
-  const clock = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
-  const dateAndClock = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-  });
-  const today = householdDate.format(new Date());
-  const period = calendarMonth(requestedMonth, today);
+/** The period a wall display's month view shows: every date of one calendar month in the household timezone. */
+export function monthPeriod(month: string, householdTimezone: string) {
+  const lastDay = new Date(`${month}-01T00:00:00Z`);
+  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
+  return householdPeriod(`${month}-01`, lastDay.toISOString().slice(0, 10), householdTimezone);
+}
+
+/**
+ * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
+ * household date the request read when it chose the month, so that the month, the date marked as today and the
+ * revision all come from one reading of the clock.
+ */
+export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
+  const timezone = period.householdTimezone;
+  const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
-  const firstDay = new Date(`${period}-01T00:00:00Z`);
+  const firstDay = new Date(`${shownMonth}-01T00:00:00Z`);
   const year = firstDay.getUTCFullYear();
   const month = firstDay.getUTCMonth();
   const offset = firstDay.getUTCDay();
   const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const firstDate = firstDay.toISOString().slice(0, 10);
-  const lastDate = new Date(Date.UTC(year, month, dayCount)).toISOString().slice(0, 10);
-  const events = calendar.events.flatMap((event) => {
-    // Convert each exclusive end to the last occupied calendar date.
-    const allDay = event.kind === "all-day";
-    const start = allDay ? event.startsAt : householdDate.format(new Date(event.startsAt));
-    const lastInstant = new Date(Date.parse(event.endsAt) - 1);
-    const end = allDay ? lastInstant.toISOString().slice(0, 10) : householdDate.format(lastInstant);
-    if (start > lastDate || end < firstDate) return [];
-    const crossesMidnight = !allDay && start !== householdDate.format(new Date(event.endsAt));
-    const card = (date: string) =>
-      eventCard(event, crossesMidnight ? dateAndClock : clock, linkEvents ? { month: period, date } : undefined);
-    return [{ event, start, end, card }];
-  });
+  const occurrences = occurrencesIn(calendar.events, period);
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
       const date = new Date(Date.UTC(year, month, week * 7 + weekday - offset + 1));
       if (date.getUTCMonth() !== month) return '<td class="outside"></td>';
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
-      const cards = events.filter(({ start, end }) => start <= isoDate && isoDate <= end).map(({ card }) => card(isoDate));
+      const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
+        .map((occurrence) => eventCard(occurrence, linkEvents ? { month: shownMonth, date: isoDate } : undefined));
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
@@ -94,11 +92,11 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
         <thead><tr>${weekdays.map((day) => `<th scope="col" abbr="${day}">${day.slice(0, 3)}</th>`).join("")}</tr></thead>
         <tbody>${weeks.join("")}</tbody>
       </table>
-      ${events.length ? "" : '<p class="empty">No events this month.</p>'}`;
+      ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
   const calendarRevision = createHash("sha256").update(JSON.stringify({
-    period, today, timezone, canEdit: calendar.canEdit, events: events.map(({ event }) => event),
+    period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
   })).digest("hex");
-  return { title, period, year, month, calendarHtml, calendarRevision };
+  return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }
 
 function calendarDocument(title: string, content: string, script: string, guardLiveView = false) {
@@ -162,9 +160,9 @@ function calendarDocument(title: string, content: string, script: string, guardL
 }
 
 export function monthPage(
-  timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
+  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
 ) {
-  const { title, period, year, month, calendarHtml, calendarRevision } = wallMonth(timezone, requestedMonth, calendar, true);
+  const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
   return calendarDocument(title, `
     <header>
       <div>
@@ -176,10 +174,10 @@ export function monthPage(
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
         <a href="${wallCalendarPath}">Today</a>
         ${monthLink(new Date(Date.UTC(year, month + 1, 1)), "Next month")}
-        ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${period}">Add event</a>` : ""}
+        ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${shownMonth}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" ${wallHooks.pairedCalendar}="${period}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
+    <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
     `<script>${wallScript}</script>`, true);
 }
 

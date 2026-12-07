@@ -3,9 +3,9 @@ import {
   wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
 } from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
-import { calendarDateFormat, eventLocalDateTime, isCalendarDate, nextCalendarDate, timedEventRange } from "./calendar-date.ts";
+import { eventTimingFields, eventTimingFromFields, eventTimingText, supportsEventEditing } from "./event-timing.ts";
 import { householdTimezones } from "./household.ts";
-import { supportsEventEditing, type NativeEvent, type SavedNativeEvent } from "./native-calendar.ts";
+import type { NativeEvent, SavedNativeEvent } from "./native-calendar.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;
@@ -66,30 +66,14 @@ export function validateEvent(
     return { error: "Remove null characters from the event details." };
   }
 
-  const details = { id: saved?.id ?? requestId, title, notes, location };
-  if (kind === "all-day") {
-    if (isCalendarDate(date)) {
-      const end = nextCalendarDate(date);
-      if (isCalendarDate(end)) {
-        return { event: { ...details, kind, startsAt: date, endsAt: end, timezone: null }, calendarDate: date };
-      }
-    }
-    return { error: "Choose a valid date for the all-day event." };
-  }
-  if (kind !== "timed" || !eventTimezones(saved?.timezone).includes(timezone)) return { error: "Choose a valid event type and timezone." };
+  // Only a timed event has an event timezone, so an all-day event's is not looked at.
+  const offered = kind === "all-day" || eventTimezones(saved?.timezone).includes(timezone);
+  if ((kind !== "all-day" && kind !== "timed") || !offered) return { error: "Choose a valid event type and timezone." };
 
-  const { startsAt, endsAt } = timedEventRange(fields.startsAt, fields.endsAt, timezone);
-  if (!startsAt || !endsAt || !isCalendarDate(startsAt.slice(0, 10)) || !isCalendarDate(endsAt.slice(0, 10))) {
-    return { error: "Choose a valid start and end in the selected timezone." };
-  }
-  if (Date.parse(endsAt) <= Date.parse(startsAt)) return { error: "The end must be after the start." };
-  const householdDate = calendarDateFormat(householdTimezone);
-  const calendarDate = householdDate.format(new Date(startsAt));
-  const lastDate = householdDate.format(new Date(Date.parse(endsAt) - 1));
-  if (!isCalendarDate(calendarDate) || !isCalendarDate(lastDate)) {
-    return { error: "Choose a time within the household calendar's date range." };
-  }
-  return { event: { ...details, kind, startsAt, endsAt, timezone }, calendarDate };
+  const { startsAt, endsAt } = fields;
+  const stored = eventTimingFromFields({ kind, date, startsAt, endsAt, timezone }, householdTimezone);
+  if ("error" in stored) return stored;
+  return { event: { id: saved?.id ?? requestId, title, notes, location, ...stored.timing }, calendarDate: stored.firstDate };
 }
 
 // A saved event as a wall display sees it: in the household timezone, reached from one calendar month.
@@ -100,16 +84,8 @@ export interface EventView {
 }
 
 function eventDetails({ event, householdTimezone }: EventView) {
-  const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
-  const time = new Intl.DateTimeFormat("en-US", {
-    dateStyle: "medium", timeStyle: "short", timeZone: householdTimezone,
-  });
-  const endDate = new Date(Date.parse(event.endsAt) - 1);
-  const when = event.kind === "all-day"
-    ? `${date.formatRange(new Date(event.startsAt), endDate)} · All day`
-    : `${time.formatRange(new Date(event.startsAt), new Date(event.endsAt))} (${householdTimezone})`;
   return `<p>Native calendar</p>
-    <p>${escapeHtml(when)}</p>
+    <p>${escapeHtml(eventTimingText(event, householdTimezone))}</p>
     ${event.kind === "timed" ? `<p>Event timezone: ${escapeHtml(event.timezone ?? householdTimezone)}</p>` : ""}
     ${event.location ? `<p>Location: ${escapeHtml(event.location)}</p>` : ""}
     ${event.notes ? `<p style="white-space:pre-wrap">${escapeHtml(event.notes)}</p>` : ""}`;
@@ -170,17 +146,7 @@ export function wallEventDeletionPage(view: EventView, { stale = false } = {}) {
 export function savedEventFields(event: NativeEvent, householdTimezone: string): EventFields {
   const { title, location, notes, kind } = event;
   const timezone = event.timezone && eventTimezones(event.timezone).includes(event.timezone) ? event.timezone : householdTimezone;
-  if (kind === "all-day") {
-    return {
-      requestId: "", kind, title, location, notes, timezone, date: event.startsAt,
-      startsAt: `${event.startsAt}T09:00`, endsAt: `${event.startsAt}T10:00`,
-    };
-  }
-  const startsAt = eventLocalDateTime(event.startsAt, timezone);
-  return {
-    requestId: "", kind, title, location, notes, timezone, date: startsAt.slice(0, 10),
-    startsAt, endsAt: eventLocalDateTime(event.endsAt, timezone),
-  };
+  return { requestId: "", kind, title, location, notes, timezone, ...eventTimingFields(event, timezone) };
 }
 
 interface EventEditorOptions {
