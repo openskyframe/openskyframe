@@ -81,6 +81,19 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await revealStatus(true);
   await assertEveryControlIsTouchSized(wall, "add form with its status line");
   await revealStatus(false);
+  // The recurrence controls, which the form shows only for the Repeats and Ends that ask for them.
+  const repeats = wall.getByRole("combobox", { name: "Repeats", exact: true });
+  const ends = wall.getByRole("combobox", { name: "Ends", exact: true });
+  await repeats.selectOption({ label: "Weekly" });
+  await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "add form for a weekly series");
+  await ends.selectOption({ label: "On a date" });
+  await wall.getByLabel("End date", { exact: true }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "add form for a series that ends on a date");
+  await ends.selectOption({ label: "After a number of occurrences" });
+  await wall.getByLabel("Number of occurrences", { exact: true }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "add form for a series that ends after a number of occurrences");
+  await repeats.selectOption({ label: "Does not repeat" });
   await wall.getByLabel("Title").fill("Picnic");
   await wall.getByLabel("Event type").selectOption("all-day");
   await assertEveryControlIsTouchSized(wall, "add form");
