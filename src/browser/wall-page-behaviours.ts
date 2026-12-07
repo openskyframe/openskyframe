@@ -6,7 +6,7 @@ import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { rememberServerAddress } from "./server-address.ts";
 import { connectBrowserWallDisplay, wallSnapshotWorkerPath } from "./wall-connection-browser.ts";
-import { hookSelector, wallHooks } from "./wall-markup.ts";
+import { hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
@@ -23,7 +23,7 @@ export function startWallPage(browser: WallPageWindow) {
   rememberServerAddress({
     origin: browser.location.origin,
     showsMonthView: find(hookSelector(wallHooks.pairedCalendar)) !== null,
-    addressField: find('input[name="serverUrl"]') as Field | null,
+    addressField: find('input[name="' + wallFormFields.serverUrl + '"]') as Field | null,
     // Reading `localStorage` itself can throw, so it is read where the behaviour expects that.
     storage: () => browser.localStorage,
   });
@@ -42,7 +42,7 @@ export function startWallPage(browser: WallPageWindow) {
   }
 
   const eventEditor = find(hookSelector(wallHooks.eventEditor));
-  const eventType = eventEditor?.querySelector('select[name="kind"]') as Field | null | undefined;
+  const eventType = eventEditor?.querySelector('select[name="' + wallFormFields.kind + '"]') as Field | null | undefined;
   if (eventEditor && eventType) {
     showEventTypeFields({
       eventType,

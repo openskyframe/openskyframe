@@ -54,13 +54,14 @@ test("the declared markup hooks are exactly the hooks the recorded wall pages ca
   assert.deepEqual(Object.values(wallHooks).sort(), [...carried].sort());
 });
 
-test("no markup, request-handling or browser source names a markup hook outside the declaration", () => {
+test("no markup, request-handling or browser source names a markup hook or a declared form field outside the declaration", () => {
   const fields = Object.values(wallFormFields).join("|");
   const bareNames = [
     /(?<![\w-])data-[a-z][a-z-]*/g, // a hook as an attribute or in a selector
     /\.dataset\.\w+/g, // a hook read through the element's dataset
-    new RegExp(String.raw`name=\\?"(?:${fields})\\?"`, "g"), // a hidden form field in markup or in a selector
-    new RegExp(String.raw`\.elements\.(?:${fields})\b`, "g"), // a hidden form field read from its form
+    new RegExp(String.raw`name=\\?"(?:${fields})\\?"`, "g"), // a form field in markup or in a selector
+    new RegExp(String.raw`\.elements\.(?:${fields})\b`, "g"), // a form field read from its form
+    new RegExp(String.raw`\bform\.get\("(?:${fields})"\)`, "g"), // a form field read from what the form posted
   ];
   const files = sourceFiles();
   assert.ok(files.includes("event-editor.ts") && files.includes("browser/calendar-snapshot.ts"), "The source was not found");

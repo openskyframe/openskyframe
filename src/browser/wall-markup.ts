@@ -54,13 +54,19 @@ export const wallHooks = {
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
 
 /**
- * The hidden fields of the edit and delete forms that the wall scripts read and the server reads back.
- * `event` and `revision` exist only for a saved event; the scripts tell the add form by the absence of `event`.
+ * The form fields that the wall scripts find by name and the server reads back under the same name.
+ * A test refuses any of these names written as a field anywhere else under src/.
  */
 export const wallFormFields = {
+  // Hidden fields of the add, edit and delete forms. `event` and `revision` exist only for a saved event; the
+  // scripts tell the add form by the absence of `event`.
   month: "month",
   event: "event",
   revision: "revision",
+  // The event type control of the add and edit forms, which decides the timing fields that are shown.
+  kind: "kind",
+  // The connect page's server address field, which is offered the address the wall display last used.
+  serverUrl: "serverUrl",
 } as const;
 
 /** The selector that finds the element carrying a hook. */

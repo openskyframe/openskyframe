@@ -1,6 +1,6 @@
 import { adminPage, errorMessage } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
-import { wallHooks } from "./browser/wall-markup.ts";
+import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
 
 // The wall display's addresses, as the server's pages and request handling build them.
@@ -26,7 +26,7 @@ export function connectDisplayPage(error?: string) {
     <p ${wallHooks.clearCalendarSnapshot}>Enter the HTTPS server address for this installation.</p>
     ${errorMessage(error)}
     <form method="post" action="/wall/connect">
-      <label>Server URL<input name="serverUrl" type="url" required autocomplete="url" spellcheck="false" inputmode="url"></label>
+      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"></label>
       <button type="submit">Connect display</button>
     </form>`, wallScriptPath);
 }

@@ -377,7 +377,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     }
     if (request.method === "POST" && path === "/wall/connect") {
       const form = new URLSearchParams(await request.text());
-      if (!matchesServerAddress(form.get("serverUrl") ?? "", origin)) {
+      if (!matchesServerAddress(form.get(wallFormFields.serverUrl) ?? "", origin)) {
         return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
       }
       if (paired || (display && store.displays.pendingCode(display))) return redirect("/wall");

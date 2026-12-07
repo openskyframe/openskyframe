@@ -18,7 +18,7 @@ export function isEventRequestId(value: string) {
 export function readEventFields(form: URLSearchParams, householdTimezone: string) {
   return {
     requestId: form.get("requestId") ?? "",
-    kind: form.get("kind") ?? "",
+    kind: form.get(wallFormFields.kind) ?? "",
     title: form.get("title") ?? "",
     location: form.get("location") ?? "",
     notes: form.get("notes") ?? "",
@@ -216,7 +216,7 @@ function eventEditorPage(
       ${editing ? "" : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
       <div class="event-fields"${editing ? ` ${wallHooks.eventDraft}` : ""}>
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
-      <label>Event type<select name="kind">
+      <label>Event type<select name="${wallFormFields.kind}">
         <option value="timed">Timed</option>
         <option value="all-day"${allDay ? " selected" : ""}>All day</option>
       </select></label>
