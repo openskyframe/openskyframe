@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { pairedEditingWall } from "./support.ts";
+import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 const june = "/wall/calendar?month=2027-06";
 
-async function addTimedEvent(wall: Page, origin: string, title: string, start: string, end: string, timezone: string) {
-  await wall.goto(origin + june);
+/** Adds the event from a new page that replaces the live month view given, and returns that page (see replaceWithNewPage). */
+async function addTimedEvent(paired: Page, origin: string, title: string, start: string, end: string, timezone: string) {
+  const wall = await replaceWithNewPage(paired, origin + june);
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").fill(title);
   await wall.getByLabel("Start", { exact: true }).fill(start);
@@ -14,6 +15,7 @@ async function addTimedEvent(wall: Page, origin: string, title: string, start: s
   await wall.getByLabel("Event timezone").selectOption(timezone);
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
+  return wall;
 }
 
 function dayCell(page: Page, date: string) {
@@ -21,8 +23,8 @@ function dayCell(page: Page, date: string) {
 }
 
 test("a wall display edits an existing timed event, keeps the draft on invalid input, and switches it to all day", { timeout: 90_000 }, async (t) => {
-  const { wall, origin, display, restartServer } = await pairedEditingWall(t);
-  await addTimedEvent(wall, origin, "Dentist", "2027-06-05T21:30", "2027-06-05T22:15", "America/New_York");
+  const { wall: paired, origin, display, restartServer } = await pairedEditingWall(t);
+  const wall = await addTimedEvent(paired, origin, "Dentist", "2027-06-05T21:30", "2027-06-05T22:15", "America/New_York");
   const saved = wall.getByRole("status").filter({ hasText: "Event saved." });
   const title = wall.getByLabel("Title");
   const start = wall.getByLabel("Start", { exact: true });
@@ -86,16 +88,17 @@ test("a wall display edits an existing timed event, keeps the draft on invalid i
   assert.equal(await dayCell(wall, "2027-06-10").getByRole("listitem").count(), 0);
 
   await restartServer();
-  await wall.goto(origin + june);
-  await allDay.getByRole("link", { name: "Dentist checkup" }).waitFor();
-  await allDay.getByText("All day", { exact: true }).waitFor();
-  assert.equal(await wall.getByRole("link", { name: /Dentist/ }).count(), 1);
+  const reopened = await replaceWithNewPage(wall, origin + june);
+  const stillAllDay = dayCell(reopened, "2027-06-20");
+  await stillAllDay.getByRole("link", { name: "Dentist checkup" }).waitFor();
+  await stillAllDay.getByText("All day", { exact: true }).waitFor();
+  assert.equal(await reopened.getByRole("link", { name: /Dentist/ }).count(), 1);
 });
 
 test("a wall display opens, edits, saves, and deletes a native event using only the keyboard", { timeout: 90_000 }, async (t) => {
-  const { wall, origin } = await pairedEditingWall(t);
-  await addTimedEvent(wall, origin, "Swim lesson", "2027-06-08T16:00", "2027-06-08T17:00", "America/Chicago");
-  await wall.goto(origin + june);
+  const { wall: paired, origin } = await pairedEditingWall(t);
+  const saved = await addTimedEvent(paired, origin, "Swim lesson", "2027-06-08T16:00", "2027-06-08T17:00", "America/Chicago");
+  const wall = await replaceWithNewPage(saved, origin + june);
 
   // Every step below moves focus with Tab and acts with key presses. No pointer or scripted focus is used.
   async function tabTo(target: Locator) {

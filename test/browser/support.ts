@@ -42,16 +42,18 @@ export async function assertPageStays(page: Page) {
 }
 
 /**
- * Opens a wall address in a new page of the same wall display and closes the page given, for a test that would
- * otherwise send a live wall page somewhere itself. Firefox cancels a page's requests when a navigation starts. A live
- * wall page whose snapshot request is cancelled counts the connection as lost and replaces itself with the
- * disconnected calendar page, and that navigation aborts the test's own: `goto` fails with NS_BINDING_ABORTED (#55).
- * A new page has no request to cancel, and the closed one can no longer navigate.
+ * Closes the page given and returns a new page of the same wall display, opened at `url`, for a test that would
+ * otherwise send a live wall page somewhere itself with `goto` or `reload`. Firefox cancels a page's requests when a
+ * navigation starts. A live wall page whose snapshot request is cancelled counts the connection as lost and replaces
+ * itself with the disconnected calendar page, and that navigation aborts the test's own: `goto` fails with
+ * NS_BINDING_ABORTED (#55). A new page has no request to cancel, and the closed one can no longer navigate.
+ * Without `url` the new page is returned blank, for a test that watches the navigation it then starts itself.
+ * Locators, the viewport size and init scripts of the closed page do not carry over.
  */
-export async function openInNewPage(page: Page, url: string) {
+export async function replaceWithNewPage(page: Page, url?: string) {
   const opened = await page.context().newPage();
   await page.close();
-  await opened.goto(url);
+  if (url !== undefined) await opened.goto(url);
   return opened;
 }
 

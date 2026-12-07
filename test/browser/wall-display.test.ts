@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { firefox, type BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, testCertificates } from "./support.ts";
+import { claimAndPairWall, launchTrustedFirefox, replaceWithNewPage, testCertificates } from "./support.ts";
 
 test("separate trusted browser profiles pair, enforce calendar visibility and permissions, and reopen the calendar", { timeout: 60_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-wall-browser-"));
@@ -31,7 +31,8 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(wallProfile, certificates.caPath);
   const admin = await administrator.newPage();
-  const wall = await display.newPage();
+  // From pairing on, the test never navigates a live wall page itself: it replaces it with a new page (see replaceWithNewPage).
+  let wall = await display.newPage();
   assert.equal((await wall.goto(origin + "/wall/calendar"))?.status(), 403);
   await claimAndPairWall(admin, wall, origin, setupCode);
   await wall.getByText("No events this month.").waitFor();
@@ -58,6 +59,7 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
 
   const calendarUrl = origin + "/wall/calendar?month=2027-05";
   async function calendarBody() {
+    wall = await replaceWithNewPage(wall);
     const response = await wall.goto(calendarUrl);
     assert.ok(response);
     assert.equal(response.status(), 200);
@@ -129,18 +131,18 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   await wall.getByText("Wall editing permitted", { exact: true }).waitFor();
   await wall.getByText("Planning <session>", { exact: true }).waitFor();
 
-  await wall.goto(origin + "/admin");
+  wall = await replaceWithNewPage(wall, origin + "/admin");
   await wall.getByRole("heading", { name: "Administrator sign-in" }).waitFor();
   await display.close();
   display = undefined;
   display = await firefox.launchPersistentContext(wallProfile, { ignoreHTTPSErrors: false });
-  const restartedWall = await display.newPage();
+  let restartedWall = await display.newPage();
   await restartedWall.goto(origin);
   await restartedWall.getByRole("heading", { name: currentMonth }).waitFor();
   assert.equal(await restartedWall.getByLabel("Server URL").count(), 0);
 
   await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
-  await restartedWall.reload();
+  restartedWall = await replaceWithNewPage(restartedWall, restartedWall.url());
   await restartedWall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
   const savedAddress = restartedWall.getByLabel("Server URL");
   await restartedWall.waitForFunction(

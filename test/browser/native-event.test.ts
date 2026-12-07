@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { assertPageStays, claimAndPairWall, launchTrustedFirefox, openInNewPage, pairWall, testCertificates } from "./support.ts";
+import { assertPageStays, claimAndPairWall, launchTrustedFirefox, replaceWithNewPage, pairWall, testCertificates } from "./support.ts";
 
 test("a paired wall creates timed and all-day events that persist across a server restart", { timeout: 60_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-event-browser-"));
@@ -27,19 +27,19 @@ test("a paired wall creates timed and all-day events that persist across a serve
   administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
   display = await launchTrustedFirefox(join(directory, "wall-firefox"), certificates.caPath);
   const admin = await administrator.newPage();
-  // The test opens each address of its own in a new page, so it never navigates a live wall page (see openInNewPage).
+  // The test opens each address of its own in a new page, so it never navigates a live wall page (see replaceWithNewPage).
   let wall = await display.newPage();
   await claimAndPairWall(admin, wall, origin, setupCode);
 
   const monthUrl = origin + "/wall/calendar?month=2027-06";
   const addEvent = () => wall.getByRole("link", { name: "Add event" });
   const saved = () => wall.getByRole("status").filter({ hasText: "Event saved." });
-  wall = await openInNewPage(wall, monthUrl);
+  wall = await replaceWithNewPage(wall, monthUrl);
   assert.equal(await addEvent().count(), 0);
   await admin.getByRole("checkbox", { name: "Allow wall editing" }).check();
   await admin.getByRole("button", { name: "Save calendar settings" }).click();
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
-  wall = await openInNewPage(wall, monthUrl);
+  wall = await replaceWithNewPage(wall, monthUrl);
 
   await addEvent().click();
   await wall.getByLabel("Title").fill("Cancelled appointment");
@@ -80,7 +80,7 @@ test("a paired wall creates timed and all-day events that persist across a serve
   await server.close();
   server = undefined;
   server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
-  wall = await openInNewPage(wall, monthUrl);
+  wall = await replaceWithNewPage(wall, monthUrl);
   assert.equal(await wall.getByText("Evening appointment", { exact: true }).count(), 1);
   assert.equal(await wall.getByText("Family day", { exact: true }).count(), 1);
   assert.equal(await wall.getByText("Cancelled appointment", { exact: true }).count(), 0);
@@ -107,7 +107,7 @@ test("a wall display reviews an event another wall display changed before saving
   }
   const [administrator, display, otherDisplay] = contexts;
   const admin = await administrator.newPage();
-  // The test opens each address of its own in a new page, so it never navigates a live wall page (see openInNewPage).
+  // The test opens each address of its own in a new page, so it never navigates a live wall page (see replaceWithNewPage).
   let wall = await display.newPage();
   let other = await otherDisplay.newPage();
   await claimAndPairWall(admin, wall, origin, setupCode);
@@ -121,14 +121,14 @@ test("a wall display reviews an event another wall display changed before saving
   await allowWallEditing(true);
 
   const june = origin + "/wall/calendar?month=2027-06";
-  wall = await openInNewPage(wall, june);
+  wall = await replaceWithNewPage(wall, june);
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").fill("Picnic");
   await wall.getByLabel("Event type").selectOption("all-day");
   await wall.getByLabel("Date", { exact: true }).fill("2027-06-19");
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByText("Event saved.", { exact: true }).waitFor();
-  other = await openInNewPage(other, june);
+  other = await replaceWithNewPage(other, june);
 
   const eventLink = () => wall.getByRole("link", { name: "Picnic" });
   // Event details ask the server about the event and revision they show as soon as they open.
@@ -172,7 +172,7 @@ test("a wall display reviews an event another wall display changed before saving
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
   assert.equal(await wall.getByText("Bring sunscreen", { exact: true }).count(), 0);
   await allowWallEditing(true);
-  wall = await openInNewPage(wall, june);
+  wall = await replaceWithNewPage(wall, june);
   await eventLink().click();
   await wall.getByRole("heading", { name: "Picnic" }).waitFor();
   await wall.getByRole("link", { name: "Edit", exact: true }).click();
@@ -213,7 +213,7 @@ test("a wall display reviews an event another wall display changed before saving
   await wall.getByRole("link", { name: "July picnic" }).waitFor();
 
   const july = origin + "/wall/calendar?month=2027-07";
-  other = await openInNewPage(other, july);
+  other = await replaceWithNewPage(other, july);
 
   await wall.getByRole("link", { name: "July picnic" }).click();
   await wall.getByRole("link", { name: "Delete", exact: true }).click();
@@ -239,6 +239,7 @@ test("a wall display reviews an event another wall display changed before saving
   await wall.getByRole("button", { name: "Review current event" }).click();
   await wall.getByRole("alert").filter({ hasText: "Another wall display changed this event. Review the current event before confirming deletion." }).waitFor();
   await wall.getByText("Moved near the playground", { exact: true }).waitFor();
+  // A second page of the display beside the delete confirmation, which stays open: there is no live page to replace.
   const calendar = await display.newPage();
   await calendar.goto(july);
   await calendar.getByRole("link", { name: "July picnic" }).click();
