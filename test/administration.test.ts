@@ -158,8 +158,13 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   const response = await send("/wall/calendar?month=2027-05", wall);
   const busy = await response.text();
   assert.match(busy, /Read-only/);
-  assert.match(busy, /May 14, 11:00 PM/);
-  assert.match(busy, /May 16, 1:00 AM/);
+  // The month view's one layout check: a card sits in its day's cell and carries the occurrence's start and end.
+  // Which dates and clock times an occurrence has is asserted as table rows in test/event-timing.test.ts.
+  assert.match(busy, new RegExp([
+    'datetime="2027-05-14">14</time>', '<ul class="events"><li><strong>Busy</strong><div class="event-timing">',
+    '<time datetime="2027-05-15T04:00:00\\.000Z">May 14, 11:00\\sPM</time>', '<span aria-hidden="true">–</span>',
+    '<time datetime="2027-05-16T06:00:00\\.000Z">May 16, 1:00\\sAM</time>',
+  ].join("\\s*")));
   assert.doesNotMatch(busy, /private-id|Private event|Private notes|Private place|Malformed event|datetime="a"/);
 
   const snapshotResponse = await send(snapshotPath, wall);
@@ -217,25 +222,12 @@ test("a paired wall can save a native event exactly once while both permissions 
   assert.equal((await post("/wall/events", event, admin)).status, 403);
   assert.equal((await post("/wall/events", event, wall, "https://other.example")).status, 403);
 
-  const nonexistentTime = await post("/wall/events", {
-    ...event, kind: "timed", month: "2027-03", startsAt: "2027-03-14T02:30", endsAt: "2027-03-14T03:30",
-  }, wall);
-  assert.equal(nonexistentTime.status, 400);
-  const invalid = await nonexistentTime.text();
-  assert.match(invalid, /Choose a valid start and end/);
+  // Which dates and clock times are refused, and with which message, is asserted as table rows in test/event-timing.test.ts.
+  const refused = await post("/wall/events", { ...event, title: "Family\0picnic" }, wall);
+  assert.equal(refused.status, 400);
+  const invalid = await refused.text();
+  assert.match(invalid, /Remove null characters/);
   assert.doesNotMatch(invalid, /Event saved/);
-
-  for (const [fields, error] of [
-    [{ title: "Family\0picnic" }, /Remove null characters/],
-    [{ kind: "timed", startsAt: "9999-12-31T17:00", endsAt: "9999-12-31T19:00" }, /Choose a valid start and end/],
-    [{ kind: "timed", timezone: "UTC", startsAt: "1000-01-01T01:00", endsAt: "1000-01-01T02:00" }, /household calendar's date range/],
-  ] as const) {
-    const response = await post("/wall/events", { ...event, ...fields }, wall);
-    assert.equal(response.status, 400);
-    const page = await response.text();
-    assert.match(page, error);
-    assert.doesNotMatch(page, /Event saved/);
-  }
 
   const before = await (await send("/wall/calendar?month=2027-05", wall)).text();
   assert.doesNotMatch(before, /Family picnic|Event saved/);
@@ -441,7 +433,8 @@ test("a saved all-day range remains viewable and cannot be shortened by the sing
   const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
   const details = linkTo(month, "Family picnic");
   const page = await (await send(details, wall)).text();
-  assert.match(page, /May 14.*16, 2027/);
+  // The event details' one layout check: the page carries the event's timing in words.
+  assert.match(page, /<p>May 14.*16, 2027 · All day<\/p>/);
   assert.doesNotMatch(page, />Edit</);
   const edit = details.replace("/view?", "/edit?");
   assert.equal((await send(edit, wall)).status, 409);
@@ -465,7 +458,6 @@ test("editing keeps the native event identity, rejects stale writes, and moves t
   const edit = linkTo(await (await send(details, wall)).text(), "Edit");
   const first = await (await send(edit, wall)).text();
   assert.match(first, /value="Family picnic"/);
-  assert.match(first, /value="2027-05-14"/);
   const { path, revision } = eventForm(first);
   assert.equal(eventForm(await (await send(edit, otherWall)).text()).revision, revision);
   const valid = {
@@ -510,12 +502,12 @@ test("editing keeps the native event identity, rejects stale writes, and moves t
   const june = await (await send("/wall/calendar?month=2027-06", wall)).text();
   assert.equal(june.match(/Summer picnic/g)?.length, 1);
   assert.doesNotMatch(june, /My stale draft/);
-  assert.match(june, /3:00 PM/);
   const revisedDetails = await (await send(details, wall)).text();
   assert.match(revisedDetails, /Summer picnic/);
   assert.match(revisedDetails, /Bring a picnic basket/);
   const reopened = await (await send(edit, wall)).text();
-  assert.match(reopened, /value="2027-06-03T16:00"/);
+  // The edit form's one layout check: the saved start fills its field in the event timezone, which is selected.
+  assert.match(reopened, /name="startsAt" required value="2027-06-03T16:00"/);
   assert.match(reopened, /<option selected>America\/New_York<\/option>/);
 });
 
@@ -591,8 +583,6 @@ test("editing a timed event keeps a saved event timezone that the household time
   const opened = await (await send(edit, wall)).text();
   assert.match(opened, /<option selected>US\/Pacific<\/option>/);
   assert.equal(opened.match(/<option selected>/g)?.length, 1);
-  assert.match(opened, /name="startsAt" required value="2027-05-14T16:00"/);
-  assert.match(opened, /name="endsAt" required value="2027-05-14T17:30"/);
 
   const unchanged = { ...timed, timezone: "US/Pacific" };
   const retitled = await post(allDay.path, { ...unchanged, title: "Spring picnic", revision: eventForm(opened).revision }, wall);
@@ -600,7 +590,6 @@ test("editing a timed event keeps a saved event timezone that the household time
   const kept = await (await send(details, wall)).text();
   assert.match(kept, /Spring picnic/);
   assert.match(kept, /Event timezone: US\/Pacific/);
-  assert.match(kept, /May 14, 2027, 6:00\s[–-]\s7:30\sPM \(America\/Chicago\)/);
 
   const current = eventForm(await (await send(edit, wall)).text());
   const unlisted = await post(current.path, { ...unchanged, timezone: "US/Eastern", revision: current.revision }, wall);
