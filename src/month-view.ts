@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
+import { wallHooks } from "./browser/wall-markup.ts";
 import { calendarDateFormat, calendarMonth, isCalendarMonth } from "./calendar-date.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import {
@@ -176,7 +177,7 @@ export function monthPage(
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${period}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" data-paired-calendar="${period}" data-refreshed-at="${refreshedAt}" data-calendar-revision="${calendarRevision}">${calendarHtml}</div>`,
+    <div class="calendar" ${wallHooks.pairedCalendar}="${period}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
     `<script>${wallScript}</script>`, true);
 }
 
@@ -185,11 +186,11 @@ export function disconnectedMonthPage(script: string) {
     <header>
       <div>
         <h1>Connection lost</h1>
-        <p class="connection" data-connection-message role="status">The local server is unreachable.</p>
-        <p class="connection" data-refresh hidden>Last refreshed <time></time></p>
+        <p class="connection" ${wallHooks.connectionMessage} role="status">The local server is unreachable.</p>
+        <p class="connection" ${wallHooks.refresh} hidden>Last refreshed <time></time></p>
       </div>
-      <a class="retry" href="${wallCalendarPath}" data-retry-wall>Try again</a>
+      <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
     </header>
-    <div class="calendar" data-snapshot-calendar hidden></div>`,
+    <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>`,
     `<script>${script}</script>`);
 }

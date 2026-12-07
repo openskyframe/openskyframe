@@ -1,5 +1,6 @@
 import { adminPage, errorMessage } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
+import { hookSelector, wallHooks } from "./browser/wall-markup.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
 import { wallSnapshotRefreshScript } from "./wall-snapshot.ts";
 
@@ -9,7 +10,7 @@ export const wallScriptPath = "/wall/client.js";
 
 export function connectDisplayPage(error?: string) {
   return adminPage("Connect this wall display", `
-    <p data-clear-calendar-snapshot>Enter the HTTPS server address for this installation.</p>
+    <p ${wallHooks.clearCalendarSnapshot}>Enter the HTTPS server address for this installation.</p>
     ${errorMessage(error)}
     <form method="post" action="/wall/connect">
       <label>Server URL<input name="serverUrl" type="url" required autocomplete="url" spellcheck="false" inputmode="url"></label>
@@ -20,8 +21,8 @@ export function connectDisplayPage(error?: string) {
 export function waitingForDisplayApprovalPage(code: string) {
   const formatted = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
   return adminPage("Pair this wall display", `
-    <p data-clear-calendar-snapshot>Enter this code in Household administration within ${pairingDurationMinutes} minutes.</p>
-    <output data-pairing-code><code>${formatted}</code></output>
+    <p ${wallHooks.clearCalendarSnapshot}>Enter this code in Household administration within ${pairingDurationMinutes} minutes.</p>
+    <output ${wallHooks.pairingCode}><code>${formatted}</code></output>
     <p>This page opens the calendar when the administrator approves the display.</p>
     <a href="/wall">Check approval</a>`, wallScriptPath);
 }
@@ -32,12 +33,12 @@ const wallPageBehaviours = ["server-address.ts", "pairing-approval.ts", "event-t
 export const wallScript = wallPageBehaviours + `
 rememberServerAddress({
   origin: location.origin,
-  showsMonthView: document.querySelector("[data-paired-calendar]") !== null,
+  showsMonthView: document.querySelector("${hookSelector(wallHooks.pairedCalendar)}") !== null,
   addressField: document.querySelector('input[name="serverUrl"]'),
   storage: () => localStorage,
 });
 
-if (document.querySelector("[data-pairing-code]")) {
+if (document.querySelector("${hookSelector(wallHooks.pairingCode)}")) {
   awaitPairingApproval({
     request: (path) => fetch(path),
     open: (address) => location.replace(address),
@@ -45,11 +46,11 @@ if (document.querySelector("[data-pairing-code]")) {
   });
 }
 
-const eventEditor = document.querySelector("[data-event-editor]");
+const eventEditor = document.querySelector("${hookSelector(wallHooks.eventEditor)}");
 if (eventEditor) {
   showEventTypeFields({
     eventType: eventEditor.querySelector('select[name="kind"]'),
-    timingFields: eventEditor.querySelectorAll("[data-event-kind]"),
+    timingFields: eventEditor.querySelectorAll("${hookSelector(wallHooks.eventKind)}"),
     whenPageShown: (listener) => window.addEventListener("pageshow", listener),
   });
 }
