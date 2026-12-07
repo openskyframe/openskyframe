@@ -252,7 +252,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
       editing: { event, householdTimezone: timezone, showCurrent: true },
     }), 409);
     if (revision !== access.event.revision) return changed(access.event);
-    const validated = validateEvent(fields, timezone, id);
+    const validated = validateEvent(fields, timezone, id, access.event.timezone);
     if ("error" in validated) {
       return wallHtml(eventEditorPage(fields, month, {
         error: validated.error, editing: { event: access.event, householdTimezone: timezone },

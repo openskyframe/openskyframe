@@ -30,8 +30,24 @@ export function readEventFields(form: URLSearchParams, householdTimezone: string
 
 type EventFields = ReturnType<typeof readEventFields>;
 
+function runtimeSupportsTimezone(timeZone: string) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// An event keeps the timezone it was saved with, even one the household timezone list does not offer.
+function eventTimezones(savedTimezone?: string | null) {
+  return savedTimezone && !householdTimezones.includes(savedTimezone) && runtimeSupportsTimezone(savedTimezone)
+    ? [savedTimezone, ...householdTimezones]
+    : householdTimezones;
+}
+
 export function validateEvent(
-  fields: EventFields, householdTimezone: string, existingId?: string,
+  fields: EventFields, householdTimezone: string, existingId?: string, savedTimezone?: string | null,
 ): { event: NativeEvent; calendarDate: string } | { error: string } {
   const { requestId, kind, timezone, date } = fields;
   const title = fields.title.trim();
@@ -58,7 +74,7 @@ export function validateEvent(
     }
     return { error: "Choose a valid date for the all-day event." };
   }
-  if (kind !== "timed" || !householdTimezones.includes(timezone)) return { error: "Choose a valid event type and timezone." };
+  if (kind !== "timed" || !eventTimezones(savedTimezone).includes(timezone)) return { error: "Choose a valid event type and timezone." };
 
   const { startsAt, endsAt } = timedEventRange(fields.startsAt, fields.endsAt, timezone);
   if (!startsAt || !endsAt || !isCalendarDate(startsAt.slice(0, 10)) || !isCalendarDate(endsAt.slice(0, 10))) {
@@ -141,7 +157,7 @@ export function wallEventDeletionPage(event: SavedNativeEvent, householdTimezone
 
 export function savedEventFields(event: NativeEvent, householdTimezone: string): EventFields {
   const { title, location, notes, kind } = event;
-  const timezone = event.timezone && householdTimezones.includes(event.timezone) ? event.timezone : householdTimezone;
+  const timezone = event.timezone && eventTimezones(event.timezone).includes(event.timezone) ? event.timezone : householdTimezone;
   if (kind === "all-day") {
     return {
       requestId: "", kind, title, location, notes, timezone, date: event.startsAt,
@@ -187,7 +203,7 @@ export function eventEditorPage(fields: EventFields, month: string, { error, edi
         <label>Start<input type="datetime-local" name="startsAt" required value="${escapeHtml(fields.startsAt)}"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>
         <label>Event timezone<select name="timezone" required>
-          ${householdTimezones.map((timezone) =>
+          ${eventTimezones(editing?.event.timezone).map((timezone) =>
             `<option${timezone === fields.timezone ? " selected" : ""}>${escapeHtml(timezone)}</option>`).join("")}
         </select></label>
       </fieldset>
