@@ -7,7 +7,7 @@ export function calendarDateFormat(timeZone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
 }
 
-export function eventLocalTime(instant: string, timeZone: string) {
+export function eventLocalDateTime(instant: string, timeZone: string) {
   const formatter = new Intl.DateTimeFormat("sv-SE", {
     timeZone, year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
