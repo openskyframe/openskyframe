@@ -1117,9 +1117,17 @@ test("a request for a single event's details with occurrence added is answered a
 });
 
 test("a series cannot be changed or deleted through a single event's edit form or delete confirmation", async (t) => {
-  const { send, post, wall, lesson, directory } = await seriesFixture(t);
+  const { send, wall, lesson, directory, app } = await seriesFixture(t);
   const before = storedEvents(directory);
-  const revision = "initial";
+  assert.deepEqual({ ...before.find(({ id }) => id === lesson) }, {
+    id: lesson, kind: "timed", starts_at: "2027-06-10T21:00:00.000Z", ends_at: "2027-06-10T22:00:00.000Z", title: "Piano lesson",
+    recurrence_frequency: "weekly", recurrence_weekdays: "monday,thursday", recurrence_end_date: "2027-06-30", recurrence_count: null,
+  });
+  // The revision the series has now, so that no post is refused merely for being out of date.
+  const details = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
+  const revision = details.match(new RegExp(`${wallHooks.detailsRevision}="([^"]+)"`))?.[1];
+  assert.ok(revision && revision !== "initial");
+  const change = { ...lessonDraft, title: "Changed", startsAt: "2027-06-11T16:00", endsAt: "2027-06-11T17:00", event: lesson, revision };
 
   for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
     assert.equal((await send(`${path}?event=${lesson}&month=2027-06`, wall)).status, 404, path);
@@ -1128,12 +1136,22 @@ test("a series cannot be changed or deleted through a single event's edit form o
     const page = await opened.text();
     assert.match(page, /An occurrence of a series cannot be changed or removed here yet\./, path);
     assert.doesNotMatch(page, /<form/, path);
-    for (const occurrence of ["", "&occurrence=2027-06-14"]) {
-      const posted = await post(`${path}?event=${lesson}&month=2027-06${occurrence}`, { ...lessonDraft, title: "Changed", event: lesson, revision }, wall);
-      assert.ok(posted.status === 404 || posted.status === 409, `${path}${occurrence}: ${posted.status}`);
+    for (const [occurrence, status] of [["", 404], ["&occurrence=2027-06-14", 409]] as const) {
+      for (const accept of ["text/html", "application/json"]) {
+        const posted = await app.handle(new Request(`${origin}${path}?event=${lesson}&month=2027-06${occurrence}`, {
+          method: "POST", headers: { Origin: origin, Cookie: wall, Accept: accept }, body: new URLSearchParams(change),
+        }));
+        const body = await posted.text();
+        assert.equal(posted.status, status, `${path}${occurrence} as ${accept}`);
+        assert.equal(posted.headers.get("location"), null, `${path}${occurrence} as ${accept}`);
+        assert.doesNotMatch(body, /"location"|Another wall display changed this event/, `${path}${occurrence} as ${accept}`);
+        // The series is as it was after each post: its timing, its title and the four columns of its recurrence rule.
+        assert.deepEqual(storedEvents(directory), before, `${path}${occurrence} as ${accept}`);
+      }
     }
   }
-  assert.deepEqual(storedEvents(directory), before);
+  const after = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
+  assert.match(after, new RegExp(`${wallHooks.detailsRevision}="${revision}"`));
 });
 
 test("the add form posted without JavaScript saves the same series as the form its script has tidied", async (t) => {
