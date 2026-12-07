@@ -1,36 +1,59 @@
 // In-memory adapters for the wall display's connection module: a wall display that exists only in a test.
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
-import type { WallClock, WallNetwork, WallPage, WallReply, WallStorage, WallView } from "./wall-connection.ts";
+import type {
+  DisconnectedScreen, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView,
+} from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
 export function inMemoryStorage() {
   const entries = new Map<string, string>();
   let lastHolder: Promise<unknown> = Promise.resolve();
+  // #34
+  let available = true;
+  const changeListeners: ((key: string | null, value: string | null) => void)[] = [];
+  const whileAvailable = <T>(action: () => T) => {
+    if (!available) throw new Error("This browser refuses storage");
+    return action();
+  };
   const storage: WallStorage = {
-    getItem: (key) => entries.get(key) ?? null,
-    setItem: (key, value) => { entries.set(key, value); },
-    removeItem: (key) => { entries.delete(key); },
+    getItem: (key) => whileAvailable(() => entries.get(key) ?? null),
+    setItem: (key, value) => whileAvailable(() => { entries.set(key, value); }),
+    removeItem: (key) => whileAvailable(() => { entries.delete(key); }),
     lock(_name, action) {
       const held = lastHolder.then(action);
       lastHolder = held.catch(() => undefined);
       return held;
     },
+    // #34
+    onChange(listener) { changeListeners.push(listener); },
   };
-  return { ...storage, entries };
+  return {
+    ...storage,
+    entries,
+    // #34
+    /** The browser refuses every read and write from now on, as one with storage turned off does. */
+    refuse() { available = false; },
+    /** The browser tells this display's open pages that another of its pages changed what is kept under `key`. */
+    changedElsewhere(key: string) { for (const listener of changeListeners) listener(key, entries.get(key) ?? null); },
+  };
 }
 
 /** A clock that moves only when the test says so. */
 export function inMemoryClock(startingAt: number) {
-  let time = startingAt;
+  // Timers run on the time that has passed, as a browser's do, not on what the clock reads.
+  let time = 0;
+  let setBackBy = 0;
   let timers: { due: number; action: () => void }[] = [];
   const clock: WallClock = {
-    now: () => time,
+    now: () => startingAt + time - setBackBy,
     wait(delay, action) {
       const timer = { due: time + delay, action };
       timers.push(timer);
       return () => { timers = timers.filter((other) => other !== timer); };
     },
+    // #34
+    monotonic: () => time,
   };
   return {
     ...clock,
@@ -51,6 +74,9 @@ export function inMemoryClock(startingAt: number) {
     },
     /** How many timers are waiting. */
     waiting: () => timers.length,
+    // #34
+    /** Someone, or a time server, sets the display's clock back. No time passes and no timer moves. */
+    setBack(duration: number) { setBackBy += duration; },
   };
 }
 
@@ -116,7 +142,10 @@ export function inMemoryNetwork(
   };
 }
 
-/** What a page was told to do, in the words a test reads: "reveal", "hide", "reload" or "go to <address>". */
+/**
+ * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>" or
+ * (#34) "show <title>: <message>".
+ */
 export type PageInstruction = string;
 
 /**
@@ -125,8 +154,11 @@ export type PageInstruction = string;
  */
 export function inMemoryPage(view: WallView | undefined, told: (instruction: PageInstruction) => void = () => undefined) {
   const instructions: PageInstruction[] = [];
-  const listeners: ((happened: "put away" | "restored") => void)[] = [];
+  const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
+  // #34
+  let screen: DisconnectedScreen | undefined;
+  const happens = (happened: WallPageEvent) => { for (const listener of listeners) listener(happened); };
   const tell = (instruction: PageInstruction) => {
     instructions.push(instruction);
     told(instruction);
@@ -138,6 +170,11 @@ export function inMemoryPage(view: WallView | undefined, told: (instruction: Pag
     goTo(url) { tell("go to " + url); },
     reload() { tell("reload"); },
     listen(listener) { listeners.push(listener); },
+    // #34
+    showDisconnected(shown) {
+      screen = shown;
+      tell("show " + shown.title + ": " + shown.message);
+    },
   };
   return {
     ...page,
@@ -149,5 +186,14 @@ export function inMemoryPage(view: WallView | undefined, told: (instruction: Pag
     putAway() { for (const listener of listeners) listener("put away"); },
     /** The browser brings the page back from the back-forward cache. */
     restore() { for (const listener of listeners) listener("restored"); },
+    // #34: the disconnected calendar page.
+    /** What the disconnected calendar page shows now. Undefined until it is told what to show. */
+    screen: () => screen,
+    /** The browser has shown the page after loading it. */
+    show() { happens("shown"); },
+    /** The page became visible, or stopped being visible. */
+    changeVisibility() { happens("visibility changed"); },
+    /** Someone presses "Try again". */
+    pressTryAgain() { happens("retry"); },
   };
 }
