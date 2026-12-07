@@ -2,16 +2,7 @@ import { adminPage, errorMessage } from "./admin-view.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
 import { wallSnapshotRefreshScript } from "./wall-snapshot.ts";
 
-export const wallCalendarPath = "/wall/calendar";
-export const wallEventsPath = "/wall/events";
-export const newWallEventPath = wallEventsPath + "/new";
-export const wallEventDetailsPath = wallEventsPath + "/view";
-export const wallEventEditPath = wallEventsPath + "/edit";
-export const wallEventDeletePath = wallEventsPath + "/delete";
-
-export function wallEventUrl(path: string, id: string, month: string) {
-  return `${path}?${new URLSearchParams({ event: id, month })}`;
-}
+export * from "./wall-paths.ts";
 
 export const wallScriptPath = "/wall/client.js";
 

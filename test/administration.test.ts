@@ -385,6 +385,25 @@ function linkTo(page: string, name: string) {
   return link.replaceAll("&amp;", "&");
 }
 
+test("each day of an event across midnight names its details disclosure after its own title link", async (t) => {
+  const { send, post, wall } = await nativeEventFixture(t);
+  assert.equal((await post("/wall/events", {
+    requestId: "5d0c7f0e-6a55-4c1e-9d55-0a4a1c0e7b11", title: "Night shift", notes: "Bring a lamp", kind: "timed",
+    timezone: "America/Chicago", startsAt: "2027-05-20T22:00", endsAt: "2027-05-21T02:00", month: "2027-05",
+  }, wall)).status, 303);
+  const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  const ids = Array.from(month.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  const disclosures = Array.from(month.matchAll(/<summary id="([^"]+)" aria-labelledby="([^" ]+) ([^"]+)">Details<\/summary>/g));
+  // The picnic on May 14, and the night shift on May 20 and May 21.
+  assert.equal(disclosures.length, 3);
+  const titles = disclosures.map(([, disclosure, title, self]) => {
+    assert.equal(self, disclosure);
+    return month.match(new RegExp(`<a id="${title}" [^>]*>([^<]+)</a>`))?.[1];
+  });
+  assert.deepEqual(titles, ["Family picnic", "Night shift", "Night shift"]);
+});
+
 test("a wall can inspect a native event when it has full-detail visibility", async (t) => {
   const { send, wall, setAccess } = await nativeEventFixture(t);
   await setAccess("public", false);
@@ -482,7 +501,7 @@ test("editing keeps the native event identity, rejects stale writes, and moves t
   const stale = await post(path, { ...valid, title: "My stale draft" }, otherWall);
   assert.equal(stale.status, 409);
   const conflict = await stale.text();
-  assert.match(conflict, /Review the current event/);
+  assert.match(conflict, /Another wall display changed this event\. Review the current event before saving your changes\./);
   assert.match(conflict, /Summer picnic/);
   assert.match(conflict, /value="My stale draft"/);
   assert.notEqual(eventForm(conflict).revision, revision);
@@ -528,7 +547,7 @@ test("deleting requires current wall permission and a current confirmation and s
   const stale = await post(path, { revision }, wall);
   assert.equal(stale.status, 409);
   const reviewed = await stale.text();
-  assert.match(reviewed, /Review the current event/);
+  assert.match(reviewed, /Another wall display changed this event\. Review the current event before confirming deletion\./);
   assert.match(reviewed, /Updated picnic/);
   const current = eventForm(reviewed);
   assert.notEqual(current.revision, revision);
@@ -549,4 +568,52 @@ test("deleting requires current wall permission and a current confirmation and s
   const removed = await send(details, wall);
   assert.equal(removed.status, 404);
   assert.match(await removed.text(), /Event no longer available/);
+});
+
+test("editing a timed event keeps a saved event timezone that the household timezone list does not offer", async (t) => {
+  const { send, post, wall, directory, original } = await nativeEventFixture(t);
+  const details = linkTo(await (await send("/wall/calendar?month=2027-05", wall)).text(), "Family picnic");
+  const edit = linkTo(await (await send(details, wall)).text(), "Edit");
+  const timed = {
+    title: "Family picnic", kind: "timed", startsAt: "2027-05-14T16:00", endsAt: "2027-05-14T17:30",
+    timezone: "America/Los_Angeles", location: "", notes: "Bring a blanket",
+  };
+  const allDay = eventForm(await (await send(edit, wall)).text());
+  assert.equal((await post(allDay.path, { ...timed, revision: allDay.revision }, wall)).status, 303);
+  // An event saved under a runtime that listed this name for the same zone.
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  try {
+    database.prepare("UPDATE native_calendar_events SET timezone = ? WHERE id = ?").run("US/Pacific", original.requestId);
+  } finally {
+    database.close();
+  }
+
+  const opened = await (await send(edit, wall)).text();
+  assert.match(opened, /<option selected>US\/Pacific<\/option>/);
+  assert.equal(opened.match(/<option selected>/g)?.length, 1);
+  assert.match(opened, /name="startsAt" required value="2027-05-14T16:00"/);
+  assert.match(opened, /name="endsAt" required value="2027-05-14T17:30"/);
+
+  const unchanged = { ...timed, timezone: "US/Pacific" };
+  const retitled = await post(allDay.path, { ...unchanged, title: "Spring picnic", revision: eventForm(opened).revision }, wall);
+  assert.equal(retitled.status, 303);
+  const kept = await (await send(details, wall)).text();
+  assert.match(kept, /Spring picnic/);
+  assert.match(kept, /Event timezone: US\/Pacific/);
+  assert.match(kept, /May 14, 2027, 6:00\s[–-]\s7:30\sPM \(America\/Chicago\)/);
+
+  const current = eventForm(await (await send(edit, wall)).text());
+  const unlisted = await post(current.path, { ...unchanged, timezone: "US/Eastern", revision: current.revision }, wall);
+  assert.equal(unlisted.status, 400);
+  const rejected = await unlisted.text();
+  assert.match(rejected, /Choose a valid event type and timezone\./);
+  assert.match(rejected, /<option>US\/Pacific<\/option>/);
+  assert.match(await (await send(details, wall)).text(), /Event timezone: US\/Pacific/);
+
+  const moved = await post(current.path, { ...unchanged, timezone: "America/New_York", revision: current.revision }, wall);
+  assert.equal(moved.status, 303);
+  assert.match(await (await send(details, wall)).text(), /Event timezone: America\/New_York/);
+  const reopened = await (await send(edit, wall)).text();
+  assert.match(reopened, /<option selected>America\/New_York<\/option>/);
+  assert.doesNotMatch(reopened, /US\/Pacific/);
 });

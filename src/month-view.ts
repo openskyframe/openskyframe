@@ -2,17 +2,23 @@ import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth, isCalendarMonth } from "./calendar-date.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { newWallEventPath, wallCalendarPath, wallEventDetailsPath, wallEventUrl, wallScript } from "./wall-view.ts";
+import {
+  newWallEventPath, wallCalendarPath, wallCalendarUrl, wallEventDetailsPath, wallEventUrl, wallScript,
+} from "./wall-view.ts";
+
+// What a wall display is told after its change to an event succeeds.
+export type EventReceiptKind = "saved" | "deleted";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
 
 function monthLink(date: Date, label: string) {
   const month = date.toISOString().slice(0, 7);
-  return isCalendarMonth(month) ? `<a href="${wallCalendarPath}?month=${month}">${label}</a>` : "";
+  return isCalendarMonth(month) ? `<a href="${wallCalendarUrl(month)}">${label}</a>` : "";
 }
 
-function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, linkMonth?: string) {
+// A card is rendered once for each day its event occupies, so a linked card takes the day to keep its ids unique.
+function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, link?: { month: string; date: string }) {
   const timing = event.kind === "all-day" ? "All day" : `
     <time datetime="${escapeHtml(event.startsAt)}">${clock.format(new Date(event.startsAt))}</time>
     <span aria-hidden="true">–</span>
@@ -21,12 +27,23 @@ function eventCard(event: WallCalendarEvent, clock: Intl.DateTimeFormat, linkMon
     return `<li><strong>Busy</strong><div class="event-timing">${timing}</div></li>`;
   }
   const title = escapeHtml(event.title);
-  const label = linkMonth
-    ? `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, linkMonth))}">${title}</a>`
-    : title;
   const details = [event.location, event.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  return `<li>${details ? `<details><summary>${label}</summary>${details}</details>` : `<strong>${label}</strong>`}
+  if (!link) {
+    return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
+  }
+  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month));
+  if (!details) {
+    return `<li><strong><a href="${href}">${title}</a></strong>
+    <div class="event-timing">${timing}</div></li>`;
+  }
+  // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
+  // The disclosure is named after its event by reference, so the title is written once.
+  const titleId = escapeHtml(`event-title-${event.id}-${link.date}`);
+  const disclosureId = escapeHtml(`event-disclosure-${event.id}-${link.date}`);
+  return `<li><strong><a id="${titleId}" href="${href}">${title}</a></strong>
+    <div class="event-timing">${timing}</div>
+    <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;
 }
 
 export function wallMonth(timezone: string, requestedMonth: string | null, calendar: WallCalendar, linkEvents = false) {
@@ -53,7 +70,9 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
     const end = allDay ? lastInstant.toISOString().slice(0, 10) : householdDate.format(lastInstant);
     if (start > lastDate || end < firstDate) return [];
     const crossesMidnight = !allDay && start !== householdDate.format(new Date(event.endsAt));
-    return [{ event, start, end, card: eventCard(event, crossesMidnight ? dateAndClock : clock, linkEvents ? period : undefined) }];
+    const card = (date: string) =>
+      eventCard(event, crossesMidnight ? dateAndClock : clock, linkEvents ? { month: period, date } : undefined);
+    return [{ event, start, end, card }];
   });
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
@@ -61,7 +80,7 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
       if (date.getUTCMonth() !== month) return '<td class="outside"></td>';
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
-      const cards = events.filter(({ start, end }) => start <= isoDate && isoDate <= end).map(({ card }) => card);
+      const cards = events.filter(({ start, end }) => start <= isoDate && isoDate <= end).map(({ card }) => card(isoDate));
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
@@ -74,10 +93,10 @@ export function wallMonth(timezone: string, requestedMonth: string | null, calen
         <tbody>${weeks.join("")}</tbody>
       </table>
       ${events.length ? "" : '<p class="empty">No events this month.</p>'}`;
-  const revision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = createHash("sha256").update(JSON.stringify({
     period, today, timezone, canEdit: calendar.canEdit, events: events.map(({ event }) => event),
   })).digest("hex");
-  return { title, period, year, month, calendarHtml, revision };
+  return { title, period, year, month, calendarHtml, calendarRevision };
 }
 
 function calendarDocument(title: string, content: string, script: string, guardLiveView = false) {
@@ -105,7 +124,7 @@ function calendarDocument(title: string, content: string, script: string, guardL
       font-weight: 650; text-decoration: none; box-shadow: inset 0 1px #fff, 0 3px 8px #28466d1a; }
     nav .add-event { color: #fff; background: #1e4e83; }
     nav .add-event:hover { background: #153f6e; }
-    .saved { margin: 4px 0 0; color: #205535; font-weight: 650; }
+    .receipt { margin: 4px 0 0; color: #205535; font-weight: 650; }
     nav a:hover, .retry:hover { background: #ecf5ff; }
     nav a:focus-visible, .retry:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
     .connection { margin: 4px 0 0; color: #405a72; }
@@ -121,9 +140,9 @@ function calendarDocument(title: string, content: string, script: string, guardL
     .access { margin: 0; color: #405a72; font-weight: 650; }
     .events { margin: 4px 0 0; padding: 0; list-style: none; font-size: .84rem; overflow-wrap: anywhere; }
     .events li { padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; background: #e7eff8; }
-    .events summary { cursor: pointer; font-weight: 650; }
-    .events a { color: #173e68; text-underline-offset: .15em; }
-    .events a:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
+    .events summary { min-height: 48px; padding: 12px 0; cursor: pointer; font-weight: 650; }
+    .events a { display: flex; align-items: center; min-height: 48px; color: #173e68; text-underline-offset: .15em; }
+    .events a:focus-visible, .events summary:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
     .events p { margin: 4px 0; white-space: pre-wrap; }
     .event-timing { color: #334f69; }
     .event-timing time { white-space: nowrap; }
@@ -140,15 +159,15 @@ function calendarDocument(title: string, content: string, script: string, guardL
 }
 
 export function monthPage(
-  timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, change?: "saved" | "deleted",
+  timezone: string, requestedMonth: string | null, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
 ) {
-  const { title, period, year, month, calendarHtml, revision } = wallMonth(timezone, requestedMonth, calendar, true);
+  const { title, period, year, month, calendarHtml, calendarRevision } = wallMonth(timezone, requestedMonth, calendar, true);
   return calendarDocument(title, `
     <header>
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
-        ${change ? `<p class="saved" role="status">Event ${change}.</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">Event ${receipt}.</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
@@ -157,7 +176,7 @@ export function monthPage(
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${period}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" data-paired-calendar="${period}" data-refreshed-at="${refreshedAt}" data-calendar-revision="${revision}">${calendarHtml}</div>`,
+    <div class="calendar" data-paired-calendar="${period}" data-refreshed-at="${refreshedAt}" data-calendar-revision="${calendarRevision}">${calendarHtml}</div>`,
     `<script>${wallScript}</script>`, true);
 }
 

@@ -48,12 +48,29 @@ export interface WallCalendar {
   events: WallCalendarEvent[];
 }
 
+// Events stored before revisions existed carry this revision until their first update.
+const initialRevision = "initial";
+
 function validEndpoint(value: unknown, kind: EventTiming["kind"]): value is string {
   if (typeof value !== "string") return false;
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return false;
   const iso = date.toISOString();
   return kind === "all-day" ? value === iso.slice(0, 10) : value === iso;
+}
+
+type EventRow = Record<string, unknown>;
+
+function rowTiming({ kind, starts_at: startsAt, ends_at: endsAt }: EventRow): EventTiming | undefined {
+  return (kind === "timed" || kind === "all-day") && validEndpoint(startsAt, kind) && validEndpoint(endsAt, kind)
+    ? { kind, startsAt, endsAt }
+    : undefined;
+}
+
+function rowDetails({ title, notes, location }: EventRow): EventDetails | undefined {
+  return typeof title === "string" && typeof notes === "string" && typeof location === "string"
+    ? { title, notes, location }
+    : undefined;
 }
 
 export function prepareNativeCalendar(database: DatabaseSync) {
@@ -77,7 +94,7 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       notes TEXT NOT NULL DEFAULT '',
       location TEXT NOT NULL DEFAULT '',
       timezone TEXT,
-      revision TEXT NOT NULL DEFAULT 'initial'
+      revision TEXT NOT NULL DEFAULT '${initialRevision}'
     ) STRICT;
     CREATE TABLE IF NOT EXISTS native_calendar_deleted_events (
       id TEXT PRIMARY KEY
@@ -86,7 +103,7 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   const eventColumn = database.prepare("SELECT 1 FROM pragma_table_info('native_calendar_events') WHERE name = ?");
   if (!eventColumn.get("timezone")) database.exec("ALTER TABLE native_calendar_events ADD COLUMN timezone TEXT");
   if (!eventColumn.get("revision")) {
-    database.exec("ALTER TABLE native_calendar_events ADD COLUMN revision TEXT NOT NULL DEFAULT 'initial'");
+    database.exec(`ALTER TABLE native_calendar_events ADD COLUMN revision TEXT NOT NULL DEFAULT '${initialRevision}'`);
   }
   database.exec("COMMIT");
 
@@ -140,12 +157,13 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     findEvent(id: string): SavedNativeEvent | undefined {
       const row = readEvent.get(id);
       if (!row) return undefined;
-      const { kind, starts_at: startsAt, ends_at: endsAt, title, notes, location, timezone, revision } = row;
-      if ((kind !== "timed" && kind !== "all-day")
-        || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind)
-        || typeof title !== "string" || typeof notes !== "string" || typeof location !== "string"
-        || (timezone !== null && typeof timezone !== "string") || typeof revision !== "string") return undefined;
-      return { id, kind, startsAt, endsAt, title, notes, location, timezone, revision };
+      const timing = rowTiming(row);
+      const details = rowDetails(row);
+      const { timezone, revision } = row;
+      if (!timing || !details || (timezone !== null && typeof timezone !== "string") || typeof revision !== "string") {
+        return undefined;
+      }
+      return { id, ...timing, ...details, timezone, revision };
     },
     createEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent) {
       const values = [id, kind, startsAt, endsAt, title, notes, location, timezone];
@@ -165,14 +183,15 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       const { visibility } = policy;
       if (visibility === "hidden") return { canEdit: false, events: [] };
       const events: WallCalendarEvent[] = [];
-      for (const { id, kind, starts_at: startsAt, ends_at: endsAt, title, notes, location } of readEvents.all()) {
-        if ((kind !== "timed" && kind !== "all-day") || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind)) continue;
-        const timing: EventTiming = { kind, startsAt, endsAt };
+      for (const row of readEvents.all()) {
+        const timing = rowTiming(row);
+        if (!timing) continue;
         if (visibility === "busy-only") {
           events.push({ visibility, ...timing });
-        } else if (typeof id === "string" && typeof title === "string" && typeof notes === "string" && typeof location === "string") {
-          events.push({ visibility, ...timing, id, title, notes, location });
+          continue;
         }
+        const details = rowDetails(row);
+        if (typeof row.id === "string" && details) events.push({ visibility, ...timing, id: row.id, ...details });
       }
       return { canEdit: wallCanEdit(policy), events };
     },
