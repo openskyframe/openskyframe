@@ -20,26 +20,44 @@ function isCalendarDate(value: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function nextCalendarDate(value: string) {
-  const date = new Date(value);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date.toISOString().split("T")[0];
-}
-
 // The exclusive-end rule, in both directions. Nothing else adds to or subtracts from an end.
 /** The last moment an event occupies: a stored end is the first moment, or the first date, after the event. */
 function lastMoment(endsAt: string) {
   return new Date(Date.parse(endsAt) - 1);
 }
 
-/** The end stored for an all-day event whose last date is the one given. */
-const exclusiveEndDate = nextCalendarDate;
+/** The end stored for an all-day event whose last date is the one given: the next calendar date. */
+function exclusiveEndDate(lastDate: string) {
+  const date = new Date(lastDate);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().split("T")[0];
+}
 
-/** The first and last household dates an event occupies. */
-function occupiedDates({ kind, startsAt, endsAt }: EventTiming, householdDate: Intl.DateTimeFormat) {
+// Calendar dates are counted as whole days when they are compared or stepped through. Written as text, a date
+// keeps its order only while its year has four digits, and a household date can fall outside the years 1000 to 9999.
+const day = 24 * hour;
+
+/** The day count of a calendar date written as an all-day event stores it. */
+function dayOf(date: string) {
+  return Math.floor(Date.parse(date) / day);
+}
+
+function dateOf(dayCount: number) {
+  return new Date(dayCount * day).toISOString().slice(0, 10);
+}
+
+/** The day count of the household's date at an instant. */
+function householdDayOf(instant: number | Date, householdDate: Intl.DateTimeFormat) {
+  const part = Object.fromEntries(householdDate.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
+  // Not Date.UTC, which reads a year below 100 as one in the twentieth century.
+  return Math.floor(new Date(0).setUTCFullYear(part.year, part.month - 1, part.day) / day);
+}
+
+/** The day counts of the first and last household dates an event occupies. */
+function occupiedDays({ kind, startsAt, endsAt }: EventTiming, householdDate: Intl.DateTimeFormat) {
   return kind === "all-day"
-    ? { first: startsAt, last: lastMoment(endsAt).toISOString().slice(0, 10) }
-    : { first: householdDate.format(new Date(startsAt)), last: householdDate.format(lastMoment(endsAt)) };
+    ? { first: dayOf(startsAt), last: Math.floor(lastMoment(endsAt).getTime() / day) }
+    : { first: householdDayOf(new Date(startsAt), householdDate), last: householdDayOf(lastMoment(endsAt), householdDate) };
 }
 
 /**
@@ -51,7 +69,10 @@ export interface Period {
   /** The first and last household dates of the period, both part of it. */
   firstDate: string;
   lastDate: string;
-  /** The instant the first date begins in the household timezone, and the instant the last date ends. */
+  /**
+   * The instant the first date begins in the household timezone, and the instant the last date ends. A last date
+   * that ends after the year 9999 ends here at that year's last millisecond, the latest instant that can be stored.
+   */
   startsAt: string;
   endsAt: string;
 }
@@ -59,15 +80,17 @@ export interface Period {
 // Stored instants are compared as text, which keeps their order only while the year has four digits.
 const lastComparableInstant = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 
-/** The first instant on which the household's date satisfies a condition that, once true, stays true. */
-function firstInstant(near: string, householdDate: Intl.DateTimeFormat, reached: (date: string) => boolean) {
-  // No timezone is 36 hours from UTC, so the answer lies between these two. Midnight itself may not exist.
-  const midnight = Date.parse(near + "T00:00:00Z");
-  let before = midnight - 36 * hour;
-  let from = midnight + 36 * hour;
+/** The first instant on which the household's day count satisfies a condition that, once true, stays true. */
+function firstInstant(near: string, householdDate: Intl.DateTimeFormat, reached: (dayCount: number) => boolean) {
+  // The instant is a midnight in the household timezone, on the date given or on the next, or the first instant
+  // after a midnight the clocks skip. No timezone has been a whole day from UTC, so it lies within three days of
+  // the date's midnight in UTC.
+  const midnight = Date.parse(near);
+  let before = midnight - 3 * day;
+  let from = midnight + 3 * day;
   while (from - before > 1) {
     const middle = Math.floor((before + from) / 2);
-    if (reached(householdDate.format(middle).padStart(10, "0"))) from = middle;
+    if (reached(householdDayOf(middle, householdDate))) from = middle;
     else before = middle;
   }
   return new Date(Math.min(from, lastComparableInstant)).toISOString();
@@ -75,10 +98,12 @@ function firstInstant(near: string, householdDate: Intl.DateTimeFormat, reached:
 
 export function householdPeriod(firstDate: string, lastDate: string, householdTimezone: string): Period {
   const householdDate = calendarDateFormat(householdTimezone);
+  const firstDay = dayOf(firstDate);
+  const lastDay = dayOf(lastDate);
   return {
     householdTimezone, firstDate, lastDate,
-    startsAt: firstInstant(firstDate, householdDate, (date) => date >= firstDate),
-    endsAt: firstInstant(lastDate, householdDate, (date) => date > lastDate),
+    startsAt: firstInstant(firstDate, householdDate, (dayCount) => dayCount >= firstDay),
+    endsAt: firstInstant(lastDate, householdDate, (dayCount) => dayCount > lastDay),
   };
 }
 
@@ -99,7 +124,9 @@ export interface Occurrence<Event extends EventTiming = EventTiming> {
  * days is one occurrence, shown on each household date it occupies.
  */
 export function occurrencesIn<Event extends EventTiming>(events: readonly Event[], period: Period): Occurrence<Event>[] {
-  const { householdTimezone: timeZone, firstDate, lastDate } = period;
+  const timeZone = period.householdTimezone;
+  const firstDay = dayOf(period.firstDate);
+  const lastDay = dayOf(period.lastDate);
   const householdDate = calendarDateFormat(timeZone);
   const clock = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" });
   const dateAndClock = new Intl.DateTimeFormat("en-US", {
@@ -107,17 +134,16 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
   });
   return events.flatMap((event) => {
     const { kind, startsAt, endsAt } = event;
-    const { first, last } = occupiedDates(event, householdDate);
-    if (first > lastDate || last < firstDate) return [];
+    const { first, last } = occupiedDays(event, householdDate);
+    if (first > lastDay || last < firstDay) return [];
     const dates: string[] = [];
-    const lastShown = last < lastDate ? last : lastDate;
-    for (let date = first > firstDate ? first : firstDate; date <= lastShown; date = nextCalendarDate(date)) dates.push(date);
+    for (let shown = Math.max(first, firstDay); shown <= Math.min(last, lastDay); shown++) dates.push(dateOf(shown));
     if (kind === "all-day") return [{ event, startsAt, endsAt, dates }];
     const start = new Date(startsAt);
     const end = new Date(endsAt);
     // An end at midnight is written with its date, although the occurrence is not shown on that date.
-    const shown = first === householdDate.format(end) ? clock : dateAndClock;
-    return [{ event, startsAt, endsAt, dates, clock: { start: shown.format(start), end: shown.format(end) } }];
+    const written = first === householdDayOf(end, householdDate) ? clock : dateAndClock;
+    return [{ event, startsAt, endsAt, dates, clock: { start: written.format(start), end: written.format(end) } }];
   });
 }
 
@@ -132,7 +158,7 @@ export function eventTimingText({ kind, startsAt, endsAt }: EventTiming, househo
 }
 
 /** The timing an event editor's form holds: one date for an all-day event, or a start and an end in an event timezone. */
-export interface EventTimingFields {
+interface EventTimingFields {
   kind: EventTiming["kind"];
   date: string;
   startsAt: string;
@@ -182,8 +208,9 @@ export function eventTimingFromFields(
     return { error: "Choose a valid start and end in the selected timezone." };
   }
   if (Date.parse(endsAt) <= Date.parse(startsAt)) return { error: "The end must be after the start." };
-  const { first, last } = occupiedDates({ kind, startsAt, endsAt }, calendarDateFormat(householdTimezone));
-  if (!isCalendarDate(first) || !isCalendarDate(last)) {
+  const householdDate = calendarDateFormat(householdTimezone);
+  const first = householdDate.format(new Date(startsAt));
+  if (!isCalendarDate(first) || !isCalendarDate(householdDate.format(lastMoment(endsAt)))) {
     return { error: "Choose a time within the household calendar's date range." };
   }
   return { timing: { kind, startsAt, endsAt, timezone }, firstDate: first };

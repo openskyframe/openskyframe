@@ -93,3 +93,28 @@ test("a busy-only native calendar answers a period with the same events without 
   assert.deepEqual(busy[3], { visibility: "busy-only", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z" });
   assert.deepEqual(hidden, []);
 });
+
+test("the native calendar answers the first and the last month a wall display can show with the events in them", (t) => {
+  const { nativeCalendar, store } = nativeCalendarFixture(t);
+  store("all-day-last-of-999", "all-day", "0999-12-31", "1000-01-01");
+  // 8:00 PM UTC on the last date of the year 999 is already January 1 in Asia/Kolkata.
+  store("timed-late-on-last-of-999", "timed", "0999-12-31T20:00:00.000Z", "0999-12-31T21:00:00.000Z");
+  store("all-day-first-of-1000", "all-day", "1000-01-01", "1000-01-02");
+  store("timed-first-of-1000", "timed", "1000-01-01T10:00:00.000Z", "1000-01-01T11:00:00.000Z");
+  store("all-day-december-30-of-9999", "all-day", "9999-12-30", "9999-12-31");
+  store("timed-last-of-9999", "timed", "9999-12-31T10:00:00.000Z", "9999-12-31T11:00:00.000Z");
+  // 6:00 PM UTC on the last date of the year 9999 is in the year 10000 in Australia/Sydney.
+  store("timed-late-on-last-of-9999", "timed", "9999-12-31T18:00:00.000Z", "9999-12-31T23:59:59.999Z");
+  const ids = (firstDate: string, lastDate: string, householdTimezone: string) =>
+    nativeCalendar.wallView(householdPeriod(firstDate, lastDate, householdTimezone)).events
+      .map((event) => event.visibility === "public" && event.id);
+
+  assert.deepEqual(ids("1000-01-01", "1000-01-31", "UTC"), ["all-day-first-of-1000", "timed-first-of-1000"]);
+  assert.deepEqual(ids("1000-01-01", "1000-01-31", "Asia/Kolkata"),
+    ["timed-late-on-last-of-999", "all-day-first-of-1000", "timed-first-of-1000"]);
+  assert.deepEqual(ids("9999-12-01", "9999-12-31", "UTC"),
+    ["all-day-december-30-of-9999", "timed-last-of-9999", "timed-late-on-last-of-9999"]);
+  assert.deepEqual(ids("9999-12-01", "9999-12-31", "America/Chicago"),
+    ["all-day-december-30-of-9999", "timed-last-of-9999", "timed-late-on-last-of-9999"]);
+  assert.deepEqual(ids("9999-12-01", "9999-12-31", "Australia/Sydney"), ["all-day-december-30-of-9999", "timed-last-of-9999"]);
+});
