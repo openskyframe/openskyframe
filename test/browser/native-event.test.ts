@@ -110,7 +110,8 @@ test("a wall display reviews an event another wall display changed before saving
   const other = await otherDisplay.newPage();
   await claimAndPairWall(admin, wall, origin, setupCode);
   await pairWall(admin, other, origin);
-  async function allowWallEditing(enabled: boolean) {
+  async function allowWallEditing(enabled: boolean, visibility = "Full details") {
+    await admin.getByLabel("Calendar visibility").selectOption({ label: visibility });
     await admin.getByRole("checkbox", { name: "Allow wall editing" }).setChecked(enabled);
     await admin.getByRole("button", { name: "Save calendar settings" }).click();
     await admin.getByText("Calendar settings saved.").waitFor();
@@ -146,6 +147,32 @@ test("a wall display reviews an event another wall display changed before saving
   const { eventState, canEdit } = await detailsReply?.json();
   assert.deepEqual({ eventState, canEdit }, { eventState: "current", canEdit: true });
   await assertPageStays(wall);
+  // Open event details are replaced by the server's current answer once another wall display has changed the event.
+  const detailsUrl = wall.url();
+  /** The page asks at once when its browser says it is online, so the test does not wait for the periodic request. */
+  const askNow = () => wall.evaluate(() => { window.dispatchEvent(new Event("online")); });
+  await other.getByRole("link", { name: "Picnic" }).click();
+  await other.getByRole("link", { name: "Edit", exact: true }).click();
+  await other.getByLabel("Notes").fill("Bring sunscreen");
+  await other.getByRole("button", { name: "Save event" }).click();
+  await other.getByText("Event saved.", { exact: true }).waitFor();
+  assert.equal(await wall.getByText("Bring sunscreen", { exact: true }).count(), 0);
+  await askNow();
+  await wall.getByText("Bring sunscreen", { exact: true }).waitFor();
+  assert.equal(wall.url(), detailsUrl);
+  // The reloaded page shows the changed event's revision, so it stays again.
+  await askNow();
+  await assertPageStays(wall);
+  // Event details give way to the month view once calendar visibility no longer shows them.
+  await allowWallEditing(true, "Busy only");
+  await askNow();
+  await wall.waitForURL(june);
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+  assert.equal(await wall.getByText("Bring sunscreen", { exact: true }).count(), 0);
+  await allowWallEditing(true);
+  await wall.reload();
+  await eventLink.click();
+  await wall.getByRole("heading", { name: "Picnic" }).waitFor();
   await wall.getByRole("link", { name: "Edit", exact: true }).click();
   await wall.getByLabel("Title").fill("Discard this draft");
   await wall.getByRole("link", { name: "Cancel" }).click();
