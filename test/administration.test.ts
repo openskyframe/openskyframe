@@ -1191,6 +1191,20 @@ test("the add form posted without JavaScript saves the same series as the form i
   assert.deepEqual(rule("Not repeating"), { ...rule("Stray fields"), recurrence_frequency: null });
 });
 
+test("a number left in the count field does not stop a series that never ends, or an event that does not repeat, from being saved", async (t) => {
+  const { post, wall, directory } = await nativeEventFixture(t);
+  const stray = { ends: "never", endDate: "", count: "1000" };
+
+  assert.equal((await post("/wall/events", { ...lessonDraft, title: "Never ends", requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", repeats: "daily", ...stray }, wall)).status, 303);
+  assert.equal((await post("/wall/events", { ...lessonDraft, title: "Once only", requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2", repeats: "none", ...stray, count: "2.5" }, wall)).status, 303);
+  // The same number is refused where it is read.
+  assert.equal((await post("/wall/events", { ...lessonDraft, title: "Counted", requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3", repeats: "daily", ...stray, ends: "after-count" }, wall)).status, 400);
+
+  assert.deepEqual(storedEvents(directory).filter(({ title }) => ["Never ends", "Once only", "Counted"].includes(String(title)))
+    .map(({ title, recurrence_frequency: frequency, recurrence_count: count }) => [title, frequency, count]),
+    [["Never ends", "daily", null], ["Once only", null, null]]);
+});
+
 test("the edit form of a single event leaves it a single event, whatever recurrence fields are posted with it", async (t) => {
   const { send, post, wall, directory, original } = await nativeEventFixture(t);
   const address = `/wall/events/edit?event=${original.requestId}&month=2027-05`;
@@ -1250,7 +1264,15 @@ test("the add form offers the recurrence controls, each with its own accessible 
     ([, value, selected, label]) => [value, label, selected !== undefined]),
     [["never", "Never", true], ["on-date", "On a date", false], ["after-count", "After a number of occurrences", false]]);
   assert.match(add, /<label>End date<input type="date" name="endDate"/);
-  assert.match(add, /<label>Number of occurrences<input type="number" name="count" min="1" max="999"/);
+  assert.match(add, /<label>Number of occurrences<input name="count" inputmode="numeric"[^>]* aria-describedby="count-help"/);
+  assert.match(add, /<div id="count-help" class="help">From 1 to 999\.<\/div>/);
+  // Without JavaScript every recurrence control is sent whatever it holds, so the browser must have no reason to
+  // hold the form back over one of them: none is required, and none limits what it holds.
+  const recurrenceControls = Array.from(add.matchAll(/<(?:input|select)[^>]* name="(?:repeats|weekdays|ends|endDate|count)"[^>]*>/g), ([control]) => control);
+  assert.equal(recurrenceControls.length, 11);
+  for (const control of recurrenceControls) {
+    assert.doesNotMatch(control, /\b(?:required|min|max|step|pattern|minlength|maxlength)\b(?!-)|type="number"/, control);
+  }
   assert.doesNotMatch(add, /name="(?:dayOfMonth|monthDay|interval)"/);
   assert.doesNotMatch(edit, /name="(?:repeats|weekdays|ends|endDate|count|password)"|Repeats|Weekdays/);
 });

@@ -7,7 +7,8 @@ type Choice = { value: string; addEventListener(type: "change", listener: () => 
 type Control = { disabled: boolean };
 type Group = { hidden: boolean; dataset: Record<string, string | undefined>; controls: Iterable<Control> };
 
-export type RecurrenceFields = {
+/** The add form's recurrence controls and what the behaviour needs of the page around them. */
+type RecurrenceControls = {
   /** The Repeats control: "none", or how often the event repeats. */
   repeats: Choice;
   /** The Ends control. Its value names the field the choice asks for, if it asks for one. */
@@ -37,7 +38,7 @@ export function monthsWithoutOccurrenceMessage(repeats: string, startDate: strin
   return "Some months have no " + dayOfMonth + (dayOfMonth === 31 ? "st" : "th") + ". This series does not occur in those months.";
 }
 
-export function showRecurrenceFields(fields: RecurrenceFields) {
+export function showRecurrenceFields(fields: RecurrenceControls) {
   const { repeats, ends, weekdays, end, endFields, message } = fields;
   const endChoice = hookDataKey(wallHooks.recurrenceEnd);
   // The checkbox this script ticked because it is the start date's weekday, and whether the person had ticked it.

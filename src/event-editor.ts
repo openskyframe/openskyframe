@@ -5,7 +5,7 @@ import {
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { monthsWithoutOccurrenceMessage } from "./browser/recurrence-fields.ts";
 import {
-  eventTimingFields, eventTimingFromFields, eventTimingText, recurrenceRuleText, supportsEventEditing, weekdayNames,
+  eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, recurrenceRuleText, supportsEventEditing, weekdayNames,
   type RecurrenceFields,
 } from "./event-timing.ts";
 import { householdTimezones } from "./household.ts";
@@ -215,7 +215,9 @@ function choices(offered: Record<string, string>, chosen: string) {
 /**
  * The recurrence controls of the add form. Every control is shown as the server sends the form, so that it can be
  * filled in without JavaScript: the server reads only the ones that the chosen Repeats and Ends ask for. The
- * form's script hides the others.
+ * form's script hides the others. For the same reason no control here is one the browser can refuse to send: a
+ * number left in a field that the chosen Ends does not ask for must not stop the form. The server says what is
+ * wrong with a field it does read.
  */
 function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
   const { repeats, weekdays, ends, endDate, count } = recurrence;
@@ -237,7 +239,8 @@ function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
         ${choices({ never: "Never", "on-date": "On a date", "after-count": "After a number of occurrences" }, ends)}
         </select></label>
         <div ${wallHooks.recurrenceEnd}="on-date" ${belowField}><label>End date<input type="date" name="${wallFormFields.endDate}" ${touchSized} value="${escapeHtml(endDate)}"></label></div>
-        <div ${wallHooks.recurrenceEnd}="after-count" ${belowField}><label>Number of occurrences<input type="number" name="${wallFormFields.count}" min="1" max="999" step="1" inputmode="numeric" ${touchSized} value="${escapeHtml(count)}"></label></div>
+        <div ${wallHooks.recurrenceEnd}="after-count" ${belowField}><label>Number of occurrences<input name="${wallFormFields.count}" inputmode="numeric" autocomplete="off" aria-describedby="count-help" ${touchSized} value="${escapeHtml(count)}"></label>
+          <div id="count-help" class="help">From 1 to ${largestCount}.</div></div>
       </fieldset>`;
 }
 

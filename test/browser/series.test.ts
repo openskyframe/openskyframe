@@ -68,8 +68,8 @@ test("a person at the wall display makes a new event repeat from the add form, a
   await assertTouchSized(count, "Number of occurrences");
   await assertTouchSized(wall.locator("label", { hasText: "Monday" }), "the Monday checkbox with its label");
 
-  // A count the server refuses comes back with the draft, and with the controls the draft asks for.
-  await count.evaluate((field: HTMLInputElement) => { field.removeAttribute("max"); });
+  // The browser sends whatever the count holds, and a count the server refuses comes back with the draft, and with
+  // the controls the draft asks for.
   await count.fill("1000");
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("alert").filter({ hasText: "Enter a number of occurrences from 1 to 999." }).waitFor();
@@ -79,7 +79,12 @@ test("a person at the wall display makes a new event repeat from the add form, a
   assert.equal(await thursday.isChecked(), true);
   assert.equal(await endDate.isVisible(), false);
 
+  // A number left behind in a field that the chosen Ends does not ask for does not hold the form back.
+  await ends.selectOption({ label: "On a date" });
+  await endDate.fill("2027-06-21");
+  await ends.selectOption({ label: "After a number of occurrences" });
   await count.fill("4");
+  assert.equal(await wall.locator("form").evaluate((form: HTMLFormElement) => form.checkValidity()), true);
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
 
