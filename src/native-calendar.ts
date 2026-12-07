@@ -75,8 +75,9 @@ function rowTiming(row: EventRow): EventTiming | undefined {
   const recurrence = rowRecurrence(row);
   if (recurrence === undefined) return { kind, startsAt, endsAt };
   if (recurrence === "invalid" || (timezone !== null && typeof timezone !== "string")) return undefined;
-  // A series' occurrences are worked out in its event timezone, so one this runtime does not know cannot be read.
-  if (kind === "timed" && timezone !== null && !supportsEventTimezone(timezone)) return undefined;
+  // A timed series' occurrences are worked out in its event timezone, so a timed series that has none, or one
+  // this runtime does not know, cannot be read. A single timed event's timing does not depend on its timezone.
+  if (kind === "timed" && (timezone === null || !supportsEventTimezone(timezone))) return undefined;
   return { kind, startsAt, endsAt, timezone, recurrence };
 }
 

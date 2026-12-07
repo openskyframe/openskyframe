@@ -729,6 +729,53 @@ test("occurrences for the last month a wall display can show are worked out from
   assert.equal(occurrences.at(-1)?.occurrenceDate, "9999-12-31");
 });
 
+// Two loads that cost seconds a call when each occurrence, or each step of a count, is read from the clock or
+// walked again. They assert what is returned and set no time limit: the limit the suite is run under is the guard.
+test("2,000 daily timed series are answered for a month in which the clocks change, each with its own occurrences", () => {
+  // In America/Chicago from January 4, 2027: half at 9:00 AM, and half at 2:30 AM, which March 14 does not have.
+  const morning = () => timedSeries("2027-01-04T15:00:00.000Z", "2027-01-04T16:00:00.000Z", "America/Chicago", rule("daily"));
+  const night = () => timedSeries("2027-01-04T08:30:00.000Z", "2027-01-04T09:00:00.000Z", "America/Chicago", rule("daily"));
+  const series = Array.from({ length: 2000 }, (_, index) => index % 2 ? night() : morning());
+
+  const occurrences = occurrencesIn(series, householdPeriod(...march, "America/Chicago"));
+
+  const expected = {
+    morning: [...on("2027-03", daysFrom(1, 13), "15:00"), ...on("2027-03", daysFrom(14, 31), "14:00")],
+    night: [...on("2027-03", daysFrom(1, 13), "08:30"), ...on("2027-03", daysFrom(15, 31), "07:30")],
+  };
+  assert.equal(occurrences.length, 1000 * 31 + 1000 * 30);
+  for (const [index, event] of series.entries()) {
+    const own = occurrences.slice(Math.floor(index / 2) * 61 + (index % 2) * 31, Math.floor(index / 2) * 61 + 31 + (index % 2) * 30);
+    assert.ok(own.every((occurrence) => occurrence.event === event), `series ${index}`);
+    assert.deepEqual(own.map(({ startsAt }) => startsAt), index % 2 ? expected.night : expected.morning, `series ${index}`);
+    assert.deepEqual([...new Set(own.map(({ clock }) => plainSpaces(clock?.start)))], [index % 2 ? "2:30 AM" : "9:00 AM"], `series ${index}`);
+    assert.deepEqual(own.map(({ dates }) => dates[0].slice(8)), own.map(({ occurrenceDate }) => occurrenceDate?.slice(8)), `series ${index}`);
+  }
+});
+
+test("2,000 all-day series with a count of 999 are answered for the month of their last occurrence and for a month after it", () => {
+  // Monthly on the 15th from January 2000: the 999th occurrence is 998 months on, on March 15, 2083.
+  // Yearly on June 10 from 2000: the 999th is on June 10, 2998.
+  const series = Array.from({ length: 2000 }, (_, index) => index % 2
+    ? allDaySeries("2000-06-10", "2000-06-11", rule("yearly", { count: 999 }))
+    : allDaySeries("2000-01-15", "2000-01-16", rule("monthly", { count: 999 })));
+  const starts = (firstDate: string, lastDate: string) =>
+    occurrencesIn(series, householdPeriod(firstDate, lastDate, "Australia/Sydney")).map(({ startsAt }) => startsAt);
+  const ended = (firstDate: string) => {
+    const period = householdPeriod(firstDate, firstDate, "Australia/Sydney");
+    return series.map((each) => seriesEndsBefore(each, period));
+  };
+
+  assert.deepEqual(starts("2083-03-01", "2083-03-31"), series.flatMap((_, index) => index % 2 ? ["2083-06-10"] : ["2083-03-15"]).filter((date) => date.startsWith("2083-03")));
+  assert.deepEqual(starts("2083-04-01", "2083-06-30"), Array.from({ length: 1000 }, () => "2083-06-10"));
+  assert.deepEqual(starts("2998-06-01", "2998-06-30"), Array.from({ length: 1000 }, () => "2998-06-10"));
+  assert.deepEqual(starts("2999-06-01", "2999-06-30"), []);
+  assert.deepEqual(ended("2083-03-15"), series.map(() => false));
+  assert.deepEqual(ended("2083-03-16"), series.map((_, index) => index % 2 === 0));
+  assert.deepEqual(ended("2998-06-10"), series.map((_, index) => index % 2 === 0));
+  assert.deepEqual(ended("2998-06-11"), series.map(() => true));
+});
+
 test("the same stored timed series read with two household timezones has the same instants, and an occurrence on a different household date", () => {
   const inChicago = occurrencesIn([lesson], householdPeriod(...june, "America/Chicago"));
   const inSydney = occurrencesIn([lesson], householdPeriod(...june, "Australia/Sydney"));
@@ -796,7 +843,7 @@ const occurrenceOnRows: { name: string; series: EventTiming; date: string; occur
 
 for (const row of occurrenceOnRows) {
   test(`the occurrence of a series on a date: ${row.name}`, () => {
-    assert.deepEqual(occurrenceOn(row.series, row.date, "America/Chicago"), row.occurrence);
+    assert.deepEqual(occurrenceOn(row.series, row.date), row.occurrence);
   });
 }
 
@@ -1292,7 +1339,7 @@ const ruleTextRows: { name: string; series: EventTiming; text: string | undefine
 
 for (const row of ruleTextRows) {
   test(`a recurrence rule in words: ${row.name}`, () => {
-    assert.equal(recurrenceRuleText(row.series, "America/Chicago"), row.text);
+    assert.equal(recurrenceRuleText(row.series), row.text);
   });
 }
 

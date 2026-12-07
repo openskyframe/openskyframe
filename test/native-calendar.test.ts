@@ -330,6 +330,7 @@ test("a stored series whose recurrence rule or event timezone cannot be read is 
     VALUES (?, 'timed', '2027-06-01T19:00:00.000Z', '2027-06-01T20:00:00.000Z', 'Unreadable', ?, ?, ?, ?, ?)
   `);
   insert.run("unknown-timezone", "Mars/Olympus_Mons", "daily", null, null, null);
+  insert.run("no-event-timezone", null, "daily", null, null, null);
   insert.run("unknown-weekday", "America/Chicago", "weekly", "monday,someday", null, null);
   insert.run("end-date-not-a-date", "America/Chicago", "daily", null, "2027-06-31", null);
   insert.run("count-of-none", "America/Chicago", "daily", null, null, 0);
@@ -338,7 +339,7 @@ test("a stored series whose recurrence rule or event timezone cannot be read is 
   const { events } = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
 
   assert.deepEqual(events.map((event) => event.visibility === "public" && event.id), ["lesson", "dentist"]);
-  for (const id of ["unknown-timezone", "unknown-weekday", "end-date-not-a-date", "count-of-none", "count-past-the-most"]) {
+  for (const id of ["unknown-timezone", "no-event-timezone", "unknown-weekday", "end-date-not-a-date", "count-of-none", "count-past-the-most"]) {
     assert.equal(nativeCalendar.findEvent(id), undefined, id);
   }
 });

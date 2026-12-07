@@ -226,9 +226,9 @@ export function openAdministration({ directory, origin }: { directory: string; o
    * a time, so without the date of one of its occurrences there is nothing to show: it is answered as missing.
    * A single event is its own occurrence, and whatever date the request names is ignored.
    */
-  function withOccurrence<Access extends WallEventAccess>(access: Access, date: string | null, timezone: string) {
+  function withOccurrence<Access extends WallEventAccess>(access: Access, date: string | null) {
     if (access.status !== "visible" || !access.event.recurrence) return access;
-    const occurrence = occurrenceOn(access.event, date ?? "", timezone);
+    const occurrence = occurrenceOn(access.event, date ?? "");
     return occurrence
       ? { ...access, occurrence: { date: date ?? "", ...occurrence } }
       : { status: "missing", canEdit: access.canEdit } as const;
@@ -253,7 +253,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const id = url.searchParams.get("event") ?? "";
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const acceptsJson = request.headers.get("accept") === "application/json";
-    const access = withOccurrence(store.readWallEvent(display, id), url.searchParams.get(occurrenceParameter), timezone);
+    const access = withOccurrence(store.readWallEvent(display, id), url.searchParams.get(occurrenceParameter));
     if (access.status === "unpaired") return form ? restrictedEvent(month) : redirect(wallPairingPath);
     if (access.status === "restricted") return restrictedEvent(month);
     return respond({
@@ -373,7 +373,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
       }
       const { calendar } = view;
       if (refreshingSnapshot) {
-        const event = view.event && withOccurrence(view.event, url.searchParams.get(occurrenceParameter), household.timezone);
+        const event = view.event && withOccurrence(view.event, url.searchParams.get(occurrenceParameter));
         const eventState: SnapshotEventState | undefined = event?.status === "visible"
           ? event.event.revision === url.searchParams.get("revision") ? "current" : "changed"
           : event?.status;

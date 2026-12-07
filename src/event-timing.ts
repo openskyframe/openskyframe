@@ -81,10 +81,10 @@ function householdDayOf(instant: number | Date, householdDate: Intl.DateTimeForm
 }
 
 /** The day counts of the first and last household dates an event occupies. */
-function occupiedDays({ kind, startsAt, endsAt }: EventTiming, householdDate: Intl.DateTimeFormat) {
+function occupiedDays({ kind, startsAt, endsAt }: EventTiming, household: ZoneClock) {
   return kind === "all-day"
     ? { first: dayOf(startsAt), last: Math.floor(lastMoment(endsAt).getTime() / day) }
-    : { first: householdDayOf(new Date(startsAt), householdDate), last: householdDayOf(lastMoment(endsAt), householdDate) };
+    : { first: zoneDayAt(Date.parse(startsAt), household), last: zoneDayAt(lastMoment(endsAt).getTime(), household) };
 }
 
 /**
@@ -151,19 +151,40 @@ export interface Occurrence<Event extends EventTiming = EventTiming> {
   clock?: { start: string; end: string };
 }
 
-// A timezone's clock is asked for once for each timezone, however many series keep their time in it.
-const zoneClocks = new Map<string, Intl.DateTimeFormat>();
+/**
+ * A timezone's clock, asked for once for each timezone, with what has been read from it so far. Reading the clock
+ * is the costly step of working out occurrences, so a reading that many occurrences need is taken once.
+ */
+interface ZoneClock {
+  format: Intl.DateTimeFormat;
+  /** How far the timezone's clock is ahead of UTC at each UTC midnight read so far, by that midnight's day count. */
+  offsetsAtMidnight: Map<number, number>;
+  /** The instant found for each local time on a date around which the clocks change, read so far. */
+  instants: Map<number, number | undefined>;
+}
+
+const zoneClocks = new Map<string, ZoneClock>();
+// Each of a clock's readings is small, and a clock keeps no more of them than this.
+const readingsKept = 4096;
 
 function zoneClock(timeZone: string) {
   let clock = zoneClocks.get(timeZone);
   if (!clock) {
-    clock = new Intl.DateTimeFormat("sv-SE", {
+    const format = new Intl.DateTimeFormat("sv-SE", {
       timeZone, year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
     });
+    clock = { format, offsetsAtMidnight: new Map(), instants: new Map() };
     zoneClocks.set(timeZone, clock);
   }
   return clock;
+}
+
+/** Keeps a reading, letting go of the oldest one kept when there are too many. */
+function keepReading<Reading>(readings: Map<number, Reading>, key: number, reading: Reading) {
+  if (readings.size >= readingsKept) readings.delete(readings.keys().next().value as number);
+  readings.set(key, reading);
+  return reading;
 }
 
 /** Whether a timed series can keep its clock time in a timezone: the runtime knows it. */
@@ -186,28 +207,64 @@ function dayCountOf(year: number, month: number, dayOfMonth: number) {
  * The date and clock time a timezone shows at an instant, as the milliseconds a UTC clock showing the same would
  * count. Local times are compared and stepped through as these numbers, never as text.
  */
-function localTimeAt(instant: number, clock: Intl.DateTimeFormat) {
-  const part = Object.fromEntries(clock.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
+function readLocalTime(instant: number, { format }: ZoneClock) {
+  const part = Object.fromEntries(format.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
   const milliseconds = ((instant % 1000) + 1000) % 1000;
   return dayCountOf(part.year, part.month - 1, part.day) * day
     + ((part.hour * 60 + part.minute) * 60 + part.second) * 1000 + milliseconds;
 }
 
+/** How far a timezone's clock is ahead of UTC at the UTC midnight with the day count given. */
+function offsetAtMidnight(dayCount: number, clock: ZoneClock) {
+  const midnight = dayCount * day;
+  // Past either end of the instants a Date can hold there is no clock to read.
+  if (!Number.isFinite(new Date(midnight).getTime())) return NaN;
+  return clock.offsetsAtMidnight.get(dayCount)
+    ?? keepReading(clock.offsetsAtMidnight, dayCount, readLocalTime(midnight, clock) - midnight);
+}
+
+/**
+ * How far a timezone's clock is ahead of UTC throughout the UTC days from one to another, or nothing when it
+ * changes among them or cannot be read at one of their midnights. Clocks that change stay changed for longer than
+ * the few days asked about here, so the same reading at each midnight means no change between them.
+ */
+function steadyOffset(firstDayCount: number, lastDayCount: number, clock: ZoneClock) {
+  const offset = offsetAtMidnight(firstDayCount, clock);
+  for (let dayCount = firstDayCount + 1; dayCount <= lastDayCount + 1; dayCount++) {
+    if (offsetAtMidnight(dayCount, clock) !== offset) return undefined;
+  }
+  return Number.isNaN(offset) ? undefined : offset;
+}
+
+/** The date and clock time a timezone shows at an instant: read from its clock only on a day the clocks may change. */
+function localTimeAt(instant: number, clock: ZoneClock) {
+  const dayCount = Math.floor(instant / day);
+  const offset = steadyOffset(dayCount, dayCount, clock);
+  return offset === undefined ? readLocalTime(instant, clock) : instant + offset;
+}
+
 /** The instant at which a timezone shows a local time, or nothing when its clock never shows that time. */
-function instantAt(localTime: number, clock: Intl.DateTimeFormat) {
+function instantAt(localTime: number, clock: ZoneClock) {
+  // No timezone has been a whole day from UTC, so the instant lies on the UTC day of the same count as the local
+  // date, on the day before or on the day after. Where the clocks do not change on those days, they show each
+  // local time once.
+  const dayCount = Math.floor(localTime / day);
+  const offset = steadyOffset(dayCount - 1, dayCount + 1, clock);
+  if (offset !== undefined) return localTime - offset;
+  if (clock.instants.has(localTime)) return clock.instants.get(localTime);
   // Try the UTC offsets on either side of the local time. A gap has no match.
   // An ambiguous local time resolves to its first instant.
   let first: number | undefined;
   for (const delta of [-36, 0, 36]) {
     const probe = localTime + delta * hour;
-    const candidate = localTime - (localTimeAt(probe, clock) - probe);
-    if ((first === undefined || candidate < first) && localTimeAt(candidate, clock) === localTime) first = candidate;
+    const candidate = localTime - (readLocalTime(probe, clock) - probe);
+    if ((first === undefined || candidate < first) && readLocalTime(candidate, clock) === localTime) first = candidate;
   }
-  return first;
+  return keepReading(clock.instants, localTime, first);
 }
 
 /** The count of the date a timezone shows at an instant. */
-function zoneDayAt(instant: number, clock: Intl.DateTimeFormat) {
+function zoneDayAt(instant: number, clock: ZoneClock) {
   return Math.floor(localTimeAt(instant, clock) / day);
 }
 
@@ -229,18 +286,22 @@ interface SeriesPlan {
   /** The date of the first occurrence. */
   firstDay: number;
   /** A timed series: its event timezone's clock, the clock time it keeps, and how long an occurrence lasts. */
-  timed?: { clock: Intl.DateTimeFormat; timeOfDay: number; length: number };
+  timed?: { clock: ZoneClock; timeOfDay: number; length: number };
   /** An all-day series: how many dates an occurrence occupies. */
   dates: number;
 }
 
-function seriesPlan(series: EventTiming, rule: RecurrenceRule, householdTimezone: string): SeriesPlan {
+/**
+ * How a series' occurrences are worked out, or nothing for a timed series with no event timezone: there is no
+ * timezone for it to keep its clock time in, so it has no occurrence that can be worked out.
+ */
+function seriesPlan(series: EventTiming, rule: RecurrenceRule): SeriesPlan | undefined {
   if (series.kind === "all-day") {
     const firstDay = dayOf(series.startsAt);
     return { series, rule, firstDay, dates: dayOf(series.endsAt) - firstDay };
   }
-  // Every timed series is saved with its event timezone. One stored without is read in the household timezone.
-  const clock = zoneClock(series.timezone ?? householdTimezone);
+  if (!series.timezone) return undefined;
+  const clock = zoneClock(series.timezone);
   const start = Date.parse(series.startsAt);
   const localStart = localTimeAt(start, clock);
   const firstDay = Math.floor(localStart / day);
@@ -310,9 +371,11 @@ function dayOfLastCounted(plan: SeriesPlan, count: number, occurs: (candidate: n
   return undefined;
 }
 
-// The date a timed series with a count ends on depends on the clock changes it met on the way. It is worked out
-// once for each such series, and again when the series is saved with other timing or another rule.
-const countedEnds = new Map<string, number>();
+// The date a series with a count ends on takes up to that many steps of its rule to find, so it is found once for
+// each series and kept. It depends on the series' own timing, its event timezone and its rule, which make up the
+// key, and on nothing else: not on the period asked about, and not on the household timezone.
+const countedEnds = new Map<string, { earliest: number; last?: number }>();
+const countedEndsKept = 10_000;
 
 /**
  * The last date on which the series has an occurrence, as far as the dates up to the one given are concerned:
@@ -323,23 +386,27 @@ function lastDayUpTo(plan: SeriesPlan, to: number) {
   const { rule, series, timed } = plan;
   if (rule.endDate !== null) return dayOf(rule.endDate);
   if (rule.count === null) return Infinity;
-  // Were every date the rule falls on to occur, the count would be used up here. A clock change can only move
-  // the end later, so a period that closes by this date is not looked at one occurrence at a time.
-  const earliest = dayOfLastCounted(plan, rule.count, () => true) ?? Infinity;
-  if (!timed || to <= earliest) return earliest;
-  const key = JSON.stringify([series.startsAt, series.endsAt, series.timezone, rule]);
-  let last = countedEnds.get(key);
-  if (last === undefined) {
-    last = dayOfLastCounted(plan, rule.count, (candidate) => occurrenceOnDay(plan, candidate) !== undefined) ?? Infinity;
-    if (countedEnds.size >= 10_000) countedEnds.clear();
-    countedEnds.set(key, last);
+  const { count } = rule;
+  const key = JSON.stringify([series.kind, series.startsAt, series.endsAt, series.timezone ?? null, rule]);
+  let ends = countedEnds.get(key);
+  if (!ends) {
+    // Were every date the rule falls on to occur, the count would be used up here.
+    ends = { earliest: dayOfLastCounted(plan, count, () => true) ?? Infinity };
+    // The series kept longest makes room. It is found again, at the same cost, if it is asked about again.
+    if (countedEnds.size >= countedEndsKept) countedEnds.delete(countedEnds.keys().next().value as string);
+    countedEnds.set(key, ends);
   }
-  return last;
+  // Only a clock change stops an occurrence of the rule from occurring, and it can only move the end later. So an
+  // all-day series ends there, and a timed series is not looked at one occurrence at a time for a period that
+  // closes by that date.
+  if (!timed || to <= ends.earliest) return ends.earliest;
+  return ends.last ??= dayOfLastCounted(plan, count, (candidate) => occurrenceOnDay(plan, candidate) !== undefined) ?? Infinity;
 }
 
 /** The start, end and identifying date of each occurrence of a series that can overlap a period, in order. */
 function seriesOccurrences(series: EventTiming, rule: RecurrenceRule, period: Period) {
-  const plan = seriesPlan(series, rule, period.householdTimezone);
+  const plan = seriesPlan(series, rule);
+  if (!plan) return [];
   const { timed } = plan;
   // The dates in the event timezone on which an occurrence that overlaps the period can start, with a date to
   // spare on either side. What lies outside the period is left out where the occurrences are placed on its dates.
@@ -365,11 +432,20 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
   const timeZone = period.householdTimezone;
   const firstDay = dayOf(period.firstDate);
   const lastDay = dayOf(period.lastDate);
-  const householdDate = calendarDateFormat(timeZone);
+  const household = zoneClock(timeZone);
   const clock = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" });
   const dateAndClock = new Intl.DateTimeFormat("en-US", {
     timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   });
+  // A clock time is written the same on every date, so each is written once however many occurrences are at it.
+  const clockTimes = new Map<number, string>();
+  function clockTime(instant: number) {
+    const local = localTimeAt(instant, household);
+    const timeOfDay = local - Math.floor(local / day) * day;
+    let written = clockTimes.get(timeOfDay);
+    if (written === undefined) clockTimes.set(timeOfDay, written = clock.format(instant));
+    return written;
+  }
   return events.flatMap((event) => {
     const { kind, recurrence } = event;
     const happenings: { startsAt: string; endsAt: string; occurrenceDate?: string }[] = recurrence
@@ -377,16 +453,18 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
       : [{ startsAt: event.startsAt, endsAt: event.endsAt }];
     return happenings.flatMap((happening): Occurrence<Event>[] => {
       const { startsAt, endsAt } = happening;
-      const { first, last } = occupiedDays({ kind, startsAt, endsAt }, householdDate);
+      const { first, last } = occupiedDays({ kind, startsAt, endsAt }, household);
       if (first > lastDay || last < firstDay) return [];
       const dates: string[] = [];
       for (let shown = Math.max(first, firstDay); shown <= Math.min(last, lastDay); shown++) dates.push(dateOf(shown));
       if (kind === "all-day") return [{ event, ...happening, dates }];
-      const start = new Date(startsAt);
-      const end = new Date(endsAt);
+      const start = Date.parse(startsAt);
+      const end = Date.parse(endsAt);
       // An end at midnight is written with its date, although the occurrence is not shown on that date.
-      const written = first === householdDayOf(end, householdDate) ? clock : dateAndClock;
-      return [{ event, ...happening, dates, clock: { start: written.format(start), end: written.format(end) } }];
+      const written = first === zoneDayAt(end, household)
+        ? { start: clockTime(start), end: clockTime(end) }
+        : { start: dateAndClock.format(start), end: dateAndClock.format(end) };
+      return [{ event, ...happening, dates, clock: written }];
     });
   });
 }
@@ -396,9 +474,10 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
  * on that plain date for an all-day series. Nothing for a date on which the series has no occurrence, and nothing
  * for a single event, whose one occurrence no date identifies.
  */
-export function occurrenceOn(series: EventTiming, occurrenceDate: string, householdTimezone: string) {
+export function occurrenceOn(series: EventTiming, occurrenceDate: string) {
   if (!series.recurrence || !isCalendarDate(occurrenceDate)) return undefined;
-  const plan = seriesPlan(series, series.recurrence, householdTimezone);
+  const plan = seriesPlan(series, series.recurrence);
+  if (!plan) return undefined;
   const wanted = dayOf(occurrenceDate);
   if (wanted > lastDayUpTo(plan, wanted)) return undefined;
   for (const candidate of candidateDays(plan, wanted, wanted)) return occurrenceOnDay(plan, candidate);
@@ -411,8 +490,8 @@ export function occurrenceOn(series: EventTiming, occurrenceDate: string, househ
  * count never ends.
  */
 export function seriesEndsBefore(series: EventTiming, period: Period) {
-  if (!series.recurrence) return false;
-  const plan = seriesPlan(series, series.recurrence, period.householdTimezone);
+  const plan = series.recurrence && seriesPlan(series, series.recurrence);
+  if (!plan) return false;
   const { timed } = plan;
   if (!timed) return lastDayUpTo(plan, dayOf(period.firstDate)) + plan.dates <= dayOf(period.firstDate);
   const periodStart = Date.parse(period.startsAt);
@@ -422,7 +501,7 @@ export function seriesEndsBefore(series: EventTiming, period: Period) {
   const localStart = last * day + timed.timeOfDay;
   // Where the clock time does not exist on the end date, the instant the clocks show an hour either way will do.
   const start = last === plan.firstDay ? Date.parse(series.startsAt)
-    : instantAt(localStart, timed.clock) ?? localStart - (localTimeAt(localStart, timed.clock) - localStart);
+    : instantAt(localStart, timed.clock) ?? localStart - (readLocalTime(localStart, timed.clock) - localStart);
   return start + timed.length <= periodStart;
 }
 
@@ -444,10 +523,11 @@ const ordinalEndings = { one: "st", two: "nd", few: "rd", other: "th", zero: "th
 const ordinalKind = new Intl.PluralRules("en-US", { type: "ordinal" });
 
 /** A series' recurrence rule in words, as the household reads it on an occurrence's details. Nothing for a single event. */
-export function recurrenceRuleText(series: EventTiming, householdTimezone: string) {
+export function recurrenceRuleText(series: EventTiming) {
   const rule = series.recurrence;
-  if (!rule) return undefined;
-  const { firstDay } = seriesPlan(series, rule, householdTimezone);
+  const plan = rule && seriesPlan(series, rule);
+  if (!rule || !plan) return undefined;
+  const { firstDay } = plan;
   const first = new Date(firstDay * day);
   let repeats = "Every day";
   if (rule.frequency === "weekly") {
