@@ -11,7 +11,7 @@ import {
 import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage, occurrenceFields, readEventFields,
-  savedEventFields, seriesDeletionPage, seriesReviewPage, validateEvent, wallEventDeletionPage, wallEventDetailsPage,
+  readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
@@ -276,7 +276,7 @@ export function openAdministration({ directory, origin, now = Date.now, password
       return wallHtml(newEventPage(fields, month));
     }
 
-    const fields = readEventFields(form, timezone);
+    const fields = readRepeatingEventFields(form, timezone);
     const validated = validateEvent(fields, timezone, { form: "add" });
     if ("error" in validated) {
       if (!isEventRequestId(fields.requestId)) fields.requestId = randomUUID();
@@ -532,7 +532,7 @@ export function openAdministration({ directory, origin, now = Date.now, password
     if (!supportsEventEditing(event)) return editingUnavailable(month);
     if (!form) return wallHtml(editSeriesPage(savedEventFields(event, timezone), current));
 
-    const fields = readEventFields(form, timezone);
+    const fields = readRepeatingEventFields(form, timezone);
     const revision = form.get(wallFormFields.revision) ?? "";
     const staleRevision = (changed: SeriesView) => {
       const subject = changed.event.recurrence ? "series" : "event";

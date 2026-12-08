@@ -20,6 +20,16 @@ export function isEventRequestId(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 }
 
+/** What the recurrence controls hold for an event that does not repeat, and what a form without them holds. */
+function doesNotRepeat(): RecurrenceFields {
+  return { repeats: "none", weekdays: [], ends: "never", endDate: "", count: "" };
+}
+
+/**
+ * What a form without recurrence controls posted: the edit form of a single event, and the occurrence form. Such a
+ * form holds an event that does not repeat, and whatever recurrence fields a post to it carries are not read at
+ * all: only the add form and the series form are read with them (`readRepeatingEventFields`).
+ */
 export function readEventFields(form: URLSearchParams, householdTimezone: string) {
   return {
     requestId: form.get("requestId") ?? "",
@@ -31,18 +41,25 @@ export function readEventFields(form: URLSearchParams, householdTimezone: string
     date: form.get(wallFormFields.date) ?? "",
     startsAt: form.get(wallFormFields.startsAt) ?? "",
     endsAt: form.get("endsAt") ?? "",
-    // What the add form's recurrence controls hold. A form without them holds an event that does not repeat.
+    recurrence: doesNotRepeat(),
+  };
+}
+
+type EventFields = ReturnType<typeof readEventFields>;
+
+/** What the add form or the series form posted, with what its recurrence controls hold. */
+export function readRepeatingEventFields(form: URLSearchParams, householdTimezone: string): EventFields {
+  return {
+    ...readEventFields(form, householdTimezone),
     recurrence: {
       repeats: form.get(wallFormFields.repeats) ?? "none",
       weekdays: form.getAll(wallFormFields.weekdays),
       ends: form.get(wallFormFields.ends) ?? "never",
       endDate: form.get(wallFormFields.endDate) ?? "",
       count: form.get(wallFormFields.count) ?? "",
-    } satisfies RecurrenceFields,
+    },
   };
 }
-
-type EventFields = ReturnType<typeof readEventFields>;
 
 function runtimeSupportsTimezone(timeZone: string) {
   try {
@@ -63,7 +80,8 @@ function eventTimezones(savedTimezone?: string | null) {
 /**
  * The form a post came from, which decides how it is read:
  * - the add form makes an event with the id its request carries, and a series when its recurrence controls say so;
- * - the edit form of a single event leaves it a single event, whatever its form posts;
+ * - the edit form of a single event leaves it a single event, whatever its form posts: its recurrence fields are
+ *   not read from the post (`readEventFields`), and are not looked at here either;
  * - the occurrence form has no timezone control, and its event type and event timezone are its series';
  * - the series form has the recurrence controls: it makes a single event a series, changes a series' rule or removes it.
  */
@@ -391,9 +409,8 @@ export function occurrenceFields(view: OccurrenceView): EventFields {
   const { event, householdTimezone, occurrence } = view;
   const { title, location, notes } = shownDetails(view);
   const timezone = event.timezone ?? householdTimezone;
-  const recurrence = { repeats: "none", weekdays: [], ends: "never", endDate: "", count: "" };
   return {
-    requestId: "", kind: event.kind, title, location, notes, timezone, recurrence,
+    requestId: "", kind: event.kind, title, location, notes, timezone, recurrence: doesNotRepeat(),
     ...eventTimingFields({ kind: event.kind, startsAt: occurrence.startsAt, endsAt: occurrence.endsAt }, timezone),
   };
 }

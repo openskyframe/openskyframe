@@ -203,6 +203,64 @@ test("the details page of an event that offers no Edit offers no \"Make this rep
   assert.equal(storedEvents(directory).find(({ id }) => id === picnic)?.title, "Family lunch");
 });
 
+test("recurrence fields posted to a single event's ordinary edit route are not read: with no scope, with scope only in the address and with scope twice the event is saved as a single event with no recurrence rule, whatever those fields hold, and with scope=series in the form and no password the post is refused as a wrong password and nothing is stored", async (t) => {
+  const { send, post, wall, pairWall, addresses, open, monthView, directory } = await seriesHousehold(t);
+  const ordinary = `/wall/events/edit?event=${picnic}&month=2027-05`;
+  const storedPicnic = {
+    id: picnic, kind: "all-day", starts_at: "2027-05-14", ends_at: "2027-05-15", title: "Family picnic", notes: "Bring a blanket", location: "",
+    timezone: null, recurrence_frequency: null, recurrence_weekdays: null, recurrence_end_date: null, recurrence_count: null,
+  };
+  const picnicRow = () => ({ ...storedEvents(directory).find(({ id }) => id === picnic) });
+  assert.deepEqual(picnicRow(), storedPicnic);
+  // What a series form would store as a rule, and what it would refuse.
+  const weekly = { repeats: "weekly", weekdays: ["monday", "friday"], ends: "on-date", endDate: "2027-12-31", count: "5" };
+  const yearly = { repeats: "yearly", weekdays: undefined, ends: "after-count", endDate: "", count: "3" };
+  const refusedByASeriesForm = { repeats: "hourly", weekdays: ["someday"], ends: "after-count", endDate: "not a date", count: "0" };
+
+  const posts: [about: string, address: string, recurrence: Record<string, string | string[] | undefined>, scope: string | string[] | undefined][] = [
+    ["no scope", ordinary, weekly, undefined],
+    ["no scope, and a rule the series form refuses", ordinary, refusedByASeriesForm, undefined],
+    ["scope only in the address", ordinary + "&scope=series", yearly, undefined],
+    ["scope only in the address, and a rule the series form refuses", ordinary + "&scope=series", refusedByASeriesForm, undefined],
+    ["scope twice", ordinary, weekly, ["series", "series"]],
+    ["scope twice, in the address too", ordinary + "&scope=series", yearly, ["series", "series"]],
+    ["an empty scope", ordinary, yearly, ""],
+  ];
+  for (const [about, address, recurrence, scope] of posts) {
+    const { fields } = await open(ordinary);
+    const title = `Picnic, posted with ${about}`;
+
+    const saved = await post(address, withFields(fields, { ...recurrence, title, scope, password: undefined }), wall);
+
+    assert.equal(saved.status, 303, about);
+    assert.match(await (await send(saved.headers.get("location") ?? "", wall)).text(), /<p class="receipt" role="status">Event saved\.<\/p>/, about);
+    assert.deepEqual(picnicRow(), { ...storedPicnic, title }, about);
+    assert.deepEqual(storedExceptions(directory), [], about);
+    // It stays a single event: one card with no repeat marker, none a week or a year later, and a single event's details.
+    assert.deepEqual(cardsByDate(await monthView("2027-05")), { "2027-05-14": [{ title, repeats: false, starts: undefined }] }, about);
+    assert.deepEqual(datesShowing(await monthView("2028-05"), title), [], about);
+    const details = await send(addresses(picnic, undefined, "2027-05").details, wall);
+    assert.equal(details.status, 200, about);
+    assert.deepEqual(linksOf(await details.text()).map(({ name }) => name), ["Edit", "Make this repeat", "Delete", "Return to calendar"], about);
+  }
+
+  // With the scope of the entire series in the form, the post is a series edit, which needs the password.
+  const before = storedEvents(directory);
+  for (const typed of [undefined, ""]) {
+    for (const address of [ordinary, ordinary + "&scope=series"]) {
+      // Each from a wall display with no wrong password behind it.
+      const display = await pairWall();
+      const { fields } = await open(ordinary, display);
+      const refused = await post(address, withFields(fields, { ...yearly, title: "Yearly picnic", scope: "series", password: typed }), display);
+      const label = `${address} typed ${JSON.stringify(typed)}`;
+      assert.equal(refused.status, 401, label);
+      assert.match(await refused.text(), wrongPasswordMessage, label);
+      assert.equal(refused.headers.get("location"), null, label);
+      assert.deepEqual(storedEvents(directory), before, label);
+    }
+  }
+});
+
 test("turning an existing single event into a series, changing a series' recurrence rule, and removing it are each refused without the correct password and stored with it, and the single event keeps its id when it becomes a series", async (t) => {
   const { post, wall, addresses, open, openSeriesForm, directory } = await seriesHousehold(t);
   const refusedThenStored = async (path: string, change: Fields, about: string) => {
