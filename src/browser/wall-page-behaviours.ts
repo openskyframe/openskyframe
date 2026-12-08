@@ -4,12 +4,16 @@
 // page's script touches the browser itself. The Firefox suite is what proves it.
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
+import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { rememberServerAddress } from "./server-address.ts";
 import { connectBrowserWallDisplay, installDisconnectedCalendarPage } from "./wall-connection-browser.ts";
 import { hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
+type Checkbox = Field & { checked: boolean };
+type Change = "change" | "input";
+type ChangingField = Field & { addEventListener(type: Change, listener: () => void): void };
 
 /** The parts of a browser window a live wall page uses. A page passes its own global object. */
 export type WallPageWindow = BrowserWindow & {
@@ -46,6 +50,33 @@ export function startWallPage(browser: WallPageWindow) {
     showEventTypeFields({
       eventType,
       timingFields: eventEditor.querySelectorAll(hookSelector(wallHooks.eventKind)) as Iterable<Field>,
+      whenPageShown: (listener) => browser.addEventListener("pageshow", listener),
+    });
+  }
+
+  // Only the add form and the series form have recurrence controls.
+  const fieldNamed = (name: string) => eventEditor?.querySelector('[name="' + name + '"]') as ChangingField | null | undefined;
+  const repeats = fieldNamed(wallFormFields.repeats);
+  const ends = fieldNamed(wallFormFields.ends);
+  const weekdays = eventEditor?.querySelector(hookSelector(wallHooks.recurrenceWeekdays));
+  const end = eventEditor?.querySelector(hookSelector(wallHooks.recurrenceEnd));
+  const message = eventEditor?.querySelector(hookSelector(wallHooks.monthsWithoutOccurrence));
+  if (eventEditor && eventType && repeats && ends && weekdays && end && message) {
+    const controlsOf = (group: PageElement) => group.querySelectorAll("input, select") as Iterable<Checkbox>;
+    const grouped = (group: PageElement) => Object.assign(group, { controls: controlsOf(group) });
+    const startsAt = fieldNamed(wallFormFields.startsAt);
+    const date = fieldNamed(wallFormFields.date);
+    showRecurrenceFields({
+      repeats, ends, message,
+      weekdays: grouped(weekdays),
+      end: grouped(end),
+      endFields: Array.from(end.querySelectorAll(hookSelector(wallHooks.recurrenceEnd)), grouped),
+      startDate: () => (eventType.value === "all-day" ? date?.value : startsAt?.value.slice(0, 10)) ?? "",
+      whenStartChanges(listener) {
+        for (const field of [eventType as ChangingField, startsAt, date]) {
+          for (const change of ["change", "input"] as const) field?.addEventListener(change, listener);
+        }
+      },
       whenPageShown: (listener) => browser.addEventListener("pageshow", listener),
     });
   }

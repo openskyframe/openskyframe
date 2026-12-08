@@ -82,12 +82,16 @@ export type EventDetailsView = {
   revision: string;
   /** Whether the page was rendered for a wall display that may change the event. */
   canEdit: boolean;
+  /** On the details of an occurrence of a series: the date that identifies the occurrence (YYYY-MM-DD). */
+  occurrence?: string;
 };
 
 /**
  * An open form that changes the calendar, as the server rendered it, and what only a form can do: the add form,
  * the edit form, or the delete confirmation, which has no draft and shows the event it deletes in the
- * "Current event" panel.
+ * "Current event" panel. The occurrence form and the occurrence cancellation are the edit form and the delete
+ * confirmation of one occurrence of a series; the series form, the review of the recurrence exceptions its edit
+ * leaves unmatched and the series deletion confirmation are those of an entire series.
  */
 export type FormView = {
   kind: "form";
@@ -97,11 +101,28 @@ export type FormView = {
   month: string;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
   event: string | undefined;
+  /** On a form about a series: the date that identifies the occurrence the form was reached from (YYYY-MM-DD). */
+  occurrence?: string;
+  /**
+   * On a form about a series, what its change reaches: `occurrence` for that one occurrence, `series` for the
+   * entire series. The browser sends a form whose scope is `series` as an ordinary form, as it does the add form:
+   * it carries the administrator password, so of its fields the module reads `revision` alone.
+   */
+  scope?: string;
   /** Where its change is posted. */
   address: string;
   /** Shows the form in this state. The draft's fields are never touched. */
   show(state: FormState): void;
-  read(): FormFields;
+  /**
+   * The revision of the event the form holds, at this moment, read from that one field: no other field is looked
+   * at. Undefined on the add form.
+   */
+  revision(): string | undefined;
+  /**
+   * Every field of the form at this moment, encoded as a form posts them. The module reads them only to send the
+   * change itself, which it never does for the add form or a form whose scope is `series`.
+   */
+  read(): string;
   /**
    * Reads the page the server answered a refused change with (`html`). With `reviewCurrent`, and when that page
    * carries the event as it is now and its revision, puts that event in the "Current event" panel and that revision
@@ -132,14 +153,6 @@ export type FormState = {
   showsCurrentEvent: boolean;
   /** The error line: what the server said when it refused the form's last change. Empty shows none. */
   error: string;
-};
-
-/** A form's fields as they are at this moment. */
-export type FormFields = {
-  /** The revision of the event the form holds. Undefined on the add form. */
-  revision: string | undefined;
-  /** Every field, encoded as a form posts them. */
-  body: string;
 };
 
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */

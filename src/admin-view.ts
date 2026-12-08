@@ -36,7 +36,7 @@ export function adminPage(title: string, content: string, scriptPath?: string) {
     label { font-weight: 650; }
     input, select, textarea, button { padding: 8px 12px; min-height: 48px; border-radius: 10px; font: inherit; }
     label.checkbox { display: flex; align-items: center; gap: 8px; min-height: 48px; }
-    input[type="checkbox"] { width: 20px; min-height: 20px; margin: 0; }
+    input[type="checkbox"] { flex: none; width: 48px; min-height: 48px; margin: 0; }
     input, select, textarea { width: 100%; border: 1px solid #869db2; color: inherit; background: white; }
     fieldset { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid #869db2; border-radius: 10px; }
     fieldset label + label { margin-top: 10px; }

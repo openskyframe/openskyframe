@@ -11,12 +11,18 @@ const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
 const dentist = "3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b";
 const eventQuery = `event=${dentist}&month=2027-06`;
+const lesson = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
+const occurrenceQuery = `event=${lesson}&month=2027-07&occurrence=2027-07-14`;
 
-/** Removes what differs between two runs on purpose: script text, and the two values the server draws at random. */
+/**
+ * Removes what differs between two runs on purpose: script text, and the values the server draws at random, which
+ * are an add form's request id, a pairing code, and the revision of an event that was changed through the server.
+ */
 function comparable(page: string) {
   return page
     .replace(/(<script(?![^>]*\ssrc=)[^>]*>)[\s\S]*?(<\/script>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
+    .replace(/(data-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 
@@ -30,7 +36,7 @@ export async function wallRenderings() {
   const app = openAdministration({ directory, origin });
   try {
     const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
-    const post = (path: string, fields: Record<string, string>, cookie = "") => app.handle(new Request(origin + path, {
+    const post = (path: string, fields: Record<string, string> | [string, string][], cookie = "") => app.handle(new Request(origin + path, {
       method: "POST",
       headers: { Origin: origin, Cookie: cookie },
       body: new URLSearchParams(fields),
@@ -67,6 +73,14 @@ export async function wallRenderings() {
         VALUES ('${dentist}', 'timed', '2027-06-10T19:00:00.000Z', '2027-06-10T20:00:00.000Z',
                 'Dentist & "checkup"', 'Bring <forms>', 'Main Street', 'America/Chicago'),
                ('7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f', 'all-day', '2027-06-21', '2027-06-22', 'School holiday', '', '', NULL);
+        -- Two series, both from July 2027 so that June shows single events only: a lesson on Mondays and Wednesdays
+        -- from 4:00 PM to 5:00 PM in America/Chicago until July 21, and a birthday every year.
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
+          recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count)
+        VALUES ('${lesson}', 'timed', '2027-07-05T21:00:00.000Z', '2027-07-05T22:00:00.000Z',
+                'Piano lesson', 'Bring the blue book', '', 'America/Chicago', 'weekly', 'monday,wednesday', '2027-07-21', NULL),
+               ('9c8b7a6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d', 'all-day', '2027-07-10', '2027-07-11', 'Birthday', '', '', NULL,
+                'yearly', NULL, NULL, NULL);
       `);
     } finally {
       database.close();
@@ -84,12 +98,95 @@ export async function wallRenderings() {
       month: "2027-06", event: dentist, revision: "out-of-date",
     }, wall), 409);
     await page("event-details", send("/wall/events/view?" + eventQuery, wall));
+    await page("month-view-with-series", send("/wall/calendar?month=2027-07", wall));
+    await page("occurrence-details", send("/wall/events/view?" + occurrenceQuery, wall));
+    await page("add-form-after-refused-series", post("/wall/events", {
+      month: "2027-07", requestId: "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", kind: "timed", title: "Rent", location: "", notes: "",
+      timezone: "America/Chicago", startsAt: "2027-07-31T09:00", endsAt: "2027-07-31T09:30",
+      repeats: "monthly", weekdays: "friday", ends: "after-count", endDate: "", count: "1000",
+    }, wall), 400);
     pages["disconnected-calendar"] = comparable(disconnectedMonthPage("the page's script"));
 
     await reply("no-event", "month=2027-06");
     await reply("event-current", eventQuery + "&revision=initial");
     await reply("event-changed", eventQuery + "&revision=out-of-date");
     await reply("event-missing", "event=00000000-0000-4000-8000-000000000000&month=2027-06&revision=initial");
+    await reply("occurrence-current", occurrenceQuery + "&revision=initial");
+    await reply("occurrence-changed", occurrenceQuery + "&revision=out-of-date");
+    // A series asked about with no occurrence, and on a date on which it has none.
+    await reply("occurrence-missing-without-a-date", `event=${lesson}&month=2027-07&revision=initial`);
+    await reply("occurrence-missing-on-another-date", `event=${lesson}&month=2027-07&occurrence=2027-07-13&revision=initial`);
+
+    // One occurrence of the lesson: its form and its cancellation, each as opened and as answered to a post that is out of date.
+    // The entire series: its form and its deletion confirmation, each as opened and as answered to a post that is
+    // out of date, and the form that makes a single event repeat.
+    const seriesChange = occurrenceQuery + "&scope=series";
+    const staleSeries = { month: "2027-07", event: lesson, revision: "out-of-date", occurrence: "2027-07-14", scope: "series" };
+    await page("series-form", send("/wall/events/edit?" + seriesChange, wall));
+    await page("series-form-after-stale-save", post("/wall/events/edit?" + seriesChange, [
+      ...Object.entries({
+        ...staleSeries, kind: "timed", title: "Cello lesson", location: "Room 2", notes: "", timezone: "America/Chicago",
+        startsAt: "2027-07-05T16:30", endsAt: "2027-07-05T17:30", repeats: "weekly", ends: "after-count", endDate: "2027-07-21", count: "8",
+        password: "typed with the stale form",
+      }), ["weekdays", "monday"], ["weekdays", "friday"],
+    ], wall), 409);
+    await page("series-deletion-confirmation", send("/wall/events/delete?" + seriesChange, wall));
+    await page("series-deletion-confirmation-after-stale-deletion", post("/wall/events/delete?" + seriesChange, {
+      ...staleSeries, password: "typed with the stale confirmation",
+    }, wall), 409);
+    await page("make-this-repeat-form", send("/wall/events/edit?" + eventQuery + "&scope=series", wall));
+    const occurrenceChange = occurrenceQuery + "&scope=occurrence";
+    const stale = { month: "2027-07", event: lesson, revision: "out-of-date", occurrence: "2027-07-14", scope: "occurrence" };
+    await page("occurrence-form", send("/wall/events/edit?" + occurrenceChange, wall));
+    await page("occurrence-form-after-stale-save", post("/wall/events/edit?" + occurrenceChange, {
+      ...stale, title: "Piano lesson, moved", location: "Room 2", notes: "", startsAt: "2027-07-15T16:30", endsAt: "2027-07-15T17:30",
+    }, wall), 409);
+    await page("occurrence-cancellation", send("/wall/events/delete?" + occurrenceChange, wall));
+    await page("occurrence-cancellation-after-stale-cancellation", post("/wall/events/delete?" + occurrenceChange, stale, wall), 409);
+    // Two recurrence exceptions, saved as a wall display saves them after everything above was rendered: the lesson
+    // of Wednesday July 7 is held as a recital at 6:30 PM on Thursday July 8, and the lesson of Monday July 19 is
+    // cancelled. Each save gives the series a new revision, drawn at random.
+    const revisionNow = async () => (await (await send("/wall/events/edit?" + seriesChange, wall)).text())
+      .match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
+    const recital = await post(`/wall/events/edit?event=${lesson}&month=2027-07&occurrence=2027-07-07&scope=occurrence`, {
+      month: "2027-07", event: lesson, revision: "initial", occurrence: "2027-07-07", scope: "occurrence",
+      title: "Recital", location: "Town hall", notes: "", startsAt: "2027-07-08T18:30", endsAt: "2027-07-08T20:00",
+    }, wall);
+    assert.equal(recital.status, 303, "the changed occurrence");
+    const cancellation = await post(`/wall/events/delete?event=${lesson}&month=2027-07&occurrence=2027-07-19&scope=occurrence`, {
+      month: "2027-07", event: lesson, revision: await revisionNow(), occurrence: "2027-07-19", scope: "occurrence",
+    }, wall);
+    assert.equal(cancellation.status, 303, "the cancelled occurrence");
+    await page("month-view-with-recurrence-exceptions", send("/wall/calendar?month=2027-07", wall));
+    await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
+    await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
+    // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence
+    // has no details to go back to.
+    await page("series-form-from-cancelled-occurrence", send(`/wall/events/edit?event=${lesson}&month=2027-07&occurrence=2027-07-19&scope=series`, wall));
+    // A page about the entire series that was reached from that cancelled occurrence: its series is there, and changed.
+    await reply("series-changed-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial&scope=series`);
+    // A series edit that leaves both exceptions unmatched: on Tuesdays only, from Tuesday July 6. It is answered
+    // with the review, and the review posted without the password is answered with the review again.
+    const series = { month: "2027-07", event: lesson, revision: await revisionNow(), occurrence: "2027-07-14", scope: "series" };
+    const tuesdays = {
+      ...series, kind: "timed", title: "Piano lesson", location: "", notes: "Bring the blue book", timezone: "America/Chicago",
+      startsAt: "2027-07-06T16:00", endsAt: "2027-07-06T17:00", repeats: "weekly", weekdays: "tuesday", ends: "on-date", endDate: "2027-07-21", count: "",
+    };
+    await page("series-review", post("/wall/events/edit?" + seriesChange, { ...tuesdays, password: "typed before the review" }, wall), 428);
+    const reviewed = { ...tuesdays, reviewed: "2027-07-07,2027-07-19", password: "" };
+    await page("series-review-after-wrong-password", post("/wall/events/edit?" + seriesChange, reviewed, wall), 401);
+    // Cancel on the review: the series form again, holding the draft.
+    await page("series-form-after-review-cancel", post("/wall/events/edit?" + seriesChange, { ...tuesdays, back: "form" }, wall));
+    // A series edit that needs no review, and a series deletion, each posted without the password. With the review
+    // above, the second of these is the wall display's fifth wrong password, which starts a refusal period.
+    const renamed = { ...tuesdays, title: "Cello lesson", startsAt: "2027-07-05T16:00", endsAt: "2027-07-05T17:00", weekdays: "wednesday", password: "" };
+    await page("series-form-after-wrong-password", post("/wall/events/edit?" + seriesChange, renamed, wall), 401);
+    await page("series-deletion-confirmation-after-wrong-password", post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall), 401);
+    for (const failure of [4, 5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
+    await page("series-form-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...renamed, password }, wall), 429);
+    await page("series-review-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...reviewed, password }, wall), 429);
+    await page("series-deletion-confirmation-after-too-many-wrong-passwords",
+      post("/wall/events/delete?" + seriesChange, { ...series, password }, wall), 429);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
     return { pages, replies };

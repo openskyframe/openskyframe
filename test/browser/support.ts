@@ -57,7 +57,7 @@ export async function replaceWithNewPage(page: Page, url?: string) {
   return opened;
 }
 
-const testAdministratorPassword = "window garden night lamp";
+export const testAdministratorPassword = "window garden night lamp";
 
 export async function signInTestAdministrator(admin: Page) {
   await admin.getByRole("heading", { name: "Administrator sign-in" }).waitFor();

@@ -40,6 +40,20 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
   for (const state of ["current", "changed", "missing", "restricted"]) {
     assert.ok(replies[`event-${state}`].endsWith(`,"eventState":"${state}"}`), state);
   }
+  // A request that names an occurrence of a series is answered with the same keys and the same version.
+  const eventReplyKeys = Object.keys(JSON.parse(replies["event-current"]));
+  for (const [name, state] of [
+    ["occurrence-current", "current"], ["occurrence-changed", "changed"],
+    ["occurrence-missing-without-a-date", "missing"], ["occurrence-missing-on-another-date", "missing"],
+    ["occurrence-missing-after-cancellation", "missing"],
+    // A page about the entire series, reached from that cancelled occurrence, is told about the series.
+    ["series-changed-after-cancellation", "changed"],
+  ]) {
+    const reply = JSON.parse(replies[name]);
+    assert.deepEqual(Object.keys(reply), eventReplyKeys, name);
+    assert.equal(reply.version, JSON.parse(replies["event-current"]).version, name);
+    assert.equal(reply.eventState, state, name);
+  }
 });
 
 function sourceFiles() {
@@ -90,8 +104,9 @@ const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setI
 // The only source that may use them: the connection module's browser adapters, the service worker, and the
 // wiring that hands the small page behaviours (server address, pairing approval, event type fields) their page.
 const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts"];
-// Node's own use of one of the names: how long the HTTP server lets a socket stay idle.
-const notTheBrowsers: Record<string, string[]> = { "server.ts": ["setTimeout"] };
+// Node's own use of one of the names: how long the HTTP server lets a socket stay idle, and how long a wall
+// display's password check waits its turn.
+const notTheBrowsers: Record<string, string[]> = { "server.ts": ["setTimeout"], "administration.ts": ["setTimeout", "clearTimeout"] };
 
 test("browser storage, timers, network requests and connectivity events are used only by the browser adapters, the service worker and the page behaviours' wiring", () => {
   const files = [...sourceFiles(), declaration];
@@ -121,6 +136,8 @@ test("a wall page's only scripts are the wall script, inline on the month view a
 
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
+    "add-form-after-refused-series": wallScriptAtItsAddress,
+    "changed-occurrence-details": wallScriptAtItsAddress,
     "connect": wallScriptAtItsAddress,
     "delete-confirmation": wallScriptAtItsAddress,
     "delete-confirmation-after-stale-delete": wallScriptAtItsAddress,
@@ -129,8 +146,29 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
+    "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
+    "month-view-with-recurrence-exceptions": ["<script>"],
+    "month-view-with-series": ["<script>"],
+    "occurrence-cancellation": wallScriptAtItsAddress,
+    "occurrence-cancellation-after-stale-cancellation": wallScriptAtItsAddress,
+    "occurrence-details": wallScriptAtItsAddress,
+    "occurrence-form": wallScriptAtItsAddress,
+    "occurrence-form-after-stale-save": wallScriptAtItsAddress,
     "pairing-code": wallScriptAtItsAddress,
+    "series-deletion-confirmation": wallScriptAtItsAddress,
+    "series-deletion-confirmation-after-stale-deletion": wallScriptAtItsAddress,
+    "series-deletion-confirmation-after-too-many-wrong-passwords": wallScriptAtItsAddress,
+    "series-deletion-confirmation-after-wrong-password": wallScriptAtItsAddress,
+    "series-form": wallScriptAtItsAddress,
+    "series-form-after-review-cancel": wallScriptAtItsAddress,
+    "series-form-after-stale-save": wallScriptAtItsAddress,
+    "series-form-after-too-many-wrong-passwords": wallScriptAtItsAddress,
+    "series-form-after-wrong-password": wallScriptAtItsAddress,
+    "series-form-from-cancelled-occurrence": wallScriptAtItsAddress,
+    "series-review": wallScriptAtItsAddress,
+    "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
+    "series-review-after-wrong-password": wallScriptAtItsAddress,
   });
 });
 

@@ -13,8 +13,12 @@ A named person in the **Household** who can be associated with events or chores.
 **Wall display**
 The shared household interface for viewing the calendar and carrying out permitted everyday actions.
 
+**Administrator**
+Whoever holds the **Household**'s one administrator password and may therefore carry out protected actions, such as changing settings or an entire **Series**. A household member using the **Wall display** acts as the administrator only by entering that password.
+_Avoid_: Admin, owner
+
 **Display pairing**
-An administrator's grant of revocable access to a specific **Wall display**.
+An **Administrator**'s grant of revocable access to a specific **Wall display**.
 
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
@@ -42,6 +46,14 @@ _Avoid_: Schedule, which belongs to chores (see **Chore definition**)
 **Recurrence exception**
 An individual **Occurrence** of a **Series** that has been changed or cancelled while the rest of the **Series** follows its **Recurrence rule**.
 
+**Series review**
+The step in which the **Administrator** sees the **Recurrence exceptions** that a change to a **Series** would remove, and confirms the change or goes back.
+_Avoid_: Review on its own; confirmation, which belongs to deleting a **Series**
+
+**Refusal period**
+The wait after repeated wrong administrator passwords at a **Wall display**, during which that display's edit or deletion of an entire **Series** is refused.
+_Avoid_: Lockout, because the **Wall display** is not locked and only that change is refused
+
 **Event timezone**
 The timezone in which a **Timed event**'s clock time was chosen. A **Series** keeps its clock time in this timezone.
 
@@ -58,7 +70,7 @@ A provider-owned calendar that the **Connected Google account** can access, eith
 The level of detail a calendar exposes to an authorized **Wall display**. Public shows full details, busy-only shows time and availability, and hidden omits the calendar's events.
 
 **Wall editing permission**
-An administrator's explicit opt-in to editing a calendar from the **Wall display**. Editing also requires public **Calendar visibility** and a writable calendar.
+An **Administrator**'s explicit opt-in to editing a calendar from the **Wall display**. Editing also requires public **Calendar visibility** and a writable calendar.
 
 **Disconnected calendar snapshot**
 The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
@@ -67,7 +79,7 @@ The last authorized view of the calendar available on a **Wall display** that ha
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.
 
 **Sync conflict**
-A change to a **Google calendar** that overlaps a **Pending calendar edit** to the same **Event** or **Series** and requires an administrator to choose how to proceed.
+A change to a **Google calendar** that overlaps a **Pending calendar edit** to the same **Event** or **Series** and requires an **Administrator** to choose how to proceed.
 
 **Chore definition**
 A chore's description, assignment, and schedule.
@@ -79,13 +91,13 @@ An instance of a **Chore definition** due on a specific date in the **Household 
 A **Chore definition** assigned to the **Household** as a whole, with a single completion for each **Chore occurrence**.
 
 **Skipped occurrence**
-An overdue **Chore occurrence** the administrator has marked as no longer needing completion. It remains in chore history.
+An overdue **Chore occurrence** the **Administrator** has marked as no longer needing completion. It remains in chore history.
 
 **Archived chore**
-A **Chore definition** that the administrator has retired while retaining its **Chore occurrences** through the date of archival.
+A **Chore definition** that the **Administrator** has retired while retaining its **Chore occurrences** through the date of archival.
 
 **Meal slot**
 A place in the **Household** meal plan for breakfast, lunch, dinner, or a snack on a particular date.
 
 **Doorbell overlay**
-A temporary camera view on the **Wall display** tied to a doorbell press source that the administrator has mapped to an approved camera.
+A temporary camera view on the **Wall display** tied to a doorbell press source that the **Administrator** has mapped to an approved camera.

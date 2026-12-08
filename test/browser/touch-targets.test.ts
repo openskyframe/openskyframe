@@ -64,7 +64,7 @@ async function assertKeyboardFocusIsVisible(control: Locator) {
   assert.ok(focus.width >= 2, `Expected a visible focus outline, got ${focus.width}px`);
 }
 
-test("opening, expanding, editing and deleting an event are separate touch targets, and every control on each kind of wall page is touch sized", { timeout: 90_000 }, async (t) => {
+test("opening, expanding, editing and deleting an event are separate touch targets, and every control on each kind of wall page is touch sized", { timeout: 120_000 }, async (t) => {
   const { admin, wall: paired, origin, display } = await pairedEditingWall(t);
   const june = origin + "/wall/calendar?month=2027-06";
   // The paired page is a live month view, so June opens in a new page (see replaceWithNewPage).
@@ -81,6 +81,19 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await revealStatus(true);
   await assertEveryControlIsTouchSized(wall, "add form with its status line");
   await revealStatus(false);
+  // The recurrence controls, which the form shows only for the Repeats and Ends that ask for them.
+  const repeats = wall.getByRole("combobox", { name: "Repeats", exact: true });
+  const ends = wall.getByRole("combobox", { name: "Ends", exact: true });
+  await repeats.selectOption({ label: "Weekly" });
+  await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "add form for a weekly series");
+  await ends.selectOption({ label: "On a date" });
+  await wall.getByLabel("End date", { exact: true }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "add form for a series that ends on a date");
+  await ends.selectOption({ label: "After a number of occurrences" });
+  await wall.getByLabel("Number of occurrences", { exact: true }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "add form for a series that ends after a number of occurrences");
+  await repeats.selectOption({ label: "Does not repeat" });
   await wall.getByLabel("Title").fill("Picnic");
   await wall.getByLabel("Event type").selectOption("all-day");
   await assertEveryControlIsTouchSized(wall, "add form");
@@ -136,6 +149,80 @@ test("opening, expanding, editing and deleting an event are separate touch targe
     await wall.getByRole("link", { name: "Cancel" }).click();
     await wall.getByRole("heading", { name: "Picnic" }).waitFor();
   }
+  await back.press("Enter");
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+
+  // One occurrence of a series: its details with the four actions, its form and its cancellation.
+  await wall.getByRole("link", { name: "Add event" }).click();
+  await wall.getByLabel("Title").fill("Chess club");
+  await wall.getByLabel("Start", { exact: true }).fill("2027-06-22T16:00");
+  await wall.getByLabel("End", { exact: true }).fill("2027-06-22T17:00");
+  await repeats.selectOption({ label: "Daily" });
+  await ends.selectOption({ label: "After a number of occurrences" });
+  await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByText("Event saved.", { exact: true }).waitFor();
+  await wall.getByRole("link", { name: "Chess club" }).first().click();
+  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "occurrence details");
+  const occurrenceActions = ["Edit this occurrence", "Edit entire series", "Delete this occurrence", "Delete entire series"]
+    .map((name) => wall.getByRole("link", { name, exact: true }));
+  const actionBoxes = await Promise.all(occurrenceActions.map(target));
+  for (const [index, box] of actionBoxes.entries()) {
+    for (const other of actionBoxes.slice(index + 1)) {
+      const apart = Math.max(other.x - (box.x + box.width), box.x - (other.x + other.width), other.y - (box.y + box.height), box.y - (other.y + other.height));
+      assert.ok(apart >= 8, "Expected visible spacing between the actions of an occurrence");
+    }
+  }
+  for (const control of occurrenceActions) await assertKeyboardFocusIsVisible(control);
+  for (const [link, heading, screen] of [
+    [occurrenceActions[0], "Edit this occurrence", "occurrence form"], [occurrenceActions[2], "Delete this occurrence", "occurrence cancellation"],
+  ] as const) {
+    await link.click();
+    await wall.getByRole("heading", { name: heading }).waitFor();
+    await assertEveryControlIsTouchSized(wall, screen);
+    await wall.getByRole("link", { name: "Cancel" }).click();
+    await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+  }
+  // The entire series: its form, with the recurrence controls and the password field, and its deletion confirmation.
+  await occurrenceActions[1].click();
+  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "series form");
+  await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
+  await repeats.selectOption({ label: "Weekly" });
+  await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
+  await ends.selectOption({ label: "On a date" });
+  await wall.getByLabel("End date", { exact: true }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "series form for a weekly series that ends on a date");
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+  await occurrenceActions[3].click();
+  await wall.getByRole("heading", { name: "Delete entire series" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "series deletion confirmation");
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+  // The review of the recurrence exceptions a series edit leaves unmatched: this occurrence is cancelled, and the
+  // series is then drafted as an event that does not repeat. The review asks for the password, so none is needed here.
+  await occurrenceActions[2].click();
+  await wall.getByRole("button", { name: "Delete occurrence" }).click();
+  await wall.getByText("Occurrence cancelled.", { exact: true }).waitFor();
+  await wall.getByRole("link", { name: "Chess club" }).click();
+  await occurrenceActions[1].click();
+  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+  await repeats.selectOption({ label: "Does not repeat" });
+  await wall.getByLabel("Administrator password").fill("not checked before the review");
+  await wall.getByRole("button", { name: "Save series" }).click();
+  await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "series review");
+  await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
+  // The review's Cancel is a button, which returns to the series form with the draft: it is seen focused as a link is.
+  await assertKeyboardFocusIsVisible(wall.getByRole("button", { name: "Cancel", exact: true }));
+  await wall.getByRole("button", { name: "Cancel", exact: true }).click();
+  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+  assert.equal(await repeats.inputValue(), "none");
+  await assertEveryControlIsTouchSized(wall, "series form after the review's Cancel");
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
   await back.press("Enter");
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 
