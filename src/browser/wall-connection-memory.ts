@@ -179,7 +179,7 @@ export type PageInstruction = string;
 export type RenderedView =
   | MonthView
   | EventDetailsView
-  | Pick<FormView, "kind" | "action" | "month" | "event" | "address">
+  | Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence">
   | Pick<DisconnectedView, "kind" | "month">
   | WithoutAccessView;
 
@@ -215,13 +215,15 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     nativeSubmissions: 0,
   };
 
-  function formView(view: Pick<FormView, "kind" | "action" | "month" | "event" | "address">): FormView {
+  function formView(view: Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence">): FormView {
     return {
       ...view,
       show(state) { form.shown = state; tell("show form"); },
       read() {
         const fields: Record<string, string> = { month: view.month };
         if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
+        // A form about one occurrence of a series posts the occurrence and the scope of its change.
+        if (view.occurrence !== undefined) Object.assign(fields, { occurrence: view.occurrence, scope: "occurrence" });
         return { revision: form.revision, body: new URLSearchParams({ ...fields, ...form.fields }).toString() };
       },
       applyRefusal({ html, reviewCurrent, fallbackMessage }) {
