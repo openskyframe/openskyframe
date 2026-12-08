@@ -1130,8 +1130,8 @@ test("a request for a single event's details with occurrence added is answered a
   assert.equal(await withAnotherDate.text(), page);
 });
 
-test("a series is not changed or deleted through a single event's edit form or delete confirmation, and at the addresses of the entire-series actions nothing is stored by a post that carries no administrator password", async (t) => {
-  const { send, wall, lesson, directory, app } = await seriesFixture(t);
+test("a series is not changed or deleted through a single event's edit form or delete confirmation, and at the addresses of the entire-series actions a post that carries no administrator password is refused as a wrong password, to a page and to a script alike, and stores nothing", async (t) => {
+  const { send, wall, pairWall, lesson, directory, app } = await seriesFixture(t);
   const before = storedEvents(directory);
   assert.deepEqual({ ...before.find(({ id }) => id === lesson) }, {
     id: lesson, kind: "timed", starts_at: "2027-06-10T21:00:00.000Z", ends_at: "2027-06-10T22:00:00.000Z", title: "Piano lesson",
@@ -1142,6 +1142,8 @@ test("a series is not changed or deleted through a single event's edit form or d
   const revision = details.match(new RegExp(`${wallHooks.detailsRevision}="([^"]+)"`))?.[1];
   assert.ok(revision && revision !== "initial");
   const change = { ...lessonDraft, title: "Changed", startsAt: "2027-06-11T16:00", endsAt: "2027-06-11T17:00", event: lesson, revision };
+  const wrongPassword = /<p class="error" role="alert" data-mutation-error>The administrator password is incorrect\. Nothing was changed\.<\/p>/;
+  let judged = 0;
 
   for (const [path, heading] of [["/wall/events/edit", "Edit entire series"], ["/wall/events/delete", "Delete entire series"]]) {
     assert.equal((await send(`${path}?event=${lesson}&month=2027-06`, wall)).status, 404, path);
@@ -1154,26 +1156,42 @@ test("a series is not changed or deleted through a single event's edit form or d
     assert.doesNotMatch(page, /cannot be changed or deleted here yet/, path);
     // Posted with no scope, which is answered as missing, with the scope of the entire series, which is refused for
     // want of the password, and with that scope under the address of one occurrence: a post names its scope in its form.
-    for (const [occurrence, status, scope] of [
-      ["", 404, undefined], ["&occurrence=2027-06-14", 404, undefined], ["&occurrence=2027-06-14&scope=series", 401, "series"],
-      ["&occurrence=2027-06-14&scope=occurrence", 401, "series"],
+    // The password is posted empty, as a form does that has the field, or not at all.
+    for (const [occurrence, scope, passwordField] of [
+      ["", undefined, {}], ["&occurrence=2027-06-14", undefined, {}],
+      ["&occurrence=2027-06-14&scope=series", "series", {}], ["&occurrence=2027-06-14&scope=series", "series", { password: "" }],
+      ["&occurrence=2027-06-14&scope=occurrence", "series", {}], ["&occurrence=2027-06-14&scope=occurrence", "series", { password: "" }],
     ] as const) {
       for (const accept of ["text/html", "application/json"]) {
+        // Each post comes from a wall display of its own, which has no wrong password behind it: what refuses it is
+        // the missing password, and never the limit on wrong passwords.
+        const display = await pairWall();
         const posted = await app.handle(new Request(`${origin}${path}?event=${lesson}&month=2027-06${occurrence}`, {
-          method: "POST", headers: { Origin: origin, Cookie: wall, Accept: accept },
-          body: new URLSearchParams({ ...change, ...(scope ? { scope } : {}) }),
+          method: "POST", headers: { Origin: origin, Cookie: display, Accept: accept },
+          body: new URLSearchParams({ ...change, ...(scope ? { scope } : {}), ...passwordField }),
         }));
+        const label = `${path}${occurrence} with ${JSON.stringify(passwordField)} as ${accept}`;
         const body = await posted.text();
-        // Each post without the password counts as a wrong one, so the later ones are refused for there having been too many.
-        assert.ok(posted.status === status || (status === 401 && posted.status === 429), `${path}${occurrence} as ${accept}: ${posted.status}`);
-        assert.equal(posted.headers.get("location"), null, `${path}${occurrence} as ${accept}`);
-        assert.doesNotMatch(body, /\{"location"|Another wall display changed this event/, `${path}${occurrence} as ${accept}`);
+        if (scope) {
+          assert.equal(posted.status, 401, label);
+          assert.match(body, wrongPassword, label);
+          assert.match(body, new RegExp(`<h1>${heading}</h1>`), label);
+          assert.doesNotMatch(body, /Too many wrong passwords/, label);
+          judged++;
+        } else {
+          assert.equal(posted.status, 404, label);
+        }
+        assert.equal(posted.headers.get("location"), null, label);
+        assert.equal(posted.headers.get("set-cookie"), null, label);
+        assert.doesNotMatch(body, /\{"location"|Another wall display changed this event/, label);
         // The series is as it was after each post: its timing, its title and the four columns of its recurrence rule.
-        assert.deepEqual(storedEvents(directory), before, `${path}${occurrence} as ${accept}`);
-        assert.deepEqual(storedExceptions(directory), [], `${path}${occurrence} as ${accept}`);
+        assert.deepEqual(storedEvents(directory), before, label);
+        assert.deepEqual(storedExceptions(directory), [], label);
       }
     }
   }
+  // Each route, with the password empty and absent, under both addresses, as a page and as a script.
+  assert.equal(judged, 16);
   const after = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
   assert.match(after, new RegExp(`${wallHooks.detailsRevision}="${revision}"`));
 });
