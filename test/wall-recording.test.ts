@@ -18,15 +18,22 @@ function filesIn(directory: string) {
     .filter((file) => /\.\w+$/.test(file)).map((file) => [file.replaceAll("\\", "/"), readFileSync(join(directory, file), "utf8")]));
 }
 
-const renderings = { pages: { "month-view": "<main>June</main>", connect: "<main>Connect</main>" }, replies: { "no-event": '{"version":1}' } };
+const renderings = {
+  pages: { "month-view": "<main>June</main>", connect: "<main>Connect</main>" }, replies: { "no-event": '{"version":1}' },
+  changeReplies: { "edit-form-missing": '{"outcome":"missing"}' },
+};
 
-test("recording writes every wall page and every snapshot reply, and removes a recorded file that no rendering produces any more", (t) => {
+test("recording writes every wall page, every snapshot reply and every change reply, and removes a recorded file that no rendering produces any more", (t) => {
   const { directory, recorded } = emptyRecording(t);
-  writeRecording(recorded, { pages: { ...renderings.pages, "page-that-is-gone": "<main></main>" }, replies: { ...renderings.replies, "reply-that-is-gone": "{}" } });
+  writeRecording(recorded, {
+    pages: { ...renderings.pages, "page-that-is-gone": "<main></main>" }, replies: { ...renderings.replies, "reply-that-is-gone": "{}" },
+    changeReplies: { ...renderings.changeReplies, "change-reply-that-is-gone": "{}" },
+  });
 
   writeRecording(recorded, renderings);
 
   assert.deepEqual(filesIn(directory), {
+    "change-replies/edit-form-missing.json": '{"outcome":"missing"}',
     "snapshot-replies/no-event.json": '{"version":1}',
     "wall-pages/connect.html": "<main>Connect</main>",
     "wall-pages/month-view.html": "<main>June</main>",
@@ -56,6 +63,10 @@ test("the comparison fails when a rendering differs from its recording, names th
   assert.deepEqual(filesIn(directory), before);
   assertRecorded(recorded, "wall-pages/", renderings.pages);
   assertRecorded(recorded, "snapshot-replies/", renderings.replies);
+  assert.throws(() => assertRecorded(recorded, "change-replies/", { "edit-form-missing": '{"outcome":"not-permitted"}' }),
+    (error: Error) => error.message.includes(recordCommand));
+  assert.deepEqual(filesIn(directory), before);
+  assertRecorded(recorded, "change-replies/", renderings.changeReplies);
 });
 
 test("the record command is the one package.json runs under a wall-clock limit", () => {

@@ -250,6 +250,23 @@ function mutationError(error?: string) {
   return `<p class="error" role="alert" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
 }
 
+/** What a deletion confirmation says when its event, or the series of its occurrence, changed since it was opened. */
+export function staleDeletionMessage({ occurrence }: EventView) {
+  return occurrence
+    ? "Another wall display changed this series. Review the current occurrence before confirming deletion."
+    : "Another wall display changed this event. Review the current event before confirming deletion.";
+}
+
+/**
+ * The content of a deletion confirmation's current-event panel: what will be removed, as it is now. A stale change
+ * reply carries the same content (browser/change-reply.ts).
+ */
+export function deletionPanel(view: EventView) {
+  return `<h2>${escapeHtml(shownDetails(view).title)}</h2>
+      ${eventDetails(view)}
+      <p>${view.occurrence ? "This removes only this occurrence. Every other occurrence of the series stays." : "This removes only this event."}</p>`;
+}
+
 /**
  * The confirmation that names what will be removed: a single event, or one occurrence of a series, which is
  * cancelled while the rest of its series stays.
@@ -258,15 +275,10 @@ export function wallEventDeletionPage(view: EventView, { stale = false } = {}) {
   const { event, month, occurrence } = view;
   const back = viewUrl(wallEventDetailsPath, view);
   const action = viewUrl(wallEventDeletePath, view, occurrence && "occurrence");
-  const changed = occurrence
-    ? "Another wall display changed this series. Review the current occurrence before confirming deletion."
-    : "Another wall display changed this event. Review the current event before confirming deletion.";
   return adminPage(occurrence ? "Delete this occurrence" : "Delete event", `
-    ${mutationError(stale ? changed : undefined)}
+    ${mutationError(stale ? staleDeletionMessage(view) : undefined)}
     <div ${wallHooks.reviewedEvent}>
-      <h2>${escapeHtml(shownDetails(view).title)}</h2>
-      ${eventDetails(view)}
-      <p>${occurrence ? "This removes only this occurrence. Every other occurrence of the series stays." : "This removes only this event."}</p>
+      ${deletionPanel(view)}
     </div>
     ${mutationStatus(month)}
     <form method="post" action="${action}" ${wallHooks.eventMutation}="Deleting" hidden>
@@ -457,6 +469,16 @@ export function occurrenceFields(view: OccurrenceView): EventFields {
 }
 
 /**
+ * The content of the occurrence form's current-event panel: the occurrence as it is now. A stale change reply
+ * carries the same content (browser/change-reply.ts).
+ */
+export function currentOccurrencePanel(view: OccurrenceView) {
+  return `<h2>Current occurrence</h2>
+        <p><strong>${escapeHtml(shownDetails(view).title)}</strong></p>
+        ${eventDetails(view)}`;
+}
+
+/**
  * The occurrence form: it changes one occurrence of a series and leaves the rest of the series as it is. The
  * event type and the event timezone stay the series', so the form has no control for either, and it has no
  * recurrence control: those are the series'.
@@ -479,9 +501,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
     <p>Only this occurrence changes. The rest of the series stays as it is.</p>
     ${mutationError(error)}
     <div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
-      ${showCurrent ? `<h2>Current occurrence</h2>
-        <p><strong>${escapeHtml(shownDetails(editing).title)}</strong></p>
-        ${eventDetails(editing)}` : ""}
+      ${showCurrent ? currentOccurrencePanel(editing) : ""}
     </div>
     ${mutationStatus(month)}
     <form method="post" action="${viewUrl(wallEventEditPath, editing, "occurrence")}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
@@ -551,6 +571,16 @@ function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
       </fieldset>`;
 }
 
+/**
+ * The content of a single event's current-event panel on its edit form: the event as it is now. A stale change
+ * reply carries the same content (browser/change-reply.ts).
+ */
+export function currentEventPanel(view: EventView) {
+  return `<h2>Current event</h2>
+        <p><strong>${escapeHtml(view.event.title)}</strong></p>
+        ${eventDetails(view)}`;
+}
+
 function eventEditorPage(
   fields: EventFields, month: string,
   { error, showCurrent, editing, entireSeries = false }: EventEditorOptions & { editing?: SeriesView; entireSeries?: boolean },
@@ -566,9 +596,10 @@ function eventEditorPage(
   const isSeries = entireSeries && editing?.event.recurrence !== undefined;
   const heading = !editing ? "Add event" : !entireSeries ? "Edit event" : isSeries ? "Edit entire series" : "Make this repeat";
   const current = !editing ? "" : `<div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
-      ${showCurrent ? `<h2>${isSeries ? "Current series" : "Current event"}</h2>
+      ${!showCurrent ? "" : !entireSeries ? currentEventPanel({ ...editing, occurrence: undefined })
+        : `<h2>${isSeries ? "Current series" : "Current event"}</h2>
         <p><strong>${escapeHtml(editing.event.title)}</strong></p>
-        ${entireSeries ? seriesDetails(editing) : eventDetails({ ...editing, occurrence: undefined })}` : ""}
+        ${seriesDetails(editing)}`}
     </div>`;
   // What saving does: to a series, and to a single event that is to repeat, which has no occurrences to speak of yet.
   const reach = isSeries

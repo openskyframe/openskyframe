@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { setImmediate as settled } from "node:timers/promises";
 import { test } from "node:test";
 import { snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
+import type { ChangeReply } from "../src/browser/change-reply.ts";
 import type { SnapshotEventState } from "../src/browser/snapshot-reply.ts";
 import { connectWallDisplay, type FormState } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
@@ -26,6 +27,9 @@ function snapshotReply(about: { canEdit?: boolean; eventState?: SnapshotEventSta
     revision: "calendar-1", canEdit: true, eventState: "current", ...about,
   };
 }
+
+/** A change reply as the server sends it: the in-memory network hands the wall display the same declared values. */
+const changeReply = (reply: ChangeReply) => reply;
 
 /** What was true at the moment a page was told something. */
 type Moment = {
@@ -284,11 +288,12 @@ test("pressing \"Review current event\" shows the current event and the server's
   network.requests[2].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
   await settled();
   assert.deepEqual(deletionRequests().map((request) => [request.url, request.form]), [[deleteAddress, deletionOf("revision-1")]]);
-  deletionRequests()[0].reply(409, {
+  deletionRequests()[0].reply(409, changeReply({
+    outcome: "stale",
     message: "Another wall display changed this event. Review it before deleting.",
-    currentEvent: "<h2>Dentist at 4 pm</h2>",
+    currentEventHtml: "<h2>Dentist at 4 pm</h2>",
     revision: "revision-2",
-  });
+  }));
   await settled();
 
   // The server's stale refusal has been read: the event as it is now, its message, and the button back to "Delete event".
@@ -376,7 +381,7 @@ for (const [refusal, answer, shows] of [
 test("an applied deletion sends the display to the address the server returned", async () => {
   const { display, network, deletion, moments, deletionRequests } = await deletingConfirmation();
 
-  deletion.reply(200, { location: "/wall/calendar?month=2027-06&deleted=1" });
+  deletion.reply(200, changeReply({ outcome: "applied", location: "/wall/calendar?month=2027-06&deleted=1" }));
   await settled();
 
   assert.deepEqual(told(moments).slice(3), ["hide", "go to /wall/calendar?month=2027-06&deleted=1"]);
@@ -415,7 +420,7 @@ const cannotDeleteNow = "This event cannot be deleted right now.";
 /** A delete confirmation whose deletion the server has just refused: deleting is enabled and the error line carries the message. */
 async function refusedDeletion() {
   const deleting = await deletingConfirmation();
-  deleting.deletion.reply(400, { message: cannotDeleteNow });
+  deleting.deletion.reply(400, changeReply({ outcome: "invalid", message: cannotDeleteNow }));
   await settled();
   assert.deepEqual(deleting.form.shown, { ...deletingAllowed, error: cannotDeleteNow });
   return deleting;
@@ -461,7 +466,7 @@ test("a deletion answered as applied after the offline signal sends the wall dis
   assert.equal(moments.at(-1)?.told, "show form");
   assert.equal(moments.at(-1)?.markedDisconnected, true);
 
-  deletion.reply(200, { location: "/wall/calendar?month=2027-06&deleted=1" });
+  deletion.reply(200, changeReply({ outcome: "applied", location: "/wall/calendar?month=2027-06&deleted=1" }));
   await settled();
 
   assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-06&deleted=1"]);
@@ -647,11 +652,12 @@ test("the occurrence cancellation is sent by fetch as the delete confirmation of
   assert.equal(new URLSearchParams(deletionRequests()[0].form).has("password"), false);
 
   // A stale refusal shows the occurrence as it is now, and the next cancellation carries the series' new revision.
-  deletionRequests()[0].reply(409, {
+  deletionRequests()[0].reply(409, changeReply({
+    outcome: "stale",
     message: "Another wall display changed this series. Review the current occurrence before confirming deletion.",
-    currentEvent: "<h2>Dentist at 4 pm</h2>",
+    currentEventHtml: "<h2>Dentist at 4 pm</h2>",
     revision: "revision-2",
-  });
+  }));
   await settled();
   assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
   assert.deepEqual(form.shown, {

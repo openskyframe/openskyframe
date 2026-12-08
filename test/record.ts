@@ -1,5 +1,6 @@
-// Records the wall pages and snapshot replies again from the renderings the comparison in wall-contract.test.ts
-// uses. Run it with `npm run record` after changing wall page markup on purpose: the diff of test/recorded/ is the review.
+// Records the wall pages, the snapshot replies and the change replies again from the renderings the comparison in
+// wall-contract.test.ts uses. Run it with `npm run record` after changing wall page markup or a reply on purpose:
+// the diff of test/recorded/ is the review.
 // It also records the schema of a new household database after all migrations, which schema-version.test.ts
 // compares: run it after adding a migration. A migration that has been merged never changes.
 import { newDatabaseDump, writeSchemaRecording } from "./database-recording.ts";

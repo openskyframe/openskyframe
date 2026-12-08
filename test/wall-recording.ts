@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-/** Where the wall pages and snapshot replies are recorded, byte for byte. */
+/** Where the wall pages, the snapshot replies and the change replies are recorded, byte for byte. */
 export const recorded = new URL("./recorded/", import.meta.url);
 
-/** The command that records the wall pages and snapshot replies again from the renderings. The comparison never writes. */
+/** The command that records the wall pages and both kinds of reply again from the renderings. The comparison never writes. */
 export const recordCommand = "npm run record";
 
-const extensions = { "wall-pages/": ".html", "snapshot-replies/": ".json" } as const;
+const extensions = { "wall-pages/": ".html", "snapshot-replies/": ".json", "change-replies/": ".json" } as const;
 type Kind = keyof typeof extensions;
 
 export function recordedFiles(directory: URL, kind: Kind) {
@@ -26,8 +26,11 @@ export function assertRecorded(directory: URL, kind: Kind, renderings: Record<st
 }
 
 /** Writes every rendering to its recorded file, and removes a recorded file that no rendering produces any more. */
-export function writeRecording(directory: URL, renderings: { pages: Record<string, string>; replies: Record<string, string> }) {
-  for (const [kind, texts] of [["wall-pages/", renderings.pages], ["snapshot-replies/", renderings.replies]] as const) {
+export function writeRecording(
+  directory: URL, renderings: { pages: Record<string, string>; replies: Record<string, string>; changeReplies: Record<string, string> },
+) {
+  const kinds = [["wall-pages/", renderings.pages], ["snapshot-replies/", renderings.replies], ["change-replies/", renderings.changeReplies]] as const;
+  for (const [kind, texts] of kinds) {
     const folder = new URL(kind, directory);
     mkdirSync(folder, { recursive: true });
     const wanted = new Set(Object.keys(texts).map((name) => name + extensions[kind]));

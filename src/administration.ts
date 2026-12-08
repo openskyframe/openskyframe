@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
+import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
   changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
@@ -10,8 +11,9 @@ import {
 } from "./browser/wall-addresses.ts";
 import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
-  editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage, occurrenceFields, readEventFields,
-  readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, validateEvent, wallEventDeletionPage, wallEventDetailsPage,
+  currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
+  occurrenceFields, readEventFields, readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, staleDeletionMessage,
+  validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
@@ -65,6 +67,11 @@ function serveStylesheet(request: Request) {
   const known = (request.headers.get("if-none-match") ?? "").split(",").map((validator) => validator.trim().replace(/^W\//, ""));
   if (known.includes(stylesheetValidator) || known.includes("*")) return new Response(null, { status: 304, headers: styleHeaders });
   return new Response(stylesheet, { headers: { ...styleHeaders, "Content-Type": "text/css; charset=utf-8" } });
+}
+
+/** The reply to a change the wall display's script sent, with the status of its outcome. */
+function changeReply(reply: ChangeReply) {
+  return Response.json(reply, { status: changeReplyStatus[reply.outcome], headers });
 }
 
 /** The header that tells a wait in whole seconds, for a reply that says to try again. */
@@ -364,15 +371,18 @@ export function openAdministration({
     return wallHtml(adminPage(title, `<a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), status);
   }
 
-  function restrictedEvent(month: string) {
-    return unavailableEvent("Event details are unavailable", 403, month);
+  function restrictedEvent(month: string, sentByScript: boolean) {
+    return sentByScript ? changeReply({ outcome: "not-permitted" }) : unavailableEvent("Event details are unavailable", 403, month);
   }
 
   /**
    * The answer to a request about what is not there. It names what was asked about: the entire series, one
    * occurrence, which a request names by its date, or an event.
    */
-  function missingEvent(month: string, asked: Pick<SavedEventRequest, "occurrenceDate" | "scope"> = { occurrenceDate: null, scope: null }) {
+  function missingEvent(
+    month: string, asked: Pick<SavedEventRequest, "occurrenceDate" | "scope" | "sentByScript">,
+  ) {
+    if (asked.sentByScript) return changeReply({ outcome: "missing" });
     const subject = asked.scope === changeScopes.series ? "Series" : asked.occurrenceDate !== null ? "Occurrence" : "Event";
     return unavailableEvent(`${subject} no longer available`, 404, month);
   }
@@ -383,7 +393,8 @@ export function openAdministration({
         <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
   }
 
-  function readOnlyCalendar(month: string) {
+  function readOnlyCalendar(month: string, sentByScript: boolean) {
+    if (sentByScript) return changeReply({ outcome: "not-permitted" });
     return html(adminPage("Calendar is read-only", `<p><a href="${wallCalendarUrl(month)}">Return to calendar</a></p>`), 403);
   }
 
@@ -402,7 +413,7 @@ export function openAdministration({
     const today = calendarDateFormat(timezone).format(new Date());
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const month = calendarMonth(form ? form.get(wallFormFields.month) : url.searchParams.get("month"), today);
-    if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(month);
+    if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(month, false);
 
     if (!form) {
       const date = today.startsWith(month) ? today : month + "-01";
@@ -422,7 +433,7 @@ export function openAdministration({
 
     const { event, calendarDate } = validated;
     const result = store.createWallEvent(display, event);
-    if (result === "denied") return readOnlyCalendar(month);
+    if (result === "denied") return readOnlyCalendar(month, false);
     if (result === "conflict") {
       fields.requestId = randomUUID();
       return wallHtml(newEventPage(fields, month,
@@ -486,6 +497,26 @@ export function openAdministration({
 
   type WallEventChange = ReturnType<typeof store.updateWallEvent>;
 
+  /**
+   * Whether a request is a change the wall display's script sends: a single event's edit or deletion, the
+   * occurrence form or the occurrence cancellation, posted asking for JSON. The pages about an entire series are
+   * posted by the browser, and a post that names that scope is answered with a page whatever it asks for.
+   */
+  function sendsChangeFromScript(request: Request, form: URLSearchParams | undefined) {
+    return form !== undefined && request.headers.get("accept") === "application/json"
+      && namedOnce(form.getAll(wallFormFields.scope)) !== changeScopes.series;
+  }
+
+  /**
+   * The answer to a change to what is at another revision now: the stale page, or to the wall display's script
+   * what that page shows, which is its message, the content of its current-event panel and the revision now.
+   */
+  function staleChange(opened: SavedEventRequest, revision: string, shown: { message: string; panel: string; page: string }) {
+    return opened.sentByScript
+      ? changeReply({ outcome: "stale", message: shown.message, currentEventHtml: shown.panel.trim(), revision })
+      : wallHtml(shown.page, 409);
+  }
+
   interface SavedEventRequest {
     display: string;
     timezone: string;
@@ -499,6 +530,12 @@ export function openAdministration({
      */
     scope: string | null;
     form?: URLSearchParams;
+    /**
+     * Whether the wall display's script sent this change: a post that asks for JSON and does not say that it
+     * reaches an entire series. Whatever becomes of it, it is answered with a change reply. Every other request is
+     * answered with a page or a redirect, as the browser's own post of the same form is.
+     */
+    sentByScript: boolean;
     // Issues the receipt for an applied change and sends the display to the calendar that shows it.
     respondWithReceipt(month: string, kind: EventReceiptKind): Response;
   }
@@ -510,17 +547,17 @@ export function openAdministration({
     const month = calendarMonth(url.searchParams.get("month"), calendarDateFormat(timezone).format(new Date()));
     const id = url.searchParams.get("event") ?? "";
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
-    const acceptsJson = request.headers.get("accept") === "application/json";
+    const sentByScript = sendsChangeFromScript(request, form);
     const occurrenceDate = url.searchParams.get(occurrenceParameter);
     const scope = namedOnce(form ? form.getAll(wallFormFields.scope) : url.searchParams.getAll(scopeParameter));
     const access = store.readWallEvent(display, id, occurrenceDate);
-    if (access.status === "unpaired") return form ? restrictedEvent(month) : redirect(wallPairingPath);
-    if (access.status === "restricted") return restrictedEvent(month);
+    if (access.status === "unpaired") return form ? restrictedEvent(month, sentByScript) : redirect(wallPairingPath);
+    if (access.status === "restricted") return restrictedEvent(month, sentByScript);
     return respond({
-      display, timezone, month, id, occurrenceDate, scope, form,
+      display, timezone, month, id, occurrenceDate, scope, form, sentByScript,
       respondWithReceipt(receiptMonth, kind) {
         const location = issueEventReceipt(display, receiptMonth, kind);
-        return acceptsJson ? Response.json({ location }, { headers }) : redirect(location);
+        return sentByScript ? changeReply({ outcome: "applied", location }) : redirect(location);
       },
     }, access);
   }
@@ -561,8 +598,8 @@ export function openAdministration({
     { makesSeries = false } = {},
   ) {
     return (opened: SavedEventRequest, access: StoredWallEvent) => {
-      const { timezone, month, occurrenceDate, scope, form } = opened;
-      if (!access.canEdit) return readOnlyCalendar(month);
+      const { timezone, month, occurrenceDate, scope, form, sentByScript } = opened;
+      if (!access.canEdit) return readOnlyCalendar(month, sentByScript);
       if (access.status === "missing") return missingEvent(month, opened);
       const { event } = access;
       const current = { event, householdTimezone: timezone, month };
@@ -585,9 +622,13 @@ export function openAdministration({
   }
 
   // The response to a change the store did not apply, given how this route shows an event that changed since it was read.
-  function refusedChange<View extends Pick<EventView, "event" | "month">>(result: WallEventChange, current: View, staleRevision: (current: View) => Response) {
-    if (result.status === "denied") return readOnlyCalendar(current.month);
-    if (result.status === "missing") return missingEvent(current.month, { occurrenceDate: null, scope: current.event.recurrence ? changeScopes.series : null });
+  function refusedChange<View extends Pick<EventView, "event" | "month">>(
+    result: WallEventChange, current: View, staleRevision: (current: View) => Response, sentByScript: boolean,
+  ) {
+    if (result.status === "denied") return readOnlyCalendar(current.month, sentByScript);
+    if (result.status === "missing") {
+      return missingEvent(current.month, { occurrenceDate: null, scope: current.event.recurrence ? changeScopes.series : null, sentByScript });
+    }
     if (result.status === "stale") return staleRevision({ ...current, event: result.event });
     return undefined;
   }
@@ -599,17 +640,24 @@ export function openAdministration({
   function refusedOccurrenceChange(
     result: WallEventChange, opened: SavedEventRequest, staleRevision: (current: OccurrenceView) => Response,
   ) {
-    const { display, timezone, month, id, occurrenceDate } = opened;
-    if (result.status === "denied") return readOnlyCalendar(month);
+    const { display, timezone, month, id, occurrenceDate, sentByScript } = opened;
+    if (result.status === "denied") return readOnlyCalendar(month, sentByScript);
     if (result.status === "missing") return missingEvent(month, opened);
     if (result.status !== "stale") return undefined;
     const access = store.readWallEvent(display, id, occurrenceDate);
-    if (access.status === "unpaired" || access.status === "restricted") return restrictedEvent(month);
-    if (!access.canEdit) return readOnlyCalendar(month);
+    if (access.status === "unpaired" || access.status === "restricted") return restrictedEvent(month, sentByScript);
+    if (!access.canEdit) return readOnlyCalendar(month, sentByScript);
     const date = occurrenceDate ?? "";
     const occurrence = access.status === "visible" ? occurrenceOn(access.event, date) : undefined;
     if (access.status === "missing" || !occurrence) return missingEvent(month, opened);
     return staleRevision({ event: access.event, householdTimezone: timezone, month, occurrence: { date, ...occurrence } });
+  }
+
+  /** The answer to a deletion or a cancellation whose event, or whose occurrence's series, is at another revision now. */
+  function staleDeletion(opened: SavedEventRequest, changed: EventView) {
+    return staleChange(opened, changed.event.revision, {
+      message: staleDeletionMessage(changed), panel: deletionPanel(changed), page: wallEventDeletionPage(changed, { stale: true }),
+    });
   }
 
   /** Cancels one occurrence: the series is otherwise untouched, and no password is asked for. */
@@ -617,7 +665,7 @@ export function openAdministration({
     const { display, id, month, form, respondWithReceipt } = opened;
     if (!form) return wallHtml(wallEventDeletionPage(current));
     const revision = form.get(wallFormFields.revision) ?? "";
-    const staleRevision = (changed: OccurrenceView) => wallHtml(wallEventDeletionPage(changed, { stale: true }), 409);
+    const staleRevision = (changed: OccurrenceView) => staleDeletion(opened, changed);
     if (revision !== current.event.revision) return staleRevision(current);
     const result = store.changeWallOccurrence(display, id, revision, { occurrenceDate: current.occurrence.date });
     return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(month, "occurrence cancelled");
@@ -631,14 +679,19 @@ export function openAdministration({
 
     const fields = { ...readEventFields(form, timezone), kind: event.kind, timezone: event.timezone ?? timezone };
     const revision = form.get(wallFormFields.revision) ?? "";
-    const staleRevision = (changed: OccurrenceView) => wallHtml(editOccurrencePage(fields, changed, {
-      error: "Another wall display changed this series. Review the current occurrence before saving your changes.",
-      showCurrent: true,
-    }), 409);
+    const staleRevision = (changed: OccurrenceView) => {
+      const message = "Another wall display changed this series. Review the current occurrence before saving your changes.";
+      return staleChange(opened, changed.event.revision, {
+        message, panel: currentOccurrencePanel(changed), page: editOccurrencePage(fields, changed, { error: message, showCurrent: true }),
+      });
+    };
     if (revision !== event.revision) return staleRevision(current);
     // The form was filled from the occurrence as it is now, at the revision just checked, and is read with it.
     const validated = validateEvent(fields, timezone, { form: "occurrence", saved: event, filledFrom: occurrence });
-    if ("error" in validated) return wallHtml(editOccurrencePage(fields, current, { error: validated.error }), 400);
+    if ("error" in validated) {
+      return opened.sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
+        : wallHtml(editOccurrencePage(fields, current, { error: validated.error }), 400);
+    }
     const { startsAt, endsAt, title, notes, location } = validated.event;
     const receiptMonth = validated.calendarDate.slice(0, 7);
     // Saving an unchanged occurrence stores nothing: the occurrence keeps following the series, or stays the
@@ -671,7 +724,7 @@ export function openAdministration({
       return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status, authorized.headers);
     }
     const result = store.deleteWallEvent(display, id, revision);
-    return refusedChange(result, current, staleRevision) ?? respondWithReceipt(month, "series deleted");
+    return refusedChange(result, current, staleRevision, false) ?? respondWithReceipt(month, "series deleted");
   };
 
   /**
@@ -732,34 +785,40 @@ export function openAdministration({
       return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status, authorized.headers);
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
-    return refusedChange(result, current, staleRevision) ?? receipt();
+    return refusedChange(result, current, staleRevision, false) ?? receipt();
   };
 
-  const deleteWallEvent = changingWallEvent(({ display, id, month, form, respondWithReceipt }, current) => {
+  const deleteWallEvent = changingWallEvent((opened, current) => {
+    const { display, id, month, form, sentByScript, respondWithReceipt } = opened;
     if (!form) return wallHtml(wallEventDeletionPage(current));
     const result = store.deleteWallEvent(display, id, form.get(wallFormFields.revision) ?? "");
-    return refusedChange(result, current, (changed) => wallHtml(wallEventDeletionPage(changed, { stale: true }), 409))
-      ?? respondWithReceipt(month, "deleted");
+    return refusedChange(result, current, (changed) => staleDeletion(opened, changed), sentByScript) ?? respondWithReceipt(month, "deleted");
   }, cancelWallOccurrence, deleteWallSeries);
 
-  const editWallEvent = changingWallEvent(({ display, timezone, month, form, respondWithReceipt }, current) => {
+  const editWallEvent = changingWallEvent((opened, current) => {
+    const { display, timezone, month, form, sentByScript, respondWithReceipt } = opened;
     if (!supportsEventEditing(current.event)) return editingUnavailable(month);
     if (!form) return wallHtml(editEventPage(savedEventFields(current.event, timezone), current));
 
     const fields = readEventFields(form, timezone);
     const revision = form.get(wallFormFields.revision) ?? "";
-    const staleRevision = (changed: EventView) => wallHtml(editEventPage(fields, changed, {
-      error: "Another wall display changed this event. Review the current event before saving your changes.",
-      showCurrent: true,
-    }), 409);
+    const staleRevision = (changed: EventView) => {
+      const message = "Another wall display changed this event. Review the current event before saving your changes.";
+      return staleChange(opened, changed.event.revision, {
+        message, panel: currentEventPanel(changed), page: editEventPage(fields, changed, { error: message, showCurrent: true }),
+      });
+    };
     if (revision !== current.event.revision) return staleRevision(current);
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const { event } = current;
     const validated = validateEvent(fields, timezone, { form: "edit", saved: event, filledFrom: event.kind === "timed" ? event : undefined });
-    if ("error" in validated) return wallHtml(editEventPage(fields, current, { error: validated.error }), 400);
+    if ("error" in validated) {
+      return sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
+        : wallHtml(editEventPage(fields, current, { error: validated.error }), 400);
+    }
     const result = store.updateWallEvent(display, validated.event, revision);
-    return refusedChange(result, current, staleRevision) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
+    return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
   }, editWallOccurrence, editWallSeries, { makesSeries: true });
 
   async function handleWall(request: Request, url: URL) {
@@ -797,6 +856,10 @@ export function openAdministration({
       if (!household || !paired) {
         if (household && display && !store.displays.pendingCode(display)
           && request.method === "GET" && !refreshingSnapshot) return redirect(wallPairingPath);
+        // A change the wall display's script sent is told so in the reply it reads.
+        if (savedEventHandler && request.method === "POST" && sendsChangeFromScript(request, new URLSearchParams(await request.text()))) {
+          return changeReply({ outcome: "not-permitted" });
+        }
         return wallHtml(adminPage("Display access required",
           `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
       }
