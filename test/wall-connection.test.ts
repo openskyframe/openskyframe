@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { invalidationKey, snapshotKey, snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
-import { connectWallDisplay, type DisconnectedScreen, type MonthView } from "../src/browser/wall-connection.ts";
+import { connectWallDisplay, type DisconnectedScreen, type MonthView, type WallClock } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const day = 24 * 60 * 60 * 1000;
@@ -29,10 +29,14 @@ type Moment = {
   requests: number;
 };
 
-/** A wall display with nothing kept, whose clock reads `now`. Every page opened on it shares its storage and clock. */
+/**
+ * A wall display with nothing kept, whose clock reads `now`. Every page opened on it shares its storage and its
+ * clock, unless the test gives a disconnected calendar page a clock that reads differently.
+ */
 function wallDisplay(now = noon) {
   const storage = inMemoryStorage();
   const clock = inMemoryClock(now);
+  const displayClock = clock;
   // What any page of this display, or a test, sees in storage.
   const snapshots = snapshotStore({ storage, lock: storage.lock, now: clock.now });
 
@@ -66,7 +70,7 @@ function wallDisplay(now = noon) {
 
   // #34: the disconnected calendar page.
   /** Opens the disconnected calendar page at the address for `month`, with the server not answering until the test says so. */
-  function openDisconnectedPage(month: string | null = "2027-06") {
+  function openDisconnectedPage(month: string | null = "2027-06", clock: WallClock = displayClock) {
     const network = inMemoryNetwork(clock);
     const moments: (Moment & { screen: DisconnectedScreen | undefined })[] = [];
     const page = inMemoryPage({ kind: "disconnected", month }, (told) => moments.push({
@@ -793,6 +797,29 @@ test("a disconnected calendar page does not treat its clock set back by one seco
 
   assert.deepEqual(moments.map((each) => each.told), [showJune]);
   assert.deepEqual(page.screen(), juneScreen);
+});
+
+test("two disconnected calendar pages of one wall display whose clocks differ by a millisecond both show the snapshot after each has checked it", async () => {
+  const display = await displayWithSnapshot();
+  const first = display.openDisconnectedPage();
+  await settled();
+  assert.equal(display.snapshots.lastKept()?.checkedAt, noon);
+
+  // The second page's clock reads a millisecond before the check the first page has just recorded.
+  const second = display.openDisconnectedPage("2027-06", display.clock.readingBehind(1));
+  await settled();
+
+  assert.deepEqual(second.moments.map((each) => each.told), [showJune]);
+  assert.deepEqual(second.page.screen(), juneScreen);
+  assert.equal(display.snapshots.lastKept()?.checkedAt, noon);
+
+  display.clock.advance(60_000);
+  await settled();
+  assert.deepEqual(first.moments.map((each) => each.told), [showJune]);
+  assert.deepEqual(first.page.screen(), juneScreen);
+  assert.deepEqual(second.moments.map((each) => each.told), [showJune]);
+  assert.deepEqual(second.page.screen(), juneScreen);
+  assert.equal(display.snapshots.lastKept()?.checkedAt, noon + 60_000);
 });
 
 test("each check of a disconnected calendar snapshot records when it looked, so a clock set back while no page was open loses the snapshot", async () => {

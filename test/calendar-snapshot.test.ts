@@ -103,12 +103,45 @@ test("a snapshot from an older request does not replace one from a newer request
   assert.equal(store.read()?.calendarHtml, "<table>Newer</table>");
 });
 
-test("when the clock has gone back since the last check, the stored snapshot is cleared and nothing is stored", async () => {
+for (const behind of [1, 1_000]) {
+  test(`a snapshot last checked ${behind} ms after what the wall display's clock now reads is still read`, async () => {
+    const { clock, store } = wallDisplay(noon);
+    await store.keep(snapshot("<table>Dentist</table>", noon), noon - 50);
+
+    // Another page of the display, whose clock reads a moment earlier, or a clock set back by no more than the tolerance.
+    clock.now = noon - behind;
+
+    assert.equal(store.read()?.calendarHtml, "<table>Dentist</table>");
+  });
+
+  test(`a newer snapshot is kept when the last check was ${behind} ms after what the wall display's clock now reads`, async () => {
+    const { clock, store } = wallDisplay(noon);
+    await store.keep(snapshot("<table>Dentist</table>", noon), noon - 2_000);
+
+    clock.now = noon - behind;
+    assert.equal(await store.keep(snapshot("<table>Busy</table>", noon), noon - 1_500), true);
+
+    assert.equal(store.read()?.calendarHtml, "<table>Busy</table>");
+    // The latest check stays on record, so that a clock set back a little at a time is still found out.
+    assert.equal(store.lastKept()?.checkedAt, noon);
+  });
+}
+
+test("a snapshot last checked more than a second after what the wall display's clock now reads is not read", async () => {
   const { clock, store } = wallDisplay(noon);
   await store.keep(snapshot("<table>Dentist</table>", noon), noon - 50);
 
-  clock.now = noon - 20;
-  assert.equal(await store.keep(snapshot("<table>Busy</table>", noon), noon - 30), false);
+  clock.now = noon - 1_001;
+
+  assert.equal(store.read(), undefined);
+});
+
+test("when the clock has gone back more than a second since the last check, the stored snapshot is cleared and nothing is stored", async () => {
+  const { clock, store } = wallDisplay(noon);
+  await store.keep(snapshot("<table>Dentist</table>", noon), noon - 2_000);
+
+  clock.now = noon - 1_001;
+  assert.equal(await store.keep(snapshot("<table>Busy</table>", noon), noon - 1_500), false);
 
   assert.equal(store.lastKept(), undefined);
   clock.now = noon + 1_000;
