@@ -1,6 +1,7 @@
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
 import {
-  wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl, wallScriptPath,
+  changeScopes, wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl,
+  wallScriptPath,
 } from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { monthsWithoutOccurrenceMessage } from "./browser/recurrence-fields.ts";
@@ -9,7 +10,7 @@ import {
   type RecurrenceFields,
 } from "./event-timing.ts";
 import { householdTimezones } from "./household.ts";
-import type { NativeEvent, SavedNativeEvent } from "./native-calendar.ts";
+import type { NativeEvent, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;
@@ -95,35 +96,63 @@ export interface EventView {
   event: SavedNativeEvent;
   householdTimezone: string;
   month: string;
-  /** For a series, the occurrence the wall display asked about: the date that identifies it, and its own start and end. */
-  occurrence?: { date: string; startsAt: string; endsAt: string };
+  /**
+   * For a series, the occurrence the wall display asked about: the date that identifies it, its own start and end,
+   * and for a changed occurrence the replacement they were taken from.
+   */
+  occurrence?: { date: string; startsAt: string; endsAt: string; replacement?: OccurrenceReplacement };
 }
 
-function eventDetails({ event, householdTimezone, occurrence }: EventView) {
+/** A view of one occurrence of a series. */
+export type OccurrenceView = EventView & { occurrence: NonNullable<EventView["occurrence"]> };
+
+/** The title, notes and location that are shown: a changed occurrence's own, and otherwise its event's. */
+function shownDetails({ event, occurrence }: EventView) {
+  return occurrence?.replacement ?? event;
+}
+
+function eventDetails(view: EventView) {
+  const { event, householdTimezone, occurrence } = view;
   // An occurrence is shown with its own date and time, and with the recurrence rule of its series in words.
   const { startsAt, endsAt } = occurrence ?? event;
   const rule = occurrence ? recurrenceRuleText(event, householdTimezone) : undefined;
+  const { location, notes } = shownDetails(view);
   return `<p>Native calendar</p>
     <p>${escapeHtml(eventTimingText({ kind: event.kind, startsAt, endsAt }, householdTimezone))}</p>${rule ? `
-    <p>${escapeHtml(rule)}</p>` : ""}
+    <p>${escapeHtml(rule)}</p>` : ""}${occurrence?.replacement ? `
+    <p>This occurrence was changed and differs from the series.</p>` : ""}
     ${event.kind === "timed" ? `<p>Event timezone: ${escapeHtml(event.timezone ?? householdTimezone)}</p>` : ""}
-    ${event.location ? `<p>Location: ${escapeHtml(event.location)}</p>` : ""}
-    ${event.notes ? `<p style="white-space:pre-wrap">${escapeHtml(event.notes)}</p>` : ""}`;
+    ${location ? `<p>Location: ${escapeHtml(location)}</p>` : ""}
+    ${notes ? `<p style="white-space:pre-wrap">${escapeHtml(notes)}</p>` : ""}`;
+}
+
+/** The address of a page about what a view shows: a single event, or one occurrence of a series by its date. */
+function viewUrl(path: string, { event, month, occurrence }: EventView, scope?: keyof typeof changeScopes) {
+  return escapeHtml(wallEventUrl(path, event.id, month, occurrence?.date, scope));
+}
+
+/**
+ * The actions an occurrence's details offer. The scope of a change to a series is chosen here, before any form
+ * opens: this occurrence, or the entire series.
+ */
+function occurrenceActions(view: EventView) {
+  return `<p class="event-actions"><a href="${viewUrl(wallEventEditPath, view, "occurrence")}">Edit this occurrence</a>
+        <a href="${viewUrl(wallEventEditPath, view, "series")}">Edit entire series</a></p>
+      <p class="event-actions"><a href="${viewUrl(wallEventDeletePath, view, "occurrence")}">Delete this occurrence</a>
+        <a href="${viewUrl(wallEventDeletePath, view, "series")}">Delete entire series</a></p>`;
 }
 
 export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
   const { event, month, occurrence } = view;
-  const edit = wallEventUrl(wallEventEditPath, event.id, month);
-  const deletion = wallEventUrl(wallEventDeletePath, event.id, month);
-  // An occurrence of a series cannot be changed or cancelled yet, so its details offer neither action.
-  const offersChanges = canEdit && !occurrence;
-  return adminPage(escapeHtml(event.title), `
+  const actions = !canEdit ? "" : occurrence ? occurrenceActions(view)
+    : `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${viewUrl(wallEventEditPath, view)}">Edit</a>` : ""}
+        <a href="${viewUrl(wallEventDeletePath, view)}">Delete</a></p>`;
+  return adminPage(escapeHtml(shownDetails(view).title), `
     <div ${wallHooks.eventDetails} ${wallHooks.detailsEvent}="${escapeHtml(event.id)}" ${wallHooks.detailsRevision}="${escapeHtml(event.revision)}"
       ${wallHooks.detailsMonth}="${month}" ${wallHooks.detailsCanEdit}="${canEdit}"${
         occurrence ? ` ${wallHooks.detailsOccurrence}="${escapeHtml(occurrence.date)}"` : ""}>
       ${eventDetails(view)}
-      ${offersChanges ? `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${escapeHtml(edit)}">Edit</a>` : ""}
-        <a href="${escapeHtml(deletion)}">Delete</a></p>` : ""}
+      ${actions}
       <p class="event-actions"><a href="${wallCalendarUrl(month)}">Return to calendar</a></p>
     </div>`, wallScriptPath);
 }
@@ -137,32 +166,42 @@ function mutationStatus(month: string) {
     <noscript><style>form[${wallHooks.eventMutation}][hidden]{display:grid}</style></noscript>`;
 }
 
-function mutationFields(month: string, event?: SavedNativeEvent) {
+/** A form's hidden fields. A form about one occurrence of a series names the occurrence and its scope. */
+function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: EventView["occurrence"]) {
   return `<input type="hidden" name="${wallFormFields.month}" value="${month}">
     ${event ? `<input type="hidden" name="${wallFormFields.revision}" value="${escapeHtml(event.revision)}">
-    <input type="hidden" name="${wallFormFields.event}" value="${escapeHtml(event.id)}">` : ""}`;
+    <input type="hidden" name="${wallFormFields.event}" value="${escapeHtml(event.id)}">` : ""}${occurrence ? `
+    <input type="hidden" name="${wallFormFields.occurrence}" value="${escapeHtml(occurrence.date)}">
+    <input type="hidden" name="${wallFormFields.scope}" value="${changeScopes.occurrence}">` : ""}`;
 }
 
 function mutationError(error?: string) {
   return `<p class="error" role="alert" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
 }
 
+/**
+ * The confirmation that names what will be removed: a single event, or one occurrence of a series, which is
+ * cancelled while the rest of its series stays.
+ */
 export function wallEventDeletionPage(view: EventView, { stale = false } = {}) {
-  const { event, month } = view;
-  const back = wallEventUrl(wallEventDetailsPath, event.id, month);
-  const action = wallEventUrl(wallEventDeletePath, event.id, month);
-  return adminPage("Delete event", `
-    ${mutationError(stale ? "Another wall display changed this event. Review the current event before confirming deletion." : undefined)}
+  const { event, month, occurrence } = view;
+  const back = viewUrl(wallEventDetailsPath, view);
+  const action = viewUrl(wallEventDeletePath, view, occurrence && "occurrence");
+  const changed = occurrence
+    ? "Another wall display changed this series. Review the current occurrence before confirming deletion."
+    : "Another wall display changed this event. Review the current event before confirming deletion.";
+  return adminPage(occurrence ? "Delete this occurrence" : "Delete event", `
+    ${mutationError(stale ? changed : undefined)}
     <div ${wallHooks.reviewedEvent}>
-      <h2>${escapeHtml(event.title)}</h2>
+      <h2>${escapeHtml(shownDetails(view).title)}</h2>
       ${eventDetails(view)}
-      <p>This removes only this event.</p>
+      <p>${occurrence ? "This removes only this occurrence. Every other occurrence of the series stays." : "This removes only this event."}</p>
     </div>
     ${mutationStatus(month)}
-    <form method="post" action="${escapeHtml(action)}" ${wallHooks.eventMutation}="Deleting" hidden>
-      ${mutationFields(month, event)}
-      <button class="delete-event" type="submit">Delete event</button>
-      <a class="cancel" href="${escapeHtml(back)}">Cancel</a>
+    <form method="post" action="${action}" ${wallHooks.eventMutation}="Deleting" hidden>
+      ${mutationFields(month, event, occurrence)}
+      <button class="delete-event" type="submit">${occurrence ? "Delete occurrence" : "Delete event"}</button>
+      <a class="cancel" href="${back}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
@@ -184,6 +223,62 @@ export function newEventPage(fields: EventFields, month: string, error?: string)
 
 export function editEventPage(fields: EventFields, editing: EventView, options: EventEditorOptions = {}) {
   return eventEditorPage(fields, editing.month, { ...options, editing });
+}
+
+/**
+ * What the occurrence form holds for an occurrence as it is now: its own start and end in the series' event
+ * timezone, and its own details when it was changed before, or its series' when it was not.
+ */
+export function occurrenceFields(view: OccurrenceView): EventFields {
+  const { event, householdTimezone, occurrence } = view;
+  const { title, location, notes } = shownDetails(view);
+  const timezone = event.timezone ?? householdTimezone;
+  const recurrence = { repeats: "none", weekdays: [], ends: "never", endDate: "", count: "" };
+  return {
+    requestId: "", kind: event.kind, title, location, notes, timezone, recurrence,
+    ...eventTimingFields({ kind: event.kind, startsAt: occurrence.startsAt, endsAt: occurrence.endsAt }, timezone),
+  };
+}
+
+/**
+ * The occurrence form: it changes one occurrence of a series and leaves the rest of the series as it is. The
+ * event type and the event timezone stay the series', so the form has no control for either, and it has no
+ * recurrence control: those are the series'.
+ */
+export function editOccurrencePage(fields: EventFields, editing: OccurrenceView, { error, showCurrent }: EventEditorOptions = {}) {
+  const { event, month, occurrence } = editing;
+  const timing = event.kind === "all-day"
+    ? `<fieldset>
+        <legend>Occurrence date</legend>
+        <label>Date<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>
+      </fieldset>`
+    : `<fieldset>
+        <legend>Occurrence time</legend>
+        <label>Start<input type="datetime-local" name="${wallFormFields.startsAt}" required value="${escapeHtml(fields.startsAt)}"></label>
+        <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>
+        <div class="help">Times are in the series' event timezone, ${escapeHtml(fields.timezone)}.</div>
+      </fieldset>`;
+  return adminPage("Edit this occurrence", `
+    <p>Native calendar</p>
+    <p>Only this occurrence changes. The rest of the series stays as it is.</p>
+    ${mutationError(error)}
+    <div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
+      ${showCurrent ? `<h2>Current occurrence</h2>
+        <p><strong>${escapeHtml(shownDetails(editing).title)}</strong></p>
+        ${eventDetails(editing)}` : ""}
+    </div>
+    ${mutationStatus(month)}
+    <form method="post" action="${viewUrl(wallEventEditPath, editing, "occurrence")}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
+      ${mutationFields(month, event, occurrence)}
+      <div class="event-fields" ${wallHooks.eventDraft}>
+      <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
+      ${timing}
+      <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>
+      <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>
+      </div>
+      <button type="submit">Save occurrence</button>
+      <a class="cancel" href="${viewUrl(wallEventDetailsPath, editing)}">Cancel</a>
+    </form>`, wallScriptPath);
 }
 
 /**

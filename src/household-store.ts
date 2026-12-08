@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { prepareDisplayPairing } from "./display-pairing.ts";
 import type { Period } from "./event-timing.ts";
-import { prepareNativeCalendar, type NativeEvent } from "./native-calendar.ts";
+import { prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent } from "./native-calendar.ts";
 
 interface Household {
   administrator: { passwordHash: string; salt: string };
@@ -61,19 +61,24 @@ export function openHouseholdStore(directory: string) {
       }
     }
 
-    /** The event as a paired wall display may see it. The caller has found the display paired, in the same transaction. */
-    function readEventForPairedDisplay(id: string) {
+    /**
+     * The event as a paired wall display may see it. The caller has found the display paired, in the same
+     * transaction. A series is read with the recurrence exception of the occurrence asked about, when it has one:
+     * the date is the one that identifies the occurrence.
+     */
+    function readEventForPairedDisplay(id: string, occurrenceDate?: string | null) {
       const policy = nativeCalendar.settings();
       if (policy.visibility !== "public") return { status: "restricted" } as const;
       const canEdit = nativeCalendar.wallCanEdit(policy);
-      const event = nativeCalendar.findEvent(id);
-      return event
-        ? { status: "visible", event, canEdit } as const
-        : { status: "missing", canEdit } as const;
+      const stored = nativeCalendar.findEvent(id);
+      if (!stored) return { status: "missing", canEdit } as const;
+      const exception = stored.recurrence && occurrenceDate ? nativeCalendar.findException(id, occurrenceDate) : undefined;
+      const event: SavedNativeEvent = exception ? { ...stored, exceptions: [exception] } : stored;
+      return { status: "visible", event, canEdit } as const;
     }
 
-    function readWallEvent(display: string, id: string) {
-      return displays.paired(display) ? readEventForPairedDisplay(id) : { status: "unpaired" } as const;
+    function readWallEvent(display: string, id: string, occurrenceDate?: string | null) {
+      return displays.paired(display) ? readEventForPairedDisplay(id, occurrenceDate) : { status: "unpaired" } as const;
     }
 
     function changeWallEvent(display: string, id: string, applyChange: () => boolean) {
@@ -91,17 +96,17 @@ export function openHouseholdStore(directory: string) {
     return {
       displays,
       nativeCalendar,
-      readWallCalendar(display: string, period: Period, eventId: string | null) {
+      readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
           return {
             calendar: nativeCalendar.wallView(period),
-            event: eventId === null ? undefined : readEventForPairedDisplay(eventId),
+            event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
       },
-      readWallEvent(display: string, id: string) {
-        return transaction("DEFERRED", () => readWallEvent(display, id));
+      readWallEvent(display: string, id: string, occurrenceDate: string | null) {
+        return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));
       },
       createWallEvent(display: string, event: NativeEvent) {
         // Keep permission checks and insertion together if another server uses this datastore.
@@ -116,6 +121,14 @@ export function openHouseholdStore(directory: string) {
       },
       deleteWallEvent(display: string, id: string, revision: string) {
         return changeWallEvent(display, id, () => nativeCalendar.deleteEvent(id, revision));
+      },
+      /**
+       * Changes or cancels one occurrence of a series that is at the revision given. The caller found the
+       * occurrence in the series at that revision, and a series has one revision for itself and every occurrence,
+       * so the occurrence is still there when the revision is.
+       */
+      changeWallOccurrence(display: string, seriesId: string, revision: string, exception: NativeRecurrenceException) {
+        return changeWallEvent(display, seriesId, () => nativeCalendar.saveException(seriesId, revision, exception));
       },
       household(): Household | undefined {
         const row = read.get();

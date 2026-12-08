@@ -1066,7 +1066,7 @@ test("on a busy-only calendar an occurrence of a series is shown in the month vi
   assert.equal(JSON.parse(snapshot).eventState, "restricted");
 });
 
-test("the details page of an occurrence contains the rule in words and that occurrence's own date and time, and offers no edit or delete action", async (t) => {
+test("the details page of an occurrence contains the rule in words and that occurrence's own date and time", async (t) => {
   const { send, wall, lesson } = await seriesFixture(t);
 
   const details = await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-21`, wall);
@@ -1079,7 +1079,6 @@ test("the details page of an occurrence contains the rule in words and that occu
   assert.doesNotMatch(page, /Jun 10, 2027/);
   assert.match(page, /Bring the blue book/);
   assert.match(page, new RegExp(`${wallHooks.detailsOccurrence}="2027-06-21"`));
-  assert.doesNotMatch(page, />Edit<|>Delete<|events\/edit|events\/delete/);
   assert.match(page, /<a href="\/wall\/calendar\?month=2027-06">Return to calendar<\/a>/);
 });
 
@@ -1130,7 +1129,7 @@ test("a request for a single event's details with occurrence added is answered a
   assert.equal(await withAnotherDate.text(), page);
 });
 
-test("a series cannot be changed or deleted through a single event's edit form or delete confirmation", async (t) => {
+test("an entire series cannot be changed or deleted yet: not through a single event's edit form or delete confirmation, and not at the addresses of the entire-series actions", async (t) => {
   const { send, wall, lesson, directory, app } = await seriesFixture(t);
   const before = storedEvents(directory);
   assert.deepEqual({ ...before.find(({ id }) => id === lesson) }, {
@@ -1145,15 +1144,22 @@ test("a series cannot be changed or deleted through a single event's edit form o
 
   for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
     assert.equal((await send(`${path}?event=${lesson}&month=2027-06`, wall)).status, 404, path);
-    const opened = await send(`${path}?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall);
-    assert.equal(opened.status, 409, path);
-    const page = await opened.text();
-    assert.match(page, /An occurrence of a series cannot be changed or removed here yet\./, path);
-    assert.doesNotMatch(page, /<form/, path);
-    for (const [occurrence, status] of [["", 404], ["&occurrence=2027-06-14", 409]] as const) {
+    for (const scope of ["", "&scope=series", "&scope=everything"]) {
+      const opened = await send(`${path}?event=${lesson}&month=2027-06&occurrence=2027-06-14${scope}`, wall);
+      assert.equal(opened.status, 409, path + scope);
+      const page = await opened.text();
+      assert.match(page, /An entire series cannot be changed or deleted here yet\./, path + scope);
+      assert.doesNotMatch(page, /<form/, path + scope);
+    }
+    // Posted with no scope, with the scope of the entire series, and with that scope under the address of one occurrence.
+    for (const [occurrence, status, scope] of [
+      ["", 404, undefined], ["&occurrence=2027-06-14", 409, undefined], ["&occurrence=2027-06-14&scope=series", 409, "series"],
+      ["&occurrence=2027-06-14&scope=occurrence", 409, "series"],
+    ] as const) {
       for (const accept of ["text/html", "application/json"]) {
         const posted = await app.handle(new Request(`${origin}${path}?event=${lesson}&month=2027-06${occurrence}`, {
-          method: "POST", headers: { Origin: origin, Cookie: wall, Accept: accept }, body: new URLSearchParams(change),
+          method: "POST", headers: { Origin: origin, Cookie: wall, Accept: accept },
+          body: new URLSearchParams({ ...change, ...(scope ? { scope } : {}) }),
         }));
         const body = await posted.text();
         assert.equal(posted.status, status, `${path}${occurrence} as ${accept}`);
@@ -1161,6 +1167,7 @@ test("a series cannot be changed or deleted through a single event's edit form o
         assert.doesNotMatch(body, /"location"|Another wall display changed this event/, `${path}${occurrence} as ${accept}`);
         // The series is as it was after each post: its timing, its title and the four columns of its recurrence rule.
         assert.deepEqual(storedEvents(directory), before, `${path}${occurrence} as ${accept}`);
+        assert.deepEqual(storedExceptions(directory), [], `${path}${occurrence} as ${accept}`);
       }
     }
   }
@@ -1374,4 +1381,265 @@ test("package.json has no dependencies field", async () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
   assert.equal(Object.hasOwn(manifest, "dependencies"), false);
+});
+
+// --- One occurrence of a series (#63) ---
+
+/** Every recurrence exception the household has stored, in the order of their series and dates. */
+function storedExceptions(directory: string) {
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  try {
+    return database.prepare(`
+      SELECT series_id, original_date, cancelled, starts_at, ends_at, title, notes, location
+      FROM native_calendar_recurrence_exceptions ORDER BY series_id, original_date
+    `).all().map((row) => ({ ...row }));
+  } finally {
+    database.close();
+  }
+}
+
+/** Every link of a page: its accessible name, which is its text, and its address. */
+function linksOf(page: string) {
+  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>/g), ([, href, name]) => ({ name, href: href.replaceAll("&amp;", "&") }));
+}
+
+function seriesRevision(page: string) {
+  const revision = page.match(new RegExp(`${wallHooks.detailsRevision}="([^"]+)"`))?.[1];
+  assert.ok(revision);
+  return revision;
+}
+
+type SeriesFixture = Awaited<ReturnType<typeof seriesFixture>>;
+
+function occurrenceAddresses(lesson: string, date: string, month = "2027-06") {
+  const occurrence = `event=${lesson}&month=${month}&occurrence=${date}`;
+  return {
+    details: `/wall/events/view?${occurrence}`,
+    edit: `/wall/events/edit?${occurrence}&scope=occurrence`,
+    cancel: `/wall/events/delete?${occurrence}&scope=occurrence`,
+  };
+}
+
+/** What the occurrence form of the lesson on a date posts as the server rendered it: every field it holds, by name. */
+async function openOccurrenceForm({ send, wall, lesson }: SeriesFixture, date: string, display = wall) {
+  const opened = await send(occurrenceAddresses(lesson, date).edit, display);
+  assert.equal(opened.status, 200, date);
+  const page = await opened.text();
+  const fields = Object.fromEntries(Array.from(page.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g), ([, name, value]) => [name, value]));
+  fields.notes = page.match(/<textarea name="notes"[^>]*>\n([^<]*)<\/textarea>/)?.[1] ?? "";
+  return { page, path: eventForm(page).path, fields };
+}
+
+/** Changes the lesson's occurrence on a date from a wall display, at the revision the series has now. */
+async function changeOccurrence(fixture: SeriesFixture, date: string, change: Record<string, string>, display = fixture.wall) {
+  const { path, fields } = await openOccurrenceForm(fixture, date, display);
+  return fixture.post(path, { ...fields, ...change }, display);
+}
+
+/** Cancels the occurrence of a series on a date from a wall display, at the revision the series has now. */
+async function cancelOccurrence({ send, post, wall }: SeriesFixture, series: string, date: string, display = wall) {
+  const confirmation = await (await send(occurrenceAddresses(series, date).cancel, display)).text();
+  const { path, revision } = eventForm(confirmation);
+  return post(path, { month: "2027-06", event: series, revision, occurrence: date, scope: "occurrence" }, display);
+}
+
+// The lesson of June 17 moved to 6:30 PM on June 18 and held as a recital.
+const recital = { title: "Recital", startsAt: "2027-06-18T18:30", endsAt: "2027-06-18T20:00", location: "Town hall", notes: "Bring the black folder" };
+const storedRecital = {
+  original_date: "2027-06-17", cancelled: 0, starts_at: "2027-06-18T23:30:00.000Z", ends_at: "2027-06-19T01:00:00.000Z",
+  title: "Recital", notes: "Bring the black folder", location: "Town hall",
+};
+
+test("the details page of an occurrence offers \"Edit this occurrence\", \"Edit entire series\" and the same pair for delete as four separate links whose addresses differ by scope, and the details page of a single event is what it was", async (t) => {
+  const { send, wall, lesson, original, setAccess } = await seriesFixture(t);
+  const occurrence = `event=${lesson}&month=2027-06&occurrence=2027-06-21`;
+
+  const page = await (await send(`/wall/events/view?${occurrence}`, wall)).text();
+  const single = await (await send(`/wall/events/view?event=${original.requestId}&month=2027-05`, wall)).text();
+
+  assert.deepEqual(linksOf(page), [
+    { name: "Edit this occurrence", href: `/wall/events/edit?${occurrence}&scope=occurrence` },
+    { name: "Edit entire series", href: `/wall/events/edit?${occurrence}&scope=series` },
+    { name: "Delete this occurrence", href: `/wall/events/delete?${occurrence}&scope=occurrence` },
+    { name: "Delete entire series", href: `/wall/events/delete?${occurrence}&scope=series` },
+    { name: "Return to calendar", href: "/wall/calendar?month=2027-06" },
+  ]);
+  assert.deepEqual(linksOf(single), [
+    { name: "Edit", href: `/wall/events/edit?event=${original.requestId}&month=2027-05` },
+    { name: "Delete", href: `/wall/events/delete?event=${original.requestId}&month=2027-05` },
+    { name: "Return to calendar", href: "/wall/calendar?month=2027-05" },
+  ]);
+  assert.doesNotMatch(single, /scope|occurrence|series/i);
+  // A wall display that may not edit is offered none of the four.
+  await setAccess("public", false);
+  assert.deepEqual(linksOf(await (await send(`/wall/events/view?${occurrence}`, wall)).text()).map(({ name }) => name), ["Return to calendar"]);
+});
+
+test("the occurrence form contains no recurrence control, no event type control, no event timezone control and no password field, and it posts scope with the value occurrence", async (t) => {
+  const fixture = await seriesFixture(t);
+
+  const { page, path, fields } = await openOccurrenceForm(fixture, "2027-06-17");
+
+  assert.match(page, /<h1>Edit this occurrence<\/h1>/);
+  assert.doesNotMatch(page, /name="(?:repeats|weekdays|ends|endDate|count|kind|timezone|password)"/);
+  assert.doesNotMatch(page, /<select|type="password"|Repeats|Weekdays|Event type|<label>Event timezone/);
+  assert.equal(page.match(/<input type="hidden" name="scope" value="([^"]*)">/)?.[1], "occurrence");
+  assert.equal(page.split('name="scope"').length - 1, 1);
+  assert.equal(path, occurrenceAddresses(fixture.lesson, "2027-06-17").edit);
+  // The form holds this occurrence's own start and end, in the series' event timezone, and the series' details.
+  const { revision, ...shown } = fields;
+  assert.ok(revision);
+  assert.deepEqual(shown, {
+    month: "2027-06", event: fixture.lesson, occurrence: "2027-06-17", scope: "occurrence",
+    title: "Piano lesson", startsAt: "2027-06-17T16:00", endsAt: "2027-06-17T17:00", location: "", notes: "Bring the blue book",
+  });
+  assert.match(page, /Times are in the series' event timezone, America\/Chicago\./);
+  assert.equal(linksOf(page).find(({ name }) => name === "Cancel")?.href, occurrenceAddresses(fixture.lesson, "2027-06-17").details);
+});
+
+test("changing one occurrence's start, end, title, notes and location is stored, and the month view shows the replacement on its new date, no occurrence on the original date, and every other occurrence of the series unchanged", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, wall, lesson, directory, setAccess } = fixture;
+  const before = storedEvents(directory);
+
+  const saved = await changeOccurrence(fixture, "2027-06-17", recital);
+
+  assert.equal(saved.status, 303);
+  const receipt = saved.headers.get("location") ?? "";
+  assert.match(receipt, /^\/wall\/calendar\?month=2027-06&saved=/);
+  assert.match(await (await send(receipt, wall)).text(), /<p class="receipt" role="status">Occurrence saved\.<\/p>/);
+  assert.deepEqual(storedExceptions(directory), [{ series_id: lesson, ...storedRecital }]);
+  // The series itself is as it was: its timing, its title and its recurrence rule.
+  assert.deepEqual(storedEvents(directory), before);
+  const cards = cardsByDate(await (await send("/wall/calendar?month=2027-06", wall)).text());
+  assert.deepEqual(Object.keys(cards), ["2027-06-10", "2027-06-14", "2027-06-18", "2027-06-21", "2027-06-24", "2027-06-28"]);
+  assert.deepEqual(cards["2027-06-18"], [{ title: "Recital", repeats: true, link: `/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-17` }]);
+  for (const date of lessonDates.filter((date) => date !== "2027-06-17")) {
+    assert.deepEqual(cards[date], [{ title: "Piano lesson", repeats: true, link: occurrenceAddresses(lesson, date).details }], date);
+  }
+  // The replacement is complete: the card and the details show its own time, location and notes, and none of the series'.
+  const june = await (await send("/wall/calendar?month=2027-06", wall)).text();
+  assert.match(june, /<time datetime="2027-06-18T23:30:00.000Z">6:30\sPM<\/time>/);
+  assert.match(june, /<p>Town hall<\/p><p>Bring the black folder<\/p>/);
+  const details = await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text();
+  assert.match(details, /<h1>Recital<\/h1>/);
+  assert.match(details, /<p>Jun 18, 2027, 6:30\s[–-]\s8:00\sPM \(America\/Chicago\)<\/p>/);
+  assert.match(details, /<p>Location: Town hall<\/p>/);
+  assert.match(details, /Bring the black folder/);
+  assert.doesNotMatch(details, /Piano lesson|Bring the blue book|Jun 17/);
+  // The form opens on the replacement, and a busy-only calendar shows when it is and nothing else of it.
+  const { fields } = await openOccurrenceForm(fixture, "2027-06-17");
+  assert.deepEqual([fields.title, fields.startsAt, fields.endsAt, fields.location, fields.notes],
+    ["Recital", "2027-06-18T18:30", "2027-06-18T20:00", "Town hall", "Bring the black folder"]);
+  await setAccess("busy-only", true);
+  const [busy] = (await (await send("/wall/calendar?month=2027-06", wall)).text()).split("<script>");
+  assert.deepEqual(Object.keys(cardsByDate(busy)), ["2027-06-10", "2027-06-14", "2027-06-18", "2027-06-21", "2027-06-24", "2027-06-28"]);
+  assert.doesNotMatch(busy, /Recital|Town hall|black folder|occurrence=/);
+});
+
+test("an occurrence moved to another month appears once in that month, and its link there carries the original date as occurrence and the month it is now shown in as month", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, wall, lesson } = fixture;
+
+  const saved = await changeOccurrence(fixture, "2027-06-17", { startsAt: "2027-07-08T16:00", endsAt: "2027-07-08T17:00" });
+
+  assert.equal(saved.status, 303);
+  // The receipt is shown in the month the occurrence moved to.
+  assert.match(saved.headers.get("location") ?? "", /^\/wall\/calendar\?month=2027-07&saved=/);
+  const july = await (await send("/wall/calendar?month=2027-07", wall)).text();
+  const link = `/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-06-17`;
+  assert.deepEqual(cardsByDate(july), { "2027-07-08": [{ title: "Piano lesson", repeats: true, link }] });
+  assert.equal(july.split(">Piano lesson</a>").length - 1, 1);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-06", wall)).text(), "Piano lesson"),
+    lessonDates.filter((date) => date !== "2027-06-17"));
+  const details = await send(link, wall);
+  assert.equal(details.status, 200);
+  const page = await details.text();
+  assert.match(page, /<p>Jul 8, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)<\/p>/);
+  assert.match(page, new RegExp(`${wallHooks.detailsOccurrence}="2027-06-17"`));
+  assert.match(page, new RegExp(`${wallHooks.detailsMonth}="2027-07"`));
+});
+
+test("an occurrence moved to a date after the series' end date, and one moved to a date before the series' first occurrence, each appear in the month view for the period they now fall in, in a month that holds no other occurrence of the series", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, wall, lesson } = fixture;
+
+  // The series runs from June 10 until June 30, 2027.
+  const later = await changeOccurrence(fixture, "2027-06-28", { startsAt: "2027-09-03T16:00", endsAt: "2027-09-03T17:00" });
+  const earlier = await changeOccurrence(fixture, "2027-06-10", { startsAt: "2027-04-02T09:00", endsAt: "2027-04-02T10:00" });
+
+  assert.deepEqual([later.status, earlier.status], [303, 303]);
+  const month = async (name: string) => cardsByDate(await (await send(`/wall/calendar?month=${name}`, wall)).text());
+  assert.deepEqual(await month("2027-09"), {
+    "2027-09-03": [{ title: "Piano lesson", repeats: true, link: `/wall/events/view?event=${lesson}&month=2027-09&occurrence=2027-06-28` }],
+  });
+  assert.deepEqual(await month("2027-04"), {
+    "2027-04-02": [{ title: "Piano lesson", repeats: true, link: `/wall/events/view?event=${lesson}&month=2027-04&occurrence=2027-06-10` }],
+  });
+  assert.deepEqual(Object.keys(await month("2027-06")), ["2027-06-14", "2027-06-17", "2027-06-21", "2027-06-24"]);
+  // The months between hold nothing of the series.
+  for (const name of ["2027-03", "2027-05", "2027-07", "2027-08", "2027-10"]) {
+    assert.deepEqual(datesShowing(await (await send(`/wall/calendar?month=${name}`, wall)).text(), "Piano lesson"), [], name);
+  }
+});
+
+test("the details page of a changed occurrence says that it differs from the series, and the details page of an unchanged occurrence does not", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, wall, lesson } = fixture;
+  assert.equal((await changeOccurrence(fixture, "2027-06-17", recital)).status, 303);
+
+  const changed = await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text();
+  const unchanged = await (await send(occurrenceAddresses(lesson, "2027-06-21").details, wall)).text();
+
+  assert.match(changed, /<p>This occurrence was changed and differs from the series\.<\/p>/);
+  // It still belongs to the series, whose recurrence rule the page describes.
+  assert.match(changed, /<p>Every week on Monday and Thursday, until June 30, 2027<\/p>/);
+  assert.doesNotMatch(unchanged, /differs from the series/);
+  assert.match(unchanged, /<p>Every week on Monday and Thursday, until June 30, 2027<\/p>/);
+});
+
+test("posting an occurrence form unchanged stores no exception, and the series' revision is what it was", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, post, wall, lesson, directory } = fixture;
+  const details = occurrenceAddresses(lesson, "2027-06-17").details;
+  const revision = seriesRevision(await (await send(details, wall)).text());
+  const { path, fields } = await openOccurrenceForm(fixture, "2027-06-17");
+  assert.equal(fields.revision, revision);
+
+  // As the form was rendered, and with space around what was typed, which is not kept.
+  const unchanged = await post(path, fields, wall);
+  const padded = await post(path, { ...fields, title: "  Piano lesson ", notes: "Bring the blue book\n" }, wall);
+
+  assert.deepEqual([unchanged.status, padded.status], [303, 303]);
+  assert.match(unchanged.headers.get("location") ?? "", /^\/wall\/calendar\?month=2027-06&saved=/);
+  assert.deepEqual(storedExceptions(directory), []);
+  const after = await (await send(details, wall)).text();
+  assert.equal(seriesRevision(after), revision);
+  assert.doesNotMatch(after, /differs from the series/);
+
+  // A changed occurrence posted again as it is now stores nothing more, and the revision stays where the change left it.
+  assert.equal((await changeOccurrence(fixture, "2027-06-17", recital)).status, 303);
+  const changedRevision = seriesRevision(await (await send(details, wall)).text());
+  assert.notEqual(changedRevision, revision);
+  assert.equal((await changeOccurrence(fixture, "2027-06-17", {})).status, 303);
+  assert.equal(seriesRevision(await (await send(details, wall)).text()), changedRevision);
+  assert.deepEqual(storedExceptions(directory), [{ series_id: lesson, ...storedRecital }]);
+});
+
+test("an occurrence form that is invalid is refused with the draft kept, and nothing is stored", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { directory } = fixture;
+
+  const endsBeforeStart = await changeOccurrence(fixture, "2027-06-17", { ...recital, endsAt: "2027-06-18T18:00" });
+  const untitled = await changeOccurrence(fixture, "2027-06-17", { ...recital, title: " " });
+
+  assert.equal(endsBeforeStart.status, 400);
+  const page = await endsBeforeStart.text();
+  assert.match(page, /The end must be after the start\./);
+  assert.match(page, /<h1>Edit this occurrence<\/h1>/);
+  assert.match(page, /name="title" required maxlength="120" value="Recital"/);
+  assert.match(page, /name="startsAt" required value="2027-06-18T18:30"/);
+  assert.match(page, /<input type="hidden" name="scope" value="occurrence">/);
+  assert.equal(untitled.status, 400);
+  assert.deepEqual(storedExceptions(directory), []);
 });

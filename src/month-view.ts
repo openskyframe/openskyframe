@@ -9,8 +9,14 @@ import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { wallScript } from "./wall-view.ts";
 
-// What a wall display is told after its change to an event succeeds.
-export type EventReceiptKind = "saved" | "deleted";
+// What a wall display is told after its change to an event, or to one occurrence of a series, succeeds.
+const receipts = {
+  saved: "Event saved.",
+  deleted: "Event deleted.",
+  "occurrence saved": "Occurrence saved.",
+  "occurrence cancelled": "Occurrence cancelled.",
+};
+export type EventReceiptKind = keyof typeof receipts;
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
@@ -24,7 +30,7 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 // A card is rendered once for each day its occurrence is shown on, so a linked card takes the day to keep its ids unique.
 function eventCard(
-  { event, startsAt, endsAt, clock, occurrenceDate }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
+  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
 ) {
   const clockTimes = clock ? `
     <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
@@ -36,8 +42,10 @@ function eventCard(
   }
   // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
   const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
-  const title = escapeHtml(event.title);
-  const details = [event.location, event.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
+  // A changed occurrence is a complete replacement: the card shows its own title, location and notes, not its series'.
+  const shown = replacement && "title" in replacement ? replacement : event;
+  const title = escapeHtml(shown.title);
+  const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
   if (!link) {
     return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
@@ -175,7 +183,7 @@ export function monthPage(
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
-        ${receipt ? `<p class="receipt" role="status">Event ${receipt}.</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">${receipts[receipt]}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}

@@ -73,6 +73,11 @@ export const wallFormFields = {
   month: "month",
   event: "event",
   revision: "revision",
+  // Hidden fields of the occurrence form and the occurrence cancellation only: the date that identifies the
+  // occurrence, which the scripts send with their snapshot request, and what the change reaches, which is
+  // `occurrence` or `series`.
+  occurrence: "occurrence",
+  scope: "scope",
   // The event type control of the add and edit forms, which decides the timing fields that are shown.
   kind: "kind",
   // The start of a timed event and the date of an all-day event, from which the add form's script reads the

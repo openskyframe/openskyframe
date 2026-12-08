@@ -28,13 +28,14 @@ export interface EventDetails {
   location: string;
 }
 
-export type NativeEvent = EventTiming & EventDetails & { id: string; timezone: string | null };
-export type SavedNativeEvent = NativeEvent & { revision: string };
-
 /** What a changed occurrence was replaced with: its own start and end, and its own details in place of its series'. */
 export type OccurrenceReplacement = OccurrenceTiming & EventDetails;
 /** A recurrence exception as the native calendar stores it. A changed occurrence is replaced completely. */
 export type NativeRecurrenceException = RecurrenceException & { replacement?: OccurrenceReplacement };
+
+export type NativeEvent = EventTiming & EventDetails & { id: string; timezone: string | null };
+/** A stored event at its revision. A series may be read with the recurrence exception of one of its occurrences. */
+export type SavedNativeEvent = NativeEvent & { revision: string; exceptions?: readonly NativeRecurrenceException[] };
 
 export type WallCalendarEvent = EventTiming & (
   | { visibility: "busy-only" }
