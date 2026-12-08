@@ -848,3 +848,25 @@ test("a series form posted with untouched start and end keeps its first occurren
     location: "", timezone: "America/Chicago", recurrence_frequency: "weekly", recurrence_weekdays: "sunday", recurrence_end_date: null, recurrence_count: null,
   });
 });
+
+test("a start that the clocks skip is refused on the occurrence form in words that name the series' event timezone and do not speak of a selected timezone, which that form has no control for, and on the series form in words that speak of the selected timezone", async (t) => {
+  const { post, wall, open, addresses, openSeriesForm, directory } = await seriesHousehold(t);
+  // The clocks in America/Chicago go forward at 2:00 AM on March 12, 2028: there is no 2:30 AM that day.
+  const skipped = { startsAt: "2028-03-12T02:30", endsAt: "2028-03-12T03:30" };
+  const occurrenceForm = await open(addresses(lesson, "2027-06-14").occurrenceForm);
+  const seriesForm = await openSeriesForm();
+
+  const onOccurrenceForm = await post(occurrenceForm.path, withFields(occurrenceForm.fields, skipped), wall);
+  const onSeriesForm = await post(seriesForm.path, withFields(seriesForm.fields, { ...skipped, password }), wall);
+
+  assert.equal(onOccurrenceForm.status, 400);
+  const occurrencePage = await onOccurrenceForm.text();
+  assert.match(occurrencePage, /<p class="error" role="alert" data-mutation-error>Choose a valid start and end in the series' event timezone, America\/Chicago\.<\/p>/);
+  assert.doesNotMatch(occurrencePage, /selected timezone|name="timezone"/);
+  assert.equal(onSeriesForm.status, 400);
+  const seriesPage = await onSeriesForm.text();
+  assert.match(seriesPage, /<p class="error" role="alert" data-mutation-error>Choose a valid start and end in the selected timezone\.<\/p>/);
+  assert.match(seriesPage, /<select name="timezone"/);
+  assert.deepEqual(storedExceptions(directory), []);
+  assert.deepEqual({ ...lessonRow(directory) }, storedLesson);
+});
