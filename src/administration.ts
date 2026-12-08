@@ -39,10 +39,16 @@ function html(body: string, status = 200, pageHeaders: Record<string, string> = 
 
 const wallScriptHash = createHash("sha256").update(wallScript).digest("base64");
 
-function wallHtml(body: string, status = 200) {
+function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
   return html(body, status, {
     "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' 'sha256-${wallScriptHash}'; connect-src 'self'; worker-src 'self'`,
+    ...pageHeaders,
   });
+}
+
+/** The header that tells a wait in whole seconds, for a reply that says to try again. */
+function retryAfter(seconds: number) {
+  return { "Retry-After": String(seconds) };
 }
 
 function redirect(path: string, cookie?: string) {
@@ -197,8 +203,9 @@ export function openAdministration({ directory, origin, now = Date.now, password
    *
    * Wrong passwords are counted for each wall display, so failures at a wall display never reach the sign-in page.
    * The fifth consecutive one starts a refusal period, and each one after it the next, longer period. During a
-   * period the password is not checked at all, and a refused post neither counts nor extends the period. An empty
-   * password and one of a length no administrator password has count as wrong. A correct one clears the count.
+   * period the password is not checked at all, and a refused post neither counts nor extends the period: it is told
+   * how many seconds of the period are left. An empty password and one of a length no administrator password has
+   * count as wrong. A correct one clears the count.
    */
   async function authorizeSeriesChange(display: string, password: string) {
     const remaining = (wrongPasswords.get(display)?.refusedUntil ?? 0) - now();
@@ -207,6 +214,7 @@ export function openAdministration({ directory, origin, now = Date.now, password
       return {
         refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
         status: 429,
+        headers: retryAfter(Math.ceil(remaining / 1000)),
       } as const;
     }
     const checked = await checkAdministratorPassword(password);
@@ -215,13 +223,13 @@ export function openAdministration({ directory, origin, now = Date.now, password
       return "authorized" as const;
     }
     // Nothing was checked, so nothing is counted.
-    if (checked === "busy") return { refusal: "Another password is being checked. Nothing was changed. Try again.", status: 503 } as const;
+    if (checked === "busy") return { refusal: "Another password is being checked. Nothing was changed. Try again.", status: 503, headers: {} } as const;
     // The count is read here, after the check, and written before anything else runs: another wrong password at
     // this wall display may have been counted while this one was being checked, and both count.
     const consecutive = (wrongPasswords.get(display)?.consecutive ?? 0) + 1;
     const period = refusalMinutes[Math.min(consecutive - consecutiveFailuresAllowed, refusalMinutes.length) - 1];
     wrongPasswords.set(display, { consecutive, refusedUntil: period === undefined ? 0 : now() + period * 60_000 });
-    return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401 } as const;
+    return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401, headers: {} } as const;
   }
 
   function unavailableEvent(title: string, status: number, month: string) {
@@ -515,7 +523,9 @@ export function openAdministration({ directory, origin, now = Date.now, password
     }), 409);
     if (revision !== current.event.revision) return staleRevision(current);
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
-    if (authorized !== "authorized") return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status);
+    if (authorized !== "authorized") {
+      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status, authorized.headers);
+    }
     const result = store.deleteWallEvent(display, id, revision);
     return refusedChange(result, current, staleRevision) ?? respondWithReceipt(month, "series deleted");
   };
@@ -562,7 +572,7 @@ export function openAdministration({ directory, origin, now = Date.now, password
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
       const { refusal, status } = authorized;
-      return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status);
+      return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status, authorized.headers);
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
     return refusedChange(result, current, staleRevision)

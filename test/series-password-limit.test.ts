@@ -23,6 +23,8 @@ async function limitedDisplay(t: TestContext) {
     for (let count = 1; count <= times; count++) {
       const refused = await attempt(typed);
       assert.equal(refused.status, 401, `wrong password ${count} of ${times}`);
+      // A wrong password is told no wait, the one that starts a refusal period included: the next post is told it.
+      assert.equal(refused.headers.get("retry-after"), null, `wrong password ${count} of ${times}`);
       assert.match(await refused.text(), /The administrator password is incorrect\. Nothing was changed\./);
     }
     assert.equal(title(), "Piano lesson");
@@ -64,6 +66,8 @@ test("the fifth consecutive wrong password starts a refusal period of one minute
     for (const typed of [password, wrongPassword]) {
       const refused = await attempt(typed);
       assert.equal(refused.status, 429, `${minutes} minutes`);
+      // A millisecond is left of the period: the wait is told in whole seconds, and never as none.
+      assert.equal(refused.headers.get("retry-after"), "1", `${minutes} minutes`);
       assert.equal((await refused.text()).match(tooManyWrongPasswords)?.[1], "1", `${minutes} minutes`);
     }
     pass(1);
@@ -80,10 +84,12 @@ test("during a refusal period a series edit and a series deletion posted with th
   const before = storedEvents(directory);
   await fail(5);
 
-  for (const elapsed of [0, 30_000, 29_999]) {
+  // The seconds that are left of the minute at each: all of it, half of it, and its last millisecond.
+  for (const [elapsed, secondsLeft] of [[0, "60"], [30_000, "30"], [29_999, "1"]] as const) {
     pass(elapsed);
     const refusedEdit = await attempt(password);
     assert.equal(refusedEdit.status, 429);
+    assert.equal(refusedEdit.headers.get("retry-after"), secondsLeft);
     const form = await refusedEdit.text();
     assert.match(form, /<h1>Edit entire series<\/h1>/);
     assert.match(form, tooManyWrongPasswords);
@@ -95,6 +101,7 @@ test("during a refusal period a series edit and a series deletion posted with th
 
     const refusedDeletion = await post(deletion.path, withFields(deletion.fields, { password }), wall);
     assert.equal(refusedDeletion.status, 429);
+    assert.equal(refusedDeletion.headers.get("retry-after"), secondsLeft);
     const confirmation = await refusedDeletion.text();
     assert.match(confirmation, /<h1>Delete entire series<\/h1>/);
     assert.match(confirmation, tooManyWrongPasswords);
@@ -176,6 +183,7 @@ test("during a refusal period an invalid series edit is answered with its valida
   assert.match(await invalid.text(), /Enter a title and keep the event details within the field limits\./);
   const needsReview = await post(path, withFields(fields, { weekdays: ["thursday"], password }), wall);
   assert.equal(needsReview.status, 428);
+  for (const answeredAsNormal of [invalid, needsReview]) assert.equal(answeredAsNormal.headers.get("retry-after"), null);
   const reviewPage = await needsReview.text();
   assert.match(reviewPage, /<li><strong>Monday, June 14, 2027<\/strong>: this date is no longer part of the series\. It was cancelled\.<\/li>/);
   assert.doesNotMatch(reviewPage, /Too many wrong passwords/);
@@ -185,6 +193,7 @@ test("during a refusal period an invalid series edit is answered with its valida
   const refused = await post(review.path, withFields(review.fields, { password }), wall);
 
   assert.equal(refused.status, 429);
+  assert.equal(refused.headers.get("retry-after"), "60");
   const page = await refused.text();
   assert.match(page, /<h1>Review occurrences this edit removes<\/h1>/);
   assert.match(page, tooManyWrongPasswords);
