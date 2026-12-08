@@ -242,7 +242,10 @@ export function openAdministration({ directory, origin }: { directory: string; o
     id: string;
     /** The date the request named an occurrence by, if it named one. */
     occurrenceDate: string | null;
-    /** What the request says its change reaches: the form's `scope` field when a form was posted, or the address's. */
+    /**
+     * What the request says its change reaches: the form's `scope` field when a form was posted, or the address's.
+     * Nothing when it is not named exactly once.
+     */
     scope: string | null;
     form?: URLSearchParams;
     // Issues the receipt for an applied change and sends the display to the calendar that shows it.
@@ -258,7 +261,8 @@ export function openAdministration({ directory, origin }: { directory: string; o
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const acceptsJson = request.headers.get("accept") === "application/json";
     const occurrenceDate = url.searchParams.get(occurrenceParameter);
-    const scope = form ? form.get(wallFormFields.scope) : url.searchParams.get(scopeParameter);
+    const scopes = form ? form.getAll(wallFormFields.scope) : url.searchParams.getAll(scopeParameter);
+    const scope = scopes.length === 1 ? scopes[0] : null;
     const access = withOccurrence(store.readWallEvent(display, id, occurrenceDate), occurrenceDate);
     if (access.status === "unpaired") return form ? restrictedEvent(month) : redirect(wallPairingPath);
     if (access.status === "restricted") return restrictedEvent(month);
@@ -279,8 +283,10 @@ export function openAdministration({ directory, origin }: { directory: string; o
 
   /**
    * A route that changes a single event, or one occurrence of a series. The scope of a change to a series is
-   * chosen before its form opens, so a request about an occurrence says which it is: only `occurrence` reaches the
-   * occurrence's own form. The entire series is not changed or deleted here yet.
+   * chosen before its form opens, so a request about an occurrence says which it is: exactly `occurrence` reaches
+   * the occurrence's own form, and exactly `series` the entire series, which is not changed or deleted here yet.
+   * A request about an occurrence that names neither asks about nothing there is, and is answered as missing.
+   * A single event is its own occurrence, and whatever scope the request names is ignored.
    */
   function changingWallEvent(
     respond: (opened: SavedEventRequest, current: EventView) => Response,
@@ -292,12 +298,11 @@ export function openAdministration({ directory, origin }: { directory: string; o
       if (access.status === "missing") return missingEvent(month);
       const current = { event: access.event, householdTimezone: timezone, month };
       if (!access.occurrence) return respond(opened, current);
-      if (opened.scope !== changeScopes.occurrence) {
-        return wallHtml(adminPage("Changes to an entire series are unavailable", `
-          <p>An entire series cannot be changed or deleted here yet.</p>
-          <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
-      }
-      return respondForOccurrence(opened, { ...current, occurrence: access.occurrence });
+      if (opened.scope === changeScopes.occurrence) return respondForOccurrence(opened, { ...current, occurrence: access.occurrence });
+      if (opened.scope !== changeScopes.series) return missingEvent(month);
+      return wallHtml(adminPage("Changes to an entire series are unavailable", `
+        <p>An entire series cannot be changed or deleted here yet.</p>
+        <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
     };
   }
 

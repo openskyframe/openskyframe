@@ -1144,16 +1144,15 @@ test("an entire series cannot be changed or deleted yet: not through a single ev
 
   for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
     assert.equal((await send(`${path}?event=${lesson}&month=2027-06`, wall)).status, 404, path);
-    for (const scope of ["", "&scope=series", "&scope=everything"]) {
-      const opened = await send(`${path}?event=${lesson}&month=2027-06&occurrence=2027-06-14${scope}`, wall);
-      assert.equal(opened.status, 409, path + scope);
-      const page = await opened.text();
-      assert.match(page, /An entire series cannot be changed or deleted here yet\./, path + scope);
-      assert.doesNotMatch(page, /<form/, path + scope);
-    }
-    // Posted with no scope, with the scope of the entire series, and with that scope under the address of one occurrence.
+    const opened = await send(`${path}?event=${lesson}&month=2027-06&occurrence=2027-06-14&scope=series`, wall);
+    assert.equal(opened.status, 409, path);
+    const page = await opened.text();
+    assert.match(page, /An entire series cannot be changed or deleted here yet\./, path);
+    assert.doesNotMatch(page, /<form/, path);
+    // Posted with no scope, which is answered as missing, with the scope of the entire series, and with that scope
+    // under the address of one occurrence.
     for (const [occurrence, status, scope] of [
-      ["", 404, undefined], ["&occurrence=2027-06-14", 409, undefined], ["&occurrence=2027-06-14&scope=series", 409, "series"],
+      ["", 404, undefined], ["&occurrence=2027-06-14", 404, undefined], ["&occurrence=2027-06-14&scope=series", 409, "series"],
       ["&occurrence=2027-06-14&scope=occurrence", 409, "series"],
     ] as const) {
       for (const accept of ["text/html", "application/json"]) {
@@ -1173,6 +1172,66 @@ test("an entire series cannot be changed or deleted yet: not through a single ev
   }
   const after = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
   assert.match(after, new RegExp(`${wallHooks.detailsRevision}="${revision}"`));
+});
+
+test("a request to change or delete an occurrence whose scope is absent, or is anything but exactly occurrence or series, is answered as missing, and a single event's is answered whatever scope it names", async (t) => {
+  const { send, wall, lesson, original, directory, app } = await seriesFixture(t);
+  const before = storedEvents(directory);
+  const details = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
+  const revision = seriesRevision(details);
+  const change = { ...lessonDraft, title: "Changed", startsAt: "2027-06-14T18:00", endsAt: "2027-06-14T19:00", event: lesson, revision, occurrence: "2027-06-14" };
+  const noScope = ["", "&scope=", "&scope=everything", "&scope=Occurrence", "&scope=SERIES", "&scope=occurrence%20", "&scope=occurrence&scope=series",
+    "&scope=series&scope=occurrence", "&scope=occurrence&scope=occurrence", "&scope=series&scope=series"];
+  // What a form posts as its scope: no field, or the fields given.
+  const noScopeField: string[][] = [[], [""], ["everything"], ["Occurrence"], ["SERIES"], ["occurrence", "series"], ["series", "occurrence"],
+    ["occurrence", "occurrence"], ["series", "series"]];
+
+  for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
+    const address = `${path}?event=${lesson}&month=2027-06&occurrence=2027-06-14`;
+    for (const scope of noScope) {
+      const opened = await send(address + scope, wall);
+      assert.equal(opened.status, 404, path + scope);
+      const page = await opened.text();
+      assert.match(page, /Event no longer available/, path + scope);
+      assert.doesNotMatch(page, /<form|Piano lesson|entire series/, path + scope);
+    }
+    assert.equal((await send(address + "&scope=occurrence", wall)).status, 200, path);
+    assert.equal((await send(address + "&scope=series", wall)).status, 409, path);
+
+    // A post names its scope in its form, whatever its address says.
+    for (const scopes of noScopeField) {
+      for (const accept of ["text/html", "application/json"]) {
+        const posted = await app.handle(new Request(origin + address + "&scope=occurrence", {
+          method: "POST", headers: { Origin: origin, Cookie: wall, Accept: accept }, body: multipleValues(change, "scope", scopes),
+        }));
+        const label = `${path} posting scope ${JSON.stringify(scopes)} as ${accept}`;
+        assert.equal(posted.status, 404, label);
+        assert.match(await posted.text(), /Event no longer available/, label);
+        assert.equal(posted.headers.get("location"), null, label);
+        assert.deepEqual(storedEvents(directory), before, label);
+        assert.deepEqual(storedExceptions(directory), [], label);
+      }
+    }
+  }
+  assert.equal(seriesRevision(await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text()), revision);
+
+  // A single event is its own occurrence: its form and its confirmation open whatever scope the address names.
+  for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
+    const address = `${path}?event=${original.requestId}&month=2027-05`;
+    const page = await (await send(address, wall)).text();
+    for (const scope of ["&scope=occurrence", "&scope=series", "&scope=everything", "&scope=occurrence&scope=series"]) {
+      const opened = await send(address + scope, wall);
+      assert.equal(opened.status, 200, path + scope);
+      assert.equal(await opened.text(), page, path + scope);
+    }
+  }
+  const { revision: picnicRevision } = eventForm(await (await send(`/wall/events/edit?event=${original.requestId}&month=2027-05`, wall)).text());
+  const renamed = await app.handle(new Request(`${origin}/wall/events/edit?event=${original.requestId}&month=2027-05`, {
+    method: "POST", headers: { Origin: origin, Cookie: wall },
+    body: new URLSearchParams({ ...original, title: "Family lunch", event: original.requestId, revision: picnicRevision, scope: "everything" }),
+  }));
+  assert.equal(renamed.status, 303);
+  assert.ok(storedEvents(directory).some(({ title }) => title === "Family lunch"));
 });
 
 test("the add form posted without JavaScript saves the same series as the form its script has tidied", async (t) => {
