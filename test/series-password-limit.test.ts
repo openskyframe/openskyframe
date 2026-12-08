@@ -332,3 +332,23 @@ test("a password posted while another is being checked is not checked and not co
   assert.match(await atSignIn.text(), /Another request is in progress\. Try again\./);
   assert.equal((await post("/sign-in", { password })).status, 303);
 });
+
+test("a wrong password that is being checked and an empty one posted meanwhile at the same wall display count as two failures: after three before them they are the fourth and the fifth, which starts the one-minute refusal period", async (t) => {
+  const display = await limitedDisplay(t);
+  const { attempt } = display;
+  await display.fail(3);
+
+  // The first is hashed, which takes a while. The second has no length an administrator password can have, so it
+  // is refused as wrong without a hash, while the first is still being checked.
+  const [checked, empty] = await Promise.all([attempt(wrongPassword), attempt("")]);
+
+  for (const refused of [checked, empty]) {
+    assert.equal(refused.status, 401);
+    assert.match(await refused.text(), /The administrator password is incorrect\. Nothing was changed\./);
+  }
+  assert.equal(await display.correctPasswordIsAccepted("after the fifth failure"), false);
+  display.pass(minute - 1);
+  assert.equal(await display.correctPasswordIsAccepted("a millisecond before the minute ends"), false);
+  display.pass(1);
+  assert.equal(await display.correctPasswordIsAccepted("once the minute has ended"), true);
+});

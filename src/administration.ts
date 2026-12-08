@@ -201,8 +201,7 @@ export function openAdministration({ directory, origin, now = Date.now, password
    * password and one of a length no administrator password has count as wrong. A correct one clears the count.
    */
   async function authorizeSeriesChange(display: string, password: string) {
-    const failures = wrongPasswords.get(display);
-    const remaining = (failures?.refusedUntil ?? 0) - now();
+    const remaining = (wrongPasswords.get(display)?.refusedUntil ?? 0) - now();
     if (remaining > 0) {
       const minutes = Math.ceil(remaining / 60_000);
       return {
@@ -217,7 +216,9 @@ export function openAdministration({ directory, origin, now = Date.now, password
     }
     // Nothing was checked, so nothing is counted.
     if (checked === "busy") return { refusal: "Another password is being checked. Nothing was changed. Try again.", status: 503 } as const;
-    const consecutive = (failures?.consecutive ?? 0) + 1;
+    // The count is read here, after the check, and written before anything else runs: another wrong password at
+    // this wall display may have been counted while this one was being checked, and both count.
+    const consecutive = (wrongPasswords.get(display)?.consecutive ?? 0) + 1;
     const period = refusalMinutes[Math.min(consecutive - consecutiveFailuresAllowed, refusalMinutes.length) - 1];
     wrongPasswords.set(display, { consecutive, refusedUntil: period === undefined ? 0 : now() + period * 60_000 });
     return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401 } as const;
