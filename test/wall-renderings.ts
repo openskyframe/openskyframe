@@ -160,6 +160,9 @@ export async function wallRenderings() {
     await page("month-view-with-recurrence-exceptions", send("/wall/calendar?month=2027-07", wall));
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
+    // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence
+    // has no details to go back to.
+    await page("series-form-from-cancelled-occurrence", send(`/wall/events/edit?event=${lesson}&month=2027-07&occurrence=2027-07-19&scope=series`, wall));
     // A page about the entire series that was reached from that cancelled occurrence: its series is there, and changed.
     await reply("series-changed-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial&scope=series`);
     // A series edit that leaves both exceptions unmatched: on Tuesdays only, from Tuesday July 6. It is answered

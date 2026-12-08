@@ -148,10 +148,10 @@ export type OccurrenceView = EventView & { occurrence: NonNullable<EventView["oc
 
 /**
  * A view of an entire series, or of a single event that is to repeat. Of the occurrence its page was reached from
- * it holds the date alone, which is in the page's address and leads back from it: the series is shown and changed
- * whatever has become of that occurrence since.
+ * it holds the date, which is in the page's address, and whether the series has that occurrence now: the series is
+ * shown and changed whatever has become of that occurrence since, and Cancel leads back to it only while it occurs.
  */
-export type SeriesView = Omit<EventView, "occurrence"> & { occurrence?: { date: string } };
+export type SeriesView = Omit<EventView, "occurrence"> & { occurrence?: { date: string; occurs: boolean } };
 
 /** The title, notes and location that are shown: a changed occurrence's own, and otherwise its event's. */
 function shownDetails({ event, occurrence }: EventView) {
@@ -174,7 +174,9 @@ function eventDetails(view: EventView) {
 }
 
 /** The address of a page about what a view shows: a single event, or one occurrence of a series by its date. */
-function viewUrl(path: string, { event, month, occurrence }: SeriesView, scope?: keyof typeof changeScopes) {
+function viewUrl(
+  path: string, { event, month, occurrence }: Pick<EventView, "event" | "month"> & { occurrence?: { date: string } }, scope?: keyof typeof changeScopes,
+) {
   return escapeHtml(wallEventUrl(path, event.id, month, occurrence?.date, scope));
 }
 
@@ -218,7 +220,7 @@ function mutationStatus(month: string) {
  * A form's hidden fields. A form about a series names the occurrence it was reached from and the scope of its
  * change: that occurrence, or the entire series. The form that makes a single event a series names the scope alone.
  */
-function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: SeriesView["occurrence"], scope?: keyof typeof changeScopes) {
+function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: { date: string }, scope?: keyof typeof changeScopes) {
   return `<input type="hidden" name="${wallFormFields.month}" value="${month}">
     ${event ? `<input type="hidden" name="${wallFormFields.revision}" value="${escapeHtml(event.revision)}">
     <input type="hidden" name="${wallFormFields.event}" value="${escapeHtml(event.id)}">` : ""}${occurrence ? `
@@ -296,13 +298,14 @@ export function newEventPage(fields: EventFields, month: string, error?: string)
 }
 
 export function editEventPage(fields: EventFields, editing: EventView, options: EventEditorOptions = {}) {
-  return eventEditorPage(fields, editing.month, { ...options, editing });
+  // A single event is its own occurrence: its form is reached from the event, and from no occurrence of a series.
+  return eventEditorPage(fields, editing.month, { ...options, editing: { ...editing, occurrence: undefined } });
 }
 
 /**
  * The series form: the edit form with the recurrence controls and the administrator password. It changes an entire
  * series, and it is what makes a single event repeat. Opened from an occurrence, it keeps that occurrence's date
- * in its address and leads back to it.
+ * in its address and leads back to it while the series has that occurrence.
  */
 export function editSeriesPage(fields: EventFields, editing: SeriesView, options: EventEditorOptions = {}) {
   return eventEditorPage(fields, editing.month, { ...options, editing, entireSeries: true });
@@ -326,6 +329,16 @@ function seriesUrl(path: string, view: SeriesView) {
 }
 
 /**
+ * Where Cancel leads from a page about an entire series: back to the details it was reached from, which are an
+ * occurrence's, or a single event's that was to repeat. An occurrence that was cancelled since, or whose date is no
+ * longer part of the series, has no details to go back to, so Cancel leads to the month view that contains its date.
+ */
+function seriesCancelUrl(view: SeriesView) {
+  const { occurrence } = view;
+  return occurrence && !occurrence.occurs ? wallCalendarUrl(occurrence.date.slice(0, 7)) : seriesUrl(wallEventDetailsPath, view);
+}
+
+/**
  * The confirmation that names the series that will be removed with every one of its occurrences, and asks for the
  * administrator password that authorizes it.
  */
@@ -343,7 +356,7 @@ export function seriesDeletionPage(view: SeriesView, { error }: { error?: string
       ${mutationFields(month, event, occurrence, "series")}
       ${passwordField("this deletion")}
       <button class="delete-event" type="submit">Delete series</button>
-      <a class="cancel" href="${seriesUrl(wallEventDetailsPath, view)}">Cancel</a>
+      <a class="cancel" href="${seriesCancelUrl(view)}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
@@ -406,7 +419,7 @@ export function seriesReviewPage(
       ${passwordField("this edit")}
       </div>
       <button type="submit">Save series and remove ${unmatched.length === 1 ? "this change" : "these changes"}</button>
-      <a class="cancel" href="${seriesUrl(wallEventDetailsPath, editing)}">Cancel</a>
+      <a class="cancel" href="${seriesCancelUrl(editing)}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
@@ -526,9 +539,10 @@ function eventEditorPage(
   { error, showCurrent, editing, entireSeries = false }: EventEditorOptions & { editing?: SeriesView; entireSeries?: boolean },
 ) {
   const allDay = fields.kind === "all-day";
-  // The series form is reached from an occurrence, or from a single event that is to repeat, and leads back there.
+  // The series form is reached from an occurrence, or from a single event that is to repeat, and leads back there
+  // while there is such a page.
   const back = !editing ? wallCalendarUrl(month)
-    : entireSeries ? seriesUrl(wallEventDetailsPath, editing) : escapeHtml(wallEventUrl(wallEventDetailsPath, editing.event.id, month));
+    : entireSeries ? seriesCancelUrl(editing) : escapeHtml(wallEventUrl(wallEventDetailsPath, editing.event.id, month));
   const action = !editing ? wallEventsPath
     : entireSeries ? seriesUrl(wallEventEditPath, editing) : escapeHtml(wallEventUrl(wallEventEditPath, editing.event.id, month));
   const timezones = eventTimezones(editing?.event.timezone);

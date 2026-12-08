@@ -164,6 +164,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "series-form-after-stale-save": wallScriptAtItsAddress,
     "series-form-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-form-after-wrong-password": wallScriptAtItsAddress,
+    "series-form-from-cancelled-occurrence": wallScriptAtItsAddress,
     "series-review": wallScriptAtItsAddress,
     "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-review-after-wrong-password": wallScriptAtItsAddress,

@@ -439,6 +439,21 @@ export function openAdministration({
     return occurrenceDate === null ? outOfDateRepeatForm : isCalendarDate(occurrenceDate);
   }
 
+  /**
+   * The occurrence a page about an entire series was reached from, as it is when the page is rendered: its date,
+   * and whether the series has an occurrence on that date now. It has none once the occurrence was cancelled, or
+   * once its date is no longer part of the series. A changed occurrence still occurs, wherever it was moved to.
+   */
+  function reachedFrom(event: EventView["event"], date: string) {
+    const exception = store.nativeCalendar.findException(event.id, date);
+    return { date, occurs: occurrenceOn({ ...event, exceptions: exception ? [exception] : [] }, date) !== undefined };
+  }
+
+  /** A view of an entire series with the occurrence it was reached from as that occurrence is now. */
+  function withOccurrenceNow(view: SeriesView): SeriesView {
+    return view.occurrence ? { ...view, occurrence: reachedFrom(view.event, view.occurrence.date) } : view;
+  }
+
   /** The date that identifies a series' first occurrence: its start date in the event timezone. */
   function firstOccurrenceDate(event: EventView["event"], householdTimezone: string) {
     return eventTimingFields(event, event.timezone ?? householdTimezone).date;
@@ -542,7 +557,7 @@ export function openAdministration({
       if (scope === changeScopes.series) {
         const outOfDateRepeatForm = makesSeries && form !== undefined && form.get(wallFormFields.revision) !== event.revision;
         if (reachesSeries(occurrenceDate, outOfDateRepeatForm)) {
-          return respondForSeries(opened, occurrenceDate === null ? current : { ...current, occurrence: { date: occurrenceDate } });
+          return respondForSeries(opened, occurrenceDate === null ? current : { ...current, occurrence: reachedFrom(event, occurrenceDate) });
         }
       }
       return missingEvent(month, opened);
@@ -550,7 +565,7 @@ export function openAdministration({
   }
 
   // The response to a change the store did not apply, given how this route shows an event that changed since it was read.
-  function refusedChange<View extends SeriesView>(result: WallEventChange, current: View, staleRevision: (current: View) => Response) {
+  function refusedChange<View extends Pick<EventView, "event" | "month">>(result: WallEventChange, current: View, staleRevision: (current: View) => Response) {
     if (result.status === "denied") return readOnlyCalendar(current.month);
     if (result.status === "missing") return missingEvent(current.month, { occurrenceDate: null, scope: current.event.recurrence ? changeScopes.series : null });
     if (result.status === "stale") return staleRevision({ ...current, event: result.event });
@@ -626,7 +641,8 @@ export function openAdministration({
     const { display, id, month, form, respondWithReceipt } = opened;
     if (!form) return wallHtml(seriesDeletionPage(current));
     const revision = form.get(wallFormFields.revision) ?? "";
-    const staleRevision = (changed: SeriesView) => wallHtml(seriesDeletionPage(changed, {
+    // The series changed, and the occurrence this confirmation was reached from may have changed with it.
+    const staleRevision = (changed: SeriesView) => wallHtml(seriesDeletionPage(withOccurrenceNow(changed), {
       error: "Another wall display changed this series. Review the current series before confirming deletion.",
     }), 409);
     if (revision !== current.event.revision) return staleRevision(current);
@@ -656,9 +672,10 @@ export function openAdministration({
     const staleRevision = (changed: SeriesView) => {
       const subject = changed.event.recurrence ? "series" : "event";
       // The form that makes a single event repeat names no occurrence. When the event has become a series, what is
-      // shown is its series form, reached from the series' first occurrence.
+      // shown is its series form, reached from the series' first occurrence. The series changed, and the occurrence
+      // a form was reached from may have changed with it.
       const reached = changed.event.recurrence && !changed.occurrence
-        ? { ...changed, occurrence: { date: firstOccurrenceDate(changed.event, timezone) } } : changed;
+        ? { ...changed, occurrence: reachedFrom(changed.event, firstOccurrenceDate(changed.event, timezone)) } : withOccurrenceNow(changed);
       return wallHtml(editSeriesPage(fields, reached, {
         error: `Another wall display changed this ${subject}. Review the current ${subject} before saving your changes.`,
         showCurrent: true,

@@ -964,6 +964,119 @@ test("a series form, the review of its edit and a series deletion confirmation, 
   assert.deepEqual(storedExceptions(directory), []);
 });
 
+function cancelOf(page: string) {
+  return linksOf(page).find(({ name }) => name === "Cancel")?.href;
+}
+
+test("Cancel on a series form and on a series deletion confirmation leads back to the occurrence the page was opened from while that occurrence occurs, moved or not, and to the month view that contains its date when it was cancelled or its date is no longer part of the series", async (t) => {
+  const household = await seriesHousehold(t);
+  const { send, wall, addresses, open } = household;
+  await household.changeOccurrence("2027-06-14", recital);
+  await household.cancelOccurrence("2027-06-21");
+  const pages = (date: string, month?: string) => [addresses(lesson, date, month).seriesForm, addresses(lesson, date, month).seriesDeletion];
+
+  // June 10 follows the series and June 14 was moved to June 18: each still occurs, and its details are there.
+  for (const date of ["2027-06-10", "2027-06-14"]) {
+    for (const path of pages(date)) {
+      const back = cancelOf((await open(path)).page);
+      assert.equal(back, addresses(lesson, date).details, path);
+      assert.equal((await send(back ?? "", wall)).status, 200, path);
+    }
+  }
+  // June 21 was cancelled, and the series has no occurrence on June 15 or on July 1, after its end: Cancel leads to
+  // the month that contains the date, whatever month the page was reached from, and not to a page that is missing.
+  for (const [date, reachedFrom, month] of [
+    ["2027-06-21", "2027-06", "2027-06"], ["2027-06-15", "2027-06", "2027-06"], ["2027-06-21", "2027-07", "2027-06"], ["2027-07-01", "2027-06", "2027-07"],
+  ]) {
+    assert.equal((await send(addresses(lesson, date, reachedFrom).details, wall)).status, 404, date);
+    for (const path of pages(date, reachedFrom)) {
+      const back = cancelOf((await open(path)).page);
+      assert.equal(back, `/wall/calendar?month=${month}`, path);
+      const calendar = await send(back ?? "", wall);
+      assert.equal(calendar.status, 200, path);
+      assert.match(await calendar.text(), new RegExp(`data-paired-calendar="${month}"`), path);
+    }
+  }
+  // A single event that is to repeat has no occurrence to go back to: Cancel leads to the event.
+  assert.equal(cancelOf((await open(addresses(picnic, undefined, "2027-05").seriesForm)).page), addresses(picnic, undefined, "2027-05").details);
+});
+
+test("Cancel on a series page that is shown again leads where the occurrence it was opened from is now: to the month view once that occurrence was cancelled, whether the page is shown again as out of date, when it was posted or while its password was being checked, or after a wrong password", async (t) => {
+  const household = await seriesHousehold(t);
+  const { post, wall, pairWall, addresses, open, openSeriesForm } = household;
+  const otherWall = await pairWall();
+  const june = "/wall/calendar?month=2027-06";
+  const staleSeries = /Another wall display changed this series\./;
+  const form = await openSeriesForm("2027-06-14");
+  const deletion = await open(addresses(lesson, "2027-06-14").seriesDeletion);
+  assert.equal(cancelOf(form.page), addresses(lesson, "2027-06-14").details);
+  const cancellation = await open(addresses(lesson, "2027-06-14").occurrenceCancellation, otherWall);
+
+  // The other wall display cancels the occurrence while this one's password is being checked: the series edit and
+  // the series deletion each pass the check of their revision, and are found out of date when they would be stored.
+  const [edit, cancelled] = await Promise.all([
+    post(form.path, withFields(form.fields, { title: "Cello lesson", password }), wall), post(cancellation.path, cancellation.fields, otherWall),
+  ]);
+  assert.equal(cancelled.status, 303);
+  assert.equal(edit.status, 409);
+  const editAgain = await edit.text();
+  assert.match(editAgain, staleSeries);
+  assert.equal(cancelOf(editAgain), june);
+
+  // Posted at the old revision, each is out of date at once.
+  for (const [about, posted] of [
+    ["the series form", post(form.path, withFields(form.fields, { title: "Cello lesson", password }), wall)],
+    ["the series deletion confirmation", post(deletion.path, withFields(deletion.fields, { password }), wall)],
+  ] as const) {
+    const refused = await posted;
+    assert.equal(refused.status, 409, about);
+    const page = await refused.text();
+    assert.match(page, staleSeries, about);
+    assert.equal(cancelOf(page), june, about);
+  }
+
+  // At the revision the series has now, with a wrong password: shown again, and Cancel still leads to the month view.
+  const current = postedBy(editAgain);
+  const wrong = await post(current.path, withFields(current.fields, { password: wrongPassword }), wall);
+  assert.equal(wrong.status, 401);
+  assert.equal(cancelOf(await wrong.text()), june);
+  const currentDeletion = await open(addresses(lesson, "2027-06-14").seriesDeletion);
+  assert.equal(cancelOf(currentDeletion.page), june);
+  const wrongDeletion = await post(currentDeletion.path, withFields(currentDeletion.fields, { password: wrongPassword }), wall);
+  assert.equal(wrongDeletion.status, 401);
+  assert.equal(cancelOf(await wrongDeletion.text()), june);
+
+  // A deletion confirmation opened from June 24, whose occurrence the other wall display cancels during the check.
+  const later = await open(addresses(lesson, "2027-06-24").seriesDeletion);
+  assert.equal(cancelOf(later.page), addresses(lesson, "2027-06-24").details);
+  const laterCancellation = await open(addresses(lesson, "2027-06-24").occurrenceCancellation, otherWall);
+  const [deleting, cancelledLater] = await Promise.all([
+    post(later.path, withFields(later.fields, { password }), wall), post(laterCancellation.path, laterCancellation.fields, otherWall),
+  ]);
+  assert.equal(cancelledLater.status, 303);
+  assert.equal(deleting.status, 409);
+  assert.equal(cancelOf(await deleting.text()), june);
+});
+
+test("Cancel on the series form that a \"Make this repeat\" form is shown again as, once the event became a series, leads to the series' first occurrence, and to the month view that contains its date when that occurrence was cancelled", async (t) => {
+  const household = await seriesHousehold(t);
+  const { post, wall, pairWall, addresses, open } = household;
+  const otherWall = await pairWall();
+  const first = await open(addresses(picnic, undefined, "2027-05").seriesForm);
+  const second = await open(addresses(picnic, undefined, "2027-05").seriesForm);
+  assert.equal((await post(first.path, withFields(first.fields, { repeats: "yearly", password }), otherWall)).status, 303);
+
+  const stale = await post(first.path, withFields(first.fields, { repeats: "monthly", password }), wall);
+  assert.equal(stale.status, 409);
+  assert.equal(cancelOf(await stale.text()), addresses(picnic, "2027-05-14", "2027-05").details);
+
+  const cancellation = await open(addresses(picnic, "2027-05-14", "2027-05").occurrenceCancellation, otherWall);
+  assert.equal((await post(cancellation.path, cancellation.fields, otherWall)).status, 303);
+  const staleAgain = await post(second.path, withFields(second.fields, { repeats: "monthly", password }), wall);
+  assert.equal(staleAgain.status, 409);
+  assert.equal(cancelOf(await staleAgain.text()), "/wall/calendar?month=2027-05");
+});
+
 test("a \"Make this repeat\" form opened before another wall display made the event a series is refused as stale when posted and not as missing: the reply shows the draft and the current series, nothing is stored, and the reviewed draft is then saved", async (t) => {
   const household = await seriesHousehold(t);
   const { send, post, wall, pairWall, addresses, open, directory } = household;
