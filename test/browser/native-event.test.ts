@@ -70,7 +70,8 @@ test("a paired wall creates timed and all-day events that persist across a serve
   await addEvent().click();
   await wall.getByLabel("Title").fill("Family day");
   await wall.getByLabel("Event type").selectOption("all-day");
-  await wall.getByLabel("Date", { exact: true }).fill("2027-06-01");
+  await wall.getByLabel("First day", { exact: true }).fill("2027-06-01");
+  await wall.getByLabel("Last day", { exact: true }).fill("2027-06-01");
   await wall.getByRole("button", { name: "Save event" }).click();
   await saved().waitFor();
   const allDayCell = wall.getByRole("cell").filter({ has: wall.locator('time.day-number[datetime="2027-06-01"]') });
@@ -125,7 +126,8 @@ test("a wall display reviews an event another wall display changed before saving
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").fill("Picnic");
   await wall.getByLabel("Event type").selectOption("all-day");
-  await wall.getByLabel("Date", { exact: true }).fill("2027-06-19");
+  await wall.getByLabel("First day", { exact: true }).fill("2027-06-19");
+  await wall.getByLabel("Last day", { exact: true }).fill("2027-06-19");
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByText("Event saved.", { exact: true }).waitFor();
   other = await replaceWithNewPage(other, june);

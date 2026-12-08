@@ -32,6 +32,7 @@ function doesNotRepeat(): RecurrenceFields {
  * all: only the add form and the series form are read with them (`readRepeatingEventFields`).
  */
 export function readEventFields(form: URLSearchParams, householdTimezone: string) {
+  const date = form.get(wallFormFields.date) ?? "";
   return {
     requestId: form.get("requestId") ?? "",
     kind: form.get(wallFormFields.kind) ?? "",
@@ -39,7 +40,9 @@ export function readEventFields(form: URLSearchParams, householdTimezone: string
     location: form.get("location") ?? "",
     notes: form.get("notes") ?? "",
     timezone: form.get("timezone") ?? householdTimezone,
-    date: form.get(wallFormFields.date) ?? "",
+    date,
+    // A post without a last day holds an all-day event on one day: its last day is its first.
+    lastDate: form.get(wallFormFields.lastDate) ?? date,
     startsAt: form.get(wallFormFields.startsAt) ?? "",
     endsAt: form.get("endsAt") ?? "",
     recurrence: doesNotRepeat(),
@@ -122,7 +125,9 @@ export function validateEvent(
   const { startsAt, endsAt } = fields;
   const recurrence = posted.form === "add" || posted.form === "series" ? fields.recurrence : undefined;
   const filledFrom = posted.form === "add" ? undefined : posted.filledFrom;
-  const stored = eventTimingFromFields({ kind, date, startsAt, endsAt, timezone, recurrence }, householdTimezone, filledFrom);
+  // Only the add form has a last day. Every other form has one date, and holds an all-day event on one day.
+  const lastDate = posted.form === "add" ? fields.lastDate : undefined;
+  const stored = eventTimingFromFields({ kind, date, lastDate, startsAt, endsAt, timezone, recurrence }, householdTimezone, filledFrom);
   if ("error" in stored) {
     // The occurrence form selects no timezone: its times are in its series' event timezone, which it names.
     return posted.form === "occurrence" && stored.error === noSuchStartOrEnd
@@ -595,7 +600,9 @@ function eventEditorPage(
       </fieldset>
       <fieldset ${wallHooks.eventKind}="all-day"${allDay ? "" : " hidden disabled"}>
         <legend>Event date</legend>
-        <label>Date<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>
+        ${editing ? `<label>Date<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>`
+          : `<label>First day<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>
+        <label>Last day<input type="date" name="${wallFormFields.lastDate}" required value="${escapeHtml(fields.lastDate)}"></label>`}
       </fieldset>${editing && !entireSeries ? "" : `
       ${recurrenceControls(fields)}`}
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>

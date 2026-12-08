@@ -86,6 +86,9 @@ export const wallFormFields = {
   // start date that a series repeats from.
   startsAt: "startsAt",
   date: "date",
+  // The last day of an all-day event on the add form: the last calendar date the event occupies, where `date` is
+  // its first day. A form posted without it holds an event on one day.
+  lastDate: "lastDate",
   // The recurrence controls of the add form and the series form: how often the event repeats, the weekdays of a weekly series, how the
   // series ends, and the end date or the number of occurrences that choice asks for.
   repeats: "repeats",
