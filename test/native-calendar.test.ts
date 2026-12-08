@@ -587,14 +587,47 @@ test("deleting a series' stored event removes its recurrence exceptions, and lea
   assert.ok(revision);
 
   // At another revision nothing is deleted, and the exceptions stay.
-  assert.equal(nativeCalendar.deleteEvent("lesson", "another-revision"), false);
+  assert.equal(fixture.inTransaction(() => nativeCalendar.deleteEvent("lesson", "another-revision")), false);
   assert.equal(storedExceptions().length, 3);
-  assert.equal(nativeCalendar.deleteEvent("lesson", revision), true);
+  assert.equal(fixture.inTransaction(() => nativeCalendar.deleteEvent("lesson", revision)), true);
 
   assert.equal(nativeCalendar.findEvent("lesson"), undefined);
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
   assert.deepEqual(storedExceptions(), [{ series_id: "swimming", original_date: "2027-06-18" }]);
   assert.deepEqual(nativeCalendar.findException("swimming", "2027-06-18"), { occurrenceDate: "2027-06-18" });
+});
+
+test("an event is not deleted outside a transaction: the call is refused, the event and a series' recurrence exceptions are what they were, and no deletion is remembered", (t) => {
+  const { nativeCalendar, store, database, inTransaction } = nativeCalendarFixture(t);
+  store("picnic", "all-day", "2027-06-19", "2027-06-20");
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
+  assert.ok(inTransaction(() => nativeCalendar.saveException("lesson", nativeCalendar.findEvent("lesson")?.revision ?? "", { occurrenceDate: "2027-06-17" })));
+  const picnic = nativeCalendar.findEvent("picnic");
+  const lesson = nativeCalendar.findEvent("lesson");
+  assert.ok(picnic && lesson);
+  const remembered = () => database.prepare("SELECT count(*) AS remembered FROM native_calendar_deleted_events").get()?.remembered;
+
+  assert.throws(() => nativeCalendar.deleteEvent("picnic", picnic.revision), /inside a transaction/);
+  assert.throws(() => nativeCalendar.deleteEvent("lesson", lesson.revision), /inside a transaction/);
+  // Refused whatever the revision: it is refused before anything is read or written.
+  assert.throws(() => nativeCalendar.deleteEvent("picnic", "another-revision"), /inside a transaction/);
+
+  assert.deepEqual(nativeCalendar.findEvent("picnic"), picnic);
+  assert.deepEqual(nativeCalendar.findEvent("lesson"), lesson);
+  assert.deepEqual(nativeCalendar.findExceptions("lesson"), [{ occurrenceDate: "2027-06-17" }]);
+  assert.equal(remembered(), 0);
+  assert.equal(database.isTransaction, false);
+
+  // Inside one it is deleted, and a transaction that is rolled back takes the deletion and its record with it.
+  database.exec("BEGIN IMMEDIATE");
+  assert.equal(nativeCalendar.deleteEvent("picnic", picnic.revision), true);
+  assert.equal(nativeCalendar.findEvent("picnic"), undefined);
+  database.exec("ROLLBACK");
+  assert.deepEqual(nativeCalendar.findEvent("picnic"), picnic);
+  assert.equal(remembered(), 0);
+  assert.equal(inTransaction(() => nativeCalendar.deleteEvent("picnic", picnic.revision)), true);
+  assert.equal(nativeCalendar.findEvent("picnic"), undefined);
+  assert.equal(remembered(), 1);
 });
 
 test("a recurrence exception is not saved outside a transaction: the call is refused, nothing is stored and the series' revision is what it was", (t) => {

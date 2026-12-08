@@ -376,7 +376,13 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       else for (const date of unmatchedDates) deleteException.run(id, date);
       return true;
     },
+    /**
+     * Deletes an event that is at the revision given, a series with its recurrence exceptions, and remembers the
+     * deletion. The deletion and its record are two writes that are stored together or not at all, so the caller's
+     * transaction holds them, and a call outside a transaction is refused before it writes.
+     */
     deleteEvent(id: string, revision: string) {
+      if (!database.isTransaction) throw new Error("An event is deleted inside a transaction.");
       if (deleteEvent.run(id, revision).changes !== 1) return false;
       // A delayed retry of the original create request must not recreate a deleted event.
       rememberDeletedEvent.run(id);
