@@ -23,6 +23,7 @@ import { pageStyleSources } from "./page-shell.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
+import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -181,11 +182,6 @@ function passwordCheckTurns(startWaitLimit: NonNullable<AdministrationOptions["p
   };
 }
 
-// How long a wall display's series edits and series deletions are refused after its fifth consecutive wrong
-// password, and after each one that follows: the last of these again from then on.
-const consecutiveFailuresAllowed = 4;
-const refusalMinutes = [1, 2, 4, 8, 15];
-
 interface AdministrationOptions {
   directory: string;
   origin: string;
@@ -212,8 +208,9 @@ export function openAdministration({
   const store = openHouseholdStore(directory);
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
-  // Wrong passwords at each wall display, by the display. Held in memory, as sessions are: a restart clears it.
-  const wrongPasswords = new Map<string, { consecutive: number; refusedUntil: number }>();
+  // Wrong passwords at each wall display are counted for the display. Held in memory, as sessions are: a restart
+  // clears the counts.
+  const wrongPasswords = wrongPasswordLimit(now);
   const sessions = new Map<string, number>();
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind }>();
   const sessionCookie = "__Host-openskyframe-admin";
@@ -319,7 +316,7 @@ export function openAdministration({
    */
   async function authorizeSeriesChange(display: string, password: string) {
     const refusedInPeriod = () => {
-      const remaining = (wrongPasswords.get(display)?.refusedUntil ?? 0) - now();
+      const remaining = wrongPasswords.refusalPeriodLeft(display);
       if (remaining <= 0) return undefined;
       const minutes = Math.ceil(remaining / 60_000);
       return {
@@ -331,9 +328,7 @@ export function openAdministration({
     // The count is read when the password has been found wrong, after its check and whatever wait came before it:
     // another wrong password at this wall display may have been counted meanwhile, and both count.
     const countWrongPassword = () => {
-      const consecutive = (wrongPasswords.get(display)?.consecutive ?? 0) + 1;
-      const period = refusalMinutes[Math.min(consecutive - consecutiveFailuresAllowed, refusalMinutes.length) - 1];
-      wrongPasswords.set(display, { consecutive, refusedUntil: period === undefined ? 0 : now() + period * 60_000 });
+      wrongPasswords.countWrongPassword(display);
       return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401, headers: {} } as const;
     };
     const refused = refusedInPeriod();
@@ -352,7 +347,7 @@ export function openAdministration({
       // What the check found is counted before the turn passes on, so that the check that waited for this one
       // meets the refusal period this one may start.
       if (!await isAdministratorPassword(password, administrator)) return countWrongPassword();
-      wrongPasswords.delete(display);
+      wrongPasswords.clear(display);
       return "authorized" as const;
     } finally {
       passwordTurn.pass();
