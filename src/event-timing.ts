@@ -731,9 +731,15 @@ function instantOf(localTime: string, timeZone: string) {
 /**
  * The timing to store for what an event editor's form holds, with the first household date the event is shown on,
  * or the reason the form is refused.
+ *
+ * A form that was filled from a stored start and end is read with them. A clock time does not say which instant it
+ * is where the clocks go back and show an hour twice, so a field that still holds what it was filled with keeps
+ * the instant it was filled from, and only a field that was changed is read as a clock time. A form posted as it
+ * was filled is therefore stored as the timing it was filled from, wherever that timing lies.
  */
 export function eventTimingFromFields(
   { kind, date, startsAt: start, endsAt: end, timezone, recurrence }: EventTimingFields, householdTimezone: string,
+  filledFrom?: OccurrenceTiming,
 ): { timing: EventTiming & { timezone: string | null }; firstDate: string } | { error: string } {
   if (kind === "all-day") {
     if (isCalendarDate(date)) {
@@ -749,8 +755,9 @@ export function eventTimingFromFields(
     }
     return { error: "Choose a valid date for the all-day event." };
   }
-  const startsAt = instantOf(start, timezone);
-  const endsAt = instantOf(end, timezone);
+  const filled = filledFrom && supportsEventTimezone(timezone) ? eventTimingFields({ kind, ...filledFrom }, timezone) : undefined;
+  const startsAt = filledFrom && start === filled?.startsAt ? filledFrom.startsAt : instantOf(start, timezone);
+  const endsAt = filledFrom && end === filled?.endsAt ? filledFrom.endsAt : instantOf(end, timezone);
   if (!startsAt || !endsAt || !isCalendarDate(startsAt.slice(0, 10)) || !isCalendarDate(endsAt.slice(0, 10))) {
     return { error: "Choose a valid start and end in the selected timezone." };
   }

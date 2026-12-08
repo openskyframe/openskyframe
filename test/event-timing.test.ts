@@ -1699,6 +1699,88 @@ for (const row of savedFieldsRows) {
   });
 }
 
+// Clocks in America/Chicago go from 2:00 AM back to 1:00 AM on November 7, 2027: the hour from 1:00 to 2:00 happens
+// twice, first at UTC-5 from 06:00Z and then at UTC-6 from 07:00Z. A form field holds a clock time, which does not
+// say which of the two it is.
+const lateShow = timedSeries("2027-11-05T05:30:00.000Z", "2027-11-05T07:00:00.000Z", "America/Chicago", rule("daily"));
+const nightBus = timedSeries("2027-11-05T06:30:00.000Z", "2027-11-05T07:15:00.000Z", "America/Chicago", rule("daily"));
+
+const filledFormRows: {
+  name: string;
+  /** The timing the form was filled from: an occurrence's own start and end. */
+  filledFrom: { startsAt: string; endsAt: string };
+  eventTimezone: string;
+  /** What the form is filled with. */
+  fields: { startsAt: string; endsAt: string };
+  /** What is posted in place of what the form was filled with. */
+  typed?: { startsAt?: string; endsAt?: string };
+  stored: { startsAt: string; endsAt: string } | { error: string };
+}[] = [
+  {
+    name: "posted as filled, an occurrence from 12:30 AM that ends in the second 1:00 AM hour keeps its own end",
+    filledFrom: { startsAt: "2027-11-07T05:30:00.000Z", endsAt: "2027-11-07T07:00:00.000Z" }, eventTimezone: "America/Chicago",
+    fields: { startsAt: "2027-11-07T00:30", endsAt: "2027-11-07T01:00" },
+    stored: { startsAt: "2027-11-07T05:30:00.000Z", endsAt: "2027-11-07T07:00:00.000Z" },
+  },
+  {
+    name: "posted as filled, an occurrence from the first 1:30 AM to the second 1:15 AM keeps its own start and end, although the end reads earlier than the start",
+    filledFrom: { startsAt: "2027-11-07T06:30:00.000Z", endsAt: "2027-11-07T07:15:00.000Z" }, eventTimezone: "America/Chicago",
+    fields: { startsAt: "2027-11-07T01:30", endsAt: "2027-11-07T01:15" },
+    stored: { startsAt: "2027-11-07T06:30:00.000Z", endsAt: "2027-11-07T07:15:00.000Z" },
+  },
+  {
+    name: "posted as filled, a timing that starts and ends in the second 1:00 AM hour keeps both instants",
+    filledFrom: { startsAt: "2027-11-07T07:10:00.000Z", endsAt: "2027-11-07T07:50:00.000Z" }, eventTimezone: "America/Chicago",
+    fields: { startsAt: "2027-11-07T01:10", endsAt: "2027-11-07T01:50" },
+    stored: { startsAt: "2027-11-07T07:10:00.000Z", endsAt: "2027-11-07T07:50:00.000Z" },
+  },
+  {
+    name: "a start that was typed is read as a clock time, and the end left as filled keeps its own instant in the second hour",
+    filledFrom: { startsAt: "2027-11-07T05:30:00.000Z", endsAt: "2027-11-07T07:00:00.000Z" }, eventTimezone: "America/Chicago",
+    fields: { startsAt: "2027-11-07T00:30", endsAt: "2027-11-07T01:00" },
+    typed: { startsAt: "2027-11-07T00:45" },
+    stored: { startsAt: "2027-11-07T05:45:00.000Z", endsAt: "2027-11-07T07:00:00.000Z" },
+  },
+  {
+    name: "an end that was typed is read as the first instant of its clock time, as every typed clock time is",
+    filledFrom: { startsAt: "2027-11-07T06:30:00.000Z", endsAt: "2027-11-07T07:15:00.000Z" }, eventTimezone: "America/Chicago",
+    fields: { startsAt: "2027-11-07T01:30", endsAt: "2027-11-07T01:15" },
+    typed: { endsAt: "2027-11-07T01:45" },
+    stored: { startsAt: "2027-11-07T06:30:00.000Z", endsAt: "2027-11-07T06:45:00.000Z" },
+  },
+  {
+    name: "an end typed before the start that was left as filled is refused",
+    filledFrom: { startsAt: "2027-11-07T06:30:00.000Z", endsAt: "2027-11-07T07:15:00.000Z" }, eventTimezone: "America/Chicago",
+    fields: { startsAt: "2027-11-07T01:30", endsAt: "2027-11-07T01:15" },
+    typed: { endsAt: "2027-11-07T01:20" },
+    stored: refusedOrder,
+  },
+  {
+    name: "posted as filled on a date with no clock change, a timing is stored as it was",
+    filledFrom: { startsAt: "2027-06-03T20:00:00.000Z", endsAt: "2027-06-03T21:00:00.000Z" }, eventTimezone: "America/New_York",
+    fields: { startsAt: "2027-06-03T16:00", endsAt: "2027-06-03T17:00" },
+    stored: { startsAt: "2027-06-03T20:00:00.000Z", endsAt: "2027-06-03T21:00:00.000Z" },
+  },
+];
+
+for (const row of filledFormRows) {
+  test(`a form filled from a stored timing, to stored timing: ${row.name}`, () => {
+    const { date, ...filled } = eventTimingFields({ kind: "timed", ...row.filledFrom }, row.eventTimezone);
+    assert.deepEqual(filled, row.fields);
+
+    const stored = eventTimingFromFields(
+      { kind: "timed", date, ...filled, ...row.typed, timezone: row.eventTimezone }, "America/Chicago", row.filledFrom,
+    );
+
+    assert.deepEqual("error" in stored ? stored : { startsAt: stored.timing.startsAt, endsAt: stored.timing.endsAt }, row.stored);
+  });
+}
+
+test("the occurrences a form is filled from at fall-back are the series' own: one that ends in the second 1:00 AM hour, and one that starts in the first and ends in the second", () => {
+  assert.deepEqual(occurrenceOn(lateShow, "2027-11-07"), { startsAt: "2027-11-07T05:30:00.000Z", endsAt: "2027-11-07T07:00:00.000Z" });
+  assert.deepEqual(occurrenceOn(nightBus, "2027-11-07"), { startsAt: "2027-11-07T06:30:00.000Z", endsAt: "2027-11-07T07:15:00.000Z" });
+});
+
 // Intl writes a range with an en dash between thin spaces on some runtimes and a hyphen between plain spaces on others.
 const textRows: { name: string; timing: EventTiming; householdTimezone: string; text: RegExp }[] = [
   {

@@ -358,7 +358,8 @@ export function openAdministration({ directory, origin }: { directory: string; o
       showCurrent: true,
     }), 409);
     if (revision !== event.revision) return staleRevision(current);
-    const validated = validateEvent(fields, timezone, event);
+    // The form was filled from the occurrence as it is now, at the revision just checked, and is read with it.
+    const validated = validateEvent(fields, timezone, event, occurrence);
     if ("error" in validated) return wallHtml(editOccurrencePage(fields, current, { error: validated.error }), 400);
     const { startsAt, endsAt, title, notes, location } = validated.event;
     const receiptMonth = validated.calendarDate.slice(0, 7);

@@ -7,7 +7,7 @@ import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { monthsWithoutOccurrenceMessage } from "./browser/recurrence-fields.ts";
 import {
   eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, recurrenceRuleText, supportsEventEditing, weekdayNames,
-  type RecurrenceFields,
+  type OccurrenceTiming, type RecurrenceFields,
 } from "./event-timing.ts";
 import { householdTimezones } from "./household.ts";
 import type { NativeEvent, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
@@ -61,8 +61,9 @@ function eventTimezones(savedTimezone?: string | null) {
 }
 
 // Editing passes the saved event, which keeps its id and may keep a timezone the household list does not offer.
+// The occurrence form passes the start and end it was filled from as well, which the event timing module reads it with.
 export function validateEvent(
-  fields: EventFields, householdTimezone: string, saved?: Pick<NativeEvent, "id" | "timezone">,
+  fields: EventFields, householdTimezone: string, saved?: Pick<NativeEvent, "id" | "timezone">, filledFrom?: OccurrenceTiming,
 ): { event: NativeEvent; calendarDate: string } | { error: string } {
   const { requestId, kind, timezone, date } = fields;
   const title = fields.title.trim();
@@ -86,7 +87,7 @@ export function validateEvent(
   // Only the add form makes a series. An edit of a single event leaves it one, whatever its form posts.
   const { startsAt, endsAt } = fields;
   const recurrence = saved ? undefined : fields.recurrence;
-  const stored = eventTimingFromFields({ kind, date, startsAt, endsAt, timezone, recurrence }, householdTimezone);
+  const stored = eventTimingFromFields({ kind, date, startsAt, endsAt, timezone, recurrence }, householdTimezone, filledFrom);
   if ("error" in stored) return stored;
   return { event: { id: saved?.id ?? requestId, title, notes, location, ...stored.timing }, calendarDate: stored.firstDate };
 }

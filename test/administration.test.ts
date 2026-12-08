@@ -1685,6 +1685,77 @@ test("posting an occurrence form unchanged stores no exception, and the series' 
   assert.deepEqual(storedExceptions(directory), [{ series_id: lesson, ...storedRecital }]);
 });
 
+/**
+ * A daily series in America/Chicago, the household timezone, from November 5, 2027. Clocks there go from 2:00 AM back
+ * to 1:00 AM on November 7, so the hour from 1:00 to 2:00 happens twice on that date.
+ */
+async function fallBackSeriesFixture(t: TestContext, startsAt: string, endsAt: string) {
+  const fixture = await seriesFixture(t);
+  const show = "77777777-7777-4777-8777-777777777781";
+  assert.equal((await fixture.post("/wall/events", {
+    ...lessonDraft, title: "Late show", month: "2027-11", requestId: show, startsAt, endsAt, repeats: "daily", ends: "never",
+  }, fixture.wall)).status, 303);
+  const details = occurrenceAddresses(show, "2027-11-07", "2027-11").details;
+  const revision = async () => seriesRevision(await (await fixture.send(details, fixture.wall)).text());
+  return { ...fixture, lesson: show, show, details, revision };
+}
+
+test("an occurrence that ends in the hour the clocks repeat is posted unchanged and nothing is stored, the series' revision is what it was, and a second edit of it once changed stores nothing more", async (t) => {
+  // From 12:30 AM for an hour and a half: on November 7 that is 05:30Z to 07:00Z, which is the second 1:00 AM.
+  const fixture = await fallBackSeriesFixture(t, "2027-11-05T00:30", "2027-11-05T02:00");
+  const { send, post, wall, show, directory, details, revision } = fixture;
+  const before = await revision();
+  const { path, fields } = await openOccurrenceForm(fixture, "2027-11-07");
+  assert.deepEqual([fields.startsAt, fields.endsAt], ["2027-11-07T00:30", "2027-11-07T01:00"]);
+
+  const unchanged = await post(path, fields, wall);
+
+  assert.equal(unchanged.status, 303);
+  assert.deepEqual(storedExceptions(directory), []);
+  assert.equal(await revision(), before);
+  const page = await (await send(details, wall)).text();
+  assert.doesNotMatch(page, /differs from the series/);
+  assert.match(page, /<p>Nov 7, 2027, 12:30\s[–-]\s1:00\sAM \(America\/Chicago\)<\/p>/);
+
+  // Changed once, by its title alone, it holds its own instants, and its form posted as it is filled stores nothing more.
+  assert.equal((await changeOccurrence(fixture, "2027-11-07", { title: "Late show, extended" })).status, 303);
+  const changed = { series_id: show, original_date: "2027-11-07", cancelled: 0, starts_at: "2027-11-07T05:30:00.000Z",
+    ends_at: "2027-11-07T07:00:00.000Z", title: "Late show, extended", notes: "", location: "" };
+  assert.deepEqual(storedExceptions(directory), [changed]);
+  const afterChange = await revision();
+  const again = await openOccurrenceForm(fixture, "2027-11-07");
+  assert.deepEqual([again.fields.startsAt, again.fields.endsAt], ["2027-11-07T00:30", "2027-11-07T01:00"]);
+  assert.equal((await post(again.path, again.fields, wall)).status, 303);
+  assert.equal(await revision(), afterChange);
+  assert.deepEqual(storedExceptions(directory), [changed]);
+  // Changed a second time, by its notes alone, it still ends at its own end.
+  assert.equal((await changeOccurrence(fixture, "2027-11-07", { notes: "Doors at midnight" })).status, 303);
+  assert.deepEqual(storedExceptions(directory), [{ ...changed, notes: "Doors at midnight" }]);
+});
+
+test("a change to the title alone of an occurrence that touches the hour the clocks repeat is stored with the occurrence's own start and end", async (t) => {
+  // From 1:30 AM for 45 minutes: on November 7 that is 06:30Z, the first 1:30 AM, to 07:15Z, the second 1:15 AM.
+  const fixture = await fallBackSeriesFixture(t, "2027-11-05T01:30", "2027-11-05T02:15");
+  const { post, wall, show, directory, revision } = fixture;
+  const before = await revision();
+  const { path, fields } = await openOccurrenceForm(fixture, "2027-11-07");
+  assert.deepEqual([fields.startsAt, fields.endsAt], ["2027-11-07T01:30", "2027-11-07T01:15"]);
+
+  const unchanged = await post(path, fields, wall);
+  assert.equal(unchanged.status, 303);
+  assert.deepEqual(storedExceptions(directory), []);
+  assert.equal(await revision(), before);
+
+  const renamed = await post(path, { ...fields, title: "Night bus" }, wall);
+
+  assert.equal(renamed.status, 303);
+  assert.deepEqual(storedExceptions(directory), [{
+    series_id: show, original_date: "2027-11-07", cancelled: 0, starts_at: "2027-11-07T06:30:00.000Z", ends_at: "2027-11-07T07:15:00.000Z",
+    title: "Night bus", notes: "", location: "",
+  }]);
+  assert.notEqual(await revision(), before);
+});
+
 test("an occurrence form that is invalid is refused with the draft kept, and nothing is stored", async (t) => {
   const fixture = await seriesFixture(t);
   const { directory } = fixture;
