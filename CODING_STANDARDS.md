@@ -38,4 +38,5 @@ A behaviour is tested at its seam:
 - Request handling: requests to the app's handler, as in `test/administration.test.ts`.
 - Script text as served: `test/served-scripts.test.ts`.
 - Wall pages and snapshot replies, byte for byte: `test/recorded/`, compared by `test/wall-contract.test.ts`.
+- The household database's schema after all migrations, byte for byte, and a database at each past schema version: `test/recorded/databases/`, compared and migrated by `test/schema-version.test.ts`. A table, a column or a stored setting arrives as a migration in `src/household-migrations.ts`, and a merged migration does not change.
 - What a browser alone proves: Firefox, in `test/browser/`.

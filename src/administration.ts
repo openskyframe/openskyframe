@@ -16,6 +16,7 @@ import {
 } from "./event-editor.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
+import type { Migration } from "./household-migrations.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
@@ -200,12 +201,17 @@ interface AdministrationOptions {
    * has passed, unless the function it returns was called first. A test brings its own, and does not wait.
    */
   passwordWaitTimer?: (elapsed: () => void, milliseconds: number) => () => void;
+  /**
+   * The migrations this build of the server holds. A test brings its own to stand in for a later build, or for one
+   * whose migration fails.
+   */
+  migrations?: readonly Migration[];
 }
 
 export function openAdministration({
-  directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer,
+  directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
 }: AdministrationOptions) {
-  const store = openHouseholdStore(directory);
+  const store = openHouseholdStore(directory, { migrations });
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display. Held in memory, as sessions are: a restart
