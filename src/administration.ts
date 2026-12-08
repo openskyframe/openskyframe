@@ -752,7 +752,10 @@ export function openAdministration({
       showCurrent: true,
     }), 409);
     if (revision !== current.event.revision) return staleRevision(current);
-    const validated = validateEvent(fields, timezone, { form: "edit", saved: current.event });
+    // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
+    // end. Those of an all-day event are dates, and say nothing about a clock time.
+    const { event } = current;
+    const validated = validateEvent(fields, timezone, { form: "edit", saved: event, filledFrom: event.kind === "timed" ? event : undefined });
     if ("error" in validated) return wallHtml(editEventPage(fields, current, { error: validated.error }), 400);
     const result = store.updateWallEvent(display, validated.event, revision);
     return refusedChange(result, current, staleRevision) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
