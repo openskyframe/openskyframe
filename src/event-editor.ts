@@ -7,7 +7,7 @@ import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-mark
 import { monthsWithoutOccurrenceMessage } from "./browser/recurrence-fields.ts";
 import {
   eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, noSuchStartOrEnd, recurrenceRuleText, supportsEventEditing,
-  weekdayNames, type OccurrenceTiming, type RecurrenceFields,
+  weekdayNames, type OccurrenceTiming, type RecurrenceFields, type UnmatchedReason,
 } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import type { NativeEvent, NativeRecurrenceException, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
@@ -354,21 +354,28 @@ function carried(name: string, value: string) {
   return `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
 }
 
+/** What the review says of a recurrence exception that a series edit leaves unmatched, by the reason it is. */
+const unmatchedReasons: Record<UnmatchedReason, string> = {
+  "date no longer in series": "this date is no longer part of the series",
+  "times no longer fit": "this occurrence's times no longer fit the series",
+};
+
 /**
- * The review of the recurrence exceptions a series edit leaves unmatched. It lists each with its date and what was
- * changed, carries the drafted edit, and asks for the administrator password: saving from here removes them all.
- * There is no way to keep one as an event of its own.
+ * The series review: the review of the recurrence exceptions a series edit leaves unmatched. It lists each with its
+ * date, why it no longer matches and what was changed, carries the drafted edit, and asks for the administrator
+ * password: saving from here removes them all. There is no way to keep one as an event of its own.
  */
 export function seriesReviewPage(
-  fields: EventFields, editing: SeriesView, unmatched: readonly NativeRecurrenceException[], { error }: { error?: string } = {},
+  fields: EventFields, editing: SeriesView, unmatched: readonly (NativeRecurrenceException & { reason: UnmatchedReason })[],
+  { error }: { error?: string } = {},
 ) {
   const { event, householdTimezone, month, occurrence } = editing;
   const { recurrence } = fields;
-  const listed = unmatched.map(({ occurrenceDate, replacement }) => {
+  const listed = unmatched.map(({ occurrenceDate, replacement, reason }) => {
     const changed = replacement && `It was changed to “${escapeHtml(replacement.title)}”, ${
       escapeHtml(eventTimingText({ kind: event.kind, startsAt: replacement.startsAt, endsAt: replacement.endsAt }, householdTimezone))}${
       replacement.location ? `, at ${escapeHtml(replacement.location)}` : ""}.`;
-    return `<li><strong>${escapeHtml(exceptionDate.format(new Date(occurrenceDate)))}</strong>: this date is no longer part of the series. ${
+    return `<li><strong>${escapeHtml(exceptionDate.format(new Date(occurrenceDate)))}</strong>: ${unmatchedReasons[reason]}. ${
       changed ?? "It was cancelled."}</li>`;
   });
   const draft = [

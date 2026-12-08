@@ -575,19 +575,30 @@ export function occurrenceOn<Series extends EventTiming>(
 }
 
 /**
- * The recurrence exceptions of a series that an edit of it leaves unmatched, in the order given. An exception
- * matches when the edited series still has an occurrence on the exception's original date, so an edit that changes
- * only the clock time or the end condition keeps every exception whose date survives. A changed occurrence's own
- * start and end are written as its series' were, so one does not match a series whose event type changed; a
- * cancelled occurrence holds none, and still matches by its date. An event that no longer repeats matches none.
+ * Why a series edit leaves a recurrence exception unmatched: the edited series has no occurrence on its original
+ * date any more, or it still has one, and the exception's own start and end no longer fit a series that turned
+ * between timed and all-day.
+ */
+export type UnmatchedReason = "date no longer in series" | "times no longer fit";
+
+/**
+ * The recurrence exceptions of a series that an edit of it leaves unmatched, in the order given, each with the
+ * reason. An exception matches when the edited series still has an occurrence on the exception's original date, so
+ * an edit that changes only the clock time or the end condition keeps every exception whose date survives. A changed
+ * occurrence's own start and end are written as its series' were, so one does not match a series whose event type
+ * changed; a cancelled occurrence holds none, and still matches by its date. An event that no longer repeats
+ * matches none: no date is part of a series any more.
  */
 export function unmatchedExceptions<Exception extends RecurrenceException>(
   series: EventTiming, edited: EventTiming, exceptions: readonly Exception[],
-) {
+): (Exception & { reason: UnmatchedReason })[] {
   // The edited series is asked where its rule places an occurrence: its exceptions have no say in that.
   const rule: EventTiming = { ...edited, exceptions: undefined };
-  return exceptions.filter(({ occurrenceDate, replacement }) =>
-    (replacement !== undefined && edited.kind !== series.kind) || occurrenceOn(rule, occurrenceDate) === undefined);
+  return exceptions.flatMap((exception) => {
+    const reason: UnmatchedReason | undefined = occurrenceOn(rule, exception.occurrenceDate) === undefined ? "date no longer in series"
+      : exception.replacement !== undefined && edited.kind !== series.kind ? "times no longer fit" : undefined;
+    return reason ? [{ ...exception, reason }] : [];
+  });
 }
 
 /**

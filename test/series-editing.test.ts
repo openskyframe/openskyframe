@@ -514,9 +514,17 @@ test("a series edit that changes only the clock time, the title, the notes, the 
 const recitalListed = /<li><strong>Monday, June 14, 2027<\/strong>: this date is no longer part of the series\. It was changed to “Recital”, Jun 18, 2027, 6:30\s[–-]\s8:00\sPM \(America\/Chicago\), at Town hall\.<\/li>/;
 const june21Listed = /<li><strong>Monday, June 21, 2027<\/strong>: this date is no longer part of the series\. It was cancelled\.<\/li>/;
 
-function listedDates(page: string) {
-  return Array.from(page.matchAll(/<li><strong>([^<]+)<\/strong>: this date is no longer part of the series\./g), ([, date]) => date);
+/** The dates a review lists, each with the reason it gives for it. */
+function listed(page: string) {
+  return Array.from(page.matchAll(/<li><strong>([^<]+)<\/strong>: ([^.]+)\. /g), ([, date, reason]) => [date, reason]);
 }
+
+function listedDates(page: string) {
+  return listed(page).map(([date]) => date);
+}
+
+const dateGone = "this date is no longer part of the series";
+const timesNoLongerFit = "this occurrence's times no longer fit the series";
 
 test("a series edit that removes a weekday on which an exception sits is answered with the review step, which lists that exception with its date and what was changed, carries the drafted change and an empty password field, offers no way to keep an exception, and stores nothing", async (t) => {
   const { post, wall, openSeriesForm, addresses, directory } = await lessonWithExceptions(t);
@@ -644,7 +652,7 @@ test("a review page that does not list what the edit now leaves unmatched is ans
   assert.equal((await post(path, withFields(fields, { title: "Cello lesson", reviewed: "2027-06-14", password }), wall)).status, 303);
 });
 
-test("a series edit that changes the event type is answered with a review step that lists every changed exception and no cancelled exception, and after it is confirmed the cancelled dates still have no occurrence", async (t) => {
+test("a series edit that changes the event type is answered with a review step that lists every changed exception and no cancelled exception, saying of each that its times no longer fit the series, and after it is confirmed the cancelled dates still have no occurrence", async (t) => {
   const household = await lessonWithExceptions(t);
   const { post, wall, openSeriesForm, monthView, directory } = household;
   await household.changeOccurrence("2027-06-24", { title: "Duet", startsAt: "2027-06-24T15:00", endsAt: "2027-06-24T16:00" });
@@ -656,10 +664,11 @@ test("a series edit that changes the event type is answered with a review step t
 
   assert.equal(answered.status, 428);
   const page = await answered.text();
-  assert.deepEqual(listedDates(page), ["Monday, June 14, 2027", "Thursday, June 24, 2027"]);
-  assert.match(page, recitalListed);
-  assert.match(page, /<li><strong>Thursday, June 24, 2027<\/strong>: this date is no longer part of the series\. It was changed to “Duet”, Jun 24, 2027, 3:00\s[–-]\s4:00\sPM \(America\/Chicago\)\.<\/li>/);
-  assert.doesNotMatch(page, /June 17|June 21|It was cancelled/);
+  // Both dates are still part of the series: it is their own times that no longer fit it, and the review says so.
+  assert.deepEqual(listed(page), [["Monday, June 14, 2027", timesNoLongerFit], ["Thursday, June 24, 2027", timesNoLongerFit]]);
+  assert.match(page, /<li><strong>Monday, June 14, 2027<\/strong>: this occurrence's times no longer fit the series\. It was changed to “Recital”, Jun 18, 2027, 6:30\s[–-]\s8:00\sPM \(America\/Chicago\), at Town hall\.<\/li>/);
+  assert.match(page, /<li><strong>Thursday, June 24, 2027<\/strong>: this occurrence's times no longer fit the series\. It was changed to “Duet”, Jun 24, 2027, 3:00\s[–-]\s4:00\sPM \(America\/Chicago\)\.<\/li>/);
+  assert.doesNotMatch(page, /June 17|June 21|It was cancelled|this date is no longer part of the series/);
   assert.equal(lessonRow(directory)?.kind, "timed");
   assert.equal(storedExceptions(directory).length, 4);
 
@@ -675,6 +684,43 @@ test("a series edit that changes the event type is answered with a review step t
   assert.deepEqual(datesShowing(june, "Recital"), []);
   assert.deepEqual(datesShowing(june, "Duet"), []);
   for (const date of ["2027-06-17", "2027-06-21"]) assert.equal(cardsByDate(june)[date], undefined, date);
+});
+
+test("a review says of each exception why it no longer matches: of a changed occurrence whose date is still part of a series that turned between timed and all-day, that its times no longer fit the series, and of one whose date the edit removed, changed or cancelled, that the date is no longer part of the series", async (t) => {
+  const household = await lessonWithExceptions(t);
+  const { post, wall, openSeriesForm, directory } = household;
+  await household.changeOccurrence("2027-06-24", { title: "Duet", startsAt: "2027-06-24T15:00", endsAt: "2027-06-24T16:00" });
+  const { path, fields } = await openSeriesForm("2027-06-28");
+  const allDay = { kind: "all-day", date: "2027-06-10", startsAt: undefined, endsAt: undefined, timezone: undefined, password };
+
+  // All day, and on Thursdays only: the recital's Monday and the cancelled Monday are no longer dates of the series.
+  const thursdays = await (await post(path, withFields(fields, { ...allDay, weekdays: ["thursday"] }), wall)).text();
+  assert.deepEqual(listed(thursdays), [
+    ["Monday, June 14, 2027", dateGone], ["Monday, June 21, 2027", dateGone], ["Thursday, June 24, 2027", timesNoLongerFit],
+  ]);
+  assert.match(thursdays, recitalListed);
+  assert.match(thursdays, june21Listed);
+
+  // All day, and no longer repeating: no date is part of a series any more, whatever became of the times.
+  const once = await (await post(path, withFields(fields, { ...allDay, repeats: "none" }), wall)).text();
+  assert.deepEqual(listed(once), [
+    ["Monday, June 14, 2027", dateGone], ["Thursday, June 17, 2027", dateGone], ["Monday, June 21, 2027", dateGone], ["Thursday, June 24, 2027", dateGone],
+  ]);
+
+  // Back from all-day to timed, the other way round: the series is first made all-day, where an occurrence is changed.
+  const review = postedBy(thursdays);
+  assert.equal((await post(review.path, withFields(review.fields, { password }), wall)).status, 303);
+  assert.equal(lessonRow(directory)?.kind, "all-day");
+  const allDayForm = await household.open(household.addresses(lesson, "2027-06-10").occurrenceForm);
+  assert.equal((await post(allDayForm.path, withFields(allDayForm.fields, { title: "Open day", date: "2027-06-11" }), wall)).status, 303);
+  const again = await openSeriesForm("2027-06-24");
+  const timed = await post(again.path, withFields(again.fields, {
+    kind: "timed", startsAt: "2027-06-10T16:00", endsAt: "2027-06-10T17:00", timezone: "America/Chicago", password,
+  }), wall);
+  assert.equal(timed.status, 428);
+  const timedReview = await timed.text();
+  assert.deepEqual(listed(timedReview), [["Thursday, June 10, 2027", timesNoLongerFit]]);
+  assert.match(timedReview, /<li><strong>Thursday, June 10, 2027<\/strong>: this occurrence's times no longer fit the series\. It was changed to “Open day”, June 11, 2027 · All day\.<\/li>/);
 });
 
 test("after a series edit that changes the event type of a series whose every exception is a changed occurrence, no recurrence exception is stored", async (t) => {

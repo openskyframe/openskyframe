@@ -1082,7 +1082,9 @@ for (const row of exceptionOnRows) {
 
 // Matching after a series edit. The lesson is on Mondays and Thursdays from 4:00 PM in America/Chicago, from Thursday
 // June 10 until June 30, 2027. It has a changed occurrence on Monday June 14, a cancelled one on Thursday June 17,
-// and a changed one on the first date. Each row edits the series and names the dates of the exceptions left unmatched.
+// and a changed one on the first date. Each row edits the series and names the dates of the exceptions left unmatched,
+// and which of those are unmatched because their own times no longer fit a series whose event type changed, while
+// their date is still part of it. Every other is unmatched because its date is no longer part of the series.
 const taughtLesson = timedSeries("2027-06-10T21:00:00.000Z", "2027-06-10T22:00:00.000Z", "America/Chicago",
   rule("weekly", { endDate: "2027-06-30" }, ["monday", "thursday"]));
 const lessonExceptions = [
@@ -1090,7 +1092,7 @@ const lessonExceptions = [
   changed("2027-06-14", "2027-06-15T23:30:00.000Z", "2027-06-16T01:00:00.000Z"),
   cancelled("2027-06-17"),
 ];
-const matchingRows: { name: string; edited: EventTiming; unmatched: string[] }[] = [
+const matchingRows: { name: string; edited: EventTiming; unmatched: string[]; timesNoLongerFit?: string[] }[] = [
   { name: "nothing changed", edited: taughtLesson, unmatched: [] },
   {
     name: "only the clock time changed",
@@ -1109,7 +1111,17 @@ const matchingRows: { name: string; edited: EventTiming; unmatched: string[] }[]
   {
     name: "the event type changed to all-day on the same weekdays: the changed occurrences no longer fit, the cancelled one matches by date",
     edited: allDaySeries("2027-06-10", "2027-06-11", rule("weekly", { endDate: "2027-06-30" }, ["monday", "thursday"])),
-    unmatched: ["2027-06-10", "2027-06-14"],
+    unmatched: ["2027-06-10", "2027-06-14"], timesNoLongerFit: ["2027-06-10", "2027-06-14"],
+  },
+  {
+    name: "the event type changed to all-day on Thursdays only: the changed occurrence on a Thursday no longer fits, and Monday's date is no longer part of the series",
+    edited: allDaySeries("2027-06-10", "2027-06-11", rule("weekly", { endDate: "2027-06-30" }, ["thursday"])),
+    unmatched: ["2027-06-10", "2027-06-14"], timesNoLongerFit: ["2027-06-10"],
+  },
+  {
+    name: "the event type changed to all-day and the recurrence rule was removed: no date is part of a series any more",
+    edited: { kind: "all-day", startsAt: "2027-06-10", endsAt: "2027-06-11" },
+    unmatched: ["2027-06-10", "2027-06-14", "2027-06-17"],
   },
   {
     name: "the event timezone changed to one where the first occurrence starts on Friday June 11: dates are read in the new event timezone",
@@ -1124,14 +1136,19 @@ const matchingRows: { name: string; edited: EventTiming; unmatched: string[] }[]
 
 for (const row of matchingRows) {
   test(`the recurrence exceptions a series edit leaves unmatched: ${row.name}`, () => {
-    assert.deepEqual(unmatchedExceptions(taughtLesson, row.edited, lessonExceptions).map(({ occurrenceDate }) => occurrenceDate), row.unmatched);
+    const unmatched = unmatchedExceptions(taughtLesson, row.edited, lessonExceptions);
+
+    assert.deepEqual(unmatched.map(({ occurrenceDate }) => occurrenceDate), row.unmatched);
+    assert.deepEqual(unmatched.filter(({ reason }) => reason === "times no longer fit").map(({ occurrenceDate }) => occurrenceDate), row.timesNoLongerFit ?? []);
+    assert.deepEqual(unmatched.filter(({ reason }) => reason === "date no longer in series").map(({ occurrenceDate }) => occurrenceDate),
+      row.unmatched.filter((date) => !row.timesNoLongerFit?.includes(date)));
   });
 }
 
-test("the recurrence exceptions a series edit leaves unmatched are answered as they were given, each with what it holds", () => {
+test("the recurrence exceptions a series edit leaves unmatched are answered as they were given, each with what it holds and the reason it is unmatched", () => {
   const kept = { occurrenceDate: "2027-06-14", replacement: { startsAt: "2027-06-15T23:30:00.000Z", endsAt: "2027-06-16T01:00:00.000Z", title: "Recital" } };
 
-  assert.deepEqual(unmatchedExceptions(taughtLesson, { ...taughtLesson, recurrence: rule("weekly", undefined, ["thursday"]) }, [kept]), [kept]);
+  assert.deepEqual(unmatchedExceptions(taughtLesson, { ...taughtLesson, recurrence: rule("weekly", undefined, ["thursday"]) }, [kept]), [{ ...kept, reason: "date no longer in series" }]);
   assert.deepEqual(unmatchedExceptions({ ...taughtLesson, exceptions: [kept] }, { ...taughtLesson, exceptions: [{ occurrenceDate: "2027-06-17" }] }, [kept]), []);
 });
 
