@@ -1,5 +1,6 @@
 // The limit on wrong administrator passwords at a wall display (#64): requests to the app's handler, with the clock
-// the limit runs on driven by the test. No test here waits.
+// the limit runs on driven by the test. No test here waits. How a wall display's password waits its turn to be
+// checked is in test/series-password-turns.test.ts.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
@@ -318,26 +319,15 @@ test("wrong passwords at one wall display are not counted against another: the s
   assert.equal(await display.correctPasswordIsAccepted("at the first display, with four failures of its own"), true);
 });
 
-test("a password posted while another is being checked is not checked and not counted, at a wall display and at /sign-in: each is told to try again, and the next attempt is answered as usual", async (t) => {
+test("a sign-in posted while a wall display's password is being checked is not checked and not counted: it is told to try again, and the next sign-in is answered as usual", async (t) => {
   const display = await limitedDisplay(t);
   const { post, attempt } = display;
-  await display.fail(4);
-
-  // Two posts from the wall display at once: one is checked and refused as wrong, which is its fifth failure.
-  const [checked, unchecked] = await Promise.all([attempt(wrongPassword), attempt(wrongPassword)]);
-  assert.equal(checked.status, 401);
-  assert.equal(unchecked.status, 503);
-  const page = await unchecked.text();
-  assert.match(page, /<p class="error" role="alert" data-mutation-error>Another password is being checked\. Nothing was changed\. Try again\.<\/p>/);
-  assert.match(page, /<h1>Edit entire series<\/h1>/);
-  assert.doesNotMatch(passwordFieldOf(page), /\svalue=/);
-  assert.equal((await attempt(password)).status, 429);
-  display.pass(minute);
 
   // A check made for the wall display makes /sign-in answer "try again" once. It is a delay, not a lockout.
   const [atWall, atSignIn] = await Promise.all([attempt(password), post("/sign-in", { password })]);
   assert.equal(atWall.status, 303);
   assert.equal(atSignIn.status, 429);
+  assert.equal(atSignIn.headers.get("retry-after"), null);
   assert.match(await atSignIn.text(), /Another request is in progress\. Try again\./);
   assert.equal((await post("/sign-in", { password })).status, 303);
 });

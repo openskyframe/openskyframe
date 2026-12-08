@@ -94,6 +94,74 @@ function passwordHash(password: string, salt: Buffer, cost: number) {
   });
 }
 
+// How many checks of a wall display's administrator password may wait their turn, how long one waits at most, and
+// the wait that a wall display which is told to try again is told, in seconds: about what the checks ahead of it
+// take, one running and four waiting, on a slow server.
+const waitingChecksAllowed = 4;
+const passwordWaitLimit = 10_000;
+const busyRetrySeconds = 5;
+
+/** Runs a wait limit on the system clock. It does not keep a server that is stopping alive. */
+function systemWaitTimer(elapsed: () => void, milliseconds: number) {
+  const timer = setTimeout(elapsed, milliseconds);
+  timer.unref();
+  return () => clearTimeout(timer);
+}
+
+/**
+ * Whose turn it is to have a password checked. One password is checked at a time across every route, because a
+ * check takes memory and time on purpose. A sign-in and a setup claim take the turn only when it is free. A wall
+ * display's check may wait for it instead: the checks that wait take the turn in the order they came, each straight
+ * from the check that ends, so that nothing that arrives meanwhile is checked ahead of them.
+ */
+function passwordCheckTurns(startWaitLimit: NonNullable<AdministrationOptions["passwordWaitTimer"]>) {
+  // Held from when a check takes the turn until the last check that waited for it has ended.
+  let taken = false;
+  const waiting: { display: string; begin(): void }[] = [];
+  return {
+    /** Takes the turn if no password is being checked, which also means that none waits. */
+    takeIfFree() {
+      if (taken) return false;
+      taken = true;
+      return true;
+    },
+    /**
+     * Takes the turn for a wall display's check, at once when it is free and otherwise once the checks ahead of it
+     * have ended. It is not taken, and the check does not wait or no longer waits, when that wall display already
+     * has a check waiting, when as many wait as may, and when the wait limit passes first.
+     */
+    takeOrWait(display: string) {
+      if (!taken) {
+        taken = true;
+        return Promise.resolve(true);
+      }
+      if (waiting.length >= waitingChecksAllowed || waiting.some((check) => check.display === display)) return Promise.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        const check = {
+          display,
+          begin() {
+            stopWaitLimit();
+            resolve(true);
+          },
+        };
+        const stopWaitLimit = startWaitLimit(() => {
+          const position = waiting.indexOf(check);
+          if (position < 0) return;
+          waiting.splice(position, 1);
+          resolve(false);
+        }, passwordWaitLimit);
+        waiting.push(check);
+      });
+    },
+    /** Ends a check: the turn passes to the check that has waited longest, and is free when none waits. */
+    pass() {
+      const next = waiting.shift();
+      if (next) next.begin();
+      else taken = false;
+    },
+  };
+}
+
 // How long a wall display's series edits and series deletions are refused after its fifth consecutive wrong
 // password, and after each one that follows: the last of these again from then on.
 const consecutiveFailuresAllowed = 4;
@@ -112,12 +180,19 @@ interface AdministrationOptions {
    * with, so this is for a test's own household, which then spends its time on what it tests.
    */
   passwordCost?: number;
+  /**
+   * Runs the wait limit of a wall display's password check that waits its turn: it calls `elapsed` once the limit
+   * has passed, unless the function it returns was called first. A test brings its own, and does not wait.
+   */
+  passwordWaitTimer?: (elapsed: () => void, milliseconds: number) => () => void;
 }
 
-export function openAdministration({ directory, origin, now = Date.now, passwordCost = administratorPasswordCost }: AdministrationOptions) {
+export function openAdministration({
+  directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer,
+}: AdministrationOptions) {
   const store = openHouseholdStore(directory);
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
-  let checkingPassword = false;
+  const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display, by the display. Held in memory, as sessions are: a restart clears it.
   const wrongPasswords = new Map<string, { consecutive: number; refusedUntil: number }>();
   const sessions = new Map<string, number>();
@@ -144,9 +219,8 @@ export function openAdministration({ directory, origin, now = Date.now, password
       const { min, max } = administratorPasswordLength;
       return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`), 400);
     }
-    if (checkingPassword) return html(setupPage("Another setup request is in progress. Try again."), 429);
+    if (!passwordTurn.takeIfFree()) return html(setupPage("Another setup request is in progress. Try again."), 429);
 
-    checkingPassword = true;
     try {
       const salt = randomBytes(16);
       const hash = await passwordHash(password, salt, passwordCost);
@@ -157,34 +231,46 @@ export function openAdministration({ directory, origin, now = Date.now, password
       setupCode = undefined;
       return redirect("/sign-in");
     } finally {
-      checkingPassword = false;
+      passwordTurn.pass();
     }
   }
 
   /**
-   * Whether a password is the administrator's. One password is checked at a time across every route, because a
-   * check takes memory and time on purpose: "busy" says another check is under way, and nothing was checked.
-   * The hashes are compared in constant time. The password goes nowhere but into the hash.
+   * The administrator whose password a password could be: none when no check is needed to say that it is wrong,
+   * because it has a length no administrator password has.
    */
-  async function checkAdministratorPassword(password: string): Promise<"correct" | "wrong" | "busy"> {
+  function checkableAgainst(password: string) {
     const administrator = store.household()?.administrator;
-    if (!administrator || !validAdministratorPasswordLength(password)) return "wrong";
-    if (checkingPassword) return "busy";
-    checkingPassword = true;
-    try {
-      const hash = await passwordHash(password, Buffer.from(administrator.salt, "hex"), passwordCost);
-      return timingSafeEqual(hash, Buffer.from(administrator.passwordHash, "hex")) ? "correct" : "wrong";
-    } finally {
-      checkingPassword = false;
-    }
+    return administrator && validAdministratorPasswordLength(password) ? administrator : undefined;
   }
 
+  /**
+   * Whether a password is the administrator's. One password is checked at a time across every route, so the caller
+   * has the turn (`passwordCheckTurns`) and passes it on when it has dealt with the answer. The hashes are compared
+   * in constant time. The password goes nowhere but into the hash.
+   */
+  async function isAdministratorPassword(password: string, administrator: NonNullable<ReturnType<typeof checkableAgainst>>) {
+    const hash = await passwordHash(password, Buffer.from(administrator.salt, "hex"), passwordCost);
+    return timingSafeEqual(hash, Buffer.from(administrator.passwordHash, "hex"));
+  }
+
+  /**
+   * Signs the administrator in. Its password is checked only when no other is being checked and none waits to be:
+   * otherwise the sign-in is told at once to try again, and nothing was checked.
+   */
   async function signIn(request: Request) {
     if (!store.household()) return redirect("/setup");
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
-    const checked = await checkAdministratorPassword(password);
-    if (checked === "wrong") return html(signInPage("The password is incorrect."), 401);
-    if (checked === "busy") return html(signInPage("Another request is in progress. Try again."), 429);
+    const administrator = checkableAgainst(password);
+    if (!administrator) return html(signInPage("The password is incorrect."), 401);
+    if (!passwordTurn.takeIfFree()) return html(signInPage("Another request is in progress. Try again."), 429);
+    let correct;
+    try {
+      correct = await isAdministratorPassword(password, administrator);
+    } finally {
+      passwordTurn.pass();
+    }
+    if (!correct) return html(signInPage("The password is incorrect."), 401);
     const now = Date.now();
     for (const [id, expiry] of sessions) {
       if (expiry <= now) sessions.delete(id);
@@ -206,30 +292,52 @@ export function openAdministration({ directory, origin, now = Date.now, password
    * period the password is not checked at all, and a refused post neither counts nor extends the period: it is told
    * how many seconds of the period are left. An empty password and one of a length no administrator password has
    * count as wrong. A correct one clears the count.
+   *
+   * The check waits its turn when another password is being checked: for at most ten seconds, one check for each
+   * wall display and four in all. A wall display in its refusal period is refused before that, so it never waits and
+   * never costs a check, and one whose period began while its check waited is refused when its turn comes. A check
+   * that cannot wait, or waits out the limit, is told to try again shortly: nothing was checked, so nothing is counted.
    */
   async function authorizeSeriesChange(display: string, password: string) {
-    const remaining = (wrongPasswords.get(display)?.refusedUntil ?? 0) - now();
-    if (remaining > 0) {
+    const refusedInPeriod = () => {
+      const remaining = (wrongPasswords.get(display)?.refusedUntil ?? 0) - now();
+      if (remaining <= 0) return undefined;
       const minutes = Math.ceil(remaining / 60_000);
       return {
         refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
         status: 429,
         headers: retryAfter(Math.ceil(remaining / 1000)),
       } as const;
+    };
+    // The count is read when the password has been found wrong, after its check and whatever wait came before it:
+    // another wrong password at this wall display may have been counted meanwhile, and both count.
+    const countWrongPassword = () => {
+      const consecutive = (wrongPasswords.get(display)?.consecutive ?? 0) + 1;
+      const period = refusalMinutes[Math.min(consecutive - consecutiveFailuresAllowed, refusalMinutes.length) - 1];
+      wrongPasswords.set(display, { consecutive, refusedUntil: period === undefined ? 0 : now() + period * 60_000 });
+      return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401, headers: {} } as const;
+    };
+    const refused = refusedInPeriod();
+    if (refused) return refused;
+    const administrator = checkableAgainst(password);
+    if (!administrator) return countWrongPassword();
+    if (!await passwordTurn.takeOrWait(display)) {
+      // Nothing was checked, so nothing is counted.
+      return {
+        refusal: "Another password is being checked. Nothing was changed. Try again.", status: 503, headers: retryAfter(busyRetrySeconds),
+      } as const;
     }
-    const checked = await checkAdministratorPassword(password);
-    if (checked === "correct") {
+    try {
+      const refusedSince = refusedInPeriod();
+      if (refusedSince) return refusedSince;
+      // What the check found is counted before the turn passes on, so that the check that waited for this one
+      // meets the refusal period this one may start.
+      if (!await isAdministratorPassword(password, administrator)) return countWrongPassword();
       wrongPasswords.delete(display);
       return "authorized" as const;
+    } finally {
+      passwordTurn.pass();
     }
-    // Nothing was checked, so nothing is counted.
-    if (checked === "busy") return { refusal: "Another password is being checked. Nothing was changed. Try again.", status: 503, headers: {} } as const;
-    // The count is read here, after the check, and written before anything else runs: another wrong password at
-    // this wall display may have been counted while this one was being checked, and both count.
-    const consecutive = (wrongPasswords.get(display)?.consecutive ?? 0) + 1;
-    const period = refusalMinutes[Math.min(consecutive - consecutiveFailuresAllowed, refusalMinutes.length) - 1];
-    wrongPasswords.set(display, { consecutive, refusedUntil: period === undefined ? 0 : now() + period * 60_000 });
-    return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401, headers: {} } as const;
   }
 
   function unavailableEvent(title: string, status: number, month: string) {
