@@ -13,6 +13,10 @@ A named person in the **Household** who can be associated with events or chores.
 **Wall display**
 The shared household interface for viewing the calendar and carrying out permitted everyday actions.
 
+**Administrator**
+The person who holds the **Household**'s one administrator password and may therefore carry out protected actions, such as changing settings or an entire **Series**. A household member using the **Wall display** acts as the administrator only by entering that password.
+_Avoid_: Admin, owner
+
 **Display pairing**
 An administrator's grant of revocable access to a specific **Wall display**.
 
@@ -41,6 +45,14 @@ _Avoid_: Schedule, which belongs to chores (see **Chore definition**)
 
 **Recurrence exception**
 An individual **Occurrence** of a **Series** that has been changed or cancelled while the rest of the **Series** follows its **Recurrence rule**.
+
+**Series review**
+The step in which the **Administrator** sees the **Recurrence exceptions** that a change to a **Series** would remove, and confirms the change or goes back.
+_Avoid_: Review on its own; confirmation, which belongs to deleting a **Series**
+
+**Refusal period**
+The wait after repeated wrong administrator passwords at a **Wall display**, during which that display's edit or deletion of an entire **Series** is refused.
+_Avoid_: Lockout, because the **Wall display** is not locked and only that change is refused
 
 **Event timezone**
 The timezone in which a **Timed event**'s clock time was chosen. A **Series** keeps its clock time in this timezone.
