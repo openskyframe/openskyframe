@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="/wall/client.js" defer></script>
   <title>Edit this occurrence · OpenSkyframe</title>
-  <style></style>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/wall/client.js" defer></script>
 </head>
-<body><main><p class="brand">OpenSkyframe</p><section><h1>Edit this occurrence</h1>
+<body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Edit this occurrence</h1>
     <p>Native calendar</p>
     <p>Only this occurrence changes. The rest of the series stays as it is.</p>
     <p class="error" role="alert" data-mutation-error>Another wall display changed this series. Review the current occurrence before saving your changes.</p>
@@ -19,7 +19,7 @@
     <p>Every week on Monday and Wednesday, until July 21, 2027</p>
     <p>Event timezone: America/Chicago</p>
     
-    <p style="white-space:pre-wrap">Bring the blue book</p>
+    <p class="notes">Bring the blue book</p>
     </div>
     <p data-mutation-status role="status" hidden><span></span>
       <a href="/wall/calendar?month=2027-07" data-return-to-calendar hidden>Return to the calendar</a>
@@ -34,7 +34,7 @@
     <input type="hidden" name="scope" value="occurrence">
       <div class="event-fields" data-event-draft>
       <label>Title<input name="title" required maxlength="120" value="Piano lesson, moved"></label>
-      <fieldset>
+      <fieldset class="event-time">
         <legend>Occurrence time</legend>
         <label>Start<input type="datetime-local" name="startsAt" required value="2027-07-15T16:30"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="2027-07-15T17:30"></label>

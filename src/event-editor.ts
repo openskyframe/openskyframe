@@ -10,6 +10,7 @@ import {
   weekdayNames, type OccurrenceTiming, type RecurrenceFields, type UnmatchedReason,
 } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
+import { revealedWithoutScripts } from "./page-shell.ts";
 import type { NativeEvent, NativeRecurrenceException, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
 
 const titleLimit = 120;
@@ -170,7 +171,7 @@ function eventDetails(view: EventView) {
     <p>This occurrence was changed and differs from the series.</p>` : ""}
     ${event.kind === "timed" ? `<p>Event timezone: ${escapeHtml(event.timezone ?? householdTimezone)}</p>` : ""}
     ${location ? `<p>Location: ${escapeHtml(location)}</p>` : ""}
-    ${notes ? `<p style="white-space:pre-wrap">${escapeHtml(notes)}</p>` : ""}`;
+    ${notes ? `<p class="notes">${escapeHtml(notes)}</p>` : ""}`;
 }
 
 /** The address of a page about what a view shows: a single event, or one occurrence of a series by its date. */
@@ -187,8 +188,8 @@ function viewUrl(
 function occurrenceActions(view: EventView) {
   return `<p class="event-actions"><a href="${viewUrl(wallEventEditPath, view, "occurrence")}">Edit this occurrence</a>
         <a href="${viewUrl(wallEventEditPath, view, "series")}">Edit entire series</a></p>
-      <p class="event-actions"><a href="${viewUrl(wallEventDeletePath, view, "occurrence")}">Delete this occurrence</a>
-        <a href="${viewUrl(wallEventDeletePath, view, "series")}">Delete entire series</a></p>`;
+      <p class="event-actions"><a class="delete-event" href="${viewUrl(wallEventDeletePath, view, "occurrence")}">Delete this occurrence</a>
+        <a class="delete-event" href="${viewUrl(wallEventDeletePath, view, "series")}">Delete entire series</a></p>`;
 }
 
 export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
@@ -196,7 +197,7 @@ export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
   const actions = !canEdit ? "" : occurrence ? occurrenceActions(view)
     : `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${viewUrl(wallEventEditPath, view)}">Edit</a>
         <a href="${viewUrl(wallEventEditPath, view, "series")}">Make this repeat</a>` : ""}
-        <a href="${viewUrl(wallEventDeletePath, view)}">Delete</a></p>`;
+        <a class="delete-event" href="${viewUrl(wallEventDeletePath, view)}">Delete</a></p>`;
   return adminPage(escapeHtml(shownDetails(view).title), `
     <div ${wallHooks.eventDetails} ${wallHooks.detailsEvent}="${escapeHtml(event.id)}" ${wallHooks.detailsRevision}="${escapeHtml(event.revision)}"
       ${wallHooks.detailsMonth}="${month}" ${wallHooks.detailsCanEdit}="${canEdit}"${
@@ -213,7 +214,7 @@ function mutationStatus(month: string) {
       <a href="${calendar}" ${wallHooks.returnToCalendar} hidden>Return to the calendar</a>
       <a href="${calendar}" target="_blank" rel="noopener">View calendar in another tab</a>
     </p>
-    <noscript><style>form[${wallHooks.eventMutation}][hidden]{display:grid}</style></noscript>`;
+    ${revealedWithoutScripts("form")}`;
 }
 
 /**
@@ -320,7 +321,7 @@ function seriesDetails({ event, householdTimezone }: SeriesView) {
     <p>${escapeHtml(rule)}</p>` : ""}
     ${event.kind === "timed" ? `<p>Event timezone: ${escapeHtml(event.timezone ?? householdTimezone)}</p>` : ""}
     ${event.location ? `<p>Location: ${escapeHtml(event.location)}</p>` : ""}
-    ${event.notes ? `<p style="white-space:pre-wrap">${escapeHtml(event.notes)}</p>` : ""}`;
+    ${event.notes ? `<p class="notes">${escapeHtml(event.notes)}</p>` : ""}`;
 }
 
 /** The address of a page about the entire series a view shows, or of the details it was reached from. */
@@ -373,10 +374,9 @@ const unmatchedReasons: Record<UnmatchedReason, string> = {
   "times no longer fit": "this occurrence's times no longer fit the series",
 };
 
-// The review page's second form, which its Cancel sends, and how that button looks: as the Cancel link of every
-// other form does, so that it does not look like a second way to save.
+// The review page's second form, which its Cancel sends. That button carries the class of the Cancel link of every
+// other form, and the stylesheet draws the two alike, so that it does not look like a second way to save.
 const backToSeriesForm = "back-to-series-form";
-const asLink = 'style="color:LinkText;background:none;border:0;box-shadow:none;font-weight:400;text-decoration:underline"';
 
 /**
  * The series review: the review of the recurrence exceptions a series edit leaves unmatched. It lists each with its
@@ -428,7 +428,7 @@ export function seriesReviewPage(
       ${passwordField("this edit")}
       </div>
       <button type="submit">Save series and remove ${unmatched.length === 1 ? "this change" : "these changes"}</button>
-      <button class="cancel" type="submit" form="${backToSeriesForm}" ${asLink}>Cancel</button>
+      <button class="cancel" type="submit" form="${backToSeriesForm}">Cancel</button>
     </form>
     <form method="post" action="${seriesUrl(wallEventEditPath, editing)}" id="${backToSeriesForm}">
       ${mutationFields(month, event, occurrence, "series")}
@@ -463,7 +463,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
         <legend>Occurrence date</legend>
         <label>Date<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>
       </fieldset>`
-    : `<fieldset>
+    : `<fieldset class="event-time">
         <legend>Occurrence time</legend>
         <label>Start<input type="datetime-local" name="${wallFormFields.startsAt}" required value="${escapeHtml(fields.startsAt)}"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>
@@ -508,8 +508,6 @@ function timezoneChoiceOption(drafted: string, offered: string[], editing: boole
           `;
 }
 
-// A field that the form's script hides is wrapped: the page's styles lay a label out as a grid, hidden or not.
-const belowField = 'style="margin-top:10px"';
 
 function choices(offered: Record<string, string>, chosen: string) {
   return Object.entries(offered).map(([value, label]) =>
@@ -542,8 +540,8 @@ function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
         <label>Ends<select name="${wallFormFields.ends}">
         ${choices({ never: "Never", "on-date": "On a date", "after-count": "After a number of occurrences" }, ends)}
         </select></label>
-        <div ${wallHooks.recurrenceEnd}="on-date" ${belowField}><label>End date<input type="date" name="${wallFormFields.endDate}" value="${escapeHtml(endDate)}"></label></div>
-        <div ${wallHooks.recurrenceEnd}="after-count" ${belowField}><label>Number of occurrences<input name="${wallFormFields.count}" inputmode="numeric" autocomplete="off" aria-describedby="count-help" value="${escapeHtml(count)}"></label>
+        <div ${wallHooks.recurrenceEnd}="on-date"><label>End date<input type="date" name="${wallFormFields.endDate}" value="${escapeHtml(endDate)}"></label></div>
+        <div ${wallHooks.recurrenceEnd}="after-count"><label>Number of occurrences<input name="${wallFormFields.count}" inputmode="numeric" autocomplete="off" aria-describedby="count-help" value="${escapeHtml(count)}"></label>
           <div id="count-help" class="help">From 1 to ${largestCount}.</div></div>
       </fieldset>`;
 }
@@ -586,7 +584,7 @@ function eventEditorPage(
         <option value="timed">Timed</option>
         <option value="all-day"${allDay ? " selected" : ""}>All day</option>
       </select></label>
-      <fieldset ${wallHooks.eventKind}="timed"${allDay ? " hidden disabled" : ""}>
+      <fieldset class="event-time" ${wallHooks.eventKind}="timed"${allDay ? " hidden disabled" : ""}>
         <legend>Event time</legend>
         <label>Start<input type="datetime-local" name="${wallFormFields.startsAt}" required value="${escapeHtml(fields.startsAt)}"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="${escapeHtml(fields.endsAt)}"></label>

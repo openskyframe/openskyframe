@@ -7,6 +7,7 @@ import { wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
+import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
 import { wallScript } from "./wall-view.ts";
 
 // What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
@@ -116,64 +117,15 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }
 
-function calendarDocument(title: string, content: string, script: string, guardLiveView = false) {
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${title} · OpenSkyframe</title>
-  <style>
-    :root { color: #142638; background: #e5eff8; font: 16px/1.4 system-ui, sans-serif; }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100dvh; padding: clamp(10px, 2.4vw, 36px);
-      background: radial-gradient(ellipse at 12% 16%, #bdd2f8, transparent 60%),
-        radial-gradient(ellipse at 90% 85%, #c5e9e5, transparent 54%); }
-    main { width: min(100%, 1640px); margin: auto; }
-    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-      padding: clamp(12px, 2vw, 26px); border: 1px solid #fff; border-radius: 22px;
-      background: #f8fbffae; backdrop-filter: blur(20px) saturate(145%);
-      box-shadow: inset 0 1px #fff, 0 10px 34px #28466d24; }
-    h1 { margin: 0; font-size: clamp(24px, 4vw, 46px); letter-spacing: -.035em; line-height: 1.1; }
-    nav { display: flex; flex-wrap: wrap; gap: 6px; }
-    nav a, .retry { display: inline-flex; align-items: center; min-width: 48px; min-height: 48px; padding: 0 12px;
-      border: 1px solid #7c98b8; border-radius: 100px; background: #fcfdffe6; color: #173e68;
-      font-weight: 650; text-decoration: none; box-shadow: inset 0 1px #fff, 0 3px 8px #28466d1a; }
-    nav .add-event { color: #fff; background: #1e4e83; }
-    nav .add-event:hover { background: #153f6e; }
-    .receipt { margin: 4px 0 0; color: #205535; font-weight: 650; }
-    nav a:hover, .retry:hover { background: #ecf5ff; }
-    .retry[aria-disabled="true"] { border-color: #b7c4d2; background: #e6ecf2; color: #4f6276; box-shadow: none; cursor: default; }
-    nav a:focus-visible, .retry:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
-    .connection { margin: 4px 0 0; color: #405a72; }
-    .calendar { overflow: hidden; margin-top: 16px; border: 1px solid #a9bacb; border-radius: 18px; background: #fcfdff; }
-    table { width: 100%; table-layout: fixed; border-collapse: collapse; }
-    th { padding: 10px 2px; color: #334f69; background: #edf3f9; font-size: .875rem; }
-    th:first-child, th:last-child { text-decoration: underline; text-underline-offset: .25em; }
-    td { height: clamp(45px, 11vh, 132px); padding: clamp(2px, 1vw, 12px); vertical-align: top; border-top: 1px solid #c3d1df; }
-    td + td { border-left: 1px solid #c3d1df; }
-    .outside { background: #eef3f8; }
-    .day-number { display: grid; place-items: center; width: 1.75em; aspect-ratio: 1; font-variant-numeric: tabular-nums; }
-    time[aria-current] { border-radius: 50%; background: #1e4e83; color: #fff; font-weight: 750; }
-    .access { margin: 0; color: #405a72; font-weight: 650; }
-    .events { margin: 4px 0 0; padding: 0; list-style: none; font-size: .84rem; overflow-wrap: anywhere; }
-    .events li { padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; background: #e7eff8; }
-    .events summary { min-height: 48px; padding: 12px 0; cursor: pointer; font-weight: 650; }
-    .events a { display: flex; align-items: center; min-height: 48px; color: #173e68; text-underline-offset: .15em; }
-    .events a:focus-visible, .events summary:focus-visible { outline: 3px solid #2973af; outline-offset: 2px; }
-    .events p { margin: 4px 0; white-space: pre-wrap; }
-    .event-timing { color: #334f69; }
-    .event-timing time { white-space: nowrap; }
-    .empty { margin: 0; padding: 12px 16px; border-top: 1px solid #c3d1df; color: #405a72; }
-    @media (prefers-reduced-transparency: reduce) { header { background: #f8fbff; backdrop-filter: none; } }
-  </style>
-  ${guardLiveView ? "<noscript><style>main[hidden]{display:block}</style></noscript>" : ""}
-</head>
-<body>
+function calendarDocument(title: string, content: string, script: string, { guardLiveView = false, styles }: { guardLiveView?: boolean; styles?: string } = {}) {
+  return pageDocument({
+    title, layout: "wall-calendar", styles,
+    head: guardLiveView ? revealedWithoutScripts("page") : "",
+    body: `
   <main${guardLiveView ? " hidden" : ""}>${content}</main>
   ${script}
-</body>
-</html>`;
+`,
+  });
 }
 
 export function monthPage(
@@ -188,17 +140,20 @@ export function monthPage(
         ${receipt ? `<p class="receipt" role="status">${receipts[receipt]}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
+        <span class="month-steps">
         ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
         <a href="${wallCalendarPath}">Today</a>
         ${monthLink(new Date(Date.UTC(year, month + 1, 1)), "Next month")}
+        </span>
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${shownMonth}">Add event</a>` : ""}
       </nav>
     </header>
     <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
-    `<script>${wallScript}</script>`, true);
+    `<script>${wallScript}</script>`, { guardLiveView: true });
 }
 
-export function disconnectedMonthPage(script: string) {
+/** The disconnected calendar page: it carries its script and the stylesheet whole, since it is shown when the server cannot be asked for either. */
+export function disconnectedMonthPage(script: string, styles: string) {
   return calendarDocument("Connection lost", `
     <header>
       <div>
@@ -209,5 +164,5 @@ export function disconnectedMonthPage(script: string) {
       <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
     </header>
     <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>`,
-    `<script>${script}</script>`);
+    `<script>${script}</script>`, { styles });
 }

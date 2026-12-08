@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="/wall/client.js" defer></script>
   <title>Add event · OpenSkyframe</title>
-  <style></style>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/wall/client.js" defer></script>
 </head>
-<body><main><p class="brand">OpenSkyframe</p><section><h1>Add event</h1>
+<body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Add event</h1>
     <p>Native calendar</p>
     
     
@@ -26,7 +26,7 @@
         <option value="timed">Timed</option>
         <option value="all-day">All day</option>
       </select></label>
-      <fieldset data-event-kind="timed">
+      <fieldset class="event-time" data-event-kind="timed">
         <legend>Event time</legend>
         <label>Start<input type="datetime-local" name="startsAt" required value="2027-06-10T09:00"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="2027-06-10T10:00"></label>
@@ -65,8 +65,8 @@
         <option value="on-date">On a date</option>
         <option value="after-count">After a number of occurrences</option>
         </select></label>
-        <div data-recurrence-end="on-date" style="margin-top:10px"><label>End date<input type="date" name="endDate" value=""></label></div>
-        <div data-recurrence-end="after-count" style="margin-top:10px"><label>Number of occurrences<input name="count" inputmode="numeric" autocomplete="off" aria-describedby="count-help" value=""></label>
+        <div data-recurrence-end="on-date"><label>End date<input type="date" name="endDate" value=""></label></div>
+        <div data-recurrence-end="after-count"><label>Number of occurrences<input name="count" inputmode="numeric" autocomplete="off" aria-describedby="count-help" value=""></label>
           <div id="count-help" class="help">From 1 to 999.</div></div>
       </fieldset>
       <label>Location<input name="location" maxlength="160" value=""></label>

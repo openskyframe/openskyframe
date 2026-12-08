@@ -19,6 +19,8 @@ import { administratorPasswordLength, householdTimezones, validAdministratorPass
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
+import { pageStyleSources } from "./page-shell.ts";
+import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 
@@ -28,7 +30,7 @@ const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
 
 const headers = {
   "Cache-Control": "no-store",
-  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Content-Security-Policy": `default-src 'none'; style-src ${pageStyleSources}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   "Referrer-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
 };
@@ -44,6 +46,23 @@ function wallHtml(body: string, status = 200, pageHeaders: Record<string, string
     "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' 'sha256-${wallScriptHash}'; connect-src 'self'; worker-src 'self'`,
     ...pageHeaders,
   });
+}
+
+// The stylesheet's address never changes and carries no household data. A browser keeps it and asks each time
+// whether it is still current, so a new server version is seen at once and no page names a version of it.
+const stylesheetValidator = `"${stylesheetHash}"`;
+
+function serveStylesheet(request: Request) {
+  const styleHeaders = {
+    "Cache-Control": "no-cache",
+    "Content-Security-Policy": "default-src 'none'",
+    "Referrer-Policy": headers["Referrer-Policy"],
+    "X-Content-Type-Options": headers["X-Content-Type-Options"],
+    ETag: stylesheetValidator,
+  };
+  const known = (request.headers.get("if-none-match") ?? "").split(",").map((validator) => validator.trim().replace(/^W\//, ""));
+  if (known.includes(stylesheetValidator) || known.includes("*")) return new Response(null, { status: 304, headers: styleHeaders });
+  return new Response(stylesheet, { headers: { ...styleHeaders, "Content-Type": "text/css; charset=utf-8" } });
 }
 
 /** The header that tells a wait in whole seconds, for a reply that says to try again. */
@@ -883,6 +902,7 @@ export function openAdministration({
         && request.headers.get("content-type")?.split(";")[0].trim() !== "application/x-www-form-urlencoded") {
         return html(adminPage("Form unavailable", "<p>Submit the form from OpenSkyframe.</p>"), 415);
       }
+      if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {

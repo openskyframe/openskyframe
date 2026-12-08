@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="/wall/client.js" defer></script>
   <title>Edit event · OpenSkyframe</title>
-  <style></style>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/wall/client.js" defer></script>
 </head>
-<body><main><p class="brand">OpenSkyframe</p><section><h1>Edit event</h1>
+<body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Edit event</h1>
     <p>Native calendar</p>
     <p class="error" role="alert" data-mutation-error>Another wall display changed this event. Review the current event before saving your changes.</p>
     <div data-reviewed-event>
@@ -17,7 +17,7 @@
     <p>Jun 10, 2027, 2:00 – 3:00 PM (America/Chicago)</p>
     <p>Event timezone: America/Chicago</p>
     <p>Location: Main Street</p>
-    <p style="white-space:pre-wrap">Bring &lt;forms&gt;</p>
+    <p class="notes">Bring &lt;forms&gt;</p>
     </div>
     <p data-mutation-status role="status" hidden><span></span>
       <a href="/wall/calendar?month=2027-06" data-return-to-calendar hidden>Return to the calendar</a>
@@ -35,7 +35,7 @@
         <option value="timed">Timed</option>
         <option value="all-day">All day</option>
       </select></label>
-      <fieldset data-event-kind="timed">
+      <fieldset class="event-time" data-event-kind="timed">
         <legend>Event time</legend>
         <label>Start<input type="datetime-local" name="startsAt" required value="2027-06-11T14:00"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="2027-06-11T15:00"></label>

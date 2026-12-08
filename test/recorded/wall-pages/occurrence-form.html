@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="/wall/client.js" defer></script>
   <title>Edit this occurrence · OpenSkyframe</title>
-  <style></style>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/wall/client.js" defer></script>
 </head>
-<body><main><p class="brand">OpenSkyframe</p><section><h1>Edit this occurrence</h1>
+<body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Edit this occurrence</h1>
     <p>Native calendar</p>
     <p>Only this occurrence changes. The rest of the series stays as it is.</p>
     <p class="error" role="alert" data-mutation-error hidden></p>
@@ -27,7 +27,7 @@
     <input type="hidden" name="scope" value="occurrence">
       <div class="event-fields" data-event-draft>
       <label>Title<input name="title" required maxlength="120" value="Piano lesson"></label>
-      <fieldset>
+      <fieldset class="event-time">
         <legend>Occurrence time</legend>
         <label>Start<input type="datetime-local" name="startsAt" required value="2027-07-14T16:00"></label>
         <label>End<input type="datetime-local" name="endsAt" required value="2027-07-14T17:00"></label>

@@ -64,6 +64,30 @@ async function assertKeyboardFocusIsVisible(control: Locator) {
   assert.ok(focus.width >= 2, `Expected a visible focus outline, got ${focus.width}px`);
 }
 
+// What the shared stylesheet gives a page at 1920 x 1080, read from what the browser computed: text at the sizes
+// DESIGN.md §6 sets, nothing cut off sideways, and nothing that moves for a browser that asks for reduced motion.
+async function assertReadableAndStill(page: Page, screen: string, sizes: Record<string, number>) {
+  const measured = await page.evaluate((selectors) => ({
+    sizes: Object.fromEntries(selectors.map((selector) => {
+      const element = [...document.querySelectorAll<HTMLElement>(selector)].find((candidate) => candidate.checkVisibility());
+      return [selector, element ? parseFloat(getComputedStyle(element).fontSize) : 0];
+    })),
+    scrollsSideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  }), Object.keys(sizes));
+  for (const [selector, atLeast] of Object.entries(sizes)) {
+    assert.ok(measured.sizes[selector] >= atLeast, `${screen}: expected ${selector} at least ${atLeast}px, got ${measured.sizes[selector]}px`);
+  }
+  assert.equal(measured.scrollsSideways, false, `${screen} scrolls sideways`);
+  const moving = () => page.evaluate(() => [...document.querySelectorAll("*")].filter((element) => {
+    const style = getComputedStyle(element);
+    return style.transitionDuration.split(",").some((duration) => parseFloat(duration) > 0) || style.animationName !== "none";
+  }).length);
+  assert.ok(await moving() > 0, `${screen}: expected controls to answer a press with a short transition`);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await moving(), 0, `${screen}: expected nothing to move with reduced motion`);
+  await page.emulateMedia({ reducedMotion: null });
+}
+
 test("opening, expanding, editing and deleting an event are separate touch targets, and every control on each kind of wall page is touch sized", { timeout: 120_000 }, async (t) => {
   const { admin, wall: paired, origin, display } = await pairedEditingWall(t);
   const june = origin + "/wall/calendar?month=2027-06";
@@ -74,6 +98,7 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").waitFor();
   await assertEveryControlIsTouchSized(wall, "add form");
+  await assertReadableAndStill(wall, "add form", { h1: 24, label: 14, input: 16, button: 16 });
   // The status line a form shows while its change is unconfirmed, revealed here to be measured, then hidden again.
   const revealStatus = (reveal: boolean) => wall.evaluate((reveal) => {
     for (const element of document.querySelectorAll<HTMLElement>("[role=status], [role=status] a")) element.hidden = !reveal;
@@ -118,6 +143,8 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
   assert.equal(await notes.isVisible(), false);
   await assertEveryControlIsTouchSized(wall, "month view");
+  // The month's name takes the 36-48 px size; event text is at least 16 px and weekday headings at least 14 px.
+  await assertReadableAndStill(wall, "month view", { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 });
   await assertKeyboardFocusIsVisible(eventLink);
   await assertKeyboardFocusIsVisible(disclosure);
   await disclosure.press("Enter");
@@ -231,6 +258,8 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByText("Picnic", { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
   await assertEveryControlIsTouchSized(wall, "disconnected calendar page");
+  // The disconnected calendar page carries the stylesheet itself, and its policy lets the browser apply it: it is drawn as the live month view is.
+  await assertReadableAndStill(wall, "disconnected calendar page", { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 });
   assert.equal(await notes.isVisible(), false);
   await disclosure.press("Enter");
   await notes.waitFor();
