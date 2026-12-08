@@ -84,7 +84,7 @@ test("a wall display edits an entire series and then deletes it using only the k
   assert.equal(new URL(wall.url()).searchParams.get("scope"), "series");
   await wall.getByText("This changes every occurrence of the series, including past ones.", { exact: false }).waitFor();
   assert.equal(await passwordField.getAttribute("type"), "password");
-  assert.equal(await passwordField.getAttribute("autocomplete"), "off");
+  assert.equal(await passwordField.getAttribute("autocomplete"), "new-password");
   assert.equal(await passwordField.inputValue(), "");
   assert.equal(await wall.getByRole("combobox", { name: "Repeats", exact: true }).inputValue(), "daily");
 

@@ -229,10 +229,12 @@ function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: Se
 /**
  * The administrator password field of the pages about an entire series. It is always empty as the server sends it:
  * a password that was posted is never written into a page. A shared wall display should not keep it either, so the
- * field asks the browser not to complete it or keep it.
+ * field is marked as one for a new password: a browser fills no saved password into such a field, which it may do
+ * to one that only says "off". A browser may still offer to save what was typed, which no page can prevent: the
+ * wall display's setup turns that off (README, "Pair a wall display").
  */
 function passwordField(authorizes: string) {
-  return `<label>Administrator password<input type="password" name="${seriesFormFields.password}" required maxlength="${administratorPasswordLength.max}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="password-help"></label>
+  return `<label>Administrator password<input type="password" name="${seriesFormFields.password}" required maxlength="${administratorPasswordLength.max}" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="password-help"></label>
       <div id="password-help" class="help">The password authorizes ${authorizes} only. It does not sign this wall display in.</div>`;
 }
 

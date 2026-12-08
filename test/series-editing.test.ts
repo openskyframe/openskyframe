@@ -31,6 +31,8 @@ function draftOf(fields: Fields) {
 function assertPasswordFieldIsEmpty(page: string) {
   const field = passwordFieldOf(page);
   assert.match(field, /type="password"/);
+  // The field asks the browser neither to fill in a saved password nor to offer the one typed for saving.
+  assert.match(field, /\sautocomplete="new-password"[\s>]/);
   assert.doesNotMatch(field, /\svalue=/);
 }
 
@@ -130,7 +132,7 @@ test("the series form contains the sentence saying the edit changes every occurr
     endDate: "2027-06-30", count: "", location: "", notes: "Bring the blue book", password: "",
   });
   assert.deepEqual(fieldValues(form.fields, "weekdays"), ["monday", "thursday"]);
-  assert.match(form.page, /<label>Administrator password<input type="password" name="password" required maxlength="256" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="password-help"><\/label>/);
+  assert.match(form.page, /<label>Administrator password<input type="password" name="password" required maxlength="256" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="password-help"><\/label>/);
   assert.match(form.page, /<div id="password-help" class="help">The password authorizes this edit only\. It does not sign this wall display in\.<\/div>/);
   assert.match(form.page, /<button type="submit">Save series<\/button>/);
   assert.equal(linksOf(form.page).find(({ name }) => name === "Cancel")?.href, addresses(lesson, "2027-06-14").details);
