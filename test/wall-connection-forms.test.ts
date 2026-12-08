@@ -1470,6 +1470,72 @@ test("an open series form asks about the entire series, not about the occurrence
   assert.equal(occurrenceForm.network.requests[0].url, occurrenceSnapshot("revision-1"));
 });
 
+// The review page: the series form's address and scope, the drafted edit carried in hidden fields with the dates it
+// listed, and the administrator password, which is asked for there.
+const reviewed = {
+  title: "Cello lesson", kind: "timed", startsAt: "2027-06-10T16:00", endsAt: "2027-06-10T17:00", timezone: "America/Chicago",
+  repeats: "weekly", weekdays: "thursday", ends: "never", reviewed: "2027-06-14,2027-06-21", password: "typed on the review page",
+};
+
+/** An open review page, reached from the occurrence of June 17, whose first snapshot request was answered. */
+async function connectedReviewPage() {
+  const opened = openForm(wallDisplay(), "edit", {}, "2027-06-17", "series");
+  for (const name of Object.keys(opened.form.fields)) delete opened.form.fields[name];
+  Object.assign(opened.form.fields, reviewed);
+  await settled();
+  opened.network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  return opened;
+}
+
+test("the review page is sent by the browser as an ordinary form: through its snapshot requests, the press of its button and a review of the series as it is now, the script sends no change by fetch, and of the page's fields it reads the revision alone, never the administrator password", async () => {
+  const saved = await connectedReviewPage();
+  const changed = await connectedReviewPage();
+  const lost = await connectedReviewPage();
+  const readOnly = await connectedReviewPage();
+  const all = [saved, changed, lost, readOnly];
+  for (const { form } of all) assert.deepEqual(form.shown, savingAllowed);
+
+  // A periodic request, and then the press of "Save series and remove these changes".
+  for (const { display } of all) display.clock.advance(15_000);
+  await settled();
+  saved.network.requests[1].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+  changed.network.requests[1].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  lost.network.requests[1].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+  readOnly.network.requests[1].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+  await settled();
+  assert.equal(changed.form.shown?.buttonReads, "Review current series");
+  for (const { form, page } of all) {
+    assert.equal(form.nativeSubmissions, 0);
+    page.pressSubmit();
+  }
+  await settled();
+  for (const { form } of all) assert.equal(form.nativeSubmissions, 0);
+  saved.network.requests[2].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+  changed.network.requests[2].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  lost.network.requests[2].fail();
+  readOnly.network.requests[2].reply(200, snapshotReply({ eventState: "current", canEdit: false }, noon + 15_000));
+  await settled();
+
+  // The browser posts the page where the display may still make the change, and nothing is posted where it may not.
+  assert.deepEqual(all.map(({ form }) => form.nativeSubmissions), [1, 1, 0, 0]);
+  assert.equal(told(saved.moments).at(-1), "submit natively");
+  for (const { network, form, changeRequests, snapshotRequests, display } of all) {
+    // Every request the script made is a snapshot request about the series: it sent no change, and no field of the page.
+    assert.deepEqual(changeRequests(), []);
+    assert.equal(snapshotRequests().length, 3);
+    for (const request of network.requests) {
+      assert.equal(request.url, seriesSnapshot("revision-1"));
+      assert.equal(request.form, undefined);
+      assert.doesNotMatch(request.url, /password|reviewed|typed on the review page|Cello/);
+    }
+    assert.deepEqual(form.reads, ["revision", "revision", "revision"]);
+    assert.equal(form.shown?.showsDraft, true);
+    assert.deepEqual(form.fields, reviewed);
+    assert.doesNotMatch(JSON.stringify([display.snapshots.lastKept(), ...display.storage.entries]), /typed on the review page/);
+  }
+});
+
 test("a series form is not sent while the calendar connection is lost or wall editing is off, and the draft stays as typed", async () => {
   const lost = await connectedSeriesForm();
   const readOnly = await connectedSeriesForm();
