@@ -114,7 +114,9 @@ test("a person at the wall display makes a new event repeat from the add form, a
   assert.equal(address.searchParams.get("month"), "2027-06");
   await wall.getByText("Every week on Monday and Thursday, for 4 occurrences", { exact: true }).waitFor();
   await wall.getByText(/^Jun 14, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)$/).waitFor();
-  assert.equal(await wall.getByRole("link", { name: /Edit|Delete/ }).count(), 0);
+  // The scope of a change is chosen here, before any form opens.
+  assert.deepEqual(await wall.getByRole("link", { name: /Edit|Delete/ }).allInnerTexts(),
+    ["Edit this occurrence", "Edit entire series", "Delete this occurrence", "Delete entire series"]);
   // The page asks the server about this occurrence, and the answer gives it no reason to replace itself.
   const snapshot = await wall.waitForResponse((response) => response.url().includes("/wall/snapshot?"));
   assert.equal(new URL(snapshot.url()).searchParams.get("occurrence"), "2027-06-14");
