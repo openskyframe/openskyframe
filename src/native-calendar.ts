@@ -324,8 +324,13 @@ export function prepareNativeCalendar(database: DatabaseSync) {
      * Changes or cancels one occurrence of a series that is at the revision given, which changes that revision: a
      * series has one, for itself and all its occurrences. Nothing else of the series is touched. The caller has
      * found the date to be one of the series' occurrences.
+     *
+     * The new revision and the exception are two writes that are stored together or not at all, and the revision
+     * is the one the caller read its permissions and the occurrence at. So the caller's transaction holds them, as
+     * the household store's holds every change, and a call outside a transaction is refused before it writes.
      */
     saveException(seriesId: string, revision: string, { occurrenceDate, replacement }: NativeRecurrenceException) {
+      if (!database.isTransaction) throw new Error("A recurrence exception is saved inside a transaction.");
       if (reviseSeries.run(randomUUID(), seriesId, revision).changes !== 1) return false;
       const { startsAt = null, endsAt = null, title = null, notes = null, location = null } = replacement ?? {};
       writeException.run(seriesId, occurrenceDate, replacement ? 0 : 1, startsAt, endsAt, title, notes, location);

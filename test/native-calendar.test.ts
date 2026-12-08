@@ -15,7 +15,19 @@ function nativeCalendarFixture(t: TestContext) {
       id, kind, startsAt, endsAt, title: id, notes: "", location: "", timezone, ...(recurrence ? { recurrence } : {}),
     }));
   }
-  return { database, nativeCalendar, store };
+  /** Runs a change as the household store runs every change: inside a transaction. */
+  function inTransaction<Result>(change: () => Result) {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = change();
+      database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  return { database, nativeCalendar, store, inTransaction };
 }
 
 // June 2027 in America/Chicago runs from 05:00 UTC on June 1 to 05:00 UTC on July 1.
@@ -349,15 +361,15 @@ test("a stored series whose recurrence rule or event timezone cannot be read is 
 
 /** Changes or cancels one occurrence of a stored series at the revision the series has now. */
 function storeException(
-  { nativeCalendar }: ReturnType<typeof nativeCalendarFixture>, seriesId: string, occurrenceDate: string,
+  { nativeCalendar, inTransaction }: ReturnType<typeof nativeCalendarFixture>, seriesId: string, occurrenceDate: string,
   replacement?: { startsAt: string; endsAt: string; title?: string },
 ) {
   const revision = nativeCalendar.findEvent(seriesId)?.revision;
   assert.ok(revision, seriesId);
-  assert.equal(nativeCalendar.saveException(seriesId, revision, {
+  assert.equal(inTransaction(() => nativeCalendar.saveException(seriesId, revision, {
     occurrenceDate,
     ...(replacement ? { replacement: { title: `${seriesId} changed`, notes: "", location: "", ...replacement } } : {}),
-  }), true, `${seriesId} on ${occurrenceDate}`);
+  })), true, `${seriesId} on ${occurrenceDate}`);
 }
 
 function publicIds(events: ReturnType<ReturnType<typeof prepareNativeCalendar>["wallView"]>["events"]) {
@@ -479,6 +491,8 @@ test("a series with an exception on each of 2,000 occurrences is answered for a 
 test("changing or cancelling an occurrence changes the series' one revision, and is refused at any other revision, for a single event and for no event", (t) => {
   const fixture = nativeCalendarFixture(t);
   const { nativeCalendar, store } = fixture;
+  const saveException = (...change: Parameters<typeof nativeCalendar.saveException>) =>
+    fixture.inTransaction(() => nativeCalendar.saveException(...change));
   store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
   store("dentist", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z");
   const lesson = nativeCalendar.findEvent("lesson");
@@ -486,13 +500,13 @@ test("changing or cancelling an occurrence changes the series' one revision, and
   assert.ok(lesson && dentist);
   const recital = { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z", title: "Recital", notes: "Bring music", location: "Hall" };
 
-  assert.equal(nativeCalendar.saveException("lesson", "another-revision", { occurrenceDate: "2027-06-17", replacement: recital }), false);
-  assert.equal(nativeCalendar.saveException("dentist", dentist.revision, { occurrenceDate: "2027-06-10" }), false);
-  assert.equal(nativeCalendar.saveException("nothing", "initial", { occurrenceDate: "2027-06-10" }), false);
+  assert.equal(saveException("lesson", "another-revision", { occurrenceDate: "2027-06-17", replacement: recital }), false);
+  assert.equal(saveException("dentist", dentist.revision, { occurrenceDate: "2027-06-10" }), false);
+  assert.equal(saveException("nothing", "initial", { occurrenceDate: "2027-06-10" }), false);
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
   assert.deepEqual([nativeCalendar.findEvent("lesson"), nativeCalendar.findEvent("dentist")], [lesson, dentist]);
 
-  assert.equal(nativeCalendar.saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-17", replacement: recital }), true);
+  assert.equal(saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-17", replacement: recital }), true);
   const afterChange = nativeCalendar.findEvent("lesson");
   assert.ok(afterChange);
   assert.notEqual(afterChange.revision, lesson.revision);
@@ -501,16 +515,16 @@ test("changing or cancelling an occurrence changes the series' one revision, and
   assert.deepEqual(nativeCalendar.findException("lesson", "2027-06-17"), { occurrenceDate: "2027-06-17", replacement: recital });
 
   // A second change at the first revision is refused, and at the new one a cancellation of another occurrence changes it again.
-  assert.equal(nativeCalendar.saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-24" }), false);
-  assert.equal(nativeCalendar.saveException("lesson", afterChange.revision, { occurrenceDate: "2027-06-24" }), true);
+  assert.equal(saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-24" }), false);
+  assert.equal(saveException("lesson", afterChange.revision, { occurrenceDate: "2027-06-24" }), true);
   const afterCancellation = nativeCalendar.findEvent("lesson");
   assert.ok(afterCancellation);
   assert.notEqual(afterCancellation.revision, afterChange.revision);
   assert.deepEqual(nativeCalendar.findException("lesson", "2027-06-24"), { occurrenceDate: "2027-06-24" });
   // A changed occurrence is changed again, and then cancelled: one exception for the date throughout.
-  assert.equal(nativeCalendar.saveException("lesson", afterCancellation.revision, { occurrenceDate: "2027-06-17", replacement: { ...recital, title: "Concert" } }), true);
+  assert.equal(saveException("lesson", afterCancellation.revision, { occurrenceDate: "2027-06-17", replacement: { ...recital, title: "Concert" } }), true);
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17")?.replacement?.title, "Concert");
-  assert.equal(nativeCalendar.saveException("lesson", nativeCalendar.findEvent("lesson")?.revision ?? "", { occurrenceDate: "2027-06-17" }), true);
+  assert.equal(saveException("lesson", nativeCalendar.findEvent("lesson")?.revision ?? "", { occurrenceDate: "2027-06-17" }), true);
   assert.deepEqual(nativeCalendar.findException("lesson", "2027-06-17"), { occurrenceDate: "2027-06-17" });
   assert.equal(fixture.database.prepare("SELECT count(*) AS stored FROM native_calendar_recurrence_exceptions").get()?.stored, 2);
 });
@@ -581,4 +595,29 @@ test("deleting a series' stored event removes its recurrence exceptions, and lea
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
   assert.deepEqual(storedExceptions(), [{ series_id: "swimming", original_date: "2027-06-18" }]);
   assert.deepEqual(nativeCalendar.findException("swimming", "2027-06-18"), { occurrenceDate: "2027-06-18" });
+});
+
+test("a recurrence exception is not saved outside a transaction: the call is refused, nothing is stored and the series' revision is what it was", (t) => {
+  const { nativeCalendar, store, database } = nativeCalendarFixture(t);
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
+  const lesson = nativeCalendar.findEvent("lesson");
+  assert.ok(lesson);
+  const recital = { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z", title: "Recital", notes: "", location: "" };
+
+  assert.throws(() => nativeCalendar.saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-17" }), /inside a transaction/);
+  assert.throws(() => nativeCalendar.saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-17", replacement: recital }), /inside a transaction/);
+  // Refused whatever the revision: it is refused before anything is read or written.
+  assert.throws(() => nativeCalendar.saveException("lesson", "another-revision", { occurrenceDate: "2027-06-17" }), /inside a transaction/);
+
+  assert.deepEqual(nativeCalendar.findEvent("lesson"), lesson);
+  assert.equal(database.prepare("SELECT count(*) AS stored FROM native_calendar_recurrence_exceptions").get()?.stored, 0);
+  assert.equal(database.isTransaction, false);
+
+  // Inside one it is saved, and a transaction that is rolled back takes the exception and the new revision with it.
+  database.exec("BEGIN IMMEDIATE");
+  assert.equal(nativeCalendar.saveException("lesson", lesson.revision, { occurrenceDate: "2027-06-17", replacement: recital }), true);
+  assert.notEqual(nativeCalendar.findEvent("lesson")?.revision, lesson.revision);
+  database.exec("ROLLBACK");
+  assert.deepEqual(nativeCalendar.findEvent("lesson"), lesson);
+  assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
 });
