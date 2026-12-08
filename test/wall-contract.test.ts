@@ -4,15 +4,13 @@ import { test } from "node:test";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "../src/browser/wall-markup.ts";
 import { wallRenderings } from "./wall-renderings.ts";
+import { assertRecorded, recorded, recordedFiles as recordedIn } from "./wall-recording.ts";
 
-// Recorded from the server as it was before the wall display's contract was declared in one place.
-const recorded = new URL("./recorded/", import.meta.url);
 const source = new URL("../src/", import.meta.url);
 const declaration = "browser/wall-markup.ts";
 
-function recordedFiles(directory: string) {
-  return Object.fromEntries(readdirSync(new URL(directory, recorded)).sort().map((file) =>
-    [file.replace(/\.\w+$/, ""), readFileSync(new URL(directory + file, recorded), "utf8")]));
+function recordedFiles(kind: "wall-pages/" | "snapshot-replies/") {
+  return recordedIn(recorded, kind);
 }
 
 let rendering: ReturnType<typeof wallRenderings> | undefined;
@@ -25,16 +23,16 @@ function sorted(texts: Record<string, string>) {
   return Object.fromEntries(Object.entries(texts).sort(([a], [b]) => a < b ? -1 : 1));
 }
 
-test("every wall page is rendered byte for byte as it was before the contract was declared", async () => {
+test("every wall page is rendered byte for byte as it is recorded", async () => {
   const { pages } = await rendered();
 
-  assert.deepEqual(sorted(pages), recordedFiles("wall-pages/"));
+  assertRecorded(recorded, "wall-pages/", pages);
 });
 
 test("the snapshot reply is byte for byte what it was, with an event state only when an event was asked about", async () => {
   const { replies } = await rendered();
 
-  assert.deepEqual(sorted(replies), recordedFiles("snapshot-replies/"));
+  assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
     ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
   for (const state of ["current", "changed", "missing", "restricted"]) {

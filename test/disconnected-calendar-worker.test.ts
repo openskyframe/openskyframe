@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { openAdministration } from "../src/administration.ts";
+import { stylesheet } from "../src/stylesheet.ts";
 
 const origin = "https://192.168.50.20:8443";
 const wallPages = [
@@ -105,6 +106,13 @@ async function assertDisconnectedCalendarPage(response: Response | undefined) {
   assert.equal(policy.get("script-src"), ownScript);
   assert.equal(policy.get("form-action"), "'none'");
   assert.equal(policy.has("script-src-elem"), false);
+  // The page cannot ask the server for the stylesheet, so it carries the whole text, and its policy allows that one block by hash.
+  const styles = [...page.matchAll(/<style([^>]*)>([\s\S]*?)<\/style>/g)];
+  assert.equal(styles.length, 1);
+  assert.equal(styles[0][1], "");
+  assert.equal(styles[0][2], stylesheet);
+  assert.equal(policy.get("style-src"), `'sha256-${createHash("sha256").update(styles[0][2]).digest("base64")}'`);
+  assert.doesNotMatch(page, /<link\b|\sstyle\s*=/);
 }
 
 test("the service worker is served at its address with the headers a browser needs to install it for every wall page", async (t) => {

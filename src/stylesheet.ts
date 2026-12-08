@@ -1,0 +1,231 @@
+// The one stylesheet every page is drawn with. The server serves it at one fixed address and every page links it;
+// the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
+// It opens with the design tokens (design-tokens.ts) and names no colour of its own.
+import { createHash } from "node:crypto";
+import { wallHooks } from "./browser/wall-markup.ts";
+import { tokenDeclarations } from "./design-tokens.ts";
+
+/** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
+export const stylesheetPath = "/styles.css";
+
+const reviewed = `[${wallHooks.reviewedEvent}]`;
+const mutationStatus = `[${wallHooks.mutationStatus}]`;
+const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
+const eventDetails = `[${wallHooks.eventDetails}]`;
+const connectionMessage = `[${wallHooks.connectionMessage}]`;
+
+export const stylesheet = `${tokenDeclarations()}
+
+/* Every page. */
+*, *::before, *::after { box-sizing: border-box; }
+html { color: var(--color-text-primary); background: var(--color-background);
+  font: 400 var(--type-body)/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding: 140px 0 var(--space-24); }
+body { margin: 0; min-height: 100dvh; padding: var(--frame-margin); }
+h1, h2, p { margin: 0; }
+a { color: var(--color-accent); text-underline-offset: 0.2em; }
+a, button, summary, input, select, textarea {
+  transition: background-color var(--motion), border-color var(--motion), color var(--motion), box-shadow var(--motion); }
+:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 3px; }
+
+/* The month view and the disconnected calendar page: a toolbar of glass over a calendar that fills the frame. */
+.wall-calendar main { display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap);
+  min-height: calc(100dvh - 2 * var(--frame-margin)); }
+.wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
+  padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
+  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-panel);
+  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low); }
+.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); }
+.wall-calendar h1 { font-size: var(--type-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+.access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.connection time { font-variant-numeric: tabular-nums; }
+.receipt, .connection${connectionMessage} { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill); font-size: var(--type-label); font-weight: 600; }
+.receipt { background: var(--fill-success); color: var(--color-success); }
+.connection${connectionMessage} { background: var(--fill-warning); color: var(--color-warning); }
+
+nav { display: flex; align-items: center; gap: var(--space-16); }
+.month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-24);
+  border: 1.5px solid var(--color-text-secondary); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.month-steps a { margin-left: -1.5px; background: var(--color-surface-calendar); }
+.month-steps a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+.month-steps a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+.month-steps a:hover { background: var(--fill-accent); }
+.month-steps a:active { background: var(--fill-accent-pressed); }
+.month-steps a:focus-visible { position: relative; z-index: 1; }
+nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; border-radius: var(--radius-pill);
+  background: var(--color-accent); color: var(--color-surface-calendar); }
+nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
+nav .add-event:active, .retry:active { background: var(--accent-pressed); }
+.retry[aria-disabled="true"] { background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
+
+.calendar { display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface-calendar); }
+table { flex: 1; width: 100%; table-layout: fixed; border-collapse: collapse; }
+th { height: var(--touch); padding: 0 var(--space-16); color: var(--color-text-secondary);
+  font-size: var(--type-label); font-weight: 600; text-align: left; }
+td { height: 132px; padding: var(--space-8); vertical-align: top; border-top: 1px solid var(--color-border); }
+th + th, td + td { border-left: 1px solid var(--color-border); }
+/* A weekend is told by its place, its tint and its lighter figures; a date outside the month has no figure at all. */
+th:first-child, th:last-child, td:first-child, td:last-child { background: var(--fill-weekend); }
+th:first-child, th:last-child { font-weight: 400; }
+td.outside { background: var(--color-background); }
+.day-number { display: inline-grid; place-items: center; min-width: 44px; height: 44px; padding: 0 var(--space-8);
+  border-radius: var(--radius-pill); font-size: var(--type-numeral); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+td:first-child .day-number, td:last-child .day-number { color: var(--color-text-secondary); font-weight: 400; }
+/* Today is told by a filled figure, heavier type and a bar across the top of its day. */
+td:has(> .day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
+td .day-number[aria-current] { border: 2px solid transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+
+/* An event's entry: its time above its title. A timed event is a tinted entry with a bar. An all-day event, whose
+   entry gives no clock time, is filled. */
+.events { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: 0; list-style: none;
+  font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
+.events li { position: relative; border-radius: var(--radius-compact); background: var(--fill-accent);
+  box-shadow: inset 4px 0 0 var(--color-accent); }
+.events li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
+.event-timing { position: absolute; top: 7px; left: var(--space-16); right: var(--space-8); overflow: hidden;
+  color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums;
+  white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.events li:not(:has(time)) .event-timing { color: inherit; }
+.events li > strong, .events li > details:first-child > summary { display: block; min-height: var(--touch);
+  padding: 28px var(--space-8) 6px var(--space-16); font-weight: 600; }
+.events li > strong > a { display: block; min-height: 100%; margin: -28px calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16));
+  padding: inherit; border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.events li > strong > a:hover { text-decoration: underline; }
+.events summary { position: relative; cursor: pointer; list-style: none; }
+.events summary::-webkit-details-marker { display: none; }
+.events summary::after { content: ""; position: absolute; right: var(--space-16); top: 50%; width: 9px; height: 9px; margin-top: -7px;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion); }
+.events details[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
+.events li > details:first-child > summary { padding-right: var(--space-32); }
+.events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
+  border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
+.events li:not(:has(time)) summary { color: inherit; }
+.events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
+.events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
+.events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+.empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
+
+/* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
+.sheet { display: grid; justify-items: center; align-content: center; }
+.sheet main { width: min(100%, 760px); }
+.brand { width: fit-content; margin-bottom: var(--space-16); padding: var(--space-8) var(--space-24);
+  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-pill);
+  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low);
+  font-size: var(--type-label); font-weight: 700; }
+section { padding: var(--space-32); border: 1px solid var(--color-border); border-radius: var(--radius-panel);
+  background: var(--color-surface-calendar); box-shadow: var(--shadow-raised); }
+section > :last-child { margin-bottom: 0; }
+.sheet h1 { margin-bottom: var(--space-24); font-size: var(--type-title); font-weight: 700; line-height: 1.15; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+.sheet h2 { margin: var(--space-32) 0 var(--space-16); padding-top: var(--space-24); border-top: 1px solid var(--color-border);
+  font-size: var(--type-heading); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.sheet p { margin-bottom: var(--space-16); }
+/* An event's details open with the calendar it is in and, larger, when it is. */
+.sheet ${eventDetails} > p:first-child { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.sheet ${eventDetails} > p:first-child + p { font-size: var(--type-heading); font-weight: 600; line-height: 1.25; }
+.notes { white-space: pre-wrap; }
+/* The event, occurrence or series as it is now, shown for review beside the change that is asked for. */
+${reviewed} { margin-bottom: var(--space-24); padding: var(--space-24); border-radius: var(--radius-card); background: var(--fill-weekend); }
+${reviewed} > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
+${reviewed} > :last-child { margin-bottom: 0; }
+
+.error, .sheet p[role="status"]:not(.help), .unmatched li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
+  border-radius: var(--radius-compact); font-weight: 600; }
+.error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
+.sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
+.sheet p[role="status"]${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
+.unmatched { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
+.unmatched li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
+.help { color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 400; }
+
+/* Forms. */
+form { display: grid; grid-template-columns: auto auto 1fr; gap: var(--space-24) var(--space-12); }
+form > * { grid-column: 1 / -1; }
+form > button, form > .cancel { grid-column: auto; margin-top: var(--space-8); }
+.event-fields { display: grid; gap: var(--space-24); }
+.event-fields > p, .event-fields > .unmatched { margin-bottom: 0; }
+label { display: grid; gap: var(--space-8); font-size: var(--type-label); font-weight: 600; }
+form .help { margin-top: calc(-1 * var(--space-16)); }
+input, select, textarea { width: 100%; min-height: var(--control); padding: 0 var(--space-16);
+  border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-compact);
+  background-color: var(--color-surface-calendar); color: var(--color-text-primary);
+  font-family: inherit; font-size: var(--type-body); font-weight: 400; }
+input:hover, select:hover, textarea:hover { border-color: var(--color-accent); }
+textarea { min-height: 112px; padding: var(--space-12) var(--space-16); line-height: 1.45; resize: vertical; }
+select { appearance: none; padding-right: 48px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 25px center, right 18px center; background-size: 7px 7px; background-repeat: no-repeat; }
+fieldset { display: grid; gap: var(--space-16); min-width: 0; margin: 0; padding: var(--space-16) var(--space-24) var(--space-24);
+  border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+legend { padding: 0 var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+fieldset .help { margin-top: calc(-1 * var(--space-8)); }
+.event-time { grid-template-columns: 1fr 1fr; }
+.event-time > label:nth-of-type(n+3), .event-time > .help { grid-column: 1 / -1; }
+label.checkbox { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
+input[type="checkbox"] { appearance: none; display: grid; place-content: center; flex: none; width: var(--touch); height: var(--touch); min-height: var(--touch);
+  margin: 0; padding: 0; cursor: pointer; }
+input[type="checkbox"]::before { content: ""; width: 24px; height: 13px; margin-top: -6px;
+  border: solid transparent; border-width: 0 0 4px 4px; transform: rotate(-45deg); }
+input[type="checkbox"]:checked { border-color: var(--color-accent); background-color: var(--color-accent); }
+input[type="checkbox"]:checked::before { border-color: var(--color-surface-calendar); }
+/* The weekdays of a weekly series, laid out as the week is in the calendar. */
+fieldset${weekdays} { grid-template-columns: repeat(7, 1fr); gap: var(--space-16) var(--space-4); }
+${weekdays} label.checkbox { flex-direction: column; gap: var(--space-4); font-size: var(--type-secondary); }
+${weekdays} .help { grid-column: 1 / -1; margin-top: 0; }
+
+/* Controls: a filled pill for what a page is for, an outlined pill for the ways out of it. */
+button, .cancel, .event-actions a, section > a, .actions a { display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-32);
+  border: 1.5px solid transparent; border-radius: var(--radius-pill);
+  font-family: inherit; font-size: var(--type-body); font-weight: 600; line-height: 1.2; text-decoration: none; cursor: pointer; }
+button { background: var(--color-accent); color: var(--color-surface-calendar); }
+button:hover { background: var(--accent-hover); }
+button:active { background: var(--accent-pressed); }
+button.delete-event { background: var(--color-error); }
+button.delete-event:hover { background: var(--error-hover); }
+button.delete-event:active { background: var(--error-pressed); }
+button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button {
+  border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
+button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover { background: var(--fill-accent); }
+button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active { background: var(--fill-accent-pressed); }
+.event-actions a.delete-event { color: var(--color-error); }
+.event-actions a.delete-event:hover, .event-actions a.delete-event:active { background: var(--fill-error); }
+button:disabled, button:disabled:hover { border-color: transparent; background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
+.event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
+.sheet p.event-actions { margin-bottom: 0; }
+.event-actions + .event-actions { margin-top: var(--space-16); }
+.sheet p.actions, form.actions { margin: var(--space-32) 0 0; padding-top: var(--space-24); border-top: 1px solid var(--color-border); }
+/* A link in a sentence is still pressed with a finger. */
+.sheet p a:not(.cancel) { display: inline-flex; align-items: center; min-height: var(--touch); font-weight: 600; }
+.sheet p.event-actions a, .sheet p.actions a { min-height: var(--control); }
+
+/* The pairing code is what its page is read for, from the wall, by someone typing it elsewhere. */
+output { display: block; margin-bottom: var(--space-24); padding: var(--space-32) var(--space-24); border-radius: var(--radius-card);
+  background: var(--fill-weekend); text-align: center; }
+output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
+.displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
+.displays li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
+  padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
+.displays form { display: block; }
+
+/* What a browser asks for is honoured: no motion, opaque surfaces, and boundaries that survive forced colours. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
+}
+@media (forced-colors: active) {
+  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+}
+
+/* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */
+[hidden] { display: none !important; }
+`;
+
+/** The validator the stylesheet is served with, and what a policy that allows the same text inline names. */
+export const stylesheetHash = createHash("sha256").update(stylesheet).digest("base64");

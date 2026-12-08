@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { linkBrowserScript } from "./browser-script.ts";
 import { disconnectedCalendarMark, wallCalendarPath } from "./browser/wall-addresses.ts";
 import { serverAnswerTimeout } from "./browser/wall-connection-timing.ts";
+import { stylesheet, stylesheetHash } from "./stylesheet.ts";
 
 // The disconnected calendar page runs on the connection module, as the live wall pages do. Its script is the module
 // and its browser adapters, whole and inline, because the page has to work with the server unreachable.
@@ -12,13 +13,13 @@ const disconnectedCalendarScript = linkBrowserScript("wall-connection-browser.ts
 // The service worker is browser source (ADR-0013). The server hands it the page to deliver and the browser hands it `self`.
 const snapshotWorkerSource = linkBrowserScript("disconnected-calendar.worker.ts");
 
-export function wallSnapshotWorker(renderDisconnectedPage: (script: string) => string, wallDisplayPaths: string[]) {
-  const disconnectedPage = renderDisconnectedPage(disconnectedCalendarScript);
+export function wallSnapshotWorker(renderDisconnectedPage: (script: string, styles: string) => string, wallDisplayPaths: string[]) {
+  const disconnectedPage = renderDisconnectedPage(disconnectedCalendarScript, stylesheet);
   const scriptHash = createHash("sha256").update(disconnectedCalendarScript).digest("base64");
   const disconnectedPageHeaders = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${scriptHash}'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
+    "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${scriptHash}'; connect-src 'self'; style-src 'sha256-${stylesheetHash}'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
   };
   const delivery = {
     wallDisplayPaths,

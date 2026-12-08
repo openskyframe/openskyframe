@@ -15,12 +15,14 @@ const lesson = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
 const occurrenceQuery = `event=${lesson}&month=2027-07&occurrence=2027-07-14`;
 
 /**
- * Removes what differs between two runs on purpose: script text, and the values the server draws at random, which
+ * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
+ * script nor a styling change touches a recorded page, and the values the server draws at random, which
  * are an add form's request id, a pairing code, and the revision of an event that was changed through the server.
  */
-function comparable(page: string) {
+export function comparable(page: string) {
   return page
     .replace(/(<script(?![^>]*\ssrc=)[^>]*>)[\s\S]*?(<\/script>)/g, "$1$2")
+    .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
     .replace(/(data-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
@@ -105,7 +107,7 @@ export async function wallRenderings() {
       timezone: "America/Chicago", startsAt: "2027-07-31T09:00", endsAt: "2027-07-31T09:30",
       repeats: "monthly", weekdays: "friday", ends: "after-count", endDate: "", count: "1000",
     }, wall), 400);
-    pages["disconnected-calendar"] = comparable(disconnectedMonthPage("the page's script"));
+    pages["disconnected-calendar"] = comparable(disconnectedMonthPage("the page's script", "the stylesheet"));
 
     await reply("no-event", "month=2027-06");
     await reply("event-current", eventQuery + "&revision=initial");
