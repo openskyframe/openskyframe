@@ -46,6 +46,8 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
     ["occurrence-current", "current"], ["occurrence-changed", "changed"],
     ["occurrence-missing-without-a-date", "missing"], ["occurrence-missing-on-another-date", "missing"],
     ["occurrence-missing-after-cancellation", "missing"],
+    // A page about the entire series, reached from that cancelled occurrence, is told about the series.
+    ["series-changed-after-cancellation", "changed"],
   ]) {
     const reply = JSON.parse(replies[name]);
     assert.deepEqual(Object.keys(reply), eventReplyKeys, name);
