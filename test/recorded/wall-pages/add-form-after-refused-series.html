@@ -24,14 +24,15 @@
     .event-fields:not([hidden]) { display: grid; gap: 15px; }
     form[data-event-mutation][hidden] { display: none; }
     label { font-weight: 650; }
-    input, select, textarea, button { padding: 8px 12px; min-height: 44px; border-radius: 10px; font: inherit; }
-    label.checkbox { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-    input[type="checkbox"] { width: 20px; min-height: 20px; margin: 0; }
+    input, select, textarea, button { padding: 8px 12px; min-height: 48px; border-radius: 10px; font: inherit; }
+    label.checkbox { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+    input[type="checkbox"] { flex: none; width: 48px; min-height: 48px; margin: 0; }
     input, select, textarea { width: 100%; border: 1px solid #869db2; color: inherit; background: white; }
     fieldset { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid #869db2; border-radius: 10px; }
     fieldset label + label { margin-top: 10px; }
     textarea { resize: vertical; }
-    .cancel { display: grid; place-items: center; min-height: 44px; }
+    section a { display: inline-flex; align-items: center; min-height: 48px; }
+    .cancel { display: grid; place-items: center; min-height: 48px; }
     .event-actions { display: flex; flex-wrap: wrap; gap: 12px; }
     .event-actions a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px;
       min-height: 48px; padding: 0 16px; border: 1px solid #869db2; border-radius: 100px; }
@@ -82,7 +83,7 @@
         <legend>Event date</legend>
         <label>Date<input type="date" name="date" required value=""></label>
       </fieldset>
-      <label>Repeats<select name="repeats" style="min-height:48px">
+      <label>Repeats<select name="repeats">
         <option value="none">Does not repeat</option>
         <option value="daily">Daily</option>
         <option value="weekly">Weekly</option>
@@ -93,24 +94,24 @@
       <noscript><p class="help">A monthly series on the 29th, 30th or 31st does not occur in a month without that date.</p></noscript>
       <fieldset data-recurrence-weekdays>
         <legend>Weekdays, for a weekly series</legend>
-        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="sunday">Sunday</label>
-        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="monday">Monday</label>
-        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="tuesday">Tuesday</label>
-        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="wednesday">Wednesday</label>
-        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="thursday">Thursday</label>
-        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="friday" checked>Friday</label>
-        <label class="checkbox" style="min-height:48px"><input type="checkbox" name="weekdays" value="saturday">Saturday</label>
+        <label class="checkbox"><input type="checkbox" name="weekdays" value="sunday">Sunday</label>
+        <label class="checkbox"><input type="checkbox" name="weekdays" value="monday">Monday</label>
+        <label class="checkbox"><input type="checkbox" name="weekdays" value="tuesday">Tuesday</label>
+        <label class="checkbox"><input type="checkbox" name="weekdays" value="wednesday">Wednesday</label>
+        <label class="checkbox"><input type="checkbox" name="weekdays" value="thursday">Thursday</label>
+        <label class="checkbox"><input type="checkbox" name="weekdays" value="friday" checked>Friday</label>
+        <label class="checkbox"><input type="checkbox" name="weekdays" value="saturday">Saturday</label>
         <div class="help">The start date's weekday is always included.</div>
       </fieldset>
       <fieldset data-recurrence-end>
         <legend>End of the series</legend>
-        <label>Ends<select name="ends" style="min-height:48px">
+        <label>Ends<select name="ends">
         <option value="never">Never</option>
         <option value="on-date">On a date</option>
         <option value="after-count" selected>After a number of occurrences</option>
         </select></label>
-        <div data-recurrence-end="on-date" style="margin-top:10px"><label>End date<input type="date" name="endDate" style="min-height:48px" value=""></label></div>
-        <div data-recurrence-end="after-count" style="margin-top:10px"><label>Number of occurrences<input name="count" inputmode="numeric" autocomplete="off" aria-describedby="count-help" style="min-height:48px" value="1000"></label>
+        <div data-recurrence-end="on-date" style="margin-top:10px"><label>End date<input type="date" name="endDate" value=""></label></div>
+        <div data-recurrence-end="after-count" style="margin-top:10px"><label>Number of occurrences<input name="count" inputmode="numeric" autocomplete="off" aria-describedby="count-help" value="1000"></label>
           <div id="count-help" class="help">From 1 to 999.</div></div>
       </fieldset>
       <label>Location<input name="location" maxlength="160" value=""></label>

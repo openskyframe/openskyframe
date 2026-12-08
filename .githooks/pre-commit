@@ -1,7 +1,4 @@
 #!/bin/sh
 # Enabled by `npm ci` / `npm install` (the `prepare` script sets core.hooksPath).
 # Checks the working tree with the same command CI runs.
-if command -v timeout >/dev/null 2>&1; then
-  exec timeout --signal=TERM --kill-after=10s 120s npm run check
-fi
 exec npm run check
