@@ -1310,9 +1310,30 @@ interface FieldsRow {
   stored: { kind: string; startsAt: string; endsAt: string; timezone: string | null; firstDate: string } | { error: string };
 }
 
-function allDayFields(date: string): FieldsRow["fields"] {
+/** The fields of an all-day form: its first day and, for a form that has the field, its last day. */
+function allDayFields(date: string, lastDate?: string): FieldsRow["fields"] {
   // The timed fields of an all-day form are disabled, and whatever they hold is ignored.
-  return { kind: "all-day", date, startsAt: "", endsAt: "", timezone: "America/Chicago" };
+  return { kind: "all-day", date, ...(lastDate === undefined ? {} : { lastDate }), startsAt: "", endsAt: "", timezone: "America/Chicago" };
+}
+
+// An all-day event's first day and last day as the form holds them, and the exclusive end that is stored for them.
+const allDayRangeRows = [
+  { name: "equal to the first", firstDay: "2027-05-14", lastDay: "2027-05-14", endsAt: "2027-05-15" },
+  { name: "several days later", firstDay: "2027-05-14", lastDay: "2027-05-16", endsAt: "2027-05-17" },
+  { name: "in the next month", firstDay: "2027-06-29", lastDay: "2027-07-02", endsAt: "2027-07-03" },
+  { name: "in the next year", firstDay: "2027-12-30", lastDay: "2028-01-01", endsAt: "2028-01-02" },
+  { name: "on the last date that can be stored", firstDay: "9999-12-28", lastDay: "9999-12-30", endsAt: "9999-12-31" },
+];
+
+for (const { name, firstDay, lastDay, endsAt } of allDayRangeRows) {
+  test(`the fields rendered for a stored all-day timing with a last day ${name} give the same first and last day back`, () => {
+    const fields = eventTimingFields(allDay(firstDay, endsAt), "America/Chicago");
+
+    assert.equal(fields.date, firstDay);
+    assert.equal(fields.lastDate, lastDay);
+    const stored = eventTimingFromFields({ kind: "all-day", timezone: "America/Chicago", ...fields }, "America/Chicago");
+    assert.deepEqual("error" in stored ? stored : { startsAt: stored.timing.startsAt, endsAt: stored.timing.endsAt }, { startsAt: firstDay, endsAt });
+  });
 }
 
 function timedFields(startsAt: string, endsAt: string, timezone: string): FieldsRow["fields"] {
@@ -1322,6 +1343,7 @@ function timedFields(startsAt: string, endsAt: string, timezone: string): Fields
 const refusedClockTime = { error: "Choose a valid start and end in the selected timezone." };
 const refusedOrder = { error: "The end must be after the start." };
 const refusedDate = { error: "Choose a valid date for the all-day event." };
+const refusedLastDay = { error: "Choose a valid last day for the all-day event." };
 
 const fieldsRows: FieldsRow[] = [
   {
@@ -1347,6 +1369,40 @@ const fieldsRows: FieldsRow[] = [
   { name: "an all-day date that is not on the calendar is refused", fields: allDayFields("2027-02-30"), stored: refusedDate },
   { name: "an all-day event without a date is refused", fields: allDayFields(""), stored: refusedDate },
   { name: "an all-day date after which no date can be stored is refused", fields: allDayFields("9999-12-31"), stored: refusedDate },
+  ...allDayRangeRows.map(({ name, firstDay, lastDay, endsAt }): FieldsRow => ({
+    name: `an all-day event with a last day ${name} is stored with the date after its last day as its exclusive end`,
+    fields: allDayFields(firstDay, lastDay),
+    stored: { kind: "all-day", startsAt: firstDay, endsAt, timezone: null, firstDate: firstDay },
+  })),
+  {
+    name: "an all-day event over several days is the same stored dates whatever the household timezone",
+    fields: allDayFields("2027-05-14", "2027-05-16"), householdTimezone: "Australia/Lord_Howe",
+    stored: { kind: "all-day", startsAt: "2027-05-14", endsAt: "2027-05-17", timezone: null, firstDate: "2027-05-14" },
+  },
+  {
+    name: "an all-day event with a last day before its first day is refused",
+    fields: allDayFields("2027-05-14", "2027-05-13"), stored: { error: "The last day cannot be before the first day." },
+  },
+  {
+    name: "an all-day event with a last day in an earlier year, written with a later month, is refused",
+    fields: allDayFields("2027-01-02", "2026-12-31"), stored: { error: "The last day cannot be before the first day." },
+  },
+  { name: "an all-day last day that is not on the calendar is refused", fields: allDayFields("2027-02-27", "2027-02-30"), stored: refusedLastDay },
+  { name: "an all-day event with an empty last day is refused", fields: allDayFields("2027-05-14", ""), stored: refusedLastDay },
+  {
+    name: "an all-day last day after which no date can be stored is refused",
+    fields: allDayFields("9999-12-29", "9999-12-31"), stored: refusedLastDay,
+  },
+  {
+    name: "an all-day event on several days that repeats is refused",
+    fields: { ...allDayFields("2027-05-14", "2027-05-16"), recurrence: { repeats: "weekly", weekdays: [], ends: "never", endDate: "", count: "" } },
+    stored: { error: "An all-day event that repeats is on a single day. Set the last day to the first day, or choose Does not repeat." },
+  },
+  {
+    name: "an all-day event on several days whose recurrence controls say that it does not repeat is stored",
+    fields: { ...allDayFields("2027-05-14", "2027-05-16"), recurrence: { repeats: "none", weekdays: [], ends: "never", endDate: "", count: "" } },
+    stored: { kind: "all-day", startsAt: "2027-05-14", endsAt: "2027-05-17", timezone: null, firstDate: "2027-05-14" },
+  },
   {
     name: "a timed start and end in America/Chicago (UTC-5) are stored as UTC instants",
     fields: timedFields("2027-06-10T14:00", "2027-06-10T15:00", "America/Chicago"),
@@ -1741,27 +1797,42 @@ const savedFieldsRows: { name: string; timing: EventTiming; eventTimezone: strin
   {
     name: "an all-day event fills the date, and offers 9:00 to 10:00 on it should it become a timed event",
     timing: allDay("2027-05-14", "2027-05-15"), eventTimezone: "America/Chicago",
-    fields: { date: "2027-05-14", startsAt: "2027-05-14T09:00", endsAt: "2027-05-14T10:00" },
+    fields: { date: "2027-05-14", lastDate: "2027-05-14", startsAt: "2027-05-14T09:00", endsAt: "2027-05-14T10:00" },
   },
   {
     name: "a timed event fills its clock times in its event timezone America/New_York",
     timing: timed("2027-06-03T20:00:00.000Z", "2027-06-03T21:00:00.000Z"), eventTimezone: "America/New_York",
-    fields: { date: "2027-06-03", startsAt: "2027-06-03T16:00", endsAt: "2027-06-03T17:00" },
+    fields: { date: "2027-06-03", lastDate: "2027-06-03", startsAt: "2027-06-03T16:00", endsAt: "2027-06-03T17:00" },
   },
   {
     name: "a timed event fills its clock times in an event timezone the household list does not offer",
     timing: picnic, eventTimezone: "US/Pacific",
-    fields: { date: "2027-05-14", startsAt: "2027-05-14T16:00", endsAt: "2027-05-14T17:30" },
+    fields: { date: "2027-05-14", lastDate: "2027-05-14", startsAt: "2027-05-14T16:00", endsAt: "2027-05-14T17:30" },
   },
   {
     name: "a timed event fills its clock times in Australia/Lord_Howe, where its date is the next one",
     timing: dentist, eventTimezone: "Australia/Lord_Howe",
-    fields: { date: "2027-06-11", startsAt: "2027-06-11T05:30", endsAt: "2027-06-11T06:30" },
+    fields: { date: "2027-06-11", lastDate: "2027-06-11", startsAt: "2027-06-11T05:30", endsAt: "2027-06-11T06:30" },
   },
   {
     name: "a timed event fills midnight as 00:00 in Asia/Kolkata",
     timing: timed("2027-06-10T18:30:00.000Z", "2027-06-10T19:30:00.000Z"), eventTimezone: "Asia/Kolkata",
-    fields: { date: "2027-06-11", startsAt: "2027-06-11T00:00", endsAt: "2027-06-11T01:00" },
+    fields: { date: "2027-06-11", lastDate: "2027-06-11", startsAt: "2027-06-11T00:00", endsAt: "2027-06-11T01:00" },
+  },
+  {
+    name: "an all-day event over several days fills its first day and the last day it occupies",
+    timing: campingTrip, eventTimezone: "America/Chicago",
+    fields: { date: "2027-05-14", lastDate: "2027-05-16", startsAt: "2027-05-14T09:00", endsAt: "2027-05-14T10:00" },
+  },
+  {
+    name: "a timed event across midnight fills the date of its last moment as the last day, should it become an all-day event",
+    timing: nightShifts, eventTimezone: "America/Chicago",
+    fields: { date: "2027-05-14", lastDate: "2027-05-16", startsAt: "2027-05-14T23:00", endsAt: "2027-05-16T01:00" },
+  },
+  {
+    name: "a timed event that ends at midnight fills the date before as the last day",
+    timing: timed("2027-05-15T03:00:00.000Z", "2027-05-15T05:00:00.000Z"), eventTimezone: "America/Chicago",
+    fields: { date: "2027-05-14", lastDate: "2027-05-14", startsAt: "2027-05-14T22:00", endsAt: "2027-05-15T00:00" },
   },
 ];
 
@@ -1837,7 +1908,7 @@ const filledFormRows: {
 
 for (const row of filledFormRows) {
   test(`a form filled from a stored timing, to stored timing: ${row.name}`, () => {
-    const { date, ...filled } = eventTimingFields({ kind: "timed", ...row.filledFrom }, row.eventTimezone);
+    const { date, lastDate: _lastDate, ...filled } = eventTimingFields({ kind: "timed", ...row.filledFrom }, row.eventTimezone);
     assert.deepEqual(filled, row.fields);
 
     const stored = eventTimingFromFields(

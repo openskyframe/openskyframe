@@ -681,10 +681,16 @@ export interface RecurrenceFields {
   count: string;
 }
 
-/** The timing an event editor's form holds: one date for an all-day event, or a start and an end in an event timezone. */
+/**
+ * The timing an event editor's form holds: a first day and a last day for an all-day event, or a start and an end
+ * in an event timezone.
+ */
 interface EventTimingFields {
   kind: EventTiming["kind"];
+  /** An all-day event's first day. */
   date: string;
+  /** The last day an all-day event occupies. Absent on a form that has one date, which holds an event on one day. */
+  lastDate?: string;
   startsAt: string;
   endsAt: string;
   timezone: string;
@@ -772,22 +778,28 @@ function instantOf(localTime: string, timeZone: string) {
  * was filled is therefore stored as the timing it was filled from, wherever that timing lies.
  */
 export function eventTimingFromFields(
-  { kind, date, startsAt: start, endsAt: end, timezone, recurrence }: EventTimingFields, householdTimezone: string,
+  { kind, date, lastDate = date, startsAt: start, endsAt: end, timezone, recurrence }: EventTimingFields, householdTimezone: string,
   filledFrom?: OccurrenceTiming,
 ): { timing: EventTiming & { timezone: string | null }; firstDate: string } | { error: string } {
   if (kind === "all-day") {
-    if (isCalendarDate(date)) {
-      const endsAt = exclusiveEndDate(date);
-      if (isCalendarDate(endsAt)) {
-        const repeating = recurrence ? recurrenceFromFields(recurrence, date, undefined) : {};
-        if ("error" in repeating) return repeating;
-        return {
-          timing: { kind, startsAt: date, endsAt, timezone: null, ...(repeating.rule ? { recurrence: repeating.rule } : {}) },
-          firstDate: date,
-        };
-      }
+    const noSuchDate = { error: "Choose a valid date for the all-day event." };
+    const noSuchLastDay = { error: "Choose a valid last day for the all-day event." };
+    if (!isCalendarDate(date)) return noSuchDate;
+    if (!isCalendarDate(lastDate)) return noSuchLastDay;
+    if (dayOf(lastDate) < dayOf(date)) return { error: "The last day cannot be before the first day." };
+    // The date after the last one a calendar date can be written for cannot be stored as an end.
+    const endsAt = exclusiveEndDate(lastDate);
+    if (!isCalendarDate(endsAt)) return lastDate === date ? noSuchDate : noSuchLastDay;
+    const repeating = recurrence ? recurrenceFromFields(recurrence, date, undefined) : {};
+    if ("error" in repeating) return repeating;
+    // An all-day series occupies a single date (ADR-0012).
+    if (repeating.rule && lastDate !== date) {
+      return { error: "An all-day event that repeats is on a single day. Set the last day to the first day, or choose Does not repeat." };
     }
-    return { error: "Choose a valid date for the all-day event." };
+    return {
+      timing: { kind, startsAt: date, endsAt, timezone: null, ...(repeating.rule ? { recurrence: repeating.rule } : {}) },
+      firstDate: date,
+    };
   }
   const filled = filledFrom && supportsEventTimezone(timezone) ? eventTimingFields({ kind, ...filledFrom }, timezone) : undefined;
   const startsAt = filledFrom && start === filled?.startsAt ? filledFrom.startsAt : instantOf(start, timezone);
@@ -824,11 +836,17 @@ function localTime(instant: string, timeZone: string) {
 }
 
 /**
- * What an event editor's form holds for a stored timing it supports. A timed event's clock times are in the event
- * timezone given. An all-day event's are an hour on its date, for a form that is switched to a timed event.
+ * What an event editor's form holds for a stored timing. A timed event's clock times are in the event timezone
+ * given, and its first and last day are the dates of its start and of its last moment there, for a form that is
+ * switched to an all-day event. An all-day event's last day is the last date it occupies, and its clock times are
+ * an hour on its first day, for a form that is switched to a timed event.
  */
 export function eventTimingFields({ kind, startsAt, endsAt }: EventTiming, eventTimezone: string) {
-  if (kind === "all-day") return { date: startsAt, startsAt: `${startsAt}T09:00`, endsAt: `${startsAt}T10:00` };
+  if (kind === "all-day") {
+    const lastDate = lastMoment(endsAt).toISOString().slice(0, 10);
+    return { date: startsAt, lastDate, startsAt: `${startsAt}T09:00`, endsAt: `${startsAt}T10:00` };
+  }
   const start = localTime(startsAt, eventTimezone);
-  return { date: start.slice(0, 10), startsAt: start, endsAt: localTime(endsAt, eventTimezone) };
+  const lastDate = localTime(lastMoment(endsAt).toISOString(), eventTimezone).slice(0, 10);
+  return { date: start.slice(0, 10), lastDate, startsAt: start, endsAt: localTime(endsAt, eventTimezone) };
 }

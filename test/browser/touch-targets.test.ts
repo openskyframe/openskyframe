@@ -121,8 +121,14 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await repeats.selectOption({ label: "Does not repeat" });
   await wall.getByLabel("Title").fill("Picnic");
   await wall.getByLabel("Event type").selectOption("all-day");
-  await assertEveryControlIsTouchSized(wall, "add form");
-  await wall.getByLabel("Date", { exact: true }).fill("2027-06-19");
+  // The all-day fields, which the form shows only for an all-day event: its first day and its last day.
+  const firstDay = wall.getByLabel("First day", { exact: true });
+  const lastDay = wall.getByLabel("Last day", { exact: true });
+  await lastDay.waitFor();
+  assertTouchSized(await target(firstDay), await target(lastDay));
+  await assertEveryControlIsTouchSized(wall, "add form for an all-day event");
+  await firstDay.fill("2027-06-19");
+  await lastDay.fill("2027-06-19");
   await wall.getByLabel("Location").fill("Riverside park");
   await wall.getByLabel("Notes").fill("Bring a blanket");
   await wall.getByRole("button", { name: "Save event" }).click();
