@@ -3,14 +3,14 @@ import {
   changeScopes, wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl,
   wallScriptPath,
 } from "./browser/wall-addresses.ts";
-import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { monthsWithoutOccurrenceMessage } from "./browser/recurrence-fields.ts";
 import {
-  eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, recurrenceRuleText, supportsEventEditing, weekdayNames,
-  type OccurrenceTiming, type RecurrenceFields,
+  eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, noSuchStartOrEnd, recurrenceRuleText, supportsEventEditing,
+  weekdayNames, type OccurrenceTiming, type RecurrenceFields, type UnmatchedReason,
 } from "./event-timing.ts";
-import { householdTimezones } from "./household.ts";
-import type { NativeEvent, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
+import { administratorPasswordLength, householdTimezones } from "./household.ts";
+import type { NativeEvent, NativeRecurrenceException, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;
@@ -20,6 +20,16 @@ export function isEventRequestId(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 }
 
+/** What the recurrence controls hold for an event that does not repeat, and what a form without them holds. */
+function doesNotRepeat(): RecurrenceFields {
+  return { repeats: "none", weekdays: [], ends: "never", endDate: "", count: "" };
+}
+
+/**
+ * What a form without recurrence controls posted: the edit form of a single event, and the occurrence form. Such a
+ * form holds an event that does not repeat, and whatever recurrence fields a post to it carries are not read at
+ * all: only the add form and the series form are read with them (`readRepeatingEventFields`).
+ */
 export function readEventFields(form: URLSearchParams, householdTimezone: string) {
   return {
     requestId: form.get("requestId") ?? "",
@@ -31,18 +41,25 @@ export function readEventFields(form: URLSearchParams, householdTimezone: string
     date: form.get(wallFormFields.date) ?? "",
     startsAt: form.get(wallFormFields.startsAt) ?? "",
     endsAt: form.get("endsAt") ?? "",
-    // What the add form's recurrence controls hold. A form without them holds an event that does not repeat.
+    recurrence: doesNotRepeat(),
+  };
+}
+
+type EventFields = ReturnType<typeof readEventFields>;
+
+/** What the add form or the series form posted, with what its recurrence controls hold. */
+export function readRepeatingEventFields(form: URLSearchParams, householdTimezone: string): EventFields {
+  return {
+    ...readEventFields(form, householdTimezone),
     recurrence: {
       repeats: form.get(wallFormFields.repeats) ?? "none",
       weekdays: form.getAll(wallFormFields.weekdays),
       ends: form.get(wallFormFields.ends) ?? "never",
       endDate: form.get(wallFormFields.endDate) ?? "",
       count: form.get(wallFormFields.count) ?? "",
-    } satisfies RecurrenceFields,
+    },
   };
 }
-
-type EventFields = ReturnType<typeof readEventFields>;
 
 function runtimeSupportsTimezone(timeZone: string) {
   try {
@@ -60,12 +77,29 @@ function eventTimezones(savedTimezone?: string | null) {
     : householdTimezones;
 }
 
-// Editing passes the saved event, which keeps its id and may keep a timezone the household list does not offer.
-// The occurrence form passes the start and end it was filled from as well, which the event timing module reads it with.
+/**
+ * The form a post came from, which decides how it is read:
+ * - the add form makes an event with the id its request carries, and a series when its recurrence controls say so;
+ * - the edit form of a single event leaves it a single event, whatever its form posts: its recurrence fields are
+ *   not read from the post (`readEventFields`), and are not looked at here either;
+ * - the occurrence form has no timezone control, and its event type and event timezone are its series';
+ * - the series form has the recurrence controls: it makes a single event a series, changes a series' rule or removes it.
+ */
+type EventForm =
+  | { form: "add" }
+  | {
+    form: "edit" | "occurrence" | "series";
+    /** The saved event, which keeps its id and may keep a timezone the household list does not offer. */
+    saved: Pick<NativeEvent, "id" | "timezone">;
+    /** The start and end the form was filled from, which the event timing module reads it with. */
+    filledFrom?: OccurrenceTiming;
+  };
+
 export function validateEvent(
-  fields: EventFields, householdTimezone: string, saved?: Pick<NativeEvent, "id" | "timezone">, filledFrom?: OccurrenceTiming,
+  fields: EventFields, householdTimezone: string, posted: EventForm,
 ): { event: NativeEvent; calendarDate: string } | { error: string } {
   const { requestId, kind, timezone, date } = fields;
+  const saved = posted.form === "add" ? undefined : posted.saved;
   const title = fields.title.trim();
   const notes = fields.notes.trim();
   const location = fields.location.trim();
@@ -84,11 +118,16 @@ export function validateEvent(
   const offered = kind === "all-day" || eventTimezones(saved?.timezone).includes(timezone);
   if ((kind !== "all-day" && kind !== "timed") || !offered) return { error: "Choose a valid event type and timezone." };
 
-  // Only the add form makes a series. An edit of a single event leaves it one, whatever its form posts.
   const { startsAt, endsAt } = fields;
-  const recurrence = saved ? undefined : fields.recurrence;
+  const recurrence = posted.form === "add" || posted.form === "series" ? fields.recurrence : undefined;
+  const filledFrom = posted.form === "add" ? undefined : posted.filledFrom;
   const stored = eventTimingFromFields({ kind, date, startsAt, endsAt, timezone, recurrence }, householdTimezone, filledFrom);
-  if ("error" in stored) return stored;
+  if ("error" in stored) {
+    // The occurrence form selects no timezone: its times are in its series' event timezone, which it names.
+    return posted.form === "occurrence" && stored.error === noSuchStartOrEnd
+      ? { error: `Choose a valid start and end in the series' event timezone, ${timezone}.` }
+      : stored;
+  }
   return { event: { id: saved?.id ?? requestId, title, notes, location, ...stored.timing }, calendarDate: stored.firstDate };
 }
 
@@ -106,6 +145,13 @@ export interface EventView {
 
 /** A view of one occurrence of a series. */
 export type OccurrenceView = EventView & { occurrence: NonNullable<EventView["occurrence"]> };
+
+/**
+ * A view of an entire series, or of a single event that is to repeat. Of the occurrence its page was reached from
+ * it holds the date, which is in the page's address, and whether the series has that occurrence now: the series is
+ * shown and changed whatever has become of that occurrence since, and Cancel leads back to it only while it occurs.
+ */
+export type SeriesView = Omit<EventView, "occurrence"> & { occurrence?: { date: string; occurs: boolean } };
 
 /** The title, notes and location that are shown: a changed occurrence's own, and otherwise its event's. */
 function shownDetails({ event, occurrence }: EventView) {
@@ -128,7 +174,9 @@ function eventDetails(view: EventView) {
 }
 
 /** The address of a page about what a view shows: a single event, or one occurrence of a series by its date. */
-function viewUrl(path: string, { event, month, occurrence }: EventView, scope?: keyof typeof changeScopes) {
+function viewUrl(
+  path: string, { event, month, occurrence }: Pick<EventView, "event" | "month"> & { occurrence?: { date: string } }, scope?: keyof typeof changeScopes,
+) {
   return escapeHtml(wallEventUrl(path, event.id, month, occurrence?.date, scope));
 }
 
@@ -146,7 +194,8 @@ function occurrenceActions(view: EventView) {
 export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
   const { event, month, occurrence } = view;
   const actions = !canEdit ? "" : occurrence ? occurrenceActions(view)
-    : `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${viewUrl(wallEventEditPath, view)}">Edit</a>` : ""}
+    : `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${viewUrl(wallEventEditPath, view)}">Edit</a>
+        <a href="${viewUrl(wallEventEditPath, view, "series")}">Make this repeat</a>` : ""}
         <a href="${viewUrl(wallEventDeletePath, view)}">Delete</a></p>`;
   return adminPage(escapeHtml(shownDetails(view).title), `
     <div ${wallHooks.eventDetails} ${wallHooks.detailsEvent}="${escapeHtml(event.id)}" ${wallHooks.detailsRevision}="${escapeHtml(event.revision)}"
@@ -167,13 +216,28 @@ function mutationStatus(month: string) {
     <noscript><style>form[${wallHooks.eventMutation}][hidden]{display:grid}</style></noscript>`;
 }
 
-/** A form's hidden fields. A form about one occurrence of a series names the occurrence and its scope. */
-function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: EventView["occurrence"]) {
+/**
+ * A form's hidden fields. A form about a series names the occurrence it was reached from and the scope of its
+ * change: that occurrence, or the entire series. The form that makes a single event a series names the scope alone.
+ */
+function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: { date: string }, scope?: keyof typeof changeScopes) {
   return `<input type="hidden" name="${wallFormFields.month}" value="${month}">
     ${event ? `<input type="hidden" name="${wallFormFields.revision}" value="${escapeHtml(event.revision)}">
     <input type="hidden" name="${wallFormFields.event}" value="${escapeHtml(event.id)}">` : ""}${occurrence ? `
-    <input type="hidden" name="${wallFormFields.occurrence}" value="${escapeHtml(occurrence.date)}">
-    <input type="hidden" name="${wallFormFields.scope}" value="${changeScopes.occurrence}">` : ""}`;
+    <input type="hidden" name="${wallFormFields.occurrence}" value="${escapeHtml(occurrence.date)}">` : ""}${scope ? `
+    <input type="hidden" name="${wallFormFields.scope}" value="${changeScopes[scope]}">` : ""}`;
+}
+
+/**
+ * The administrator password field of the pages about an entire series. It is always empty as the server sends it:
+ * a password that was posted is never written into a page. A shared wall display should not keep it either, so the
+ * field is marked as one for a new password: a browser fills no saved password into such a field, which it may do
+ * to one that only says "off". A browser may still offer to save what was typed, which no page can prevent: the
+ * wall display's setup turns that off (README, "Pair a wall display").
+ */
+function passwordField(authorizes: string) {
+  return `<label>Administrator password<input type="password" name="${seriesFormFields.password}" required maxlength="${administratorPasswordLength.max}" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="password-help"></label>
+      <div id="password-help" class="help">The password authorizes ${authorizes} only. It does not sign this wall display in.</div>`;
 }
 
 function mutationError(error?: string) {
@@ -200,16 +264,27 @@ export function wallEventDeletionPage(view: EventView, { stale = false } = {}) {
     </div>
     ${mutationStatus(month)}
     <form method="post" action="${action}" ${wallHooks.eventMutation}="Deleting" hidden>
-      ${mutationFields(month, event, occurrence)}
+      ${mutationFields(month, event, occurrence, occurrence && "occurrence")}
       <button class="delete-event" type="submit">${occurrence ? "Delete occurrence" : "Delete event"}</button>
       <a class="cancel" href="${back}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
+/**
+ * What an event editor's form holds for a saved event: its details, its timing and, for a series, what the
+ * recurrence controls hold for its recurrence rule. A series' timing is its first occurrence's.
+ */
 export function savedEventFields(event: NativeEvent, householdTimezone: string): EventFields {
   const { title, location, notes, kind } = event;
   const timezone = event.timezone && eventTimezones(event.timezone).includes(event.timezone) ? event.timezone : householdTimezone;
-  const recurrence = { repeats: "none", weekdays: [], ends: "never", endDate: "", count: "" };
+  const rule = event.recurrence;
+  const recurrence = {
+    repeats: rule?.frequency ?? "none",
+    weekdays: rule?.weekdays ?? [],
+    ends: rule?.endDate ? "on-date" : rule?.count ? "after-count" : "never",
+    endDate: rule?.endDate ?? "",
+    count: rule?.count ? String(rule.count) : "",
+  };
   return { requestId: "", kind, title, location, notes, timezone, ...eventTimingFields(event, timezone), recurrence };
 }
 
@@ -223,7 +298,143 @@ export function newEventPage(fields: EventFields, month: string, error?: string)
 }
 
 export function editEventPage(fields: EventFields, editing: EventView, options: EventEditorOptions = {}) {
-  return eventEditorPage(fields, editing.month, { ...options, editing });
+  // A single event is its own occurrence: its form is reached from the event, and from no occurrence of a series.
+  return eventEditorPage(fields, editing.month, { ...options, editing: { ...editing, occurrence: undefined } });
+}
+
+/**
+ * The series form: the edit form with the recurrence controls and the administrator password. It changes an entire
+ * series, and it is what makes a single event repeat. Opened from an occurrence, it keeps that occurrence's date
+ * in its address and leads back to it while the series has that occurrence.
+ */
+export function editSeriesPage(fields: EventFields, editing: SeriesView, options: EventEditorOptions = {}) {
+  return eventEditorPage(fields, editing.month, { ...options, editing, entireSeries: true });
+}
+
+/** A series as its own pages show it: its first occurrence, its recurrence rule in words, and its details. */
+function seriesDetails({ event, householdTimezone }: SeriesView) {
+  const rule = recurrenceRuleText(event, householdTimezone);
+  const timing = escapeHtml(eventTimingText(event, householdTimezone));
+  return `<p>Native calendar</p>
+    <p>${rule ? `First occurrence: ${timing}` : timing}</p>${rule ? `
+    <p>${escapeHtml(rule)}</p>` : ""}
+    ${event.kind === "timed" ? `<p>Event timezone: ${escapeHtml(event.timezone ?? householdTimezone)}</p>` : ""}
+    ${event.location ? `<p>Location: ${escapeHtml(event.location)}</p>` : ""}
+    ${event.notes ? `<p style="white-space:pre-wrap">${escapeHtml(event.notes)}</p>` : ""}`;
+}
+
+/** The address of a page about the entire series a view shows, or of the details it was reached from. */
+function seriesUrl(path: string, view: SeriesView) {
+  return viewUrl(path, view, path === wallEventDetailsPath ? undefined : "series");
+}
+
+/**
+ * Where Cancel leads from a page about an entire series: back to the details it was reached from, which are an
+ * occurrence's, or a single event's that was to repeat. An occurrence that was cancelled since, or whose date is no
+ * longer part of the series, has no details to go back to, so Cancel leads to the month view that contains its date.
+ */
+function seriesCancelUrl(view: SeriesView) {
+  const { occurrence } = view;
+  return occurrence && !occurrence.occurs ? wallCalendarUrl(occurrence.date.slice(0, 7)) : seriesUrl(wallEventDetailsPath, view);
+}
+
+/**
+ * The confirmation that names the series that will be removed with every one of its occurrences, and asks for the
+ * administrator password that authorizes it.
+ */
+export function seriesDeletionPage(view: SeriesView, { error }: { error?: string } = {}) {
+  const { event, month, occurrence } = view;
+  return adminPage("Delete entire series", `
+    ${mutationError(error)}
+    <div ${wallHooks.reviewedEvent}>
+      <h2>${escapeHtml(event.title)}</h2>
+      ${seriesDetails(view)}
+      <p>This removes every occurrence of the series, including past occurrences and occurrences that were changed.</p>
+    </div>
+    ${mutationStatus(month)}
+    <form method="post" action="${seriesUrl(wallEventDeletePath, view)}" ${wallHooks.eventMutation}="Deleting" hidden>
+      ${mutationFields(month, event, occurrence, "series")}
+      ${passwordField("this deletion")}
+      <button class="delete-event" type="submit">Delete series</button>
+      <a class="cancel" href="${seriesCancelUrl(view)}">Cancel</a>
+    </form>`, wallScriptPath);
+}
+
+const exceptionDate = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" });
+
+/** A drafted value carried by a page that shows no control for it. */
+function carried(name: string, value: string) {
+  return `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
+}
+
+/** What the review says of a recurrence exception that a series edit leaves unmatched, by the reason it is. */
+const unmatchedReasons: Record<UnmatchedReason, string> = {
+  "date no longer in series": "this date is no longer part of the series",
+  "times no longer fit": "this occurrence's times no longer fit the series",
+};
+
+// The review page's second form, which its Cancel sends, and how that button looks: as the Cancel link of every
+// other form does, so that it does not look like a second way to save.
+const backToSeriesForm = "back-to-series-form";
+const asLink = 'style="color:LinkText;background:none;border:0;box-shadow:none;font-weight:400;text-decoration:underline"';
+
+/**
+ * The series review: the review of the recurrence exceptions a series edit leaves unmatched. It lists each with its
+ * date, why it no longer matches and what was changed, carries the drafted edit, and asks for the administrator
+ * password: saving from here removes them all. There is no way to keep one as an event of its own.
+ *
+ * Cancel goes back to the series form with the draft kept. The pages about a series are sent by the browser, with
+ * or without JavaScript, so Cancel is a button that sends a second form: the same draft, and no password field, so
+ * that a password typed here goes nowhere.
+ */
+export function seriesReviewPage(
+  fields: EventFields, editing: SeriesView, unmatched: readonly (NativeRecurrenceException & { reason: UnmatchedReason })[],
+  { error }: { error?: string } = {},
+) {
+  const { event, householdTimezone, month, occurrence } = editing;
+  const { recurrence } = fields;
+  const listed = unmatched.map(({ occurrenceDate, replacement, reason }) => {
+    const changed = replacement && `It was changed to “${escapeHtml(replacement.title)}”, ${
+      escapeHtml(eventTimingText({ kind: event.kind, startsAt: replacement.startsAt, endsAt: replacement.endsAt }, householdTimezone))}${
+      replacement.location ? `, at ${escapeHtml(replacement.location)}` : ""}.`;
+    return `<li><strong>${escapeHtml(exceptionDate.format(new Date(occurrenceDate)))}</strong>: ${unmatchedReasons[reason]}. ${
+      changed ?? "It was cancelled."}</li>`;
+  });
+  const draft = [
+    carried(wallFormFields.kind, fields.kind), carried("title", fields.title), carried("location", fields.location),
+    carried("notes", fields.notes), carried("timezone", fields.timezone), carried(wallFormFields.date, fields.date),
+    carried(wallFormFields.startsAt, fields.startsAt), carried("endsAt", fields.endsAt),
+    carried(wallFormFields.repeats, recurrence.repeats), ...recurrence.weekdays.map((weekday) => carried(wallFormFields.weekdays, weekday)),
+    carried(wallFormFields.ends, recurrence.ends), carried(wallFormFields.endDate, recurrence.endDate),
+    carried(wallFormFields.count, recurrence.count),
+  ];
+  return adminPage("Review occurrences this edit removes", `
+    <p>Native calendar</p>
+    ${mutationError(error)}
+    ${mutationStatus(month)}
+    <form method="post" action="${seriesUrl(wallEventEditPath, editing)}" ${wallHooks.eventMutation}="Saving" hidden>
+      ${mutationFields(month, event, occurrence, "series")}
+      <div class="event-fields" ${wallHooks.eventDraft}>
+      <p>${unmatched.length === 1 ? "One occurrence" : `${unmatched.length} occurrences`} of “${escapeHtml(event.title)}” that ${
+        unmatched.length === 1 ? "was" : "were"} changed or cancelled on ${unmatched.length === 1 ? "its" : "their"} own no longer ${
+        unmatched.length === 1 ? "fits" : "fit"} the series as you edited it:</p>
+      <ul class="unmatched">
+        ${listed.join("\n        ")}
+      </ul>
+      <p>Saving the series removes ${unmatched.length === 1 ? "this change" : "these changes"}. ${
+        unmatched.length === 1 ? "It" : "They"} cannot be kept.</p>
+      ${draft.join("\n      ")}
+      ${carried(seriesFormFields.reviewed, unmatched.map(({ occurrenceDate }) => occurrenceDate).join(","))}
+      ${passwordField("this edit")}
+      </div>
+      <button type="submit">Save series and remove ${unmatched.length === 1 ? "this change" : "these changes"}</button>
+      <button class="cancel" type="submit" form="${backToSeriesForm}" ${asLink}>Cancel</button>
+    </form>
+    <form method="post" action="${seriesUrl(wallEventEditPath, editing)}" id="${backToSeriesForm}">
+      ${mutationFields(month, event, occurrence, "series")}
+      ${draft.join("\n      ")}
+      ${carried(seriesFormFields.back, "form")}
+    </form>`, wallScriptPath);
 }
 
 /**
@@ -234,9 +445,8 @@ export function occurrenceFields(view: OccurrenceView): EventFields {
   const { event, householdTimezone, occurrence } = view;
   const { title, location, notes } = shownDetails(view);
   const timezone = event.timezone ?? householdTimezone;
-  const recurrence = { repeats: "none", weekdays: [], ends: "never", endDate: "", count: "" };
   return {
-    requestId: "", kind: event.kind, title, location, notes, timezone, recurrence,
+    requestId: "", kind: event.kind, title, location, notes, timezone, recurrence: doesNotRepeat(),
     ...eventTimingFields({ kind: event.kind, startsAt: occurrence.startsAt, endsAt: occurrence.endsAt }, timezone),
   };
 }
@@ -270,7 +480,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
     </div>
     ${mutationStatus(month)}
     <form method="post" action="${viewUrl(wallEventEditPath, editing, "occurrence")}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
-      ${mutationFields(month, event, occurrence)}
+      ${mutationFields(month, event, occurrence, "occurrence")}
       <div class="event-fields" ${wallHooks.eventDraft}>
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
       ${timing}
@@ -307,7 +517,7 @@ function choices(offered: Record<string, string>, chosen: string) {
 }
 
 /**
- * The recurrence controls of the add form. Every control is shown as the server sends the form, so that it can be
+ * The recurrence controls of the add form and the series form. Every control is shown as the server sends the form, so that it can be
  * filled in without JavaScript: the server reads only the ones that the chosen Repeats and Ends ask for. The
  * form's script hides the others. For the same reason no control here is one the browser can refuse to send: a
  * number left in a field that the chosen Ends does not ask for must not stop the form. The server says what is
@@ -339,23 +549,36 @@ function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
 }
 
 function eventEditorPage(
-  fields: EventFields, month: string, { error, showCurrent, editing }: EventEditorOptions & { editing?: EventView },
+  fields: EventFields, month: string,
+  { error, showCurrent, editing, entireSeries = false }: EventEditorOptions & { editing?: SeriesView; entireSeries?: boolean },
 ) {
   const allDay = fields.kind === "all-day";
-  const back = editing ? wallEventUrl(wallEventDetailsPath, editing.event.id, month) : wallCalendarUrl(month);
-  const action = editing ? wallEventUrl(wallEventEditPath, editing.event.id, month) : wallEventsPath;
+  // The series form is reached from an occurrence, or from a single event that is to repeat, and leads back there
+  // while there is such a page.
+  const back = !editing ? wallCalendarUrl(month)
+    : entireSeries ? seriesCancelUrl(editing) : escapeHtml(wallEventUrl(wallEventDetailsPath, editing.event.id, month));
+  const action = !editing ? wallEventsPath
+    : entireSeries ? seriesUrl(wallEventEditPath, editing) : escapeHtml(wallEventUrl(wallEventEditPath, editing.event.id, month));
   const timezones = eventTimezones(editing?.event.timezone);
-  return adminPage(editing ? "Edit event" : "Add event", `
-    <p>Native calendar</p>
-    ${editing ? mutationError(error) : errorMessage(error)}
-    ${editing ? `<div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
-      ${showCurrent ? `<h2>Current event</h2>
+  const isSeries = entireSeries && editing?.event.recurrence !== undefined;
+  const heading = !editing ? "Add event" : !entireSeries ? "Edit event" : isSeries ? "Edit entire series" : "Make this repeat";
+  const current = !editing ? "" : `<div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
+      ${showCurrent ? `<h2>${isSeries ? "Current series" : "Current event"}</h2>
         <p><strong>${escapeHtml(editing.event.title)}</strong></p>
-        ${eventDetails(editing)}` : ""}
-    </div>` : ""}
+        ${entireSeries ? seriesDetails(editing) : eventDetails({ ...editing, occurrence: undefined })}` : ""}
+    </div>`;
+  // What saving does: to a series, and to a single event that is to repeat, which has no occurrences to speak of yet.
+  const reach = isSeries
+    ? "This changes every occurrence of the series, including past ones. An occurrence that was changed or cancelled on its own stays as it is. To change only later occurrences, end this series on a date and create a new one."
+    : "Choose how often this event repeats: saving then makes it a series that starts on the event's own date.";
+  return adminPage(heading, `
+    <p>Native calendar</p>${entireSeries ? `
+    <p>${reach}</p>` : ""}
+    ${editing ? mutationError(error) : errorMessage(error)}
+    ${current}
     ${mutationStatus(month)}
-    <form method="post" action="${escapeHtml(action)}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
-      ${mutationFields(month, editing?.event)}
+    <form method="post" action="${action}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
+      ${mutationFields(month, editing?.event, entireSeries ? editing?.occurrence : undefined, entireSeries ? "series" : undefined)}
       ${editing ? "" : `<input type="hidden" name="requestId" value="${escapeHtml(fields.requestId)}">`}
       <div class="event-fields"${editing ? ` ${wallHooks.eventDraft}` : ""}>
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
@@ -375,12 +598,13 @@ function eventEditorPage(
       <fieldset ${wallHooks.eventKind}="all-day"${allDay ? "" : " hidden disabled"}>
         <legend>Event date</legend>
         <label>Date<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>
-      </fieldset>${editing ? "" : `
+      </fieldset>${editing && !entireSeries ? "" : `
       ${recurrenceControls(fields)}`}
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>
-      <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>
+      <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>${entireSeries ? `
+      ${passwordField("this edit")}` : ""}
       </div>
-      <button type="submit">Save event</button>
-      <a class="cancel" href="${escapeHtml(back)}">Cancel</a>
+      <button type="submit">${entireSeries ? "Save series" : "Save event"}</button>
+      <a class="cancel" href="${back}">Cancel</a>
     </form>`, wallScriptPath);
 }

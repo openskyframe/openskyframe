@@ -587,14 +587,47 @@ test("deleting a series' stored event removes its recurrence exceptions, and lea
   assert.ok(revision);
 
   // At another revision nothing is deleted, and the exceptions stay.
-  assert.equal(nativeCalendar.deleteEvent("lesson", "another-revision"), false);
+  assert.equal(fixture.inTransaction(() => nativeCalendar.deleteEvent("lesson", "another-revision")), false);
   assert.equal(storedExceptions().length, 3);
-  assert.equal(nativeCalendar.deleteEvent("lesson", revision), true);
+  assert.equal(fixture.inTransaction(() => nativeCalendar.deleteEvent("lesson", revision)), true);
 
   assert.equal(nativeCalendar.findEvent("lesson"), undefined);
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
   assert.deepEqual(storedExceptions(), [{ series_id: "swimming", original_date: "2027-06-18" }]);
   assert.deepEqual(nativeCalendar.findException("swimming", "2027-06-18"), { occurrenceDate: "2027-06-18" });
+});
+
+test("an event is not deleted outside a transaction: the call is refused, the event and a series' recurrence exceptions are what they were, and no deletion is remembered", (t) => {
+  const { nativeCalendar, store, database, inTransaction } = nativeCalendarFixture(t);
+  store("picnic", "all-day", "2027-06-19", "2027-06-20");
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
+  assert.ok(inTransaction(() => nativeCalendar.saveException("lesson", nativeCalendar.findEvent("lesson")?.revision ?? "", { occurrenceDate: "2027-06-17" })));
+  const picnic = nativeCalendar.findEvent("picnic");
+  const lesson = nativeCalendar.findEvent("lesson");
+  assert.ok(picnic && lesson);
+  const remembered = () => database.prepare("SELECT count(*) AS remembered FROM native_calendar_deleted_events").get()?.remembered;
+
+  assert.throws(() => nativeCalendar.deleteEvent("picnic", picnic.revision), /inside a transaction/);
+  assert.throws(() => nativeCalendar.deleteEvent("lesson", lesson.revision), /inside a transaction/);
+  // Refused whatever the revision: it is refused before anything is read or written.
+  assert.throws(() => nativeCalendar.deleteEvent("picnic", "another-revision"), /inside a transaction/);
+
+  assert.deepEqual(nativeCalendar.findEvent("picnic"), picnic);
+  assert.deepEqual(nativeCalendar.findEvent("lesson"), lesson);
+  assert.deepEqual(nativeCalendar.findExceptions("lesson"), [{ occurrenceDate: "2027-06-17" }]);
+  assert.equal(remembered(), 0);
+  assert.equal(database.isTransaction, false);
+
+  // Inside one it is deleted, and a transaction that is rolled back takes the deletion and its record with it.
+  database.exec("BEGIN IMMEDIATE");
+  assert.equal(nativeCalendar.deleteEvent("picnic", picnic.revision), true);
+  assert.equal(nativeCalendar.findEvent("picnic"), undefined);
+  database.exec("ROLLBACK");
+  assert.deepEqual(nativeCalendar.findEvent("picnic"), picnic);
+  assert.equal(remembered(), 0);
+  assert.equal(inTransaction(() => nativeCalendar.deleteEvent("picnic", picnic.revision)), true);
+  assert.equal(nativeCalendar.findEvent("picnic"), undefined);
+  assert.equal(remembered(), 1);
 });
 
 test("a recurrence exception is not saved outside a transaction: the call is refused, nothing is stored and the series' revision is what it was", (t) => {
@@ -620,4 +653,75 @@ test("a recurrence exception is not saved outside a transaction: the call is ref
   database.exec("ROLLBACK");
   assert.deepEqual(nativeCalendar.findEvent("lesson"), lesson);
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
+});
+
+test("a series edit stores the event's timing, details and recurrence rule under the id it had, changes its revision, removes the recurrence exceptions on the dates given and keeps every other", (t) => {
+  const { nativeCalendar, store, inTransaction } = nativeCalendarFixture(t);
+  const weekly: RecurrenceRule = { frequency: "weekly", weekdays: ["monday", "thursday"], endDate: "2027-06-30", count: null };
+  store("lesson", "timed", "2027-06-10T21:00:00.000Z", "2027-06-10T22:00:00.000Z", weekly);
+  store("club", "timed", "2027-06-10T21:00:00.000Z", "2027-06-10T22:00:00.000Z", weekly);
+  const replacement = { startsAt: "2027-06-15T23:30:00.000Z", endsAt: "2027-06-16T01:00:00.000Z", title: "Recital", notes: "", location: "Town hall" };
+  for (const series of ["lesson", "club"]) {
+    for (const exception of [{ occurrenceDate: "2027-06-14", replacement }, { occurrenceDate: "2027-06-17" }, { occurrenceDate: "2027-06-21" }]) {
+      assert.ok(inTransaction(() => nativeCalendar.saveException(series, nativeCalendar.findEvent(series)?.revision ?? "", exception)));
+    }
+  }
+  assert.deepEqual(nativeCalendar.findExceptions("lesson"), [{ occurrenceDate: "2027-06-14", replacement }, { occurrenceDate: "2027-06-17" }, { occurrenceDate: "2027-06-21" }]);
+  const before = nativeCalendar.findEvent("lesson");
+  assert.ok(before);
+  const edited: NativeEvent = {
+    id: "lesson", kind: "timed", startsAt: "2027-06-10T22:00:00.000Z", endsAt: "2027-06-10T23:30:00.000Z", title: "Cello lesson",
+    notes: "Bring the bow", location: "Room 4", timezone: "America/Denver",
+    recurrence: { frequency: "weekly", weekdays: ["thursday"], endDate: null, count: 12 },
+  };
+
+  assert.equal(inTransaction(() => nativeCalendar.saveSeriesEdit(edited, "another revision", ["2027-06-14", "2027-06-21"])), false);
+  assert.deepEqual(nativeCalendar.findEvent("lesson"), before);
+  assert.equal(nativeCalendar.findExceptions("lesson").length, 3);
+  assert.equal(inTransaction(() => nativeCalendar.saveSeriesEdit(edited, before.revision, ["2027-06-14", "2027-06-21"])), true);
+
+  const after = nativeCalendar.findEvent("lesson");
+  assert.ok(after && after.revision !== before.revision);
+  assert.deepEqual(after, { ...edited, revision: after.revision });
+  assert.deepEqual(nativeCalendar.findExceptions("lesson"), [{ occurrenceDate: "2027-06-17" }]);
+  assert.equal(nativeCalendar.findExceptions("club").length, 3);
+  assert.deepEqual(nativeCalendar.findExceptions("no such event"), []);
+});
+
+test("a series edit that removes the recurrence rule leaves a single event with the same id and none of its recurrence exceptions, and one that adds a rule makes a single event a series", (t) => {
+  const { database, nativeCalendar, store, inTransaction } = nativeCalendarFixture(t);
+  const daily: RecurrenceRule = { frequency: "daily", weekdays: [], endDate: null, count: 5 };
+  store("lesson", "timed", "2027-06-10T21:00:00.000Z", "2027-06-10T22:00:00.000Z", daily);
+  store("picnic", "all-day", "2027-06-19", "2027-06-20");
+  assert.ok(inTransaction(() => nativeCalendar.saveException("lesson", nativeCalendar.findEvent("lesson")?.revision ?? "", { occurrenceDate: "2027-06-11" })));
+  assert.ok(inTransaction(() => nativeCalendar.saveException("lesson", nativeCalendar.findEvent("lesson")?.revision ?? "", { occurrenceDate: "2027-06-12" })));
+  const lesson = nativeCalendar.findEvent("lesson");
+  const picnic = nativeCalendar.findEvent("picnic");
+  assert.ok(lesson && picnic);
+  const { revision: _lessonRevision, recurrence: _rule, ...single } = lesson;
+  const { revision: _picnicRevision, ...picnicEvent } = picnic;
+
+  // No date is named: an event that no longer repeats keeps no exception at all.
+  assert.ok(inTransaction(() => nativeCalendar.saveSeriesEdit(single, lesson.revision, [])));
+  assert.ok(inTransaction(() => nativeCalendar.saveSeriesEdit({ ...picnicEvent, recurrence: { frequency: "yearly", weekdays: [], endDate: null, count: null } }, picnic.revision, [])));
+
+  const stored = nativeCalendar.findEvent("lesson");
+  assert.deepEqual(stored, { ...single, revision: stored?.revision });
+  assert.equal(stored?.recurrence, undefined);
+  assert.deepEqual(database.prepare("SELECT * FROM native_calendar_recurrence_exceptions").all(), []);
+  assert.deepEqual(nativeCalendar.findEvent("picnic")?.recurrence, { frequency: "yearly", weekdays: [], endDate: null, count: null });
+});
+
+test("a series edit is not saved outside a transaction: the call is refused, and the series and its recurrence exceptions are what they were", (t) => {
+  const { nativeCalendar, store, inTransaction } = nativeCalendarFixture(t);
+  store("lesson", "timed", "2027-06-10T21:00:00.000Z", "2027-06-10T22:00:00.000Z", { frequency: "daily", weekdays: [], endDate: null, count: 5 });
+  assert.ok(inTransaction(() => nativeCalendar.saveException("lesson", nativeCalendar.findEvent("lesson")?.revision ?? "", { occurrenceDate: "2027-06-11" })));
+  const before = nativeCalendar.findEvent("lesson");
+  assert.ok(before);
+  const { revision, recurrence: _rule, ...single } = before;
+
+  assert.throws(() => nativeCalendar.saveSeriesEdit(single, revision, ["2027-06-11"]), /inside a transaction/);
+
+  assert.deepEqual(nativeCalendar.findEvent("lesson"), before);
+  assert.deepEqual(nativeCalendar.findExceptions("lesson"), [{ occurrenceDate: "2027-06-11" }]);
 });

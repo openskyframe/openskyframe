@@ -54,7 +54,7 @@ export function startWallPage(browser: WallPageWindow) {
     });
   }
 
-  // Only the add form has recurrence controls.
+  // Only the add form and the series form have recurrence controls.
   const fieldNamed = (name: string) => eventEditor?.querySelector('[name="' + name + '"]') as ChangingField | null | undefined;
   const repeats = fieldNamed(wallFormFields.repeats);
   const ends = fieldNamed(wallFormFields.ends);

@@ -176,6 +176,7 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
     month: form.elements[wallFormFields.month]?.value ?? "",
     event: form.elements[wallFormFields.event]?.value,
     occurrence: form.elements[wallFormFields.occurrence]?.value,
+    scope: form.elements[wallFormFields.scope]?.value,
     address: form.action,
     show(state) {
       if (draft) draft.hidden = !state.showsDraft;
@@ -194,10 +195,9 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
       if (returnLink) returnLink.hidden = !state.offersReturn;
       status.hidden = state.message === "";
     },
-    read: () => ({
-      revision: form.elements[wallFormFields.revision]?.value,
-      body: new browser.URLSearchParams(new browser.FormData(form)).toString(),
-    }),
+    // The one field, by its name: the form's other fields, a password among them, are not looked at.
+    revision: () => form.elements[wallFormFields.revision]?.value,
+    read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),
     applyRefusal({ html, reviewCurrent, fallbackMessage }) {
       const refused = new browser.DOMParser().parseFromString(html, "text/html");
       const currentEvent = refused.querySelector(hookSelector(wallHooks.reviewedEvent));

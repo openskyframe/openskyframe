@@ -95,6 +95,17 @@ function recurrenceColumns(recurrence: RecurrenceRule | undefined) {
     : [null, null, null, null];
 }
 
+/**
+ * Whether storing an event would leave what is stored for it as it is: the same timing, details, event timezone
+ * and recurrence rule under the same id. The recurrence exceptions either was read with are not looked at.
+ */
+export function storesTheSame(event: NativeEvent, stored: NativeEvent) {
+  const columns = ({ id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence }: NativeEvent) =>
+    [id, kind, startsAt, endsAt, title, notes, location, timezone, ...recurrenceColumns(recurrence)];
+  const held = columns(stored);
+  return columns(event).every((value, column) => value === held[column]);
+}
+
 function rowDetails({ title, notes, location }: EventRow): EventDetails | undefined {
   return typeof title === "string" && typeof notes === "string" && typeof location === "string"
     ? { title, notes, location }
@@ -233,6 +244,11 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       AND ((series.kind = 'all-day' AND changed.starts_at <= :lastDate AND changed.ends_at > :firstDate)
         OR (series.kind = 'timed' AND changed.starts_at < :endsAt AND changed.ends_at > :startsAt))
   `);
+  const readExceptions = database.prepare(`
+    SELECT ${exception} FROM native_calendar_recurrence_exceptions WHERE series_id = ?
+  `);
+  const deleteException = database.prepare("DELETE FROM native_calendar_recurrence_exceptions WHERE series_id = ? AND original_date = ?");
+  const deleteExceptions = database.prepare("DELETE FROM native_calendar_recurrence_exceptions WHERE series_id = ?");
   const reviseSeries = database.prepare(`
     UPDATE native_calendar_events SET revision = ? WHERE id = ? AND revision = ? AND recurrence_frequency IS NOT NULL
   `);
@@ -252,6 +268,14 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   const updateEvent = database.prepare(`
     UPDATE native_calendar_events
     SET kind = ?, starts_at = ?, ends_at = ?, title = ?, notes = ?, location = ?, timezone = ?, revision = ?
+    WHERE id = ? AND revision = ?
+  `);
+  // A series edit writes the recurrence rule too: it is what turns an event into a series, changes a series' rule,
+  // and removes it.
+  const updateSeries = database.prepare(`
+    UPDATE native_calendar_events
+    SET kind = ?, starts_at = ?, ends_at = ?, title = ?, notes = ?, location = ?, timezone = ?,
+      recurrence_frequency = ?, recurrence_weekdays = ?, recurrence_end_date = ?, recurrence_count = ?, revision = ?
     WHERE id = ? AND revision = ?
   `);
   const deleteEvent = database.prepare("DELETE FROM native_calendar_events WHERE id = ? AND revision = ?");
@@ -336,7 +360,40 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       writeException.run(seriesId, occurrenceDate, replacement ? 0 : 1, startsAt, endsAt, title, notes, location);
       return true;
     },
+    /** Every recurrence exception of a series, in the order of their dates. None for a single event and for no event. */
+    findExceptions(seriesId: string): NativeRecurrenceException[] {
+      const kind = readEvent.get(seriesId)?.kind;
+      if (kind !== "timed" && kind !== "all-day") return [];
+      return readExceptions.all(seriesId).map((row) => rowException(row, kind)).filter((found) => found !== undefined)
+        .sort((earlier, later) => Date.parse(earlier.occurrenceDate) - Date.parse(later.occurrenceDate));
+    },
+    /**
+     * Stores a series edit of an event that is at the revision given: its timing, its details and its recurrence
+     * rule, or none for an event that does not repeat, which is how a single event becomes a series and a series a
+     * single event again. The event keeps its id. The recurrence exceptions on the dates given, which the edit left
+     * unmatched, are removed with it; an event that no longer repeats keeps none. Every other exception stays.
+     *
+     * The edit and the removals are stored together or not at all, so the caller's transaction holds them, and a
+     * call outside a transaction is refused before it writes.
+     */
+    saveSeriesEdit(
+      { id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence }: NativeEvent, revision: string,
+      unmatchedDates: readonly string[],
+    ) {
+      if (!database.isTransaction) throw new Error("A series edit is saved inside a transaction.");
+      const values = [kind, startsAt, endsAt, title, notes, location, timezone, ...recurrenceColumns(recurrence)];
+      if (updateSeries.run(...values, randomUUID(), id, revision).changes !== 1) return false;
+      if (!recurrence) deleteExceptions.run(id);
+      else for (const date of unmatchedDates) deleteException.run(id, date);
+      return true;
+    },
+    /**
+     * Deletes an event that is at the revision given, a series with its recurrence exceptions, and remembers the
+     * deletion. The deletion and its record are two writes that are stored together or not at all, so the caller's
+     * transaction holds them, and a call outside a transaction is refused before it writes.
+     */
     deleteEvent(id: string, revision: string) {
+      if (!database.isTransaction) throw new Error("An event is deleted inside a transaction.");
       if (deleteEvent.run(id, revision).changes !== 1) return false;
       // A delayed retry of the original create request must not recreate a deleted event.
       rememberDeletedEvent.run(id);

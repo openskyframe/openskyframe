@@ -132,6 +132,14 @@ export function openHouseholdStore(directory: string) {
       changeWallOccurrence(display: string, seriesId: string, revision: string, exception: NativeRecurrenceException) {
         return changeWallEvent(display, seriesId, () => nativeCalendar.saveException(seriesId, revision, exception));
       },
+      /**
+       * Stores a series edit of an event that is at the revision given, and removes the recurrence exceptions on
+       * the dates the edit left unmatched. The caller found them at that revision, and a series has one revision
+       * for itself and every occurrence, so they are still what the edit leaves unmatched when the revision is.
+       */
+      editWallSeries(display: string, event: NativeEvent, revision: string, unmatchedDates: readonly string[]) {
+        return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates));
+      },
       household(): Household | undefined {
         const row = read.get();
         if (!row) return undefined;

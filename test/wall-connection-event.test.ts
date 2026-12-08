@@ -621,6 +621,7 @@ const cancellationOf = (revision: string) => deletionOf(revision) + "&occurrence
 async function connectedOccurrenceCancellation() {
   const opened = openPage(wallDisplay(), {
     kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
+    scope: "occurrence",
   }, {});
   opened.form.currentEvent = dentist;
   await settled();
@@ -664,7 +665,7 @@ test("the occurrence cancellation is sent by fetch as the delete confirmation of
   assert.deepEqual(deletionRequests().map((request) => request.form), [cancellationOf("revision-1"), cancellationOf("revision-2")]);
 });
 
-test("an open occurrence cancellation reacts to a reply saying the series changed, and to one saying the occurrence is missing, as the delete confirmation of a single event does", async () => {
+test("an open occurrence cancellation reacts to a reply saying the series changed, and to one saying the occurrence is missing, as the delete confirmation of a single event does, in messages that name the occurrence and not the event", async () => {
   const changed = await connectedOccurrenceCancellation();
   const missing = await connectedOccurrenceCancellation();
   for (const { display } of [changed, missing]) display.clock.advance(15_000);
@@ -675,13 +676,76 @@ test("an open occurrence cancellation reacts to a reply saying the series change
   await settled();
 
   assert.deepEqual(changed.form.shown, {
-    ...deletingAllowed, message: "Another wall display changed this event.", canSubmit: true,
-    buttonReads: "Review current event", checksRequiredFields: false, showsCurrentEvent: false,
+    ...deletingAllowed, message: "Another wall display changed this occurrence or its series.", canSubmit: true,
+    buttonReads: "Review current occurrence", checksRequiredFields: false, showsCurrentEvent: false,
   });
-  assert.deepEqual(missing.form.shown, eventGone);
+  assert.deepEqual(missing.form.shown, { ...eventGone, message: "Occurrence no longer available." });
+  for (const { form } of [changed, missing]) assert.doesNotMatch(String(form.shown?.message) + form.shown?.buttonReads, /event/i);
   missing.page.pressSubmit();
   await settled();
   assert.deepEqual(missing.deletionRequests(), []);
+});
+
+test("the series deletion confirmation is sent by the browser as an ordinary form, after the server said the display may still delete, and its messages name the series: the script sends no deletion by fetch, and of the confirmation's fields it reads the revision alone, never the administrator password", async () => {
+  const open = async () => {
+    const opened = openPage(wallDisplay(), {
+      kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
+      scope: "series",
+    }, {});
+    opened.form.fields.password = "typed at the wall display";
+    await settled();
+    opened.network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+    await settled();
+    return opened;
+  };
+  const current = await open();
+  const changed = await open();
+  const missing = await open();
+
+  current.page.pressSubmit();
+  await settled();
+  assert.equal(current.form.nativeSubmissions, 0);
+  current.network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+
+  assert.equal(current.form.nativeSubmissions, 1);
+  assert.deepEqual(current.deletionRequests(), []);
+  // It asks about the entire series: the occurrence it was reached from may be cancelled, and the series still be there.
+  const seriesSnapshot = occurrenceSnapshot("revision-1") + "&scope=series";
+  assert.deepEqual(current.snapshotRequests().map((request) => request.url), [seriesSnapshot, seriesSnapshot]);
+  for (const request of current.network.requests) assert.doesNotMatch(request.url + String(request.form), /password|typed at the wall display/);
+  assert.doesNotMatch(JSON.stringify([current.display.snapshots.lastKept(), ...current.display.storage.entries]), /typed at the wall display/);
+
+  for (const { display } of [changed, missing]) display.clock.advance(15_000);
+  await settled();
+  changed.network.requests[1].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  missing.network.requests[1].reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+  await settled();
+  assert.deepEqual(changed.form.shown, {
+    ...deletingAllowed, message: "Another wall display changed this series.", canSubmit: true,
+    buttonReads: "Review current series", checksRequiredFields: false, showsCurrentEvent: false,
+  });
+  assert.deepEqual(missing.form.shown, { ...eventGone, message: "Series no longer available." });
+
+  // "Review current series" has the browser post the confirmation too, and a series that is gone is not posted.
+  changed.page.pressSubmit();
+  missing.page.pressSubmit();
+  await settled();
+  changed.network.requests[2].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  await settled();
+  assert.deepEqual([current, changed, missing].map(({ form }) => form.nativeSubmissions), [1, 1, 0]);
+  for (const { network, form, deletionRequests } of [current, changed, missing]) {
+    // Every request the script made is a snapshot request about the series: it sent no deletion by fetch, and of
+    // the confirmation's fields it read the revision alone, never the administrator password.
+    assert.deepEqual(deletionRequests(), []);
+    for (const request of network.requests) {
+      assert.equal(request.url, seriesSnapshot);
+      assert.equal(request.form, undefined);
+    }
+    assert.deepEqual([...new Set(form.reads)], ["revision"]);
+    assert.equal(form.reads.length, network.requests.length);
+    assert.deepEqual(form.fields, { password: "typed at the wall display" });
+  }
 });
 
 test("an open occurrence details page reacts to a reply saying the series changed, and to one saying the occurrence is missing, as the details page of a single event does: the server's current answer replaces it", async () => {

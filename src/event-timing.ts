@@ -68,7 +68,8 @@ const hour = 60 * 60 * 1000;
 const datePattern = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 const localTimePattern = /^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
-function isCalendarDate(value: string) {
+/** Whether a value is a calendar date as an address or a form writes one: YYYY-MM-DD, on a day that exists. */
+export function isCalendarDate(value: string) {
   if (!datePattern.test(value)) return false;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
@@ -574,6 +575,33 @@ export function occurrenceOn<Series extends EventTiming>(
 }
 
 /**
+ * Why a series edit leaves a recurrence exception unmatched: the edited series has no occurrence on its original
+ * date any more, or it still has one, and the exception's own start and end no longer fit a series that turned
+ * between timed and all-day.
+ */
+export type UnmatchedReason = "date no longer in series" | "times no longer fit";
+
+/**
+ * The recurrence exceptions of a series that an edit of it leaves unmatched, in the order given, each with the
+ * reason. An exception matches when the edited series still has an occurrence on the exception's original date, so
+ * an edit that changes only the clock time or the end condition keeps every exception whose date survives. A changed
+ * occurrence's own start and end are written as its series' were, so one does not match a series whose event type
+ * changed; a cancelled occurrence holds none, and still matches by its date. An event that no longer repeats
+ * matches none: no date is part of a series any more.
+ */
+export function unmatchedExceptions<Exception extends RecurrenceException>(
+  series: EventTiming, edited: EventTiming, exceptions: readonly Exception[],
+): (Exception & { reason: UnmatchedReason })[] {
+  // The edited series is asked where its rule places an occurrence: its exceptions have no say in that.
+  const rule: EventTiming = { ...edited, exceptions: undefined };
+  return exceptions.flatMap((exception) => {
+    const reason: UnmatchedReason | undefined = occurrenceOn(rule, exception.occurrenceDate) === undefined ? "date no longer in series"
+      : exception.replacement !== undefined && edited.kind !== series.kind ? "times no longer fit" : undefined;
+    return reason ? [{ ...exception, reason }] : [];
+  });
+}
+
+/**
  * Whether a series ended before a period begins: its last occurrence is over by then. A series with an end date
  * lasts until an occurrence starting on that date would be over, and a series with neither an end date nor a
  * count never ends.
@@ -718,6 +746,12 @@ function recurrenceFromFields(
   return { rule };
 }
 
+/**
+ * What a form is refused with when its start or its end is no clock time of the timezone it was posted with: text
+ * that is no date and time, or a time the clocks skip there. A form with no timezone control says it in its own words.
+ */
+export const noSuchStartOrEnd = "Choose a valid start and end in the selected timezone.";
+
 /** The instant of a date and clock time in a timezone, or nothing when the clock never shows that time there. */
 function instantOf(localTime: string, timeZone: string) {
   if (!localTimePattern.test(localTime)) return undefined;
@@ -759,7 +793,7 @@ export function eventTimingFromFields(
   const startsAt = filledFrom && start === filled?.startsAt ? filledFrom.startsAt : instantOf(start, timezone);
   const endsAt = filledFrom && end === filled?.endsAt ? filledFrom.endsAt : instantOf(end, timezone);
   if (!startsAt || !endsAt || !isCalendarDate(startsAt.slice(0, 10)) || !isCalendarDate(endsAt.slice(0, 10))) {
-    return { error: "Choose a valid start and end in the selected timezone." };
+    return { error: noSuchStartOrEnd };
   }
   if (Date.parse(endsAt) <= Date.parse(startsAt)) return { error: "The end must be after the start." };
   const householdDate = calendarDateFormat(householdTimezone);

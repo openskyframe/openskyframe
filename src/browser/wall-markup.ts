@@ -73,9 +73,11 @@ export const wallFormFields = {
   month: "month",
   event: "event",
   revision: "revision",
-  // Hidden fields of the occurrence form and the occurrence cancellation only: the date that identifies the
-  // occurrence, which the scripts send with their snapshot request, and what the change reaches, which is
-  // `occurrence` or `series`.
+  // Hidden fields of the pages about a series: the date that identifies the occurrence the page was reached from,
+  // which the scripts send with their snapshot request, and what the change reaches, which is `occurrence` on the
+  // occurrence form and the occurrence cancellation and `series` on the series form, the review page and the
+  // series deletion confirmation. The scripts leave a form whose scope is `series` for the browser to send, and
+  // send that scope with its snapshot request.
   occurrence: "occurrence",
   scope: "scope",
   // The event type control of the add and edit forms, which decides the timing fields that are shown.
@@ -84,7 +86,7 @@ export const wallFormFields = {
   // start date that a series repeats from.
   startsAt: "startsAt",
   date: "date",
-  // The recurrence controls of the add form: how often the event repeats, the weekdays of a weekly series, how the
+  // The recurrence controls of the add form and the series form: how often the event repeats, the weekdays of a weekly series, how the
   // series ends, and the end date or the number of occurrences that choice asks for.
   repeats: "repeats",
   weekdays: "weekdays",
@@ -93,6 +95,21 @@ export const wallFormFields = {
   count: "count",
   // The connect page's server address field, which is offered the address the wall display last used.
   serverUrl: "serverUrl",
+} as const;
+
+/**
+ * The form fields of the pages about an entire series that only the server reads: the series form, the review of
+ * the recurrence exceptions an edit leaves unmatched, and the series deletion confirmation. No script looks for them.
+ */
+export const seriesFormFields = {
+  // The administrator password, typed into the form and sent with the change it authorizes.
+  password: "password",
+  // Hidden, on the review page only: the dates of the recurrence exceptions the page listed, separated by commas,
+  // which says that the post comes from someone who was shown them.
+  reviewed: "reviewed",
+  // Hidden, in the form that the review page's Cancel sends: says that the post asks for the series form again,
+  // holding the draft the post carries, and saves nothing. That form has no password field.
+  back: "back",
 } as const;
 
 /** The selector that finds the element carrying a hook. */
