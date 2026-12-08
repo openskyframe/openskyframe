@@ -92,6 +92,14 @@ npm run check
 
 `npm run check` runs the typecheck and the application tests; `npm ci` enables a pre-commit hook (`.githooks/pre-commit`) that runs the same command. `npm run check` and `npm run test:browser` each stop themselves with GNU `timeout` (coreutils), which must be on the `PATH`; a run that reaches its limit exits with status 124.
 
+The wall pages and snapshot replies are recorded under `test/recorded/` and compared byte for byte with what the server renders, apart from inline script and style text. After changing wall page markup on purpose, record them again and review the diff:
+
+```bash
+npm run record
+```
+
+The comparison never writes. `npm run record` stops itself with `timeout` as the other commands do.
+
 For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles. The suite needs Playwright's Firefox, which the first command installs, and takes about 2.5 minutes to run.
 
 ```bash

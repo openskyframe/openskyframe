@@ -11,6 +11,7 @@
     "check": "timeout --signal=TERM --kill-after=10s 120s sh -c 'npm run typecheck && npm test'",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "node --test --experimental-test-isolation=none test/*.test.ts",
+    "record": "timeout --signal=TERM --kill-after=10s 60s node test/record.ts",
     "test:browser": "timeout --signal=TERM --kill-after=10s 400s node --test --experimental-test-isolation=none test/browser/*.test.ts"
   },
   "devDependencies": {

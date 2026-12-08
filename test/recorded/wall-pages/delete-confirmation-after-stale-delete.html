@@ -5,52 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script src="/wall/client.js" defer></script>
   <title>Delete event · OpenSkyframe</title>
-  <style>
-    :root { color: #142638; background: #e5eff8; font: 17px/1.5 system-ui, sans-serif; }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px;
-      background: radial-gradient(ellipse at 16% 24%, #bdd2f8, transparent 58%),
-        radial-gradient(ellipse at 90% 83%, #c5e9e5, transparent 54%); }
-    main { width: min(100%, 480px); }
-    .brand { width: fit-content; margin: 0 0 14px; padding: 5px 14px; font-weight: 700; border-radius: 100px;
-      border: 1px solid #fff; background: #ffffff91; box-shadow: inset 0 1px 0 #fff, 0 3px 12px #28466d24;
-      backdrop-filter: blur(16px) saturate(145%); }
-    section { background: #f9fcff; padding: clamp(20px, 5vw, 32px); border: 1px solid #fff;
-      border-radius: 26px; box-shadow: 0 16px 45px #28466d29; }
-    h1 { margin: 0 0 12px; font-size: clamp(24px, 6vw, 33px); line-height: 1.1; letter-spacing: -.035em; }
-    p { margin: 0 0 16px; }
-    form, label { display: grid; gap: 7px; }
-    form { gap: 15px; }
-    .event-fields:not([hidden]) { display: grid; gap: 15px; }
-    form[data-event-mutation][hidden] { display: none; }
-    label { font-weight: 650; }
-    input, select, textarea, button { padding: 8px 12px; min-height: 48px; border-radius: 10px; font: inherit; }
-    label.checkbox { display: flex; align-items: center; gap: 8px; min-height: 48px; }
-    input[type="checkbox"] { flex: none; width: 48px; min-height: 48px; margin: 0; }
-    input, select, textarea { width: 100%; border: 1px solid #869db2; color: inherit; background: white; }
-    fieldset { min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid #869db2; border-radius: 10px; }
-    fieldset label + label { margin-top: 10px; }
-    textarea { resize: vertical; }
-    section a { display: inline-flex; align-items: center; min-height: 48px; }
-    .cancel { display: grid; place-items: center; min-height: 48px; }
-    .event-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-    .event-actions a { display: inline-flex; align-items: center; justify-content: center; min-width: 48px;
-      min-height: 48px; padding: 0 16px; border: 1px solid #869db2; border-radius: 100px; }
-    button { color: white; border: 1px solid #214f81; border-radius: 100px;
-      background: linear-gradient(155deg, #366ca0, #1c4e81); box-shadow: inset 0 1px 0 #b4d8ff80;
-      font-weight: 650; cursor: pointer; }
-    button.delete-event { background: #8a2529; border-color: #6c1720; }
-    button:disabled { opacity: .65; cursor: default; }
-    :focus-visible { outline: 3px solid #2973af; outline-offset: 3px; }
-    .help { color: #445d73; font-size: .9rem; }
-    .error { padding: 8px 12px; border-radius: 8px; background: #fceaea; color: #7d242a; }
-    .actions { margin-top: 24px; }
-    .displays { list-style: none; padding: 0; }
-    .displays li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .displays li + li { margin-top: 8px; }
-    output { display: block; margin-bottom: 16px; font-size: 1.5rem; font-weight: 700; }
-    @media (prefers-reduced-transparency: reduce) { .brand { background: #f4f8fc; backdrop-filter: none; } }
-  </style>
+  <style></style>
 </head>
 <body><main><p class="brand">OpenSkyframe</p><section><h1>Delete event</h1>
     <p class="error" role="alert" data-mutation-error>Another wall display changed this event. Review the current event before confirming deletion.</p>
@@ -67,7 +22,7 @@
       <a href="/wall/calendar?month=2027-06" data-return-to-calendar hidden>Return to the calendar</a>
       <a href="/wall/calendar?month=2027-06" target="_blank" rel="noopener">View calendar in another tab</a>
     </p>
-    <noscript><style>form[data-event-mutation][hidden]{display:grid}</style></noscript>
+    <noscript><style></style></noscript>
     <form method="post" action="/wall/events/delete?event=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b&amp;month=2027-06" data-event-mutation="Deleting" hidden>
       <input type="hidden" name="month" value="2027-06">
     <input type="hidden" name="revision" value="initial">
