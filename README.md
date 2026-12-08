@@ -100,7 +100,7 @@ npm run record
 
 The comparison never writes. `npm run record` stops itself with `timeout` as the other commands do.
 
-For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles. The suite needs Playwright's Firefox, which the first command installs, and takes about 2.5 minutes to run.
+For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles. The suite needs Playwright's Firefox, which the first command installs, and takes about 4.5 minutes to run; `npm run test:browser` stops itself after 10 minutes.
 
 ```bash
 npx playwright-core install firefox

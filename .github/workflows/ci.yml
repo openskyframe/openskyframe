@@ -11,7 +11,13 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # A run takes about 6 minutes. The steps that have stalled each have a limit of their own below, and the two
+    # test commands stop themselves (2 and 10 minutes), so this limit is reached only when something else hangs.
+    timeout-minutes: 30
+    env:
+      # A cache download that stalls is given up after 2 minutes rather than the default 10: the cache then counts
+      # as missed and Firefox is downloaded.
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
     strategy:
       matrix:
         node: ["22", "24"]
@@ -26,9 +32,33 @@ jobs:
         run: npm ci
       - name: Typecheck and application tests
         run: npm run check
-      - name: Install Firefox and test dependencies
+      # Playwright names a Firefox build for each of its versions and keeps it in ~/.cache/ms-playwright, so the
+      # Playwright version is the whole key. Both jobs of the matrix use the one cache: Firefox does not depend on Node.
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        # Downloading Firefox and installing the packages took under a minute together, and has stalled until the
+        # job's limit (#274): a stalled download is stopped and made again.
         run: |
-          npx --no-install playwright-core install --with-deps firefox
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      # The operating system packages cannot be cached, as Playwright's CI guide says: they are installed on every run.
+      - name: Install what Firefox and the tests need from the operating system
+        timeout-minutes: 5
+        run: |
+          npx --no-install playwright-core install-deps firefox
           sudo apt-get install -y --no-install-recommends libnss3-tools openssl
       - name: Browser tests without WAN access
         run: |
