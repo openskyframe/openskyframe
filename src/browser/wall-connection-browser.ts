@@ -175,6 +175,7 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
     action: form.dataset[hookDataKey(wallHooks.eventMutation)] ?? "",
     month: form.elements[wallFormFields.month]?.value ?? "",
     event: form.elements[wallFormFields.event]?.value,
+    occurrence: form.elements[wallFormFields.occurrence]?.value,
     address: form.action,
     show(state) {
       if (draft) draft.hidden = !state.showsDraft;

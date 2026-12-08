@@ -152,6 +152,41 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await back.press("Enter");
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 
+  // One occurrence of a series: its details with the four actions, its form and its cancellation.
+  await wall.getByRole("link", { name: "Add event" }).click();
+  await wall.getByLabel("Title").fill("Chess club");
+  await wall.getByLabel("Start", { exact: true }).fill("2027-06-22T16:00");
+  await wall.getByLabel("End", { exact: true }).fill("2027-06-22T17:00");
+  await repeats.selectOption({ label: "Daily" });
+  await ends.selectOption({ label: "After a number of occurrences" });
+  await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByText("Event saved.", { exact: true }).waitFor();
+  await wall.getByRole("link", { name: "Chess club" }).first().click();
+  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "occurrence details");
+  const occurrenceActions = ["Edit this occurrence", "Edit entire series", "Delete this occurrence", "Delete entire series"]
+    .map((name) => wall.getByRole("link", { name, exact: true }));
+  const actionBoxes = await Promise.all(occurrenceActions.map(target));
+  for (const [index, box] of actionBoxes.entries()) {
+    for (const other of actionBoxes.slice(index + 1)) {
+      const apart = Math.max(other.x - (box.x + box.width), box.x - (other.x + other.width), other.y - (box.y + box.height), box.y - (other.y + other.height));
+      assert.ok(apart >= 8, "Expected visible spacing between the actions of an occurrence");
+    }
+  }
+  for (const control of occurrenceActions) await assertKeyboardFocusIsVisible(control);
+  for (const [link, heading, screen] of [
+    [occurrenceActions[0], "Edit this occurrence", "occurrence form"], [occurrenceActions[2], "Delete this occurrence", "occurrence cancellation"],
+  ] as const) {
+    await link.click();
+    await wall.getByRole("heading", { name: heading }).waitFor();
+    await assertEveryControlIsTouchSized(wall, screen);
+    await wall.getByRole("link", { name: "Cancel" }).click();
+    await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+  }
+  await back.press("Enter");
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+
   await display.setOffline(true);
   await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
   await wall.getByText("Picnic", { exact: true }).waitFor();

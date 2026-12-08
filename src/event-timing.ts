@@ -35,7 +35,34 @@ export interface EventTiming {
   timezone?: string | null;
   /** Present on a series, whose start and end are those of its first occurrence. */
   recurrence?: RecurrenceRule;
+  /**
+   * The series' recurrence exceptions that were read with it. An occurrence that has one is not worked out from
+   * the rule: it is left out when it was cancelled, and is its replacement when it was changed.
+   */
+  exceptions?: readonly RecurrenceException[];
 }
+
+/** An occurrence's own start and end, written as its event's are stored. */
+export interface OccurrenceTiming {
+  startsAt: string;
+  endsAt: string;
+}
+
+/**
+ * An occurrence of a series that was changed or cancelled, identified as every occurrence is: by its original
+ * start date in the event timezone, or the plain date of an all-day series.
+ */
+export interface RecurrenceException {
+  occurrenceDate: string;
+  /**
+   * What a changed occurrence was replaced with, which may be at any date and time, inside the series' span or
+   * outside it. Its event type and event timezone are the series'. Absent for a cancelled occurrence.
+   */
+  replacement?: OccurrenceTiming;
+}
+
+/** What a series' changed occurrences are replaced with: the timing, and whatever its reader keeps beside it. */
+type ReplacementOf<Event extends EventTiming> = NonNullable<NonNullable<Event["exceptions"]>[number]["replacement"]>;
 
 const hour = 60 * 60 * 1000;
 const datePattern = /^[1-9]\d{3}-\d{2}-\d{2}$/;
@@ -145,6 +172,8 @@ export interface Occurrence<Event extends EventTiming = EventTiming> {
    * timezone, or the plain date of an all-day series. Absent for a single event.
    */
   occurrenceDate?: string;
+  /** For a changed occurrence, the replacement its start and end were taken from, as its event's exception holds it. */
+  replacement?: ReplacementOf<Event>;
   /** Each household date in the period on which the occurrence is shown, in order. */
   dates: string[];
   /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight. */
@@ -403,25 +432,79 @@ function lastDayUpTo(plan: SeriesPlan, to: number) {
   return ends.last ??= dayOfLastCounted(plan, count, (candidate) => occurrenceOnDay(plan, candidate) !== undefined) ?? Infinity;
 }
 
-/** The start, end and identifying date of each occurrence of a series that can overlap a period, in order. */
-function seriesOccurrences(series: EventTiming, rule: RecurrenceRule, period: Period) {
-  const plan = seriesPlan(series, rule);
-  if (!plan) return [];
-  const { timed } = plan;
-  // The dates in the event timezone on which an occurrence that overlaps the period can start, with a date to
-  // spare on either side. What lies outside the period is left out where the occurrences are placed on its dates.
+/** The occurrence the rule places on a date, or nothing: the rule does not fall on it, or the series has ended, or it does not occur. */
+function ruleOccurrenceOn(plan: SeriesPlan, wanted: number) {
+  if (wanted > lastDayUpTo(plan, wanted)) return undefined;
+  for (const candidate of candidateDays(plan, wanted, wanted)) return occurrenceOnDay(plan, candidate);
+  return undefined;
+}
+
+// The first calendar date that can identify an occurrence: one written with a four-digit year.
+const firstCalendarDay = dayCountOf(1000, 0, 1);
+
+/**
+ * The dates in the event timezone on which an occurrence that overlaps the period can start, with a date to spare
+ * on either side of a timed series. What lies outside the period is left out where the occurrences are placed on
+ * its dates.
+ */
+function identifyingDays({ timed, dates }: SeriesPlan, period: Period) {
   const spare = 1;
   const from = timed
     ? zoneDayAt(Date.parse(period.startsAt) - timed.length, timed.clock) - spare
-    : dayOf(period.firstDate) - plan.dates;
+    : dayOf(period.firstDate) - dates;
   const to = Math.min(lastCalendarDay, timed ? zoneDayAt(Date.parse(period.endsAt), timed.clock) + spare : dayOf(period.lastDate));
+  return { from, to };
+}
+
+/**
+ * The first and last of the dates that can identify an occurrence of the series' rule that overlaps the period.
+ * A reader that keeps the series' recurrence exceptions by their dates needs those between the two, and the
+ * changed ones whose replacement overlaps the period, and no others. Nothing for an event with no occurrence
+ * that a date identifies.
+ */
+export function occurrenceDatesIn(series: EventTiming, period: Period) {
+  const plan = series.recurrence && seriesPlan(series, series.recurrence);
+  if (!plan) return undefined;
+  const { from, to } = identifyingDays(plan, period);
+  return { first: dateOf(Math.max(from, firstCalendarDay)), last: dateOf(to) };
+}
+
+/** A series' recurrence exceptions by the day count of the date each is kept under. One under text that is no date is left out. */
+function exceptionsByDay<Series extends EventTiming>(series: Series) {
+  const exceptions = new Map<number, { occurrenceDate: string; replacement?: ReplacementOf<Series> }>();
+  for (const exception of series.exceptions ?? []) {
+    if (isCalendarDate(exception.occurrenceDate)) {
+      exceptions.set(dayOf(exception.occurrenceDate), exception as { occurrenceDate: string; replacement?: ReplacementOf<Series> });
+    }
+  }
+  return exceptions;
+}
+
+/**
+ * The start, end and identifying date of each occurrence of a series that can overlap a period, in the order of
+ * their starts. A changed occurrence is its replacement, wherever that is, and a cancelled one is left out.
+ */
+function seriesOccurrences<Series extends EventTiming>(series: Series, rule: RecurrenceRule, period: Period) {
+  const plan = seriesPlan(series, rule);
+  if (!plan) return [];
+  const { from, to } = identifyingDays(plan, period);
   const last = lastDayUpTo(plan, to);
-  const occurrences: { startsAt: string; endsAt: string; occurrenceDate: string }[] = [];
+  const exceptions = exceptionsByDay(series);
+  const occurrences: (OccurrenceTiming & { occurrenceDate: string; replacement?: ReplacementOf<Series> })[] = [];
   for (const candidate of candidateDays(plan, from, Math.min(to, last))) {
+    // A changed or cancelled occurrence is not at the place the rule gives it.
+    if (exceptions.has(candidate)) continue;
     const occurrence = occurrenceOnDay(plan, candidate);
     if (occurrence) occurrences.push({ ...occurrence, occurrenceDate: dateOf(candidate) });
   }
-  return occurrences;
+  if (exceptions.size === 0) return occurrences;
+  for (const [original, { occurrenceDate, replacement }] of exceptions) {
+    // An exception replaces an occurrence of the series: one kept under a date the series has no occurrence on is none.
+    if (!replacement || !ruleOccurrenceOn(plan, original)) continue;
+    occurrences.push({ startsAt: replacement.startsAt, endsAt: replacement.endsAt, occurrenceDate, replacement });
+  }
+  // Starts are instants or plain dates, and either is read as a number: text keeps no order across every year.
+  return occurrences.sort((earlier, later) => Date.parse(earlier.startsAt) - Date.parse(later.startsAt));
 }
 
 /**
@@ -448,7 +531,7 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
   }
   return events.flatMap((event) => {
     const { kind, recurrence } = event;
-    const happenings: { startsAt: string; endsAt: string; occurrenceDate?: string }[] = recurrence
+    const happenings: (OccurrenceTiming & { occurrenceDate?: string; replacement?: ReplacementOf<Event> })[] = recurrence
       ? seriesOccurrences(event, recurrence, period)
       : [{ startsAt: event.startsAt, endsAt: event.endsAt }];
     return happenings.flatMap((happening): Occurrence<Event>[] => {
@@ -471,17 +554,23 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
 
 /**
  * The occurrence of a series that its date identifies: the one that starts on that date in the event timezone, or
- * on that plain date for an all-day series. Nothing for a date on which the series has no occurrence, and nothing
- * for a single event, whose one occurrence no date identifies.
+ * on that plain date for an all-day series. A changed occurrence is identified by its original date and is its
+ * replacement, which it is answered with. Nothing for a date on which the series has no occurrence, for a cancelled
+ * occurrence, and for a single event, whose one occurrence no date identifies. The series is read with whatever
+ * exception it has on that date.
  */
-export function occurrenceOn(series: EventTiming, occurrenceDate: string) {
+export function occurrenceOn<Series extends EventTiming>(
+  series: Series, occurrenceDate: string,
+): (OccurrenceTiming & { replacement?: ReplacementOf<Series> }) | undefined {
   if (!series.recurrence || !isCalendarDate(occurrenceDate)) return undefined;
   const plan = seriesPlan(series, series.recurrence);
   if (!plan) return undefined;
   const wanted = dayOf(occurrenceDate);
-  if (wanted > lastDayUpTo(plan, wanted)) return undefined;
-  for (const candidate of candidateDays(plan, wanted, wanted)) return occurrenceOnDay(plan, candidate);
-  return undefined;
+  const occurrence = ruleOccurrenceOn(plan, wanted);
+  const exception = exceptionsByDay(series).get(wanted);
+  if (!occurrence || !exception) return occurrence;
+  const { replacement } = exception;
+  return replacement && { startsAt: replacement.startsAt, endsAt: replacement.endsAt, replacement };
 }
 
 /**
@@ -522,8 +611,12 @@ const listed = new Intl.ListFormat("en-US", { type: "conjunction" });
 const ordinalEndings = { one: "st", two: "nd", few: "rd", other: "th", zero: "th", many: "th" };
 const ordinalKind = new Intl.PluralRules("en-US", { type: "ordinal" });
 
-/** A series' recurrence rule in words, as the household reads it on an occurrence's details. Nothing for a single event. */
-export function recurrenceRuleText(series: EventTiming) {
+/**
+ * A series' recurrence rule in words, as the household reads it on an occurrence's details. Nothing for a single
+ * event. The rule is described in the event timezone, which is named when it is not the household timezone: the
+ * weekday or the date the household reads an occurrence on can then differ from the rule's.
+ */
+export function recurrenceRuleText(series: EventTiming, householdTimezone: string) {
   const rule = series.recurrence;
   const plan = rule && seriesPlan(series, rule);
   if (!rule || !plan) return undefined;
@@ -541,9 +634,11 @@ export function recurrenceRuleText(series: EventTiming) {
   } else if (rule.frequency === "yearly") {
     repeats = `Every year on ${monthAndDay.format(first)}`;
   }
-  if (rule.endDate !== null) return `${repeats}, until ${longDate.format(new Date(rule.endDate))}`;
-  if (rule.count !== null) return `${repeats}, for ${rule.count} ${rule.count === 1 ? "occurrence" : "occurrences"}`;
-  return repeats;
+  // Only a timed series has an event timezone.
+  const where = plan.timed && series.timezone && series.timezone !== householdTimezone ? ` (in ${series.timezone})` : "";
+  if (rule.endDate !== null) return `${repeats}, until ${longDate.format(new Date(rule.endDate))}${where}`;
+  if (rule.count !== null) return `${repeats}, for ${rule.count} ${rule.count === 1 ? "occurrence" : "occurrences"}${where}`;
+  return repeats + where;
 }
 
 /** What an event editor's recurrence controls hold, as the form posts them. */
@@ -636,9 +731,15 @@ function instantOf(localTime: string, timeZone: string) {
 /**
  * The timing to store for what an event editor's form holds, with the first household date the event is shown on,
  * or the reason the form is refused.
+ *
+ * A form that was filled from a stored start and end is read with them. A clock time does not say which instant it
+ * is where the clocks go back and show an hour twice, so a field that still holds what it was filled with keeps
+ * the instant it was filled from, and only a field that was changed is read as a clock time. A form posted as it
+ * was filled is therefore stored as the timing it was filled from, wherever that timing lies.
  */
 export function eventTimingFromFields(
   { kind, date, startsAt: start, endsAt: end, timezone, recurrence }: EventTimingFields, householdTimezone: string,
+  filledFrom?: OccurrenceTiming,
 ): { timing: EventTiming & { timezone: string | null }; firstDate: string } | { error: string } {
   if (kind === "all-day") {
     if (isCalendarDate(date)) {
@@ -654,8 +755,9 @@ export function eventTimingFromFields(
     }
     return { error: "Choose a valid date for the all-day event." };
   }
-  const startsAt = instantOf(start, timezone);
-  const endsAt = instantOf(end, timezone);
+  const filled = filledFrom && supportsEventTimezone(timezone) ? eventTimingFields({ kind, ...filledFrom }, timezone) : undefined;
+  const startsAt = filledFrom && start === filled?.startsAt ? filledFrom.startsAt : instantOf(start, timezone);
+  const endsAt = filledFrom && end === filled?.endsAt ? filledFrom.endsAt : instantOf(end, timezone);
   if (!startsAt || !endsAt || !isCalendarDate(startsAt.slice(0, 10)) || !isCalendarDate(endsAt.slice(0, 10))) {
     return { error: "Choose a valid start and end in the selected timezone." };
   }

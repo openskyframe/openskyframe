@@ -137,6 +137,24 @@ test("the editor says that some months have no occurrence when Monthly is chosen
   assert.equal(controls.message.hidden, true);
 });
 
+test("the editor says that the series occurs only in leap years when Yearly is chosen with a start date on February 29, and stops saying it otherwise", () => {
+  const controls = recurrenceControls({ startDate: "2028-02-29" });
+  assert.equal(controls.message.hidden, true);
+
+  controls.chooseRepeats("yearly");
+  assert.equal(controls.message.hidden, false);
+  assert.equal(controls.message.textContent, "Only leap years have a February 29. This series occurs only in leap years.");
+
+  controls.chooseStartDate("2028-02-28");
+  assert.equal(controls.message.hidden, true);
+  assert.equal(controls.message.textContent, "");
+
+  controls.chooseStartDate("2028-02-29");
+  assert.equal(controls.message.hidden, false);
+  controls.chooseRepeats("daily");
+  assert.equal(controls.message.hidden, true);
+});
+
 test("when the browser shows the page again with other fields filled, the recurrence controls follow them", () => {
   const controls = recurrenceControls({ startDate: "2027-05-30" });
   assert.deepEqual(controls.shown(), []);
@@ -159,11 +177,18 @@ const messageRows: [repeats: string, startDate: string, message: string][] = [
   ["daily", "2027-01-31", ""],
   ["weekly", "2027-01-31", ""],
   ["yearly", "2027-01-31", ""],
+  ["yearly", "2028-02-29", "Only leap years have a February 29. This series occurs only in leap years."],
+  ["yearly", "2028-02-28", ""],
+  ["yearly", "2028-03-29", ""],
+  ["yearly", "2028-12-29", ""],
+  ["weekly", "2028-02-29", ""],
+  ["daily", "2028-02-29", ""],
+  ["none", "2028-02-29", ""],
   ["none", "2027-01-31", ""],
 ];
 
 for (const [repeats, startDate, message] of messageRows) {
-  test(`the message about months without an occurrence for Repeats "${repeats}" from "${startDate}" is "${message}"`, () => {
+  test(`the message about dates without an occurrence for Repeats "${repeats}" from "${startDate}" is "${message}"`, () => {
     assert.equal(monthsWithoutOccurrenceMessage(repeats, startDate), message);
   });
 }

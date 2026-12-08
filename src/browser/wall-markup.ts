@@ -25,7 +25,8 @@ export const wallHooks = {
   // The add form's fields about a series' end. Without a value: the whole group, shown for an event that repeats.
   // With one: the field that belongs to that choice of Ends.
   recurrenceEnd: "data-recurrence-end",
-  // The add form's message that some months have no occurrence, empty and hidden when the draft has no such month.
+  // The add form's message that some months, or some years, have no occurrence: empty and hidden when the draft
+  // has no such month or year.
   monthsWithoutOccurrence: "data-months-without-occurrence",
   // The edit form's fields, hidden once the event no longer exists.
   eventDraft: "data-event-draft",
@@ -72,6 +73,11 @@ export const wallFormFields = {
   month: "month",
   event: "event",
   revision: "revision",
+  // Hidden fields of the occurrence form and the occurrence cancellation only: the date that identifies the
+  // occurrence, which the scripts send with their snapshot request, and what the change reaches, which is
+  // `occurrence` or `series`.
+  occurrence: "occurrence",
+  scope: "scope",
   // The event type control of the add and edit forms, which decides the timing fields that are shown.
   kind: "kind",
   // The start of a timed event and the date of an all-day event, from which the add form's script reads the

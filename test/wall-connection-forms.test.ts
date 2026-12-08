@@ -46,6 +46,7 @@ function openForm(
   display = wallDisplay(),
   which: "edit" | "add" = "edit",
   browser: { disconnectedPage?: "ready" | "installing" | "unsupported" } = {},
+  occurrence?: string,
 ) {
   const network = inMemoryNetwork(display.clock, browser);
   const moments: Moment[] = [];
@@ -55,6 +56,7 @@ function openForm(
     month: "2027-06",
     event: which === "edit" ? "event-7" : undefined,
     address: which === "edit" ? editAddress : addAddress,
+    ...(occurrence === undefined ? {} : { occurrence }),
   }, (told) => moments.push({
     told,
     at: display.clock.now(),
@@ -1241,4 +1243,107 @@ test("a form the browser has just shown, not from the back-forward cache, is lef
   page.changeVisibility();
 
   assert.deepEqual(told(moments), ["reveal", "show form"]);
+});
+
+// --- The occurrence form: one occurrence of a series, which event-7 is here ---
+
+const occurrenceSnapshot = (revision: string) => editSnapshot + revision + "&occurrence=2027-06-17";
+const occurrenceBody = (revision: string) => new URLSearchParams({
+  month: "2027-06", revision, event: "event-7", occurrence: "2027-06-17", scope: "occurrence", ...typed,
+}).toString();
+
+/** An open occurrence form whose first snapshot request was answered: the occurrence is current and saving is allowed. */
+async function connectedOccurrenceForm() {
+  const opened = openForm(wallDisplay(), "edit", {}, "2027-06-17");
+  await settled();
+  opened.network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  return opened;
+}
+
+test("an open occurrence form sends occurrence with its snapshot request, on opening and with the revision it holds 15 seconds after each reply", async () => {
+  const { display, network, form } = openForm(wallDisplay(), "edit", {}, "2027-06-17");
+  await settled();
+
+  assert.deepEqual(network.requests.map((request) => [request.url, request.sentAt, request.form]), [
+    [occurrenceSnapshot("revision-1"), noon, undefined],
+  ]);
+
+  network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.deepEqual(form.shown, savingAllowed);
+  form.revision = "revision-2";
+  display.clock.advance(15_000);
+  await settled();
+
+  assert.deepEqual(network.requests.map((request) => request.url), [occurrenceSnapshot("revision-1"), occurrenceSnapshot("revision-2")]);
+});
+
+test("an open occurrence form reacts to a reply saying the series changed, and to one saying the occurrence is missing, as the edit form of a single event does", async () => {
+  const changed = await connectedOccurrenceForm();
+  const missing = await connectedOccurrenceForm();
+  for (const { display } of [changed, missing]) display.clock.advance(15_000);
+  await settled();
+
+  // Another occurrence of the same series was changed: the series' one revision is no longer the form's.
+  changed.network.requests[1].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  // This occurrence was cancelled.
+  missing.network.requests[1].reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(changed.form.shown, {
+    ...savingAllowed, message: "Another wall display changed this event.", canSubmit: true,
+    buttonReads: "Review current event", checksRequiredFields: false, showsCurrentEvent: false,
+  });
+  assert.deepEqual(changed.form.fields, typed);
+  assert.deepEqual(missing.form.shown, {
+    ...savingAllowed, message: "Event no longer available.", canSubmit: false, offersReturn: true,
+    showsDraft: false, showsCurrentEvent: false,
+  });
+  assert.deepEqual(missing.changeRequests(), []);
+});
+
+test("the occurrence form is sent by fetch as the edit form of a single event is, its post carries scope and occurrence and no password, and after a stale refusal the form still shows the draft as typed", async () => {
+  const { display, network, page, form, changeRequests } = await connectedOccurrenceForm();
+
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests[1].url, occurrenceSnapshot("revision-1"));
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+
+  // Sent by the display's script, once, to the form's address: the browser is not asked to send the form.
+  assert.equal(form.nativeSubmissions, 0);
+  assert.deepEqual(changeRequests().map((request) => [request.url, request.form, request.timeout]), [
+    [editAddress, occurrenceBody("revision-1"), 4_000],
+  ]);
+  const posted = new URLSearchParams(changeRequests()[0].form);
+  assert.equal(posted.has("password"), false);
+  assert.equal(posted.get("scope"), "occurrence");
+  assert.equal(posted.get("occurrence"), "2027-06-17");
+
+  changeRequests()[0].reply(409, {
+    message: "Another wall display changed this series. Review the current occurrence before saving your changes.",
+    currentEvent: "<h2>Current occurrence</h2>",
+    revision: "revision-2",
+  });
+  await settled();
+
+  // The stale path: the draft as typed and still shown, beside the occurrence as it is now and the server's message.
+  assert.deepEqual(form.fields, typed);
+  assert.deepEqual(form.shown, {
+    ...savingAllowed, error: "Another wall display changed this series. Review the current occurrence before saving your changes.",
+  });
+  assert.equal(form.shown.showsDraft, true);
+  assert.equal(form.currentEvent, "<h2>Current occurrence</h2>");
+  assert.equal(changeRequests().length, 1);
+
+  // The reviewed draft is then saved at the series' new revision, about the same occurrence.
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests[3].url, occurrenceSnapshot("revision-2"));
+  network.requests[3].reply(200, snapshotReply({ eventState: "current" }, noon));
+  await settled();
+  assert.deepEqual(changeRequests().map((request) => request.form), [occurrenceBody("revision-1"), occurrenceBody("revision-2")]);
+  assert.equal(display.snapshots.wasDisconnected(), false);
 });

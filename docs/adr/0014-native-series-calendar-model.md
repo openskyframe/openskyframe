@@ -2,7 +2,7 @@
 
 Recurrence expansion for the native calendar is hand-written and uses no calendar library. The server takes no runtime dependencies, and the v0.1 rule set is four simple rules. The event timing module hides the choice, so a library can replace the hand-written expansion when Google sync needs one. Adopting a library now was rejected because it would add the server's first runtime dependency for rules this small.
 
-The recurrence rule is stored as structured fields limited to the v0.1 set: the frequency, the selected weekdays, and an end date or count. There is no interval such as "every 2 weeks". The semantics are a strict subset of [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10), so mapping to an RRULE later is mechanical. Storing an RRULE string was rejected because it can express rules that v0.1 does not offer.
+The recurrence rule is stored as structured fields limited to the v0.1 set: the frequency, the selected weekdays, and an end date or count. There is no interval such as "every 2 weeks". The semantics are a subset of [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10) except for the spring-forward gap rule (see [ADR-0012](0012-calendar-dates-recurrence-and-household-profiles.md)), so mapping to an RRULE later is mechanical. Storing an RRULE string was rejected because it can express rules that v0.1 does not offer.
 
 Occurrences are computed for the requested period each time and never stored. Storing each occurrence was rejected because it is impossible for a series with no end.
 
