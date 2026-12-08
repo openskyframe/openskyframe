@@ -111,6 +111,11 @@ export type FormView = {
   scope?: string;
   /** Where its change is posted. */
   address: string;
+  /**
+   * The error line as the server rendered it: what it said when it refused the change that led to this page, such
+   * as a wrong administrator password on a form the browser sends. Empty when it rendered none.
+   */
+  renderedError: string;
   /** Shows the form in this state. The draft's fields are never touched. */
   show(state: FormState): void;
   /**

@@ -175,11 +175,15 @@ export function inMemoryNetwork(
  */
 export type PageInstruction = string;
 
+/** A form as the server rendered it. Without `renderedError` it rendered no error line. */
+type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">
+  & Partial<Pick<FormView, "renderedError">>;
+
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
   | MonthView
   | EventDetailsView
-  | Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">
+  | RenderedForm
   | Pick<DisconnectedView, "kind" | "month">
   | WithoutAccessView;
 
@@ -220,9 +224,10 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     reads: [] as string[],
   };
 
-  function formView(view: Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">): FormView {
+  function formView(view: RenderedForm): FormView {
     return {
       ...view,
+      renderedError: view.renderedError ?? "",
       show(state) { form.shown = state; tell("show form"); },
       revision() {
         form.reads.push("revision");

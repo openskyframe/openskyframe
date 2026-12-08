@@ -27,8 +27,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // What the form shows now. Until the first reply it shows what the server rendered.
   let canSubmit = true;
   let showsDraft = true;
-  // The error line: what the server said when it refused the last change.
-  let error = "";
+  // The error line: what the server said when it refused the last change. It starts as the server rendered it: a
+  // form the browser sends is refused with a whole new page, and that page's error line is all this module learns
+  // of the refusal (#92).
+  let error = view.renderedError;
   // Whether that refusal arrived while the form could not be saved, as one does after the offline signal.
   let refusedWhileUnavailable = false;
   // Shows the form as it was last shown, with the error line as it is now.

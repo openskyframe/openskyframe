@@ -748,6 +748,76 @@ test("the series deletion confirmation is sent by the browser as an ordinary for
   }
 });
 
+const wrongPassword = "The administrator password is incorrect. Nothing was changed.";
+const refusalPeriod = "Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in 5 minutes.";
+const passwordBeingChecked = "Another password is being checked. Nothing was changed. Try again.";
+
+/** Opens the series deletion confirmation as the server rendered it after refusing a deletion, with that error line. */
+function openRefusedSeriesDeletion(renderedError: string) {
+  return openPage(wallDisplay(), {
+    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
+    scope: "series", renderedError,
+  }, {});
+}
+
+for (const [said, renderedError] of [
+  ["the administrator password is wrong", wrongPassword],
+  ["the refusal period is running", refusalPeriod],
+  ["another password is being checked", passwordBeingChecked],
+]) {
+  test(`a series deletion confirmation the server rendered with an error line saying ${said} keeps that line after snapshot replies saying the series is current and may be deleted, and loses it on the next press of the button (#92)`, async () => {
+    const { display, network, page, form } = openRefusedSeriesDeletion(renderedError);
+    await settled();
+    // Until the first reply the page shows what the server rendered: the script has shown nothing of its own.
+    assert.equal(form.shown, undefined);
+
+    network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+    await settled();
+    assert.deepEqual(form.shown, { ...deletingAllowed, error: renderedError });
+
+    display.clock.advance(15_000);
+    await settled();
+    network.requests[1].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+    await settled();
+    assert.deepEqual(form.shown, { ...deletingAllowed, error: renderedError });
+
+    page.pressSubmit();
+    // Nothing was awaited: the snapshot request for this press has gone out and is not answered.
+    assert.equal(network.requests.length, 3);
+    assert.deepEqual(form.shown, deletingAllowed);
+    await settled();
+    network.requests[2].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+    await settled();
+    assert.equal(form.nativeSubmissions, 1);
+    assert.deepEqual(form.shown, deletingAllowed);
+  });
+}
+
+test("the error line the server rendered stays beside the script's own connection message, and goes when deleting comes back, as one from a change the script sent does (#92)", async () => {
+  const { display, network, form } = openRefusedSeriesDeletion(wrongPassword);
+  await settled();
+
+  // The first snapshot request fails: the script's first message is about the connection.
+  network.requests[0].fail();
+  await settled();
+  assert.deepEqual(form.shown, { ...connectionLost, error: wrongPassword });
+
+  display.clock.advance(3_000);
+  await settled();
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }, noon + 3_000));
+  await settled();
+  assert.deepEqual(form.shown, deletingAllowed);
+});
+
+test("a form the server rendered without an error line shows none after its first snapshot reply", async () => {
+  const { network, form } = openRefusedSeriesDeletion("");
+  await settled();
+  network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+
+  assert.deepEqual(form.shown, deletingAllowed);
+});
+
 test("an open occurrence details page reacts to a reply saying the series changed, and to one saying the occurrence is missing, as the details page of a single event does: the server's current answer replaces it", async () => {
   for (const eventState of ["changed", "missing"] as const) {
     const occurrence = openEventDetails(wallDisplay(), { occurrence: "2027-06-14" });
