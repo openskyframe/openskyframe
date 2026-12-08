@@ -115,6 +115,14 @@ export async function pairedEditingWall(t: TestContext) {
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
   return {
     admin, wall, origin, display: contexts[1],
+    /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */
+    async pairAnotherWall() {
+      const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath);
+      contexts.push(context);
+      const other = await context.newPage();
+      await pairWall(admin, other, origin);
+      return other;
+    },
     async restartServer() {
       await server?.close();
       server = undefined;

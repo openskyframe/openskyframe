@@ -170,7 +170,7 @@ export function inMemoryNetwork(
 
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
- * "show <title>: <message>" on the disconnected calendar page, and "show form", "apply refusal" and
+ * "show <title>: <message>" on the disconnected calendar page, and "show form", "put current event" and
  * "submit natively" on a form.
  */
 export type PageInstruction = string;
@@ -204,7 +204,7 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
   const submitListeners: (() => void)[] = [];
   /**
    * The form of a page whose view is one. A test types into `fields`, and reads the rest.
-   * A refused change is answered in the test's own words: the JSON of `{ message?, currentEvent?, revision? }`.
+   * A change is answered with a change reply (change-reply.ts), as the server answers it.
    */
   const form = {
     /** The draft: what the household has typed, by field name. */
@@ -243,15 +243,10 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
         form.reads.push(...Object.keys(posted));
         return new URLSearchParams(posted).toString();
       },
-      applyRefusal({ html, reviewCurrent, fallbackMessage }) {
-        const refusal: { message?: string; currentEvent?: string; revision?: string } = JSON.parse(html);
-        const reviewing = reviewCurrent && refusal.currentEvent !== undefined && refusal.revision !== undefined;
-        if (reviewing) {
-          form.currentEvent = refusal.currentEvent;
-          form.revision = refusal.revision;
-        }
-        tell("apply refusal");
-        return { message: refusal.message || fallbackMessage, reviewing };
+      putCurrentEvent({ html, revision }) {
+        form.currentEvent = html;
+        form.revision = revision;
+        tell("put current event");
       },
       onSubmit(listener) { submitListeners.push(listener); },
       submitNatively() { form.nativeSubmissions++; tell("submit natively"); },

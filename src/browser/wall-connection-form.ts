@@ -2,6 +2,7 @@
 // form shows about the connection and the event, whether its button can be pressed, and how its change is sent.
 // The draft stays as the household typed it throughout.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
+import { readChangeReply } from "./change-reply.ts";
 import { changeScopes, occurrenceParameter, scopeParameter, wallCalendarUrl } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
@@ -99,36 +100,35 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     nextRequestAfter: () => canSubmit ? refreshInterval : retryInterval,
   });
 
+  /** Puts what the server said of a refused change on the error line, and shows the form: as it was, unless told how. */
+  function showRefusal(message: string, showForm = showAgain) {
+    error = message;
+    refusedWhileUnavailable = !canSubmit;
+    showForm();
+  }
+
   /** Sends the change once. Whatever becomes of it, the display never sends it again on its own. */
   async function sendChange() {
     const requestFailed = live.sendingRequest();
     try {
       const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read() });
+      const change = readChangeReply(await reply.text());
       // Acted on even after the offline signal, unlike a snapshot reply: the server has answered about this very change.
-      if (reply.status >= 200 && reply.status <= 299) {
-        const body = await reply.text();
-        let applied: { location: string };
-        try {
-          applied = JSON.parse(body);
-        } catch {
-          // The server answered, and may have applied the change. The next snapshot reply tells the household.
-          showServerUnavailable();
-          return;
-        }
-        live.leave(applied.location);
-      } else if (reply.status === 403 || reply.status === 404) {
-        // No longer permitted, or no such event: the next snapshot reply says which, and what to show.
+      if (change === undefined) {
+        // The server answered, but not with a change reply. With a status that says the request succeeded it may
+        // have applied the change: the next snapshot reply tells the household. With any other it did not.
+        if (reply.status >= 200 && reply.status <= 299) showServerUnavailable();
+        else showRefusal("The calendar server did not accept this change.");
+      } else if (change.outcome === "applied") {
+        live.leave(change.location);
+      } else if (change.outcome === "missing" || change.outcome === "not-permitted") {
+        // No such event, or no longer permitted: the next snapshot reply says which, and what to show.
         await live.askServer();
+      } else if (change.outcome === "stale") {
+        view.putCurrentEvent({ html: change.currentEventHtml, revision: change.revision });
+        showRefusal(change.message, () => show("", { showsDraft: true, showsCurrentEvent: true }));
       } else {
-        const refusal = view.applyRefusal({
-          html: await reply.text(),
-          reviewCurrent: reply.status === 409,
-          fallbackMessage: "The calendar server did not accept this change.",
-        });
-        error = refusal.message;
-        refusedWhileUnavailable = !canSubmit;
-        if (refusal.reviewing) show("", { showsDraft: true, showsCurrentEvent: true });
-        else showAgain();
+        showRefusal(change.message);
       }
     } catch {
       // The change may or may not have reached the server. The next snapshot reply tells the household.

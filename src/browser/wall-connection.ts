@@ -49,7 +49,8 @@ export type WallNetwork = {
   /**
    * Rejects when the server cannot be reached, or has not replied in full within `timeout` milliseconds, and also
    * when the browser cancels the request because the page is about to leave.
-   * With `form`, posts those fields, encoded as a form posts them, and asks for the reply as JSON.
+   * With `form`, posts those fields, encoded as a form posts them, and asks for the reply as JSON: the server
+   * then answers with a change reply (change-reply.ts).
    */
   request(request: { url: string; timeout: number; form?: string }): Promise<WallReply>;
   /** Calls the listener when the browser reports that it went offline (false) or came online (true). */
@@ -129,12 +130,11 @@ export type FormView = {
    */
   read(): string;
   /**
-   * Reads the page the server answered a refused change with (`html`). With `reviewCurrent`, and when that page
-   * carries the event as it is now and its revision, puts that event in the "Current event" panel and that revision
-   * in the form: `reviewing` says whether it did. `message` is that page's message, or `fallbackMessage` when it has
-   * none; showing it is left to the module.
+   * Puts the event as it is now into the "Current event" panel, as the content the server rendered for that panel
+   * (`html`), and its revision into the form, which the next press then carries. Both come from a stale change
+   * reply. Whether the panel is shown is left to the module.
    */
-  applyRefusal(refusal: { html: string; reviewCurrent: boolean; fallbackMessage: string }): { message: string; reviewing: boolean };
+  putCurrentEvent(current: { html: string; revision: string }): void;
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
   /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */

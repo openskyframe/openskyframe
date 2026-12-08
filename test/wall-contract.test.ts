@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { linkBrowserScript } from "../src/browser-script.ts";
+import { changeReplyStatus, readChangeReply } from "../src/browser/change-reply.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "../src/browser/wall-markup.ts";
 import { wallRenderings } from "./wall-renderings.ts";
 import { assertRecorded, recorded, recordedFiles as recordedIn } from "./wall-recording.ts";
@@ -9,7 +10,7 @@ import { assertRecorded, recorded, recordedFiles as recordedIn } from "./wall-re
 const source = new URL("../src/", import.meta.url);
 const declaration = "browser/wall-markup.ts";
 
-function recordedFiles(kind: "wall-pages/" | "snapshot-replies/") {
+function recordedFiles(kind: "wall-pages/" | "snapshot-replies/" | "change-replies/") {
   return recordedIn(recorded, kind);
 }
 
@@ -51,6 +52,47 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
     assert.deepEqual(Object.keys(reply), eventReplyKeys, name);
     assert.equal(reply.version, JSON.parse(replies["event-current"]).version, name);
     assert.equal(reply.eventState, state, name);
+  }
+});
+
+test("each change reply is byte for byte what is recorded, one for each outcome each kind of form can have, with the declared keys of its outcome, and a stale one carries what the recorded stale page shows", async () => {
+  const { changeReplies, pages } = await rendered();
+
+  assertRecorded(recorded, "change-replies/", changeReplies);
+  // The wire names: `outcome` first, then what that outcome carries. A deletion has nothing to validate.
+  const keys = {
+    applied: ["outcome", "location"], invalid: ["outcome", "message"], stale: ["outcome", "message", "currentEventHtml", "revision"],
+    missing: ["outcome"], "not-permitted": ["outcome"],
+  };
+  assert.deepEqual(Object.keys(keys).sort(), Object.keys(changeReplyStatus).sort());
+  const outcomes = Object.keys(keys) as (keyof typeof keys)[];
+  const forms = {
+    "edit-form": { outcomes, stalePage: "edit-form-after-stale-save" },
+    "delete-confirmation": { outcomes: outcomes.filter((outcome) => outcome !== "invalid"), stalePage: "delete-confirmation-after-stale-delete" },
+    "occurrence-form": { outcomes, stalePage: "occurrence-form-after-stale-save" },
+    "occurrence-cancellation": { outcomes: outcomes.filter((outcome) => outcome !== "invalid"), stalePage: "occurrence-cancellation-after-stale-cancellation" },
+  };
+  const expected = Object.entries(forms).flatMap(([form, { outcomes: has }]) => has.map((outcome) => `${form}-${outcome}`));
+  assert.deepEqual(Object.keys(changeReplies).sort(), expected.sort());
+
+  const unescaped = (text: string) => text.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+  for (const [form, { outcomes: has, stalePage }] of Object.entries(forms)) {
+    for (const outcome of has) {
+      const name = `${form}-${outcome}`;
+      const reply = JSON.parse(changeReplies[name]);
+      assert.equal(reply.outcome, outcome, name);
+      assert.deepEqual(Object.keys(reply), keys[outcome], name);
+      // The reader the wall script uses takes the reply as the server sent it.
+      assert.deepEqual(readChangeReply(changeReplies[name]), reply, name);
+    }
+    // The stale reply and the recorded stale page were answered to the same post: the message is the page's error
+    // line, the current event is the content of the page's panel, and the revision is the one the page's form holds.
+    const stale = JSON.parse(changeReplies[`${form}-stale`]);
+    const page = pages[stalePage];
+    assert.equal(stale.message, unescaped(page.match(/<p class="error" role="alert" data-mutation-error>([^<]+)<\/p>/)?.[1] ?? ""), form);
+    assert.equal(stale.currentEventHtml, page.match(/<div data-reviewed-event>([\s\S]*?)<\/div>/)?.[1].trim(), form);
+    assert.equal(stale.revision, page.match(/name="revision" value="([^"]+)"/)?.[1], form);
+    assert.match(JSON.parse(changeReplies[`${form}-applied`]).location, /^\/wall\/calendar\?month=2027-0[67]&saved=random$/, form);
   }
 });
 

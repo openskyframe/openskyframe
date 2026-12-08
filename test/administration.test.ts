@@ -1228,7 +1228,9 @@ test("a request to change or delete an occurrence whose scope is absent, or is a
         }));
         const label = `${path} posting scope ${JSON.stringify(scopes)} as ${accept}`;
         assert.equal(posted.status, 404, label);
-        assert.match(await posted.text(), /<h1>Occurrence no longer available<\/h1>/, label);
+        // A page to the browser, and to the wall display's script the change reply that says the same (#41).
+        if (accept === "application/json") assert.equal(await posted.text(), '{"outcome":"missing"}', label);
+        else assert.match(await posted.text(), /<h1>Occurrence no longer available<\/h1>/, label);
         assert.equal(posted.headers.get("location"), null, label);
         assert.deepEqual(storedEvents(directory), before, label);
         assert.deepEqual(storedExceptions(directory), [], label);

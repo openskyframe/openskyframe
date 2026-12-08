@@ -34,7 +34,6 @@ type FormElement = PageElement & {
   requestSubmit(submitter: unknown): void;
 };
 type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
-type ParsedPage = { querySelector(selector: string): (PageElement & { value: string }) | null };
 
 /** The parts of a browser window the adapters use. A page passes its own global object. */
 export type BrowserWindow = {
@@ -45,7 +44,6 @@ export type BrowserWindow = {
   };
   FormData: new (form: unknown) => unknown;
   URLSearchParams: new (fields: unknown) => { toString(): string };
-  DOMParser: new () => { parseFromString(html: string, type: "text/html"): ParsedPage };
   location: {
     replace(url: string): void;
     reload(): void;
@@ -199,18 +197,10 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
     // The one field, by its name: the form's other fields, a password among them, are not looked at.
     revision: () => form.elements[wallFormFields.revision]?.value,
     read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),
-    applyRefusal({ html, reviewCurrent, fallbackMessage }) {
-      const refused = new browser.DOMParser().parseFromString(html, "text/html");
-      const currentEvent = refused.querySelector(hookSelector(wallHooks.reviewedEvent));
-      const currentRevision = refused.querySelector('input[name="' + wallFormFields.revision + '"]');
+    putCurrentEvent({ html, revision }) {
       const revisionField = form.elements[wallFormFields.revision];
-      const reviewing = reviewCurrent && currentEvent !== null && currentRevision !== null;
-      if (reviewing && reviewedEvent && revisionField) {
-        reviewedEvent.replaceChildren(...currentEvent.childNodes);
-        revisionField.value = currentRevision.value;
-      }
-      const message = refused.querySelector(hookSelector(wallHooks.mutationError))?.textContent || fallbackMessage;
-      return { message, reviewing };
+      if (reviewedEvent) reviewedEvent.innerHTML = html;
+      if (revisionField) revisionField.value = revision;
     },
     onSubmit(listener) {
       form.addEventListener("submit", (event) => {

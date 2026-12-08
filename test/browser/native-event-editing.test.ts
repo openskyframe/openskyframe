@@ -95,6 +95,70 @@ test("a wall display edits an existing timed event, keeps the draft on invalid i
   assert.equal(await reopened.getByRole("link", { name: /Dentist/ }).count(), 1);
 });
 
+test("a save sent after a second wall display changed the event shows the current event and the message of the stale change reply, keeps the draft, and the next press saves", { timeout: 90_000 }, async (t) => {
+  const { wall: paired, origin, pairAnotherWall } = await pairedEditingWall(t);
+  const wall = await addTimedEvent(paired, origin, "Dentist", "2027-06-05T09:00", "2027-06-05T10:00", "America/Chicago");
+  await dayCell(wall, "2027-06-05").getByRole("link", { name: "Dentist" }).click();
+  await wall.getByRole("link", { name: "Edit", exact: true }).click();
+  await wall.getByRole("heading", { name: "Edit event" }).waitFor();
+  // The form's button, whatever it reads: once a snapshot reply says the event changed it reads "Review current event".
+  const save = wall.locator("form[data-event-mutation] button[type=submit]");
+  await save.waitFor();
+  const title = wall.getByLabel("Title");
+  const notes = wall.getByLabel("Notes");
+  await title.fill("Dentist, moved");
+  await notes.fill("Bring the referral");
+  const panel = wall.locator("[data-reviewed-event]");
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await wall.getByRole("heading", { name: "Current event" }).count(), 0);
+  const heldRevision = await wall.locator("input[name=revision]").inputValue();
+
+  // A second wall display gives the event a location.
+  const other = await replaceWithNewPage(await pairAnotherWall(), origin + june);
+  await dayCell(other, "2027-06-05").getByRole("link", { name: "Dentist" }).click();
+  await other.getByRole("link", { name: "Edit", exact: true }).click();
+  await other.getByLabel("Location").fill("Main Street");
+  await other.getByRole("button", { name: "Save event" }).click();
+  await other.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
+
+  // The first saves its draft. The wall display's script sends it, and the server answers with a change reply.
+  const answered = wall.waitForResponse((response) => response.request().method() === "POST");
+  await save.click();
+  const reply = await answered;
+  assert.equal(reply.request().headers().accept, "application/json");
+  assert.equal(reply.status(), 409);
+  assert.match(reply.headers()["content-type"], /^application\/json\b/);
+  const stale = await reply.json();
+  const message = "Another wall display changed this event. Review the current event before saving your changes.";
+  assert.deepEqual(Object.keys(stale), ["outcome", "message", "currentEventHtml", "revision"]);
+  assert.equal(stale.outcome, "stale");
+  assert.equal(stale.message, message);
+  assert.notEqual(stale.revision, heldRevision);
+
+  // The message and the current-event panel are shown, the panel filled from the reply, and the draft is as typed.
+  await wall.getByRole("alert").filter({ hasText: message }).waitFor();
+  await panel.getByRole("heading", { name: "Current event" }).waitFor();
+  assert.equal(await panel.isVisible(), true);
+  await panel.getByText("Dentist", { exact: true }).waitFor();
+  await panel.getByText("Location: Main Street", { exact: true }).waitFor();
+  assert.equal(await panel.evaluate((element, html) => {
+    const sent = document.createElement("div");
+    sent.innerHTML = html;
+    return element.innerHTML === sent.innerHTML;
+  }, stale.currentEventHtml), true, "The panel does not hold the reply's current event");
+  assert.equal(await wall.getByRole("heading", { name: "Edit event" }).count(), 1);
+  assert.equal(await title.isVisible(), true);
+  assert.equal(await title.inputValue(), "Dentist, moved");
+  assert.equal(await notes.inputValue(), "Bring the referral");
+  assert.equal(await wall.getByLabel("Location").inputValue(), "");
+  assert.equal(await wall.locator("input[name=revision]").inputValue(), stale.revision);
+
+  // The next press carries the reply's revision, and the draft is saved.
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
+  await dayCell(wall, "2027-06-05").getByRole("link", { name: "Dentist, moved" }).waitFor();
+});
+
 test("a wall display opens, edits, saves, and deletes a native event using only the keyboard", { timeout: 90_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t);
   const saved = await addTimedEvent(paired, origin, "Swim lesson", "2027-06-08T16:00", "2027-06-08T17:00", "America/Chicago");

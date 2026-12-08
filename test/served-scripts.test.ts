@@ -101,6 +101,17 @@ test("no script sent to a wall display's browser contains the in-memory adapters
   assert.deepEqual(found, []);
 });
 
+test("no script sent to a wall display's browser names the page parser, and the wall script reads a change by the declared change reply", async (t) => {
+  const served = await servedToWallDisplay(t);
+
+  // The service worker's text holds the whole disconnected calendar page, script included.
+  const scripts = { "the wall script": served.wallScript, "the month view": served.monthPage, "the service worker": served.worker };
+  for (const [where, text] of Object.entries(scripts)) assert.doesNotMatch(text, /DOMParser|parseFromString/, where);
+  // The declaration the server builds its replies to is in the script that reads them.
+  assert.match(served.wallScript, /^function readChangeReply\(/m);
+  for (const key of ["outcome", "message", "currentEventHtml", "revision", "location"]) assert.ok(served.wallScript.includes(key), key);
+});
+
 /** Runs the disconnected calendar page's script the way that page would, on a display with the given storage and clock. */
 function openDisconnectedPage(
   script: string, clock: { now: number }, stored: Map<string, string>, search = "",

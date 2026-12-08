@@ -13,6 +13,9 @@ const dentist = "3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b";
 const eventQuery = `event=${dentist}&month=2027-06`;
 const lesson = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
 const occurrenceQuery = `event=${lesson}&month=2027-07&occurrence=2027-07-14`;
+const noEvent = "00000000-0000-4000-8000-000000000000";
+const noEventQuery = `event=${noEvent}&month=2027-06`;
+const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
 
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
@@ -28,9 +31,14 @@ export function comparable(page: string) {
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 
+/** Removes from a change reply the one value the server draws at random: the token of the receipt an applied change is given. */
+export function comparableChangeReply(reply: string) {
+  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"');
+}
+
 /**
- * Every wall page and every kind of snapshot reply, for one fixed household on one fixed day,
- * each exactly as the server sends it apart from what `comparable` removes.
+ * Every wall page, every kind of snapshot reply and every change reply, for one fixed household on one fixed day,
+ * each exactly as the server sends it apart from what `comparable` and `comparableChangeReply` remove.
  */
 export async function wallRenderings() {
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
@@ -50,6 +58,15 @@ export async function wallRenderings() {
       const sent = await response;
       assert.equal(sent.status, status, name);
       pages[name] = comparable(await sent.text());
+    };
+    const changeReplies: Record<string, string> = {};
+    // A change as the wall display's script sends it: the form's fields, posted asking for JSON.
+    const change = async (name: string, path: string, fields: Record<string, string>, status: number) => {
+      const sent = await app.handle(new Request(origin + path, {
+        method: "POST", headers: { Origin: origin, Cookie: wall, Accept: "application/json" }, body: new URLSearchParams(fields),
+      }));
+      assert.equal(sent.status, status, name);
+      changeReplies[name] = comparableChangeReply(await sent.text());
     };
     const reply = async (name: string, query: string) => {
       const sent = await send("/wall/snapshot?" + query, wall);
@@ -74,7 +91,7 @@ export async function wallRenderings() {
         INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
         VALUES ('${dentist}', 'timed', '2027-06-10T19:00:00.000Z', '2027-06-10T20:00:00.000Z',
                 'Dentist & "checkup"', 'Bring <forms>', 'Main Street', 'America/Chicago'),
-               ('7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f', 'all-day', '2027-06-21', '2027-06-22', 'School holiday', '', '', NULL);
+               ('${holiday}', 'all-day', '2027-06-21', '2027-06-22', 'School holiday', '', '', NULL);
         -- Two series, both from July 2027 so that June shows single events only: a lesson on Mondays and Wednesdays
         -- from 4:00 PM to 5:00 PM in America/Chicago until July 21, and a birthday every year.
         INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
@@ -91,14 +108,21 @@ export async function wallRenderings() {
     await page("month-view", send("/wall/calendar?month=2027-06", wall));
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
-    await page("edit-form-after-stale-save", post("/wall/events/edit?" + eventQuery, {
+    const moved = {
       month: "2027-06", event: dentist, revision: "out-of-date", kind: "timed", title: "Dentist, moved",
       location: "Main Street", notes: "", timezone: "America/Chicago", startsAt: "2027-06-11T14:00", endsAt: "2027-06-11T15:00",
-    }, wall), 409);
+    };
+    await page("edit-form-after-stale-save", post("/wall/events/edit?" + eventQuery, moved, wall), 409);
+    // The same posts as the wall display's script sends them, each answered with a change reply: out of date,
+    // invalid, and about an event there is none of.
+    await change("edit-form-stale", "/wall/events/edit?" + eventQuery, moved, 409);
+    await change("edit-form-invalid", "/wall/events/edit?" + eventQuery, { ...moved, revision: "initial", endsAt: "2027-06-11T13:00" }, 400);
+    await change("edit-form-missing", "/wall/events/edit?" + noEventQuery, { ...moved, event: noEvent }, 404);
     await page("delete-confirmation", send("/wall/events/delete?" + eventQuery, wall));
-    await page("delete-confirmation-after-stale-delete", post("/wall/events/delete?" + eventQuery, {
-      month: "2027-06", event: dentist, revision: "out-of-date",
-    }, wall), 409);
+    const staleDeletion = { month: "2027-06", event: dentist, revision: "out-of-date" };
+    await page("delete-confirmation-after-stale-delete", post("/wall/events/delete?" + eventQuery, staleDeletion, wall), 409);
+    await change("delete-confirmation-stale", "/wall/events/delete?" + eventQuery, staleDeletion, 409);
+    await change("delete-confirmation-missing", "/wall/events/delete?" + noEventQuery, { ...staleDeletion, event: noEvent }, 404);
     await page("event-details", send("/wall/events/view?" + eventQuery, wall));
     await page("month-view-with-series", send("/wall/calendar?month=2027-07", wall));
     await page("occurrence-details", send("/wall/events/view?" + occurrenceQuery, wall));
@@ -112,7 +136,7 @@ export async function wallRenderings() {
     await reply("no-event", "month=2027-06");
     await reply("event-current", eventQuery + "&revision=initial");
     await reply("event-changed", eventQuery + "&revision=out-of-date");
-    await reply("event-missing", "event=00000000-0000-4000-8000-000000000000&month=2027-06&revision=initial");
+    await reply("event-missing", noEventQuery + "&revision=initial");
     await reply("occurrence-current", occurrenceQuery + "&revision=initial");
     await reply("occurrence-changed", occurrenceQuery + "&revision=out-of-date");
     // A series asked about with no occurrence, and on a date on which it has none.
@@ -140,11 +164,20 @@ export async function wallRenderings() {
     const occurrenceChange = occurrenceQuery + "&scope=occurrence";
     const stale = { month: "2027-07", event: lesson, revision: "out-of-date", occurrence: "2027-07-14", scope: "occurrence" };
     await page("occurrence-form", send("/wall/events/edit?" + occurrenceChange, wall));
-    await page("occurrence-form-after-stale-save", post("/wall/events/edit?" + occurrenceChange, {
+    const movedOccurrence = {
       ...stale, title: "Piano lesson, moved", location: "Room 2", notes: "", startsAt: "2027-07-15T16:30", endsAt: "2027-07-15T17:30",
-    }, wall), 409);
+    };
+    await page("occurrence-form-after-stale-save", post("/wall/events/edit?" + occurrenceChange, movedOccurrence, wall), 409);
+    // The same posts as the wall display's script sends them: out of date, invalid, and about a date on which the
+    // series has no occurrence, which is Tuesday July 13.
+    const noOccurrence = (path: string) => `${path}?event=${lesson}&month=2027-07&occurrence=2027-07-13&scope=occurrence`;
+    await change("occurrence-form-stale", "/wall/events/edit?" + occurrenceChange, movedOccurrence, 409);
+    await change("occurrence-form-invalid", "/wall/events/edit?" + occurrenceChange, { ...movedOccurrence, revision: "initial", endsAt: "2027-07-15T16:00" }, 400);
+    await change("occurrence-form-missing", noOccurrence("/wall/events/edit"), { ...movedOccurrence, occurrence: "2027-07-13" }, 404);
     await page("occurrence-cancellation", send("/wall/events/delete?" + occurrenceChange, wall));
     await page("occurrence-cancellation-after-stale-cancellation", post("/wall/events/delete?" + occurrenceChange, stale, wall), 409);
+    await change("occurrence-cancellation-stale", "/wall/events/delete?" + occurrenceChange, stale, 409);
+    await change("occurrence-cancellation-missing", noOccurrence("/wall/events/delete"), { ...stale, occurrence: "2027-07-13" }, 404);
     // Two recurrence exceptions, saved as a wall display saves them after everything above was rendered: the lesson
     // of Wednesday July 7 is held as a recital at 6:30 PM on Thursday July 8, and the lesson of Monday July 19 is
     // cancelled. Each save gives the series a new revision, drawn at random.
@@ -191,7 +224,23 @@ export async function wallRenderings() {
       post("/wall/events/delete?" + seriesChange, { ...series, password }, wall), 429);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
-    return { pages, replies };
+    // The four changes the wall display's script sends, each refused because event details are restricted now, and
+    // then each applied once the calendar may be edited again. They are sent last: every page and every other reply
+    // above was rendered before any of them changed the calendar.
+    const occurrenceOn = (date: string) => `event=${lesson}&month=2027-07&occurrence=${date}&scope=occurrence`;
+    const heldLesson = async (date: string) => ({ month: "2027-07", event: lesson, revision: await revisionNow(), occurrence: date, scope: "occurrence" });
+    const changes = async (outcome: string, status: number) => {
+      await change(`edit-form-${outcome}`, "/wall/events/edit?" + eventQuery, { ...moved, revision: "initial" }, status);
+      await change(`delete-confirmation-${outcome}`, `/wall/events/delete?event=${holiday}&month=2027-06`, { month: "2027-06", event: holiday, revision: "initial" }, status);
+      await change(`occurrence-form-${outcome}`, "/wall/events/edit?" + occurrenceOn("2027-07-14"), {
+        ...await heldLesson("2027-07-14"), title: "Piano lesson, moved", location: "Room 2", notes: "", startsAt: "2027-07-15T16:30", endsAt: "2027-07-15T17:30",
+      }, status);
+      await change(`occurrence-cancellation-${outcome}`, "/wall/events/delete?" + occurrenceOn("2027-07-12"), await heldLesson("2027-07-12"), status);
+    };
+    await changes("not-permitted", 403);
+    await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin);
+    await changes("applied", 200);
+    return { pages, replies, changeReplies };
   } finally {
     app.close();
     rmSync(directory, { recursive: true, force: true });

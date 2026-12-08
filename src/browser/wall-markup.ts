@@ -1,5 +1,6 @@
 // The markup a wall page must carry for the wall display's scripts: the half of their agreement with the server
-// that is written in HTML. The other half is the snapshot reply (snapshot-reply.ts).
+// that is written in HTML. The other half is written in JSON: the snapshot reply (snapshot-reply.ts) and the
+// change reply (change-reply.ts).
 // Browser source (ADR-0013). The server's markup takes its names from here too, so the two sides cannot drift apart.
 
 /**
@@ -30,13 +31,13 @@ export const wallHooks = {
   monthsWithoutOccurrence: "data-months-without-occurrence",
   // The edit form's fields, hidden once the event no longer exists.
   eventDraft: "data-event-draft",
-  // The event as it is now, shown for review and replaced from a refused change.
+  // The event as it is now, shown for review and replaced from a stale change reply.
   reviewedEvent: "data-reviewed-event",
   // The status line, holding a `span` for its message.
   mutationStatus: "data-mutation-status",
   // The link inside the status line that is offered when the event no longer exists.
   returnToCalendar: "data-return-to-calendar",
-  // The error line, also read out of a refused change.
+  // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
 
   // Event details. The details element, then what it says about the event it shows.
