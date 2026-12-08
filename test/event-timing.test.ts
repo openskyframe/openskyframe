@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   eventTimingFields, eventTimingFromFields, eventTimingText, householdPeriod, occurrenceDatesIn, occurrenceOn, occurrencesIn, recurrenceRuleText,
-  seriesEndsBefore, supportsEventEditing,
+  seriesEndsBefore, supportsEventEditing, unmatchedExceptions,
   type EventTiming, type RecurrenceRule,
 } from "../src/event-timing.ts";
 
@@ -1079,6 +1079,61 @@ for (const row of exceptionOnRows) {
     assert.deepEqual(occurrenceOn(row.series, row.date), row.occurrence);
   });
 }
+
+// Matching after a series edit. The lesson is on Mondays and Thursdays from 4:00 PM in America/Chicago, from Thursday
+// June 10 until June 30, 2027. It has a changed occurrence on Monday June 14, a cancelled one on Thursday June 17,
+// and a changed one on the first date. Each row edits the series and names the dates of the exceptions left unmatched.
+const taughtLesson = timedSeries("2027-06-10T21:00:00.000Z", "2027-06-10T22:00:00.000Z", "America/Chicago",
+  rule("weekly", { endDate: "2027-06-30" }, ["monday", "thursday"]));
+const lessonExceptions = [
+  changed("2027-06-10", "2027-06-11T21:00:00.000Z", "2027-06-11T22:00:00.000Z"),
+  changed("2027-06-14", "2027-06-15T23:30:00.000Z", "2027-06-16T01:00:00.000Z"),
+  cancelled("2027-06-17"),
+];
+const matchingRows: { name: string; edited: EventTiming; unmatched: string[] }[] = [
+  { name: "nothing changed", edited: taughtLesson, unmatched: [] },
+  {
+    name: "only the clock time changed",
+    edited: { ...taughtLesson, startsAt: "2027-06-10T14:00:00.000Z", endsAt: "2027-06-10T15:30:00.000Z" }, unmatched: [],
+  },
+  { name: "the end condition changed to a count that still reaches every exception", edited: { ...taughtLesson, recurrence: rule("weekly", { count: 3 }, ["monday", "thursday"]) }, unmatched: [] },
+  { name: "the end date moved before a cancelled occurrence's date", edited: { ...taughtLesson, recurrence: rule("weekly", { endDate: "2027-06-16" }, ["monday", "thursday"]) }, unmatched: ["2027-06-17"] },
+  { name: "a count that ends the series before the cancelled occurrence", edited: { ...taughtLesson, recurrence: rule("weekly", { count: 2 }, ["monday", "thursday"]) }, unmatched: ["2027-06-17"] },
+  { name: "Monday is no longer a weekday of the series", edited: { ...taughtLesson, recurrence: rule("weekly", { endDate: "2027-06-30" }, ["thursday"]) }, unmatched: ["2027-06-14"] },
+  { name: "the series repeats every day", edited: { ...taughtLesson, recurrence: rule("daily", { endDate: "2027-06-30" }) }, unmatched: [] },
+  { name: "the series repeats every month on the 10th", edited: { ...taughtLesson, recurrence: rule("monthly") }, unmatched: ["2027-06-14", "2027-06-17"] },
+  {
+    name: "the first occurrence moved to Monday June 14",
+    edited: { ...taughtLesson, startsAt: "2027-06-14T21:00:00.000Z", endsAt: "2027-06-14T22:00:00.000Z" }, unmatched: ["2027-06-10"],
+  },
+  {
+    name: "the event type changed to all-day on the same weekdays: the changed occurrences no longer fit, the cancelled one matches by date",
+    edited: allDaySeries("2027-06-10", "2027-06-11", rule("weekly", { endDate: "2027-06-30" }, ["monday", "thursday"])),
+    unmatched: ["2027-06-10", "2027-06-14"],
+  },
+  {
+    name: "the event timezone changed to one where the first occurrence starts on Friday June 11: dates are read in the new event timezone",
+    edited: { ...taughtLesson, timezone: "Australia/Sydney" }, unmatched: ["2027-06-10"],
+  },
+  {
+    name: "the recurrence rule was removed: every exception is unmatched, the one on the first date too",
+    edited: { kind: "timed", startsAt: taughtLesson.startsAt, endsAt: taughtLesson.endsAt, timezone: "America/Chicago" },
+    unmatched: ["2027-06-10", "2027-06-14", "2027-06-17"],
+  },
+];
+
+for (const row of matchingRows) {
+  test(`the recurrence exceptions a series edit leaves unmatched: ${row.name}`, () => {
+    assert.deepEqual(unmatchedExceptions(taughtLesson, row.edited, lessonExceptions).map(({ occurrenceDate }) => occurrenceDate), row.unmatched);
+  });
+}
+
+test("the recurrence exceptions a series edit leaves unmatched are answered as they were given, each with what it holds", () => {
+  const kept = { occurrenceDate: "2027-06-14", replacement: { startsAt: "2027-06-15T23:30:00.000Z", endsAt: "2027-06-16T01:00:00.000Z", title: "Recital" } };
+
+  assert.deepEqual(unmatchedExceptions(taughtLesson, { ...taughtLesson, recurrence: rule("weekly", undefined, ["thursday"]) }, [kept]), [kept]);
+  assert.deepEqual(unmatchedExceptions({ ...taughtLesson, exceptions: [kept] }, { ...taughtLesson, exceptions: [{ occurrenceDate: "2027-06-17" }] }, [kept]), []);
+});
 
 // The dates by which a reader keeps a series' exceptions: only those between them can identify an occurrence of the
 // rule that overlaps the period.
