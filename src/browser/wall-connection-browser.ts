@@ -178,6 +178,7 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
     occurrence: form.elements[wallFormFields.occurrence]?.value,
     scope: form.elements[wallFormFields.scope]?.value,
     address: form.action,
+    renderedError: error === null || error.hidden ? "" : error.textContent ?? "",
     show(state) {
       if (draft) draft.hidden = !state.showsDraft;
       if (reviewedEvent) reviewedEvent.hidden = !state.showsCurrentEvent || !reviewedEvent.firstElementChild;

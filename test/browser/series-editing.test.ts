@@ -74,6 +74,25 @@ test("a wall display edits an entire series and then deletes it using only the k
   const title = wall.getByLabel("Title");
   const passwordField = wall.getByLabel("Administrator password");
   const alert = wall.getByRole("alert");
+  const wrongPasswordMessage = alert.filter({ hasText: "The administrator password is incorrect. Nothing was changed." });
+  /**
+   * Presses the button with a wrong password typed: the page the server answers with carries the wrong-password
+   * message, and still shows it once the wall script has acted on that page's first snapshot reply (#92).
+   */
+  async function wrongPasswordMessageStays(button: Locator) {
+    let refused = false;
+    const firstSnapshotReply = wall.waitForResponse((response) => {
+      if (response.request().method() === "POST") refused = true;
+      return refused && new URL(response.url()).pathname === "/wall/snapshot";
+    });
+    await activate(button);
+    await wrongPasswordMessage.waitFor();
+    await (await firstSnapshotReply).finished();
+    // The script shows the form's state a few turns after the reply arrives, and nothing on the page marks that
+    // moment when the form may still be sent: the message is looked for again once those turns have passed.
+    await wall.waitForTimeout(1_000);
+    assert.equal(await wrongPasswordMessage.count(), 1, "the wrong-password message after the first snapshot reply");
+  }
   await lessons.first().waitFor();
   assert.equal(await lessons.count(), 3);
 
@@ -93,8 +112,7 @@ test("a wall display edits an entire series and then deletes it using only the k
   await retype(wall.getByLabel("Location"), "City pool");
   await tabTo(passwordField);
   await wall.keyboard.type(wrongPassword);
-  await activate(wall.getByRole("button", { name: "Save series" }));
-  await alert.filter({ hasText: "The administrator password is incorrect. Nothing was changed." }).waitFor();
+  await wrongPasswordMessageStays(wall.getByRole("button", { name: "Save series" }));
   await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
   assert.equal(await title.inputValue(), "Swim practice");
   assert.equal(await wall.getByLabel("Location").inputValue(), "City pool");
@@ -141,8 +159,7 @@ test("a wall display edits an entire series and then deletes it using only the k
   // A wrong password on the review page: the review is shown again, with its list.
   await tabTo(passwordField);
   await wall.keyboard.type(wrongPassword);
-  await activate(wall.getByRole("button", { name: "Save series and remove this change" }));
-  await alert.filter({ hasText: "The administrator password is incorrect. Nothing was changed." }).waitFor();
+  await wrongPasswordMessageStays(wall.getByRole("button", { name: "Save series and remove this change" }));
   await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
   assert.equal(await wall.getByRole("listitem").count(), 1);
   assert.equal(await passwordField.inputValue(), "");
@@ -164,8 +181,7 @@ test("a wall display edits an entire series and then deletes it using only the k
   assert.equal(await passwordField.inputValue(), "");
   await tabTo(passwordField);
   await wall.keyboard.type(wrongPassword);
-  await activate(wall.getByRole("button", { name: "Delete series" }));
-  await alert.filter({ hasText: "The administrator password is incorrect. Nothing was changed." }).waitFor();
+  await wrongPasswordMessageStays(wall.getByRole("button", { name: "Delete series" }));
   await wall.getByRole("heading", { name: "Delete entire series" }).waitFor();
   assert.equal(await passwordField.inputValue(), "");
   await tabTo(passwordField);
