@@ -9,12 +9,14 @@ import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { wallScript } from "./wall-view.ts";
 
-// What a wall display is told after its change to an event, or to one occurrence of a series, succeeds.
+// What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
 const receipts = {
   saved: "Event saved.",
   deleted: "Event deleted.",
   "occurrence saved": "Occurrence saved.",
   "occurrence cancelled": "Occurrence cancelled.",
+  "series saved": "Series saved.",
+  "series deleted": "Series deleted.",
 };
 export type EventReceiptKind = keyof typeof receipts;
 

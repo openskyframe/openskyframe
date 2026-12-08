@@ -143,6 +143,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
+    "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
@@ -152,6 +153,17 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "occurrence-form": wallScriptAtItsAddress,
     "occurrence-form-after-stale-save": wallScriptAtItsAddress,
     "pairing-code": wallScriptAtItsAddress,
+    "series-deletion-confirmation": wallScriptAtItsAddress,
+    "series-deletion-confirmation-after-stale-deletion": wallScriptAtItsAddress,
+    "series-deletion-confirmation-after-too-many-wrong-passwords": wallScriptAtItsAddress,
+    "series-deletion-confirmation-after-wrong-password": wallScriptAtItsAddress,
+    "series-form": wallScriptAtItsAddress,
+    "series-form-after-stale-save": wallScriptAtItsAddress,
+    "series-form-after-too-many-wrong-passwords": wallScriptAtItsAddress,
+    "series-form-after-wrong-password": wallScriptAtItsAddress,
+    "series-review": wallScriptAtItsAddress,
+    "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
+    "series-review-after-wrong-password": wallScriptAtItsAddress,
   });
 });
 

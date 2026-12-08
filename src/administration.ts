@@ -8,12 +8,13 @@ import {
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
 } from "./browser/wall-addresses.ts";
-import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
-  editEventPage, editOccurrencePage, isEventRequestId, newEventPage, occurrenceFields, readEventFields, savedEventFields,
-  validateEvent, wallEventDeletionPage, wallEventDetailsPage, type EventView, type OccurrenceView,
+  editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage, occurrenceFields, readEventFields,
+  savedEventFields, seriesDeletionPage, seriesReviewPage, validateEvent, wallEventDeletionPage, wallEventDetailsPage,
+  type EventView, type OccurrenceView,
 } from "./event-editor.ts";
-import { occurrenceOn, supportsEventEditing } from "./event-timing.ts";
+import { occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
@@ -75,19 +76,44 @@ function matchesServerAddress(value: string, origin: string) {
   }
 }
 
-function passwordHash(password: string, salt: Buffer) {
+/** The work scrypt does for the administrator password: its cost parameter N. */
+const administratorPasswordCost = 131072;
+
+function passwordHash(password: string, salt: Buffer, cost: number) {
   return new Promise<Buffer>((resolve, reject) => {
-    scrypt(password, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 160 * 1024 * 1024 }, (error, hash) => {
+    scrypt(password, salt, 64, { N: cost, r: 8, p: 1, maxmem: 160 * 1024 * 1024 }, (error, hash) => {
       if (error) reject(error);
       else resolve(hash);
     });
   });
 }
 
-export function openAdministration({ directory, origin }: { directory: string; origin: string }) {
+// How long a wall display's series edits and series deletions are refused after its fifth consecutive wrong
+// password, and after each one that follows: the last of these again from then on.
+const consecutiveFailuresAllowed = 4;
+const refusalMinutes = [1, 2, 4, 8, 15];
+
+interface AdministrationOptions {
+  directory: string;
+  origin: string;
+  /**
+   * The clock that the limit on wrong passwords at a wall display runs on, in milliseconds. A test drives it.
+   * Sessions, receipts and the calendar read the system clock.
+   */
+  now?: () => number;
+  /**
+   * The work scrypt does for the administrator password. A hash is only ever checked at the cost it was made
+   * with, so this is for a test's own household, which then spends its time on what it tests.
+   */
+  passwordCost?: number;
+}
+
+export function openAdministration({ directory, origin, now = Date.now, passwordCost = administratorPasswordCost }: AdministrationOptions) {
   const store = openHouseholdStore(directory);
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   let checkingPassword = false;
+  // Wrong passwords at each wall display, by the display. Held in memory, as sessions are: a restart clears it.
+  const wrongPasswords = new Map<string, { consecutive: number; refusedUntil: number }>();
   const sessions = new Map<string, number>();
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind }>();
   const sessionCookie = "__Host-openskyframe-admin";
@@ -117,7 +143,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     checkingPassword = true;
     try {
       const salt = randomBytes(16);
-      const hash = await passwordHash(password, salt);
+      const hash = await passwordHash(password, salt, passwordCost);
       const claimed = store.claim({ administrator: { passwordHash: hash.toString("hex"), salt: salt.toString("hex") }, timezone });
       if (!claimed) {
         return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
@@ -129,31 +155,72 @@ export function openAdministration({ directory, origin }: { directory: string; o
     }
   }
 
-  async function signIn(request: Request) {
+  /**
+   * Whether a password is the administrator's. One password is checked at a time across every route, because a
+   * check takes memory and time on purpose: "busy" says another check is under way, and nothing was checked.
+   * The hashes are compared in constant time. The password goes nowhere but into the hash.
+   */
+  async function checkAdministratorPassword(password: string): Promise<"correct" | "wrong" | "busy"> {
     const administrator = store.household()?.administrator;
-    if (!administrator) return redirect("/setup");
-    const password = new URLSearchParams(await request.text()).get("password") ?? "";
-    if (!validAdministratorPasswordLength(password)) return html(signInPage("The password is incorrect."), 401);
-    if (checkingPassword) return html(signInPage("Another request is in progress. Try again."), 429);
-
+    if (!administrator || !validAdministratorPasswordLength(password)) return "wrong";
+    if (checkingPassword) return "busy";
     checkingPassword = true;
     try {
-      const hash = await passwordHash(password, Buffer.from(administrator.salt, "hex"));
-      if (!timingSafeEqual(hash, Buffer.from(administrator.passwordHash, "hex"))) {
-        return html(signInPage("The password is incorrect."), 401);
-      }
-      const now = Date.now();
-      for (const [id, expiry] of sessions) {
-        if (expiry <= now) sessions.delete(id);
-      }
-      const previousSession = credentialHash(request, sessionCookie);
-      if (previousSession) sessions.delete(previousSession);
-      const token = randomBytes(32).toString("base64url");
-      sessions.set(digest(token).toString("hex"), now + sessionDuration * 1000);
-      return redirect("/admin", cookie(sessionCookie, token, sessionDuration));
+      const hash = await passwordHash(password, Buffer.from(administrator.salt, "hex"), passwordCost);
+      return timingSafeEqual(hash, Buffer.from(administrator.passwordHash, "hex")) ? "correct" : "wrong";
     } finally {
       checkingPassword = false;
     }
+  }
+
+  async function signIn(request: Request) {
+    if (!store.household()) return redirect("/setup");
+    const password = new URLSearchParams(await request.text()).get("password") ?? "";
+    const checked = await checkAdministratorPassword(password);
+    if (checked === "wrong") return html(signInPage("The password is incorrect."), 401);
+    if (checked === "busy") return html(signInPage("Another request is in progress. Try again."), 429);
+    const now = Date.now();
+    for (const [id, expiry] of sessions) {
+      if (expiry <= now) sessions.delete(id);
+    }
+    const previousSession = credentialHash(request, sessionCookie);
+    if (previousSession) sessions.delete(previousSession);
+    const token = randomBytes(32).toString("base64url");
+    sessions.set(digest(token).toString("hex"), now + sessionDuration * 1000);
+    return redirect("/admin", cookie(sessionCookie, token, sessionDuration));
+  }
+
+  /**
+   * Whether the administrator password posted with a series edit or a series deletion authorizes that one action
+   * at this wall display, and when it does not, what the display is told and the status it is told with. Nothing
+   * is kept of an authorization: no session is created, and the next action needs the password again.
+   *
+   * Wrong passwords are counted for each wall display, so failures at a wall display never reach the sign-in page.
+   * The fifth consecutive one starts a refusal period, and each one after it the next, longer period. During a
+   * period the password is not checked at all, and a refused post neither counts nor extends the period. An empty
+   * password and one of a length no administrator password has count as wrong. A correct one clears the count.
+   */
+  async function authorizeSeriesChange(display: string, password: string) {
+    const failures = wrongPasswords.get(display);
+    const remaining = (failures?.refusedUntil ?? 0) - now();
+    if (remaining > 0) {
+      const minutes = Math.ceil(remaining / 60_000);
+      return {
+        refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+        status: 429,
+      } as const;
+    }
+    const checked = await checkAdministratorPassword(password);
+    if (checked === "correct") {
+      wrongPasswords.delete(display);
+      return "authorized" as const;
+    }
+    // Nothing was checked, so nothing is counted.
+    if (checked === "busy") return { refusal: "Another password is being checked. Nothing was changed. Try again.", status: 503 } as const;
+    const consecutive = (failures?.consecutive ?? 0) + 1;
+    const period = refusalMinutes[Math.min(consecutive - consecutiveFailuresAllowed, refusalMinutes.length) - 1];
+    wrongPasswords.set(display, { consecutive, refusedUntil: period === undefined ? 0 : now() + period * 60_000 });
+    return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401 } as const;
   }
 
   function unavailableEvent(title: string, status: number, month: string) {
@@ -164,8 +231,19 @@ export function openAdministration({ directory, origin }: { directory: string; o
     return unavailableEvent("Event details are unavailable", 403, month);
   }
 
-  function missingEvent(month: string) {
-    return unavailableEvent("Event no longer available", 404, month);
+  /**
+   * The answer to a request about what is not there. It names what was asked about: the entire series, one
+   * occurrence, which a request names by its date, or an event.
+   */
+  function missingEvent(month: string, asked: Pick<SavedEventRequest, "occurrenceDate" | "scope"> = { occurrenceDate: null, scope: null }) {
+    const subject = asked.scope === changeScopes.series ? "Series" : asked.occurrenceDate !== null ? "Occurrence" : "Event";
+    return unavailableEvent(`${subject} no longer available`, 404, month);
+  }
+
+  function editingUnavailable(month: string) {
+    return wallHtml(adminPage("Editing unavailable", `
+        <p>This all-day event spans several days.</p>
+        <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
   }
 
   function readOnlyCalendar(month: string) {
@@ -199,7 +277,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     }
 
     const fields = readEventFields(form, timezone);
-    const validated = validateEvent(fields, timezone);
+    const validated = validateEvent(fields, timezone, { form: "add" });
     if ("error" in validated) {
       if (!isEventRequestId(fields.requestId)) fields.requestId = randomUUID();
       return wallHtml(newEventPage(fields, month, validated.error), 400);
@@ -254,7 +332,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
 
   async function openSavedWallEvent(
     request: Request, url: URL, display: string, timezone: string,
-    respond: (opened: SavedEventRequest, access: ReadableWallEvent) => Response,
+    respond: (opened: SavedEventRequest, access: ReadableWallEvent) => Response | Promise<Response>,
   ) {
     const month = calendarMonth(url.searchParams.get("month"), calendarDateFormat(timezone).format(new Date()));
     const id = url.searchParams.get("event") ?? "";
@@ -275,41 +353,47 @@ export function openAdministration({ directory, origin }: { directory: string; o
     }, access);
   }
 
-  function showWallEvent({ timezone, month }: SavedEventRequest, access: ReadableWallEvent) {
+  function showWallEvent(opened: SavedEventRequest, access: ReadableWallEvent) {
+    const { timezone, month } = opened;
     return access.status === "visible"
       ? wallHtml(wallEventDetailsPage({ event: access.event, householdTimezone: timezone, month, occurrence: access.occurrence }, access.canEdit))
-      : missingEvent(month);
+      : missingEvent(month, { ...opened, scope: null });
   }
 
+  type Responder<View> = (opened: SavedEventRequest, current: View) => Response | Promise<Response>;
+
   /**
-   * A route that changes a single event, or one occurrence of a series. The scope of a change to a series is
-   * chosen before its form opens, so a request about an occurrence says which it is: exactly `occurrence` reaches
-   * the occurrence's own form, and exactly `series` the entire series, which is not changed or deleted here yet.
-   * A request about an occurrence that names neither asks about nothing there is, and is answered as missing.
-   * A single event is its own occurrence, and whatever scope the request names is ignored.
+   * A route that changes a single event, one occurrence of a series, or an entire series. The scope of a change to
+   * a series is chosen before its form opens, so a request about an occurrence says which it is: exactly
+   * `occurrence` reaches the occurrence's own page, and exactly `series` the page about the entire series, which
+   * asks for the administrator password. A request about an occurrence that names neither asks about nothing there
+   * is, and is answered as missing.
+   *
+   * A single event is its own occurrence. Whatever scope a request about one names is ignored, except where the
+   * route can make a single event a series: there exactly `series` reaches the same page a series' does.
    */
   function changingWallEvent(
-    respond: (opened: SavedEventRequest, current: EventView) => Response,
-    respondForOccurrence: (opened: SavedEventRequest, current: OccurrenceView) => Response,
+    respond: Responder<EventView>, respondForOccurrence: Responder<OccurrenceView>, respondForSeries: Responder<EventView>,
+    { makesSeries = false } = {},
   ) {
     return (opened: SavedEventRequest, access: ReadableWallEvent) => {
       const { timezone, month } = opened;
       if (!access.canEdit) return readOnlyCalendar(month);
-      if (access.status === "missing") return missingEvent(month);
+      if (access.status === "missing") return missingEvent(month, opened);
       const current = { event: access.event, householdTimezone: timezone, month };
-      if (!access.occurrence) return respond(opened, current);
+      if (!access.occurrence) {
+        return makesSeries && opened.scope === changeScopes.series ? respondForSeries(opened, current) : respond(opened, current);
+      }
       if (opened.scope === changeScopes.occurrence) return respondForOccurrence(opened, { ...current, occurrence: access.occurrence });
-      if (opened.scope !== changeScopes.series) return missingEvent(month);
-      return wallHtml(adminPage("Changes to an entire series are unavailable", `
-        <p>An entire series cannot be changed or deleted here yet.</p>
-        <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
+      if (opened.scope === changeScopes.series) return respondForSeries(opened, { ...current, occurrence: access.occurrence });
+      return missingEvent(month, opened);
     };
   }
 
   // The response to a change the store did not apply, given how this route shows an event that changed since it was read.
   function refusedChange(result: WallEventChange, current: EventView, staleRevision: (current: EventView) => Response) {
     if (result.status === "denied") return readOnlyCalendar(current.month);
-    if (result.status === "missing") return missingEvent(current.month);
+    if (result.status === "missing") return missingEvent(current.month, { occurrenceDate: null, scope: current.event.recurrence ? changeScopes.series : null });
     if (result.status === "stale") return staleRevision({ ...current, event: result.event });
     return undefined;
   }
@@ -319,18 +403,18 @@ export function openAdministration({ directory, origin }: { directory: string; o
    * is read again, with the occurrence as it is now: it may have been changed, or cancelled, since.
    */
   function refusedOccurrenceChange(
-    result: WallEventChange, { display, timezone, month, id, occurrenceDate }: SavedEventRequest,
-    staleRevision: (current: OccurrenceView) => Response,
+    result: WallEventChange, opened: SavedEventRequest, staleRevision: (current: OccurrenceView) => Response,
   ) {
+    const { display, timezone, month, id, occurrenceDate } = opened;
     if (result.status === "denied") return readOnlyCalendar(month);
-    if (result.status === "missing") return missingEvent(month);
+    if (result.status === "missing") return missingEvent(month, opened);
     if (result.status !== "stale") return undefined;
     const access = store.readWallEvent(display, id, occurrenceDate);
     if (access.status === "unpaired" || access.status === "restricted") return restrictedEvent(month);
     if (!access.canEdit) return readOnlyCalendar(month);
     const date = occurrenceDate ?? "";
     const occurrence = access.status === "visible" ? occurrenceOn(access.event, date) : undefined;
-    if (access.status === "missing" || !occurrence) return missingEvent(month);
+    if (access.status === "missing" || !occurrence) return missingEvent(month, opened);
     return staleRevision({ event: access.event, householdTimezone: timezone, month, occurrence: { date, ...occurrence } });
   }
 
@@ -359,7 +443,7 @@ export function openAdministration({ directory, origin }: { directory: string; o
     }), 409);
     if (revision !== event.revision) return staleRevision(current);
     // The form was filled from the occurrence as it is now, at the revision just checked, and is read with it.
-    const validated = validateEvent(fields, timezone, event, occurrence);
+    const validated = validateEvent(fields, timezone, { form: "occurrence", saved: event, filledFrom: occurrence });
     if ("error" in validated) return wallHtml(editOccurrencePage(fields, current, { error: validated.error }), 400);
     const { startsAt, endsAt, title, notes, location } = validated.event;
     const receiptMonth = validated.calendarDate.slice(0, 7);
@@ -375,19 +459,76 @@ export function openAdministration({ directory, origin }: { directory: string; o
     return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(receiptMonth, "occurrence saved");
   };
 
+  /**
+   * Deletes an entire series with all its recurrence exceptions, which needs the administrator password. The
+   * password is checked last, on a confirmation that is not out of date.
+   */
+  const deleteWallSeries = async (opened: SavedEventRequest, current: EventView) => {
+    const { display, id, month, form, respondWithReceipt } = opened;
+    if (!form) return wallHtml(seriesDeletionPage(current));
+    const revision = form.get(wallFormFields.revision) ?? "";
+    const staleRevision = (changed: EventView) => wallHtml(seriesDeletionPage(changed, {
+      error: "Another wall display changed this series. Review the current series before confirming deletion.",
+    }), 409);
+    if (revision !== current.event.revision) return staleRevision(current);
+    const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
+    if (authorized !== "authorized") return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status);
+    const result = store.deleteWallEvent(display, id, revision);
+    return refusedChange(result, current, staleRevision) ?? respondWithReceipt(month, "series deleted");
+  };
+
+  /**
+   * A series edit, which needs the administrator password: it changes an entire series, makes a single event a
+   * series, or changes or removes a series' recurrence rule. The post is answered in this order, and only the last
+   * step checks the password: a form that is out of date, an invalid edit, an edit that leaves recurrence
+   * exceptions unmatched and has not been reviewed, and then the post that would save. So a password posted with
+   * anything but the saving post is neither checked nor counted, and is dropped with the request.
+   */
+  const editWallSeries = async (opened: SavedEventRequest, current: EventView) => {
+    const { display, timezone, month, form, respondWithReceipt } = opened;
+    const { event } = current;
+    if (!supportsEventEditing(event)) return editingUnavailable(month);
+    if (!form) return wallHtml(editSeriesPage(savedEventFields(event, timezone), current));
+
+    const fields = readEventFields(form, timezone);
+    const revision = form.get(wallFormFields.revision) ?? "";
+    const subject = event.recurrence ? "series" : "event";
+    const staleRevision = (changed: EventView) => wallHtml(editSeriesPage(fields, changed, {
+      error: `Another wall display changed this ${subject}. Review the current ${subject} before saving your changes.`,
+      showCurrent: true,
+    }), 409);
+    if (revision !== event.revision) return staleRevision(current);
+    // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
+    // end. Those of an all-day event are dates, and say nothing about a clock time.
+    const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined });
+    if ("error" in validated) return wallHtml(editSeriesPage(fields, current, { error: validated.error }), 400);
+
+    // The recurrence exceptions the edit leaves unmatched are listed for review before anything is saved, and the
+    // review page says which it listed when it is posted.
+    const unmatched = unmatchedExceptions(event, validated.event, store.nativeCalendar.findExceptions(event.id));
+    const unmatchedDates = unmatched.map(({ occurrenceDate }) => occurrenceDate);
+    const review = (error?: string) => seriesReviewPage(fields, current, unmatched, { error });
+    if (unmatched.length > 0 && form.get(seriesFormFields.reviewed) !== unmatchedDates.join(",")) return wallHtml(review(), 428);
+
+    const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
+    if (authorized !== "authorized") {
+      const { refusal, status } = authorized;
+      return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status);
+    }
+    const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
+    return refusedChange(result, current, staleRevision)
+      ?? respondWithReceipt(validated.calendarDate.slice(0, 7), validated.event.recurrence ? "series saved" : "saved");
+  };
+
   const deleteWallEvent = changingWallEvent(({ display, id, month, form, respondWithReceipt }, current) => {
     if (!form) return wallHtml(wallEventDeletionPage(current));
     const result = store.deleteWallEvent(display, id, form.get(wallFormFields.revision) ?? "");
     return refusedChange(result, current, (changed) => wallHtml(wallEventDeletionPage(changed, { stale: true }), 409))
       ?? respondWithReceipt(month, "deleted");
-  }, cancelWallOccurrence);
+  }, cancelWallOccurrence, deleteWallSeries);
 
   const editWallEvent = changingWallEvent(({ display, timezone, month, form, respondWithReceipt }, current) => {
-    if (!supportsEventEditing(current.event)) {
-      return wallHtml(adminPage("Editing unavailable", `
-        <p>This all-day event spans several days.</p>
-        <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
-    }
+    if (!supportsEventEditing(current.event)) return editingUnavailable(month);
     if (!form) return wallHtml(editEventPage(savedEventFields(current.event, timezone), current));
 
     const fields = readEventFields(form, timezone);
@@ -397,11 +538,11 @@ export function openAdministration({ directory, origin }: { directory: string; o
       showCurrent: true,
     }), 409);
     if (revision !== current.event.revision) return staleRevision(current);
-    const validated = validateEvent(fields, timezone, current.event);
+    const validated = validateEvent(fields, timezone, { form: "edit", saved: current.event });
     if ("error" in validated) return wallHtml(editEventPage(fields, current, { error: validated.error }), 400);
     const result = store.updateWallEvent(display, validated.event, revision);
     return refusedChange(result, current, staleRevision) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
-  }, editWallOccurrence);
+  }, editWallOccurrence, editWallSeries, { makesSeries: true });
 
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;

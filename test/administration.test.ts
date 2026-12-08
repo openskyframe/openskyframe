@@ -1107,7 +1107,8 @@ test("a request for a series' details without occurrence, or with a date on whic
     const answered = await send(`/wall/events/view?event=${lesson}&month=2027-06${occurrence}`, wall);
     assert.equal(answered.status, 404, occurrence);
     const page = await answered.text();
-    assert.match(page, /Event no longer available/, occurrence);
+    // The page names what was asked about: an occurrence, when the request named one by a date.
+    assert.match(page, occurrence === "" ? /<h1>Event no longer available<\/h1>/ : /<h1>Occurrence no longer available<\/h1>/, occurrence);
     assert.doesNotMatch(page, /Piano lesson|Every week/, occurrence);
   }
   assert.equal((await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).status, 200);
@@ -1129,7 +1130,7 @@ test("a request for a single event's details with occurrence added is answered a
   assert.equal(await withAnotherDate.text(), page);
 });
 
-test("an entire series cannot be changed or deleted yet: not through a single event's edit form or delete confirmation, and not at the addresses of the entire-series actions", async (t) => {
+test("a series is not changed or deleted through a single event's edit form or delete confirmation, and at the addresses of the entire-series actions nothing is stored by a post that carries no administrator password", async (t) => {
   const { send, wall, lesson, directory, app } = await seriesFixture(t);
   const before = storedEvents(directory);
   assert.deepEqual({ ...before.find(({ id }) => id === lesson) }, {
@@ -1142,18 +1143,20 @@ test("an entire series cannot be changed or deleted yet: not through a single ev
   assert.ok(revision && revision !== "initial");
   const change = { ...lessonDraft, title: "Changed", startsAt: "2027-06-11T16:00", endsAt: "2027-06-11T17:00", event: lesson, revision };
 
-  for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
+  for (const [path, heading] of [["/wall/events/edit", "Edit entire series"], ["/wall/events/delete", "Delete entire series"]]) {
     assert.equal((await send(`${path}?event=${lesson}&month=2027-06`, wall)).status, 404, path);
+    // The entire-series address opens the page that asks for the administrator password.
     const opened = await send(`${path}?event=${lesson}&month=2027-06&occurrence=2027-06-14&scope=series`, wall);
-    assert.equal(opened.status, 409, path);
+    assert.equal(opened.status, 200, path);
     const page = await opened.text();
-    assert.match(page, /An entire series cannot be changed or deleted here yet\./, path);
-    assert.doesNotMatch(page, /<form/, path);
-    // Posted with no scope, which is answered as missing, with the scope of the entire series, and with that scope
-    // under the address of one occurrence.
+    assert.match(page, new RegExp(`<h1>${heading}</h1>`), path);
+    assert.match(page, /<input type="password" name="password"/, path);
+    assert.doesNotMatch(page, /cannot be changed or deleted here yet/, path);
+    // Posted with no scope, which is answered as missing, with the scope of the entire series, which is refused for
+    // want of the password, and with that scope under the address of one occurrence: a post names its scope in its form.
     for (const [occurrence, status, scope] of [
-      ["", 404, undefined], ["&occurrence=2027-06-14", 404, undefined], ["&occurrence=2027-06-14&scope=series", 409, "series"],
-      ["&occurrence=2027-06-14&scope=occurrence", 409, "series"],
+      ["", 404, undefined], ["&occurrence=2027-06-14", 404, undefined], ["&occurrence=2027-06-14&scope=series", 401, "series"],
+      ["&occurrence=2027-06-14&scope=occurrence", 401, "series"],
     ] as const) {
       for (const accept of ["text/html", "application/json"]) {
         const posted = await app.handle(new Request(`${origin}${path}?event=${lesson}&month=2027-06${occurrence}`, {
@@ -1161,9 +1164,10 @@ test("an entire series cannot be changed or deleted yet: not through a single ev
           body: new URLSearchParams({ ...change, ...(scope ? { scope } : {}) }),
         }));
         const body = await posted.text();
-        assert.equal(posted.status, status, `${path}${occurrence} as ${accept}`);
+        // Each post without the password counts as a wrong one, so the later ones are refused for there having been too many.
+        assert.ok(posted.status === status || (status === 401 && posted.status === 429), `${path}${occurrence} as ${accept}: ${posted.status}`);
         assert.equal(posted.headers.get("location"), null, `${path}${occurrence} as ${accept}`);
-        assert.doesNotMatch(body, /"location"|Another wall display changed this event/, `${path}${occurrence} as ${accept}`);
+        assert.doesNotMatch(body, /\{"location"|Another wall display changed this event/, `${path}${occurrence} as ${accept}`);
         // The series is as it was after each post: its timing, its title and the four columns of its recurrence rule.
         assert.deepEqual(storedEvents(directory), before, `${path}${occurrence} as ${accept}`);
         assert.deepEqual(storedExceptions(directory), [], `${path}${occurrence} as ${accept}`);
@@ -1174,7 +1178,7 @@ test("an entire series cannot be changed or deleted yet: not through a single ev
   assert.match(after, new RegExp(`${wallHooks.detailsRevision}="${revision}"`));
 });
 
-test("a request to change or delete an occurrence whose scope is absent, or is anything but exactly occurrence or series, is answered as missing, and a single event's is answered whatever scope it names", async (t) => {
+test("a request to change or delete an occurrence whose scope is absent, or is anything but exactly occurrence or series, is answered as missing, and a single event's is answered whatever scope it names, except that exactly series on its edit address opens the form that makes it repeat", async (t) => {
   const { send, wall, lesson, original, directory, app } = await seriesFixture(t);
   const before = storedEvents(directory);
   const details = await (await send(`/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-14`, wall)).text();
@@ -1192,11 +1196,11 @@ test("a request to change or delete an occurrence whose scope is absent, or is a
       const opened = await send(address + scope, wall);
       assert.equal(opened.status, 404, path + scope);
       const page = await opened.text();
-      assert.match(page, /Event no longer available/, path + scope);
+      assert.match(page, /<h1>Occurrence no longer available<\/h1>/, path + scope);
       assert.doesNotMatch(page, /<form|Piano lesson|entire series/, path + scope);
     }
     assert.equal((await send(address + "&scope=occurrence", wall)).status, 200, path);
-    assert.equal((await send(address + "&scope=series", wall)).status, 409, path);
+    assert.match(await (await send(address + "&scope=series", wall)).text(), /<h1>(?:Edit|Delete) entire series<\/h1>/, path);
 
     // A post names its scope in its form, whatever its address says.
     for (const scopes of noScopeField) {
@@ -1206,7 +1210,7 @@ test("a request to change or delete an occurrence whose scope is absent, or is a
         }));
         const label = `${path} posting scope ${JSON.stringify(scopes)} as ${accept}`;
         assert.equal(posted.status, 404, label);
-        assert.match(await posted.text(), /Event no longer available/, label);
+        assert.match(await posted.text(), /<h1>Occurrence no longer available<\/h1>/, label);
         assert.equal(posted.headers.get("location"), null, label);
         assert.deepEqual(storedEvents(directory), before, label);
         assert.deepEqual(storedExceptions(directory), [], label);
@@ -1219,10 +1223,12 @@ test("a request to change or delete an occurrence whose scope is absent, or is a
   for (const path of ["/wall/events/edit", "/wall/events/delete"]) {
     const address = `${path}?event=${original.requestId}&month=2027-05`;
     const page = await (await send(address, wall)).text();
-    for (const scope of ["&scope=occurrence", "&scope=series", "&scope=everything", "&scope=occurrence&scope=series"]) {
+    for (const scope of ["&scope=occurrence", "&scope=series", "&scope=everything", "&scope=Series", "&scope=occurrence&scope=series", "&scope=series&scope=series"]) {
       const opened = await send(address + scope, wall);
       assert.equal(opened.status, 200, path + scope);
-      assert.equal(await opened.text(), page, path + scope);
+      // Only the edit address with exactly series is another page: the form that makes the event repeat.
+      if (path === "/wall/events/edit" && scope === "&scope=series") assert.match(await opened.text(), /<h1>Make this repeat<\/h1>/);
+      else assert.equal(await opened.text(), page, path + scope);
     }
   }
   const { revision: picnicRevision } = eventForm(await (await send(`/wall/events/edit?event=${original.requestId}&month=2027-05`, wall)).text());
@@ -1509,7 +1515,7 @@ const storedRecital = {
   title: "Recital", notes: "Bring the black folder", location: "Town hall",
 };
 
-test("the details page of an occurrence offers \"Edit this occurrence\", \"Edit entire series\" and the same pair for delete as four separate links whose addresses differ by scope, and the details page of a single event is what it was", async (t) => {
+test("the details page of an occurrence offers \"Edit this occurrence\", \"Edit entire series\" and the same pair for delete as four separate links whose addresses differ by scope, and the details page of a single event names no occurrence", async (t) => {
   const { send, wall, lesson, original, setAccess } = await seriesFixture(t);
   const occurrence = `event=${lesson}&month=2027-06&occurrence=2027-06-21`;
 
@@ -1525,10 +1531,11 @@ test("the details page of an occurrence offers \"Edit this occurrence\", \"Edit 
   ]);
   assert.deepEqual(linksOf(single), [
     { name: "Edit", href: `/wall/events/edit?event=${original.requestId}&month=2027-05` },
+    { name: "Make this repeat", href: `/wall/events/edit?event=${original.requestId}&month=2027-05&scope=series` },
     { name: "Delete", href: `/wall/events/delete?event=${original.requestId}&month=2027-05` },
     { name: "Return to calendar", href: "/wall/calendar?month=2027-05" },
   ]);
-  assert.doesNotMatch(single, /scope|occurrence|series/i);
+  assert.doesNotMatch(single, /occurrence|entire series/i);
   // A wall display that may not edit is offered none of the four.
   await setAccess("public", false);
   assert.deepEqual(linksOf(await (await send(`/wall/events/view?${occurrence}`, wall)).text()).map(({ name }) => name), ["Return to calendar"]);
@@ -1848,7 +1855,7 @@ test("a request for the details of a cancelled occurrence, or for a date on whic
       const answered = await send(address, wall);
       assert.equal(answered.status, 404, address);
       const page = await answered.text();
-      assert.match(page, /Event no longer available/, address);
+      assert.match(page, /<h1>Occurrence no longer available<\/h1>/, address);
       assert.doesNotMatch(page, /Piano lesson|<form/, address);
     }
     const change = { ...fields, ...recital, revision, occurrence: date };
