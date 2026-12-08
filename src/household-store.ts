@@ -28,7 +28,9 @@ export function openHouseholdStore(directory: string) {
     closeSync(handle);
   }
 
-  const database = new DatabaseSync(path);
+  // Foreign keys are enforced, and said to be: deleting a series removes its recurrence exceptions by the cascade
+  // the native calendar declares on them, which a database that does not enforce foreign keys would leave behind.
+  const database = new DatabaseSync(path, { enableForeignKeyConstraints: true });
   try {
     database.exec(`
       PRAGMA busy_timeout = 5000;

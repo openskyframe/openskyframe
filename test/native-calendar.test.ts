@@ -5,7 +5,8 @@ import { householdPeriod, occurrencesIn, type RecurrenceRule } from "../src/even
 import { prepareNativeCalendar, type NativeEvent } from "../src/native-calendar.ts";
 
 function nativeCalendarFixture(t: TestContext) {
-  const database = new DatabaseSync(":memory:");
+  // Opened as the household store opens the household's database: with foreign keys enforced.
+  const database = new DatabaseSync(":memory:", { enableForeignKeyConstraints: true });
   t.after(() => database.close());
   const nativeCalendar = prepareNativeCalendar(database);
   function store(id: string, kind: NativeEvent["kind"], startsAt: string, endsAt: string, recurrence?: RecurrenceRule, eventTimezone = "America/Chicago") {
@@ -554,4 +555,30 @@ test("a household stored before recurrence exceptions existed is opened with its
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
   assert.equal(occurrencesIn(nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events,
     householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).length, 3);
+});
+
+test("deleting a series' stored event removes its recurrence exceptions, and leaves those of every other series", (t) => {
+  const fixture = nativeCalendarFixture(t);
+  const { nativeCalendar, store, database } = fixture;
+  store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
+  store("swimming", "all-day", "2027-06-11", "2027-06-12", rule("weekly"));
+  storeException(fixture, "lesson", "2027-06-17", { startsAt: "2027-06-18T21:00:00.000Z", endsAt: "2027-06-18T22:30:00.000Z" });
+  storeException(fixture, "lesson", "2027-06-24");
+  storeException(fixture, "swimming", "2027-06-18");
+  const storedExceptions = () => database.prepare(
+    "SELECT series_id, original_date FROM native_calendar_recurrence_exceptions ORDER BY series_id, original_date",
+  ).all().map((row) => ({ ...row }));
+  assert.equal(storedExceptions().length, 3);
+  const revision = nativeCalendar.findEvent("lesson")?.revision;
+  assert.ok(revision);
+
+  // At another revision nothing is deleted, and the exceptions stay.
+  assert.equal(nativeCalendar.deleteEvent("lesson", "another-revision"), false);
+  assert.equal(storedExceptions().length, 3);
+  assert.equal(nativeCalendar.deleteEvent("lesson", revision), true);
+
+  assert.equal(nativeCalendar.findEvent("lesson"), undefined);
+  assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
+  assert.deepEqual(storedExceptions(), [{ series_id: "swimming", original_date: "2027-06-18" }]);
+  assert.deepEqual(nativeCalendar.findException("swimming", "2027-06-18"), { occurrenceDate: "2027-06-18" });
 });
