@@ -362,6 +362,117 @@ test("a series edit that would make the series overlap itself is refused with th
   assert.equal(lessonRow(directory)?.ends_at, "2027-06-13T20:59:00.000Z");
 });
 
+/** Where a reply sends the wall display, without the receipt it draws at random. */
+function destinationOf(reply: Response) {
+  return (reply.headers.get("location") ?? "").replace(/&saved=[0-9a-f-]{36}$/, "&saved=");
+}
+
+test("a series form posted with nothing changed stores nothing and asks for no password: with a wrong password, an empty one or none it is answered as a save is, the series keeps its revision, no password is checked and no wrong password is counted", async (t) => {
+  // The timer that would run the wait of a password check: none is asked for, even while another password is checked.
+  const waits: number[] = [];
+  const household = await seriesHousehold(t, { passwordWaitTimer: (_elapsed, milliseconds) => { waits.push(milliseconds); return () => undefined; } });
+  const { post, wall, openSeriesForm, monthView, directory } = household;
+  await household.changeOccurrence("2027-06-14", recital);
+  await household.cancelOccurrence("2027-06-17");
+  const { path, fields } = await openSeriesForm("2027-06-24");
+  const before = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
+
+  // As it was filled, and as someone might retype what it was filled with: what would be stored is what is stored.
+  const unchanged: [about: string, posted: Fields][] = [
+    ["as it was filled, with no password field", withFields(fields, { password: undefined })],
+    ["as it was filled, with an empty password", withFields(fields, { password: "" })],
+    ["as it was filled, with a wrong password", withFields(fields, { password: wrongPassword })],
+    ["with spaces around the title and the notes", withFields(fields, { title: "  Piano lesson ", notes: "Bring the blue book\n", password: wrongPassword })],
+    ["with the weekdays in another order", withFields(fields, { weekdays: ["thursday", "monday"], password: wrongPassword })],
+    ["without the start date's weekday, which is always included", withFields(fields, { weekdays: ["monday"], password: wrongPassword })],
+    ["with a count left in the field that Ends on a date does not read", withFields(fields, { count: "7", password: wrongPassword })],
+    ["with the correct password", withFields(fields, { password })],
+  ];
+  for (const [about, posted] of unchanged) {
+    // Posted while a sign-in's password is being checked: a password check would have to wait its turn.
+    const [signedIn, answered] = await Promise.all([post("/sign-in", { password }), post(path, posted, wall)]);
+
+    assert.equal(signedIn.status, 303, about);
+    assert.equal(answered.status, 303, about);
+    assert.equal(destinationOf(answered), "/wall/calendar?month=2027-06&saved=", about);
+    assert.equal(answered.headers.get("set-cookie"), null, about);
+    assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, before, about);
+    // The series is at the revision the form was opened at.
+    assert.deepEqual(fieldValues((await openSeriesForm("2027-06-24")).fields, "revision"), fieldValues(fields, "revision"), about);
+  }
+  assert.deepEqual(waits, []);
+  assert.equal(unchanged.filter(([, posted]) => fieldValues(posted, "password")[0] !== password).length, 7);
+
+  // Seven of them carried no password or a wrong one, and none was counted: a fifth wrong password would have
+  // started a refusal period, and this edit, at the revision the form was opened at, is stored.
+  const saved = await post(path, withFields(fields, { title: "Cello lesson", password }), wall);
+  assert.equal(saved.status, 303);
+  // An unchanged post goes where a save goes.
+  assert.equal(destinationOf(saved), "/wall/calendar?month=2027-06&saved=");
+  assert.equal(lessonRow(directory)?.title, "Cello lesson");
+  assert.deepEqual(storedExceptions(directory), before.exceptions);
+  assert.deepEqual(datesShowing(await monthView(), "Recital"), ["2027-06-18"]);
+});
+
+test("a \"Make this repeat\" form left on \"Does not repeat\" with nothing else changed stores nothing and asks for no password: the event stays a single event at its revision, and an old timed event keeps having no stored event timezone", async (t) => {
+  const { send, post, wall, addresses, open, directory } = await seriesHousehold(t);
+  // Stored before events kept an event timezone: its form is filled with the household timezone.
+  const checkup = "77777777-7777-4777-8777-777777777774";
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title) VALUES (?, 'timed', '2027-05-05T14:00:00.000Z', '2027-05-05T15:00:00.000Z', 'Checkup')").run(checkup);
+  database.close();
+  const before = storedEvents(directory);
+
+  for (const id of [picnic, checkup]) {
+    const { path, fields } = await open(addresses(id, undefined, "2027-05").seriesForm);
+    assert.deepEqual(fieldValues(fields, "repeats"), ["none"]);
+    // Whatever the recurrence controls that "Does not repeat" does not read are left holding.
+    for (const posted of [withFields(fields, { password: undefined }), withFields(fields, { weekdays: ["friday"], ends: "after-count", count: "3", password: wrongPassword })]) {
+      const answered = await post(path, posted, wall);
+      assert.equal(answered.status, 303, id);
+      assert.equal(destinationOf(answered), "/wall/calendar?month=2027-05&saved=", id);
+      assert.match(await (await send(answered.headers.get("location") ?? "", wall)).text(), /<p class="receipt" role="status">Event saved\.<\/p>/, id);
+      assert.deepEqual(storedEvents(directory), before, id);
+      assert.deepEqual(fieldValues((await open(path)).fields, "revision"), fieldValues(fields, "revision"), id);
+    }
+    // With Repeats changed it is a series edit, which needs the password.
+    const refused = await post(path, withFields(fields, { repeats: "yearly", password: undefined }), wall);
+    assert.equal(refused.status, 401, id);
+    assert.match(await refused.text(), wrongPasswordMessage, id);
+    assert.deepEqual(storedEvents(directory), before, id);
+  }
+});
+
+test("a series form posted with nothing changed is still answered as missing when its series is gone and as stale when its series changed, and is not refused in a refusal period, which refuses only what would be stored", async (t) => {
+  const household = await seriesHousehold(t);
+  const { post, wall, pairWall, addresses, open, openSeriesForm, directory } = household;
+  const otherWall = await pairWall();
+  const opened = await openSeriesForm("2027-06-14");
+  const unchanged = withFields(opened.fields, { password: undefined });
+
+  // A fifth wrong password starts a refusal period at this wall display.
+  for (let count = 1; count <= 5; count++) assert.equal((await post(opened.path, withFields(opened.fields, { title: "Cello lesson", password: wrongPassword }), wall)).status, 401);
+  assert.equal((await post(opened.path, withFields(opened.fields, { title: "Cello lesson", password }), wall)).status, 429);
+  const during = await post(opened.path, unchanged, wall);
+  assert.equal(during.status, 303);
+  assert.equal(during.headers.get("retry-after"), null);
+
+  // Another wall display cancels an occurrence: the form is out of date, and says so whatever it holds.
+  await household.cancelOccurrence("2027-06-21", otherWall);
+  const stored = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
+  const stale = await post(opened.path, unchanged, wall);
+  assert.equal(stale.status, 409);
+  assert.match(await stale.text(), /Another wall display changed this series\. Review the current series before saving your changes\./);
+  assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, stored);
+
+  // The series is deleted from the other wall display: the form is about nothing there is.
+  const deletion = await open(addresses(lesson, "2027-06-24").seriesDeletion, otherWall);
+  assert.equal((await post(deletion.path, withFields(deletion.fields, { password }), otherWall)).status, 303);
+  const missing = await post(opened.path, unchanged, wall);
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /<h1>Series no longer available<\/h1>/);
+});
+
 /** The lesson with three recurrence exceptions: June 14 held as a recital on June 18, and June 17 and June 21 cancelled. */
 async function lessonWithExceptions(t: Parameters<typeof seriesHousehold>[0]) {
   const household = await seriesHousehold(t);

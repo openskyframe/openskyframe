@@ -95,6 +95,17 @@ function recurrenceColumns(recurrence: RecurrenceRule | undefined) {
     : [null, null, null, null];
 }
 
+/**
+ * Whether storing an event would leave what is stored for it as it is: the same timing, details, event timezone
+ * and recurrence rule under the same id. The recurrence exceptions either was read with are not looked at.
+ */
+export function storesTheSame(event: NativeEvent, stored: NativeEvent) {
+  const columns = ({ id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence }: NativeEvent) =>
+    [id, kind, startsAt, endsAt, title, notes, location, timezone, ...recurrenceColumns(recurrence)];
+  const held = columns(stored);
+  return columns(event).every((value, column) => value === held[column]);
+}
+
 function rowDetails({ title, notes, location }: EventRow): EventDetails | undefined {
   return typeof title === "string" && typeof notes === "string" && typeof location === "string"
     ? { title, notes, location }

@@ -18,7 +18,7 @@ import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, 
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
-import { isCalendarVisibility } from "./native-calendar.ts";
+import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 
@@ -641,9 +641,9 @@ export function openAdministration({
   /**
    * A series edit, which needs the administrator password: it changes an entire series, makes a single event a
    * series, or changes or removes a series' recurrence rule. The post is answered in this order, and only the last
-   * step checks the password: a form that is out of date, an invalid edit, an edit that leaves recurrence
-   * exceptions unmatched and has not been reviewed, and then the post that would save. So a password posted with
-   * anything but the saving post is neither checked nor counted, and is dropped with the request.
+   * step checks the password: a form that is out of date, an invalid edit, a form that changes nothing, an edit that
+   * leaves recurrence exceptions unmatched and has not been reviewed, and then the post that would save. So a
+   * password posted with anything but the saving post is neither checked nor counted, and is dropped with the request.
    */
   const editWallSeries = async (opened: SavedEventRequest, current: SeriesView) => {
     const { display, timezone, month, form, respondWithReceipt } = opened;
@@ -669,6 +669,13 @@ export function openAdministration({
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined });
     if ("error" in validated) return wallHtml(editSeriesPage(fields, current, { error: validated.error }), 400);
+    const receipt = () => respondWithReceipt(validated.calendarDate.slice(0, 7), validated.event.recurrence ? "series saved" : "saved");
+    // A form that would store what is stored already changes nothing, so there is nothing for the password to
+    // authorize: nothing is stored, the event keeps its revision, and the wall display goes where a save takes it.
+    // What is compared is what would be stored, not what was typed: a title with spaces around it is the same title.
+    // An old timed event has no stored event timezone, and its form holds the household timezone in its place.
+    const stored = event.kind === "timed" && event.timezone === null ? { ...event, timezone } : event;
+    if (storesTheSame(validated.event, stored)) return receipt();
 
     // The recurrence exceptions the edit leaves unmatched are listed for review before anything is saved, and the
     // review page says which it listed when it is posted.
@@ -683,8 +690,7 @@ export function openAdministration({
       return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status, authorized.headers);
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
-    return refusedChange(result, current, staleRevision)
-      ?? respondWithReceipt(validated.calendarDate.slice(0, 7), validated.event.recurrence ? "series saved" : "saved");
+    return refusedChange(result, current, staleRevision) ?? receipt();
   };
 
   const deleteWallEvent = changingWallEvent(({ display, id, month, form, respondWithReceipt }, current) => {
