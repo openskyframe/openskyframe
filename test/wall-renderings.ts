@@ -112,6 +112,31 @@ export async function wallRenderings() {
     // A series asked about with no occurrence, and on a date on which it has none.
     await reply("occurrence-missing-without-a-date", `event=${lesson}&month=2027-07&revision=initial`);
     await reply("occurrence-missing-on-another-date", `event=${lesson}&month=2027-07&occurrence=2027-07-13&revision=initial`);
+
+    // One occurrence of the lesson: its form and its cancellation, each as opened and as answered to a post that is out of date.
+    const occurrenceChange = occurrenceQuery + "&scope=occurrence";
+    const stale = { month: "2027-07", event: lesson, revision: "out-of-date", occurrence: "2027-07-14", scope: "occurrence" };
+    await page("occurrence-form", send("/wall/events/edit?" + occurrenceChange, wall));
+    await page("occurrence-form-after-stale-save", post("/wall/events/edit?" + occurrenceChange, {
+      ...stale, title: "Piano lesson, moved", location: "Room 2", notes: "", startsAt: "2027-07-15T16:30", endsAt: "2027-07-15T17:30",
+    }, wall), 409);
+    await page("occurrence-cancellation", send("/wall/events/delete?" + occurrenceChange, wall));
+    await page("occurrence-cancellation-after-stale-cancellation", post("/wall/events/delete?" + occurrenceChange, stale, wall), 409);
+    // Two recurrence exceptions, stored after everything above was rendered: the lesson of Wednesday July 7 is held
+    // as a recital at 6:30 PM on Thursday July 8, and the lesson of Monday July 19 is cancelled.
+    const exceptions = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      exceptions.exec(`
+        INSERT INTO native_calendar_recurrence_exceptions (series_id, original_date, cancelled, starts_at, ends_at, title, notes, location)
+        VALUES ('${lesson}', '2027-07-07', 0, '2027-07-08T23:30:00.000Z', '2027-07-09T01:00:00.000Z', 'Recital', '', 'Town hall'),
+               ('${lesson}', '2027-07-19', 1, NULL, NULL, NULL, NULL, NULL);
+      `);
+    } finally {
+      exceptions.close();
+    }
+    await page("month-view-with-recurrence-exceptions", send("/wall/calendar?month=2027-07", wall));
+    await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
+    await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
     return { pages, replies };

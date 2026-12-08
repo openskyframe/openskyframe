@@ -1643,3 +1643,217 @@ test("an occurrence form that is invalid is refused with the draft kept, and not
   assert.equal(untitled.status, 400);
   assert.deepEqual(storedExceptions(directory), []);
 });
+
+test("cancelling one occurrence removes it from the month view and leaves the series' other occurrences, and the confirmation page names the occurrence and says that only this occurrence is removed", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, post, wall, lesson, directory } = fixture;
+  const before = storedEvents(directory);
+  const { cancel, details } = occurrenceAddresses(lesson, "2027-06-17");
+
+  const opened = await send(cancel, wall);
+  const confirmation = await opened.text();
+  const { path, revision } = eventForm(confirmation);
+  const cancelled = await post(path, { month: "2027-06", event: lesson, revision, occurrence: "2027-06-17", scope: "occurrence" }, wall);
+
+  assert.equal(opened.status, 200);
+  assert.match(confirmation, /<h1>Delete this occurrence<\/h1>/);
+  // What will be removed, named by its title and its own date and time, on the calendar it is on (ADR-0002).
+  assert.match(confirmation, /<h2>Piano lesson<\/h2>\s*<p>Native calendar<\/p>\s*<p>Jun 17, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)<\/p>/);
+  assert.match(confirmation, /<p>This removes only this occurrence\. Every other occurrence of the series stays\.<\/p>/);
+  assert.doesNotMatch(confirmation, /only this event|password/i);
+  assert.match(confirmation, /<input type="hidden" name="occurrence" value="2027-06-17">\s*<input type="hidden" name="scope" value="occurrence">/);
+  assert.match(confirmation, /<button class="delete-event" type="submit">Delete occurrence<\/button>/);
+  assert.equal(path, cancel);
+  assert.equal(linksOf(confirmation).find(({ name }) => name === "Cancel")?.href, details);
+  assert.equal(cancelled.status, 303);
+  const receipt = cancelled.headers.get("location") ?? "";
+  assert.match(receipt, /^\/wall\/calendar\?month=2027-06&saved=/);
+  const june = await (await send(receipt, wall)).text();
+  assert.match(june, /<p class="receipt" role="status">Occurrence cancelled\.<\/p>/);
+  assert.deepEqual(datesShowing(june, "Piano lesson"), lessonDates.filter((date) => date !== "2027-06-17"));
+  assert.deepEqual(Object.keys(cardsByDate(june)), lessonDates.filter((date) => date !== "2027-06-17"));
+  assert.deepEqual(storedExceptions(directory), [{
+    series_id: lesson, original_date: "2027-06-17", cancelled: 1, starts_at: null, ends_at: null, title: null, notes: null, location: null,
+  }]);
+  // The series is otherwise untouched.
+  assert.deepEqual(storedEvents(directory), before);
+});
+
+test("after every occurrence of a series with a count is cancelled, the series is still stored, and the month view shows none of its occurrences", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, post, wall, directory } = fixture;
+  const practice = "77777777-7777-4777-8777-777777777774";
+  assert.equal((await post("/wall/events", { ...lessonDraft, title: "Practice", requestId: practice, repeats: "daily", ends: "after-count", count: "3" }, wall)).status, 303);
+  const june = async () => (await send("/wall/calendar?month=2027-06", wall)).text();
+  assert.deepEqual(datesShowing(await june(), "Practice"), ["2027-06-10", "2027-06-11", "2027-06-12"]);
+
+  for (const date of ["2027-06-10", "2027-06-11", "2027-06-12"]) {
+    assert.equal((await cancelOccurrence(fixture, practice, date)).status, 303, date);
+  }
+
+  // No fourth date takes the place of a cancelled one, in June or later.
+  assert.deepEqual(datesShowing(await june(), "Practice"), []);
+  assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-07", wall)).text(), "Practice"), []);
+  assert.deepEqual(storedEvents(directory).filter(({ id }) => id === practice).map((row) => ({ ...row })), [{
+    id: practice, kind: "timed", starts_at: "2027-06-10T21:00:00.000Z", ends_at: "2027-06-10T22:00:00.000Z", title: "Practice",
+    recurrence_frequency: "daily", recurrence_weekdays: null, recurrence_end_date: null, recurrence_count: 3,
+  }]);
+  assert.equal(storedExceptions(directory).filter((row) => row.series_id === practice && row.cancelled === 1).length, 3);
+  // The other series is as it was.
+  assert.deepEqual(datesShowing(await june(), "Piano lesson"), lessonDates);
+});
+
+test("a request for the details of a cancelled occurrence, or for a date on which the series has no occurrence, is answered as missing, and so is its form, its confirmation and a change posted to either", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, post, wall, lesson, directory } = fixture;
+  const { fields } = await openOccurrenceForm(fixture, "2027-06-21");
+  assert.equal((await cancelOccurrence(fixture, lesson, "2027-06-17")).status, 303);
+  const stored = storedExceptions(directory);
+  const revision = seriesRevision(await (await send(occurrenceAddresses(lesson, "2027-06-21").details, wall)).text());
+
+  // June 17 was cancelled, and the series has no occurrence on Tuesday June 15.
+  for (const date of ["2027-06-17", "2027-06-15"]) {
+    const { details, edit, cancel } = occurrenceAddresses(lesson, date);
+    for (const address of [details, edit, cancel]) {
+      const answered = await send(address, wall);
+      assert.equal(answered.status, 404, address);
+      const page = await answered.text();
+      assert.match(page, /Event no longer available/, address);
+      assert.doesNotMatch(page, /Piano lesson|<form/, address);
+    }
+    const change = { ...fields, ...recital, revision, occurrence: date };
+    assert.equal((await post(edit, change, wall)).status, 404, date);
+    assert.equal((await post(cancel, change, wall)).status, 404, date);
+  }
+  assert.deepEqual(storedExceptions(directory), stored);
+  assert.equal(seriesRevision(await (await send(occurrenceAddresses(lesson, "2027-06-21").details, wall)).text()), revision);
+});
+
+test("two wall displays open occurrence forms for different occurrences of one series, and after the first saves the second's post is refused: the reply shows the second's draft as typed and the current state, and nothing is stored", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { post, wall, pairWall, lesson, directory } = fixture;
+  const otherWall = await pairWall();
+  const first = await openOccurrenceForm(fixture, "2027-06-17", wall);
+  const second = await openOccurrenceForm(fixture, "2027-06-21", otherWall);
+  assert.equal(first.fields.revision, second.fields.revision);
+  const draft = { title: "My stale draft", startsAt: "2027-06-22T10:15", endsAt: "2027-06-22T11:45", location: "Library", notes: "Second display's notes" };
+
+  assert.equal((await post(first.path, { ...first.fields, ...recital }, wall)).status, 303);
+  const stored = storedExceptions(directory);
+  const refused = await post(second.path, { ...second.fields, ...draft }, otherWall);
+
+  assert.equal(refused.status, 409);
+  const page = await refused.text();
+  assert.match(page, /Another wall display changed this series\. Review the current occurrence before saving your changes\./);
+  // The draft as typed.
+  assert.match(page, /name="title" required maxlength="120" value="My stale draft"/);
+  assert.match(page, /name="startsAt" required value="2027-06-22T10:15"/);
+  assert.match(page, /name="endsAt" required value="2027-06-22T11:45"/);
+  assert.match(page, /name="location" maxlength="160" value="Library"/);
+  assert.match(page, />\nSecond display's notes<\/textarea>/);
+  // The current state: the occurrence this form is about, as the series has it now, and the series' revision now.
+  assert.match(page, /<h2>Current occurrence<\/h2>\s*<p><strong>Piano lesson<\/strong><\/p>\s*<p>Native calendar<\/p>\s*<p>Jun 21, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)<\/p>/);
+  const current = eventForm(page);
+  assert.notEqual(current.revision, second.fields.revision);
+  assert.deepEqual(storedExceptions(directory), stored);
+  assert.equal(stored.length, 1);
+
+  // A cancellation confirmed on the old revision is refused the same way, and the reviewed draft can then be saved.
+  const staleCancellation = await post(occurrenceAddresses(lesson, "2027-06-24").cancel,
+    { month: "2027-06", event: lesson, revision: second.fields.revision, occurrence: "2027-06-24", scope: "occurrence" }, otherWall);
+  assert.equal(staleCancellation.status, 409);
+  const reviewed = await staleCancellation.text();
+  assert.match(reviewed, /Another wall display changed this series\. Review the current occurrence before confirming deletion\./);
+  assert.match(reviewed, /<h2>Piano lesson<\/h2>\s*<p>Native calendar<\/p>\s*<p>Jun 24, 2027/);
+  assert.equal(eventForm(reviewed).revision, current.revision);
+  assert.deepEqual(storedExceptions(directory), stored);
+  assert.equal((await post(current.path, { ...second.fields, ...draft, revision: current.revision }, otherWall)).status, 303);
+  assert.deepEqual(storedExceptions(directory).map((row) => row.original_date), ["2027-06-17", "2027-06-21"]);
+});
+
+test("a snapshot request with occurrence is answered current while nothing changed, changed after any occurrence of the same series is changed or cancelled, and missing for a cancelled occurrence, with the keys and version the reply had", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, wall, lesson } = fixture;
+  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "eventState"];
+  const revisionNow = async () => seriesRevision(await (await send(occurrenceAddresses(lesson, "2027-06-14").details, wall)).text());
+  const ask = async (date: string, revision: string) =>
+    JSON.parse(await (await send(`/wall/snapshot?event=${lesson}&month=2027-06&occurrence=${date}&revision=${revision}`, wall)).text());
+  const opened = await revisionNow();
+
+  const untouched = await ask("2027-06-14", opened);
+  assert.equal((await changeOccurrence(fixture, "2027-06-17", recital)).status, 303);
+  const afterChange = await ask("2027-06-14", opened);
+  const afterChangeRevision = await revisionNow();
+  const reopened = await ask("2027-06-14", afterChangeRevision);
+  // The changed occurrence is asked about by its original date, and exists at the series' revision.
+  const changedOccurrence = await ask("2027-06-17", afterChangeRevision);
+  assert.equal((await cancelOccurrence(fixture, lesson, "2027-06-21")).status, 303);
+  const afterCancellation = await ask("2027-06-14", afterChangeRevision);
+  const cancelled = await ask("2027-06-21", await revisionNow());
+  const cancelledAtOldRevision = await ask("2027-06-21", opened);
+
+  assert.deepEqual([untouched, afterChange, reopened, changedOccurrence, afterCancellation, cancelled, cancelledAtOldRevision].map((reply) => reply.eventState),
+    ["current", "changed", "current", "current", "changed", "missing", "missing"]);
+  for (const reply of [untouched, afterChange, reopened, changedOccurrence, afterCancellation, cancelled, cancelledAtOldRevision]) {
+    assert.deepEqual(Object.keys(reply), keys);
+    assert.equal(reply.version, 1);
+    assert.equal(reply.canEdit, true);
+  }
+  // The calendar the reply carries shows the replacement and leaves the cancelled occurrence out.
+  assert.deepEqual(Object.keys(cardsByDate(cancelled.calendarHtml)), ["2027-06-10", "2027-06-14", "2027-06-18", "2027-06-24", "2027-06-28"]);
+});
+
+test("a wall display whose calendar is no longer wall-editable is refused when it posts an occurrence change or cancellation, and nothing is stored", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, post, wall, admin, lesson, directory, setAccess } = fixture;
+  const { path, fields } = await openOccurrenceForm(fixture, "2027-06-17");
+  const { cancel, edit } = occurrenceAddresses(lesson, "2027-06-17");
+  const change = { ...fields, ...recital };
+  const cancellation = { month: "2027-06", event: lesson, revision: fields.revision, occurrence: "2027-06-17", scope: "occurrence" };
+  const revision = fields.revision;
+
+  for (const [visibility, wallEditing] of [["public", false], ["busy-only", true], ["hidden", true]] as const) {
+    await setAccess(visibility, wallEditing);
+    for (const [address, posted] of [[path, change], [cancel, cancellation]] as const) {
+      for (const accept of ["text/html", "application/json"]) {
+        const refused = await fixture.app.handle(new Request(origin + address, {
+          method: "POST", headers: { Origin: origin, Cookie: wall, Accept: accept }, body: new URLSearchParams(posted),
+        }));
+        assert.equal(refused.status, 403, `${address} with ${visibility} as ${accept}`);
+        assert.equal(refused.headers.get("location"), null);
+        assert.doesNotMatch(await refused.text(), /Piano lesson|Recital|"location"/, `${address} with ${visibility}`);
+      }
+    }
+    assert.equal((await send(edit, wall)).status, 403, visibility);
+    assert.equal((await send(cancel, wall)).status, 403, visibility);
+  }
+  await setAccess("public", true);
+  // A display that is not paired, a request from another origin, and a display whose pairing was revoked.
+  assert.equal((await post(path, change, "")).status, 403);
+  assert.equal((await post(path, change, wall, "https://other.example")).status, 403);
+  assert.equal((await post("/admin/displays/revoke", { displayId: "1" }, admin)).status, 303);
+  assert.equal((await post(path, change, wall)).status, 403);
+  assert.equal((await post(cancel, cancellation, wall)).status, 403);
+
+  assert.deepEqual(storedExceptions(directory), []);
+  const other = await fixture.pairWall();
+  assert.equal(seriesRevision(await (await send(occurrenceAddresses(lesson, "2027-06-17").details, other)).text()), revision);
+});
+
+test("a changed occurrence and a cancelled occurrence persist across a server restart", async (t) => {
+  const fixture = await seriesFixture(t);
+  const { send, wall, lesson, directory, restart } = fixture;
+  assert.equal((await changeOccurrence(fixture, "2027-06-17", recital)).status, 303);
+  assert.equal((await cancelOccurrence(fixture, lesson, "2027-06-21")).status, 303);
+  const before = { june: cardsByDate(await (await send("/wall/calendar?month=2027-06", wall)).text()), stored: storedExceptions(directory) };
+
+  restart();
+
+  const june = cardsByDate(await (await send("/wall/calendar?month=2027-06", wall)).text());
+  assert.deepEqual(june, before.june);
+  assert.deepEqual(Object.keys(june), ["2027-06-10", "2027-06-14", "2027-06-18", "2027-06-24", "2027-06-28"]);
+  assert.equal(june["2027-06-18"][0].title, "Recital");
+  assert.deepEqual(storedExceptions(directory), before.stored);
+  assert.match(await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text(), /differs from the series/);
+  assert.equal((await send(occurrenceAddresses(lesson, "2027-06-21").details, wall)).status, 404);
+});

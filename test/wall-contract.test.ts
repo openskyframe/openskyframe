@@ -45,6 +45,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
   for (const [name, state] of [
     ["occurrence-current", "current"], ["occurrence-changed", "changed"],
     ["occurrence-missing-without-a-date", "missing"], ["occurrence-missing-on-another-date", "missing"],
+    ["occurrence-missing-after-cancellation", "missing"],
   ]) {
     const reply = JSON.parse(replies[name]);
     assert.deepEqual(Object.keys(reply), eventReplyKeys, name);
@@ -133,6 +134,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
     "add-form-after-refused-series": wallScriptAtItsAddress,
+    "changed-occurrence-details": wallScriptAtItsAddress,
     "connect": wallScriptAtItsAddress,
     "delete-confirmation": wallScriptAtItsAddress,
     "delete-confirmation-after-stale-delete": wallScriptAtItsAddress,
@@ -142,8 +144,13 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
     "month-view": ["<script>"],
+    "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
+    "occurrence-cancellation": wallScriptAtItsAddress,
+    "occurrence-cancellation-after-stale-cancellation": wallScriptAtItsAddress,
     "occurrence-details": wallScriptAtItsAddress,
+    "occurrence-form": wallScriptAtItsAddress,
+    "occurrence-form-after-stale-save": wallScriptAtItsAddress,
     "pairing-code": wallScriptAtItsAddress,
   });
 });

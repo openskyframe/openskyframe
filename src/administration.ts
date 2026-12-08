@@ -329,10 +329,16 @@ export function openAdministration({ directory, origin }: { directory: string; o
     return staleRevision({ event: access.event, householdTimezone: timezone, month, occurrence: { date, ...occurrence } });
   }
 
-  // One occurrence cannot be cancelled yet.
-  const cancelWallOccurrence = ({ month }: SavedEventRequest) => wallHtml(adminPage("Cancelling an occurrence is unavailable", `
-    <p>One occurrence of a series cannot be cancelled here yet.</p>
-    <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
+  /** Cancels one occurrence: the series is otherwise untouched, and no password is asked for. */
+  const cancelWallOccurrence = (opened: SavedEventRequest, current: OccurrenceView) => {
+    const { display, id, month, form, respondWithReceipt } = opened;
+    if (!form) return wallHtml(wallEventDeletionPage(current));
+    const revision = form.get(wallFormFields.revision) ?? "";
+    const staleRevision = (changed: OccurrenceView) => wallHtml(wallEventDeletionPage(changed, { stale: true }), 409);
+    if (revision !== current.event.revision) return staleRevision(current);
+    const result = store.changeWallOccurrence(display, id, revision, { occurrenceDate: current.occurrence.date });
+    return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(month, "occurrence cancelled");
+  };
 
   /** Changes one occurrence to a complete replacement. Its event type and its event timezone stay the series'. */
   const editWallOccurrence = (opened: SavedEventRequest, current: OccurrenceView) => {
