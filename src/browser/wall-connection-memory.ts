@@ -213,19 +213,30 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     shown: undefined as FormState | undefined,
     /** How many times the browser sent the form its own way. */
     nativeSubmissions: 0,
+    /**
+     * The name of every field whose value the connection module has read, oldest first and once for each read. A
+     * field it is not named in was never read: on a form about an entire series, that is the administrator password.
+     */
+    reads: [] as string[],
   };
 
   function formView(view: Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">): FormView {
     return {
       ...view,
       show(state) { form.shown = state; tell("show form"); },
+      revision() {
+        form.reads.push("revision");
+        return form.revision;
+      },
       read() {
         const fields: Record<string, string> = { month: view.month };
         if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
         // A form about a series posts the occurrence it was reached from and the scope of its change.
         if (view.occurrence !== undefined) Object.assign(fields, { occurrence: view.occurrence });
         if (view.scope !== undefined) Object.assign(fields, { scope: view.scope });
-        return { revision: form.revision, body: new URLSearchParams({ ...fields, ...form.fields }).toString() };
+        const posted = { ...fields, ...form.fields };
+        form.reads.push(...Object.keys(posted));
+        return new URLSearchParams(posted).toString();
       },
       applyRefusal({ html, reviewCurrent, fallbackMessage }) {
         const refusal: { message?: string; currentEvent?: string; revision?: string } = JSON.parse(html);

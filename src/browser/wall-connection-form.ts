@@ -19,7 +19,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   const { network } = adapters;
   const subject = subjectOf(view);
   // The add form, and a form about an entire series, which carries the administrator password: the browser sends
-  // it as an ordinary form, and no script reads what was typed into it.
+  // it as an ordinary form. Of such a form's fields this module reads the revision alone, for its snapshot requests:
+  // the whole form is read only where the change is sent from here, which is never the case for these.
   const sentByBrowser = view.event === undefined || view.scope === changeScopes.series;
   // From the press of the button until the change has an outcome. Nothing else is asked meanwhile.
   let saving = false;
@@ -60,7 +61,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       // occurrence of a series asks about that occurrence: the series' one revision changes with any of them.
       // A form about an entire series says that it is: its series is there whatever became of that occurrence.
       return {
-        month: view.month, event: view.event, revision: String(view.read().revision),
+        month: view.month, event: view.event, revision: String(view.revision()),
         ...(view.occurrence === undefined ? {} : { [occurrenceParameter]: view.occurrence }),
         ...(view.scope === changeScopes.series ? { [scopeParameter]: view.scope } : {}),
       };
@@ -100,7 +101,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   async function sendChange() {
     const requestFailed = live.sendingRequest();
     try {
-      const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read().body });
+      const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read() });
       // Acted on even after the offline signal, unlike a snapshot reply: the server has answered about this very change.
       if (reply.status >= 200 && reply.status <= 299) {
         const body = await reply.text();

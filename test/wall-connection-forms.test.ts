@@ -1377,7 +1377,7 @@ async function connectedSeriesForm() {
   return opened;
 }
 
-test("a form whose scope is the entire series is sent by the browser as an ordinary form, after the server said the display may still make the change: the script sends no change itself, and so never reads the administrator password", async () => {
+test("a form whose scope is the entire series is sent by the browser as an ordinary form, after the server said the display may still make the change: the script sends no change itself, and of the form's fields it reads the revision alone, never the administrator password", async () => {
   const { display, network, page, form, moments, changeRequests, snapshotRequests } = await connectedSeriesForm();
   assert.deepEqual(form.shown, savingAllowed);
 
@@ -1395,6 +1395,26 @@ test("a form whose scope is the entire series is sent by the browser as an ordin
   // Nothing the display sent, and nothing it keeps, carries what was typed into the password field.
   for (const request of network.requests) assert.doesNotMatch(request.url + String(request.form), /password|typed at the wall display/);
   assert.doesNotMatch(JSON.stringify([display.snapshots.lastKept(), ...display.storage.entries]), /typed at the wall display/);
+  // Through two snapshot requests and the press, the one field the script read is the revision.
+  assert.deepEqual(form.reads, ["revision", "revision"]);
+  assert.equal(form.reads.includes("password"), false);
+});
+
+test("an open edit form reads its revision alone for each snapshot request, and every field only to send the change itself", async () => {
+  const { display, network, page, form, changeRequests } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+  await settled();
+  assert.deepEqual(form.reads, ["revision", "revision"]);
+
+  page.pressSubmit();
+  await settled();
+  network.requests[2].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+  await settled();
+
+  assert.equal(changeRequests().length, 1);
+  assert.deepEqual(form.reads, ["revision", "revision", "revision", "month", "revision", "event", "title", "notes"]);
 });
 
 test("an open series form reacts to a reply saying the series changed, and to one saying it is missing, in messages that name the series, and its review is fetched by the browser's own post", async () => {

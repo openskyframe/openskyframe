@@ -35,6 +35,21 @@ test("a wall display edits an entire series and then deletes it using only the k
     if (request.method() !== "POST") return;
     posts.push({ navigation: request.isNavigationRequest(), accept: request.headers().accept ?? "", body: new URLSearchParams(request.postData() ?? "") });
   });
+  // On every page this wall display opens from here on, the test is told each time a script reads a whole form,
+  // which is how the wall script reads the fields of a change it sends itself, and would read a password among them.
+  const wholeFormReads: string[] = [];
+  wall.on("console", (message) => {
+    if (message.text().startsWith("whole form read")) wholeFormReads.push(message.text());
+  });
+  await wall.addInitScript(() => {
+    const BrowserFormData = window.FormData;
+    window.FormData = class extends BrowserFormData {
+      constructor(...read: ConstructorParameters<typeof FormData>) {
+        super(...read);
+        console.info("whole form read at " + location.pathname + location.search);
+      }
+    };
+  });
 
   // Every step below moves focus with Tab and acts with key presses. No pointer or scripted focus is used.
   async function tabTo(target: Locator) {
@@ -84,7 +99,7 @@ test("a wall display edits an entire series and then deletes it using only the k
   assert.equal(await title.inputValue(), "Swim practice");
   assert.equal(await wall.getByLabel("Location").inputValue(), "City pool");
   assert.equal(await passwordField.inputValue(), "");
-  // The browser sent the form itself, as a page navigation: no script read the password.
+  // The browser sent the form itself, as a page navigation.
   assert.equal(posts.length, 1);
   assert.equal(posts[0].navigation, true);
   assert.notEqual(posts[0].accept, "application/json");
@@ -141,6 +156,9 @@ test("a wall display edits an entire series and then deletes it using only the k
   // Every post was the browser's own, and what the display keeps holds no password and no administrator session.
   assert.equal(posts.length, 6);
   for (const post of posts) assert.equal(post.navigation, true);
+  // No script read a whole form on the series form, the review or the series deletion confirmation, through their
+  // snapshot requests and their six posts: the password fields were never read.
+  assert.deepEqual(wholeFormReads, []);
   const kept = await wall.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
   for (const typed of [testAdministratorPassword, wrongPassword]) assert.equal(kept.includes(typed), false);
   assert.deepEqual((await display.cookies()).map(({ name }) => name).sort(), cookiesBefore);
