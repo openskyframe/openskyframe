@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
@@ -226,6 +226,52 @@ for (const [about, fail] of [
     assert.deepEqual(await servedFrom(app), servedBefore);
   });
 }
+
+test("a database from before schema versions that already holds a recurrence exception of no series is refused with the baseline migration named, and the file is unchanged", (t) => {
+  const directory = privateDataDirectory(t);
+  // Written by another tool, which did not enforce foreign keys: the server always has.
+  writeDatabase(directory, `
+    PRAGMA foreign_keys = OFF;
+    ${statementsOf(recordedDatabase("before-schema-versions"))}
+    INSERT INTO native_calendar_recurrence_exceptions (series_id, original_date, cancelled) VALUES ('no-such-series', '2027-06-14', 1);
+  `);
+  const before = readFileSync(databaseFile(directory));
+
+  assert.throws(() => open(directory), (error: Error) =>
+    error.message.includes("Migration 1 (baseline) failed") && error.message.includes("schema version 0") && !error.message.includes("no-such-series"));
+
+  assert.ok(readFileSync(databaseFile(directory)).equals(before));
+  assert.deepEqual(readdirSync(directory), ["household.sqlite3"]);
+});
+
+test("opening the application on a household database whose schema version is below zero fails with a message that says so, and the file is unchanged", (t) => {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, `
+    ${statementsOf(recordedDatabase("schema-version-1"))}
+    PRAGMA user_version = -1;
+  `);
+  const before = readFileSync(databaseFile(directory));
+
+  assert.throws(() => open(directory), /The household database is at schema version -1, which no version of OpenSkyframe gives one/);
+
+  assert.ok(readFileSync(databaseFile(directory)).equals(before));
+  assert.deepEqual(readdirSync(directory), ["household.sqlite3"]);
+});
+
+test("a start that cannot begin a migration's transaction, because another connection holds the database past the wait, fails with a message naming that migration, and the database is as it was", (t) => {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("before-schema-versions"));
+  const before = dump(directory);
+  const other = new DatabaseSync(databaseFile(directory));
+  t.after(() => other.close());
+  other.exec("BEGIN IMMEDIATE");
+
+  assert.throws(() => open(directory), (error: Error) =>
+    error.message.includes("Migration 1 (baseline) failed") && error.message.includes("schema version 0"));
+
+  other.exec("ROLLBACK");
+  assert.equal(dump(directory), before);
+});
 
 test("a database two or more versions behind reaches the current version in one start, with each migration applied once and in order", async (t) => {
   const directory = privateDataDirectory(t);

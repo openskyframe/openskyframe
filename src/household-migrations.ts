@@ -10,6 +10,14 @@ export const householdApplicationId = 0x4f534b46;
  * One numbered, permanent change that takes the household database from one schema version to the next. It runs
  * inside a transaction that the registry opens and commits, so it neither begins nor commits one. Once it has
  * been merged it never changes: a later change is a migration with the next number.
+ *
+ * A migration cannot rebuild a table that other tables refer to in the usual way (create the new table, copy the
+ * rows, drop the old table, rename the new one). Foreign keys are enforced while it runs, and
+ * `PRAGMA foreign_keys = OFF` does nothing inside a transaction, so dropping the old table deletes its rows first
+ * and every `ON DELETE CASCADE` on them fires: dropping the events table that way deletes every recurrence
+ * exception, silently, and the foreign key check still passes because no row is left to break one. A migration
+ * that needs such a rebuild has to keep the referring rows itself, by copying them aside and writing them back,
+ * and its test has to count them before and after.
  */
 export interface Migration {
   number: number;
@@ -139,12 +147,13 @@ function holds(database: DatabaseSync, which = "") {
  * header. A database is taken for a household database when it carries the application identifier, when it has no
  * version and nothing in it, which is a new one, or when it has no version and the household table, which is one
  * from before schema versions: any other is refused, and so is one at a higher schema version than the
- * migrations reach. Neither refusal writes to the file.
+ * migrations reach, or below zero. No refusal writes to the file.
  *
  * Each migration the database lacks runs in an immediate transaction of its own that also sets the schema
  * version, and that commits only when no row breaks a foreign key. One that fails is rolled back, the database
  * stays at the schema version before it, and the error names the migration and carries no row: what was thrown
- * is the error's cause.
+ * is the error's cause. A transaction that cannot begin, because another connection holds the database past the
+ * wait, fails the same way.
  */
 export function migrateHouseholdDatabase(database: DatabaseSync, migrations: readonly Migration[] = householdMigrations) {
   if (migrations.some(({ number }, index) => number !== index + 1)) {
@@ -160,6 +169,9 @@ export function migrateHouseholdDatabase(database: DatabaseSync, migrations: rea
   const supported = migrations.length;
   for (;;) {
     const schemaVersion = headerField(database, "user_version");
+    if (schemaVersion < 0) {
+      throw new Error(`The household database is at schema version ${schemaVersion}, which no version of OpenSkyframe gives one.`);
+    }
     if (schemaVersion > supported) {
       throw new Error(`The household database is at schema version ${schemaVersion}, and this version of OpenSkyframe supports `
         + `schema version ${supported} at most. Start the version of OpenSkyframe that last opened it, or a later one.`);
@@ -167,8 +179,8 @@ export function migrateHouseholdDatabase(database: DatabaseSync, migrations: rea
     if (schemaVersion === supported) return;
 
     const { number, name, change } = migrations[schemaVersion];
-    database.exec("BEGIN IMMEDIATE");
     try {
+      database.exec("BEGIN IMMEDIATE");
       // Another server may have applied it while this one waited for the transaction.
       if (headerField(database, "user_version") === schemaVersion) {
         change(database);
