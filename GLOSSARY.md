@@ -101,3 +101,11 @@ A place in the **Household** meal plan for breakfast, lunch, dinner, or a snack 
 
 **Doorbell overlay**
 A temporary camera view on the **Wall display** tied to a doorbell press source that the **Administrator** has mapped to an approved camera.
+
+**Schema version**
+The number stored in the household database that says which **Migrations** it has received.
+_Avoid_: Database version, data version
+
+**Migration**
+One numbered, permanent change that takes the household database from one **Schema version** to the next.
+_Avoid_: Upgrade script

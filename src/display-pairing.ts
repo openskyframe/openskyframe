@@ -4,15 +4,6 @@ import type { DatabaseSync } from "node:sqlite";
 export const pairingDurationMinutes = 5;
 
 export function prepareDisplayPairing(database: DatabaseSync) {
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS wall_display (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      credential_hash TEXT NOT NULL UNIQUE,
-      pairing_code TEXT UNIQUE,
-      pairing_expires_at INTEGER,
-      CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
-    ) STRICT;
-  `);
   const prune = database.prepare("DELETE FROM wall_display WHERE pairing_expires_at <= ?");
   const insert = database.prepare(`
     INSERT INTO wall_display (credential_hash, pairing_code, pairing_expires_at)

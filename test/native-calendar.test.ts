@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { householdPeriod, occurrencesIn, type RecurrenceRule } from "../src/event-timing.ts";
+import { migrateHouseholdDatabase } from "../src/household-migrations.ts";
 import { prepareNativeCalendar, type NativeEvent } from "../src/native-calendar.ts";
 
 function nativeCalendarFixture(t: TestContext) {
   // Opened as the household store opens the household's database: with foreign keys enforced.
   const database = new DatabaseSync(":memory:", { enableForeignKeyConstraints: true });
   t.after(() => database.close());
+  migrateHouseholdDatabase(database);
   const nativeCalendar = prepareNativeCalendar(database);
   function store(id: string, kind: NativeEvent["kind"], startsAt: string, endsAt: string, recurrence?: RecurrenceRule, eventTimezone = "America/Chicago") {
     const timezone = kind === "timed" ? eventTimezone : null;
@@ -173,10 +175,12 @@ test("a repeat of the request that created a series is the same series, and the 
 });
 
 test("events stored before series existed are read back unchanged, as single events", (t) => {
-  // The events table as it was before this work: no column of a recurrence rule.
+  // The events table as it was before this work: no column of a recurrence rule. A database from before schema
+  // versions is known by its household table.
   const database = new DatabaseSync(":memory:");
   t.after(() => database.close());
   database.exec(`
+    CREATE TABLE household (singleton INTEGER PRIMARY KEY CHECK (singleton = 1)) STRICT;
     CREATE TABLE native_calendar_events (
       id TEXT PRIMARY KEY,
       kind TEXT NOT NULL CHECK (kind IN ('timed', 'all-day')),
@@ -195,9 +199,10 @@ test("events stored before series existed are read back unchanged, as single eve
   `);
   const before = database.prepare("SELECT id, kind, starts_at, ends_at, title, notes, location, timezone, revision FROM native_calendar_events ORDER BY id").all();
 
+  migrateHouseholdDatabase(database);
   const nativeCalendar = prepareNativeCalendar(database);
   // Opening the same household again changes nothing more.
-  prepareNativeCalendar(database);
+  migrateHouseholdDatabase(database);
 
   assert.deepEqual(database.prepare("SELECT id, kind, starts_at, ends_at, title, notes, location, timezone, revision FROM native_calendar_events ORDER BY id").all(), before);
   assert.deepEqual(nativeCalendar.findEvent("dentist"), {
@@ -553,17 +558,20 @@ test("a busy-only native calendar answers a period with a changed occurrence's s
 test("a household stored before recurrence exceptions existed is opened with its series as they were, and none has an exception", (t) => {
   const database = new DatabaseSync(":memory:");
   t.after(() => database.close());
+  migrateHouseholdDatabase(database);
   const before = prepareNativeCalendar(database);
   assert.ok(before.createEvent({
     id: "lesson", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z", title: "Lesson", notes: "", location: "",
     timezone: "America/Chicago", recurrence: rule("weekly"),
   }));
-  database.exec("DROP TABLE native_calendar_recurrence_exceptions");
+  // As it was then: without the table, and from before schema versions.
+  database.exec("DROP TABLE native_calendar_recurrence_exceptions; PRAGMA user_version = 0; PRAGMA application_id = 0");
   const stored = before.findEvent("lesson");
 
+  migrateHouseholdDatabase(database);
   const nativeCalendar = prepareNativeCalendar(database);
   // Opening the same household again changes nothing more.
-  prepareNativeCalendar(database);
+  migrateHouseholdDatabase(database);
 
   assert.deepEqual(nativeCalendar.findEvent("lesson"), stored);
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);

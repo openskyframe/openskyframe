@@ -1,7 +1,8 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import * as sqlite from "node:sqlite";
 import { prepareDisplayPairing } from "./display-pairing.ts";
+import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import type { Period } from "./event-timing.ts";
 import { prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent } from "./native-calendar.ts";
 
@@ -10,7 +11,25 @@ interface Household {
   timezone: string;
 }
 
-export function openHouseholdStore(directory: string) {
+/**
+ * Fails, in plain words, on a runtime whose database module lacks the online backup function, which copies the
+ * household database while the server uses it.
+ */
+export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
+  if (typeof runtime.backup !== "function") {
+    throw new Error(`Node.js ${process.versions.node} does not offer SQLite's online backup function, which OpenSkyframe needs. `
+      + "Use Node.js 24 LTS, or Node.js 22.18 at the least.");
+  }
+}
+
+/**
+ * Opens the household database of a data directory: checks the runtime and the file, brings the database to the
+ * current schema version with the migrations it lacks, and only then prepares the statements of the modules built
+ * on it, which create and alter nothing themselves. A test stands in for a later build of the server by bringing
+ * that build's migrations.
+ */
+export function openHouseholdStore(directory: string, { migrations = householdMigrations }: { migrations?: readonly Migration[] } = {}) {
+  requireOnlineBackup();
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const dataDirectory = lstatSync(directory);
   if (!dataDirectory.isDirectory() || (dataDirectory.mode & 0o077) !== 0) {
@@ -30,17 +49,10 @@ export function openHouseholdStore(directory: string) {
 
   // Foreign keys are enforced, and said to be: deleting a series removes its recurrence exceptions by the cascade
   // the native calendar declares on them, which a database that does not enforce foreign keys would leave behind.
-  const database = new DatabaseSync(path, { enableForeignKeyConstraints: true });
+  const database = new sqlite.DatabaseSync(path, { enableForeignKeyConstraints: true });
   try {
-    database.exec(`
-      PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS household (
-        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-        administrator_hash TEXT NOT NULL,
-        administrator_salt TEXT NOT NULL,
-        timezone TEXT NOT NULL
-      ) STRICT;
-    `);
+    database.exec("PRAGMA busy_timeout = 5000");
+    migrateHouseholdDatabase(database, migrations);
     const read = database.prepare("SELECT administrator_hash, administrator_salt, timezone FROM household WHERE singleton = 1");
     const claim = database.prepare(`
       INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone)
