@@ -76,7 +76,8 @@ export const wallFormFields = {
   // Hidden fields of the pages about a series: the date that identifies the occurrence the page was reached from,
   // which the scripts send with their snapshot request, and what the change reaches, which is `occurrence` on the
   // occurrence form and the occurrence cancellation and `series` on the series form, the review page and the
-  // series deletion confirmation. The scripts leave a form whose scope is `series` for the browser to send.
+  // series deletion confirmation. The scripts leave a form whose scope is `series` for the browser to send, and
+  // send that scope with its snapshot request.
   occurrence: "occurrence",
   scope: "scope",
   // The event type control of the add and edit forms, which decides the timing fields that are shown.

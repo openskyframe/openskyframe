@@ -68,7 +68,8 @@ const hour = 60 * 60 * 1000;
 const datePattern = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 const localTimePattern = /^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
-function isCalendarDate(value: string) {
+/** Whether a value is a calendar date as an address or a form writes one: YYYY-MM-DD, on a day that exists. */
+export function isCalendarDate(value: string) {
   if (!datePattern.test(value)) return false;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;

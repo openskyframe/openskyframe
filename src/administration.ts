@@ -12,9 +12,9 @@ import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-mark
 import {
   editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage, occurrenceFields, readEventFields,
   savedEventFields, seriesDeletionPage, seriesReviewPage, validateEvent, wallEventDeletionPage, wallEventDetailsPage,
-  type EventView, type OccurrenceView,
+  type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
-import { occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
+import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import { openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
@@ -296,8 +296,6 @@ export function openAdministration({ directory, origin, now = Date.now, password
 
   type WallEventAccess = ReturnType<typeof store.readWallEvent>;
   type StoredWallEvent = Exclude<WallEventAccess, { status: "unpaired" | "restricted" }>;
-  /** A visible series is read with the occurrence that was asked about. A single event has none. */
-  type ReadableWallEvent = StoredWallEvent & { occurrence?: EventView["occurrence"] };
 
   /**
    * What was asked about, given the occurrence date the request named. A series is asked about one occurrence at
@@ -311,6 +309,29 @@ export function openAdministration({ directory, origin, now = Date.now, password
       ? { ...access, occurrence: { date: date ?? "", ...occurrence } }
       : { status: "missing", canEdit: access.canEdit } as const;
   }
+
+  /**
+   * Whether a request about an entire series reaches the series. Its page was reached from an occurrence, whose
+   * date its address carries, and the series does not depend on that occurrence: it may have been cancelled or
+   * moved since, or an edit of the series may have left its date without one. So any calendar date reaches the
+   * series, and what is not one names no page there is. Neither does an address without a date, with one exception:
+   * the form that makes a single event repeat has none, and when the event has become a series since that form was
+   * opened, the form is out of date, not without its event.
+   */
+  function reachesSeries(occurrenceDate: string | null, outOfDateRepeatForm: boolean) {
+    return occurrenceDate === null ? outOfDateRepeatForm : isCalendarDate(occurrenceDate);
+  }
+
+  /** The date that identifies a series' first occurrence: its start date in the event timezone. */
+  function firstOccurrenceDate(event: EventView["event"], householdTimezone: string) {
+    return eventTimingFields(event, event.timezone ?? householdTimezone).date;
+  }
+
+  /** What a request names exactly once, and nothing when it names it more than once or not at all. */
+  function namedOnce(values: string[]) {
+    return values.length === 1 ? values[0] : null;
+  }
+
   type WallEventChange = ReturnType<typeof store.updateWallEvent>;
 
   interface SavedEventRequest {
@@ -332,16 +353,15 @@ export function openAdministration({ directory, origin, now = Date.now, password
 
   async function openSavedWallEvent(
     request: Request, url: URL, display: string, timezone: string,
-    respond: (opened: SavedEventRequest, access: ReadableWallEvent) => Response | Promise<Response>,
+    respond: (opened: SavedEventRequest, access: StoredWallEvent) => Response | Promise<Response>,
   ) {
     const month = calendarMonth(url.searchParams.get("month"), calendarDateFormat(timezone).format(new Date()));
     const id = url.searchParams.get("event") ?? "";
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const acceptsJson = request.headers.get("accept") === "application/json";
     const occurrenceDate = url.searchParams.get(occurrenceParameter);
-    const scopes = form ? form.getAll(wallFormFields.scope) : url.searchParams.getAll(scopeParameter);
-    const scope = scopes.length === 1 ? scopes[0] : null;
-    const access = withOccurrence(store.readWallEvent(display, id, occurrenceDate), occurrenceDate);
+    const scope = namedOnce(form ? form.getAll(wallFormFields.scope) : url.searchParams.getAll(scopeParameter));
+    const access = store.readWallEvent(display, id, occurrenceDate);
     if (access.status === "unpaired") return form ? restrictedEvent(month) : redirect(wallPairingPath);
     if (access.status === "restricted") return restrictedEvent(month);
     return respond({
@@ -353,11 +373,19 @@ export function openAdministration({ directory, origin, now = Date.now, password
     }, access);
   }
 
-  function showWallEvent(opened: SavedEventRequest, access: ReadableWallEvent) {
+  function showWallEvent(opened: SavedEventRequest, access: StoredWallEvent) {
     const { timezone, month } = opened;
-    return access.status === "visible"
-      ? wallHtml(wallEventDetailsPage({ event: access.event, householdTimezone: timezone, month, occurrence: access.occurrence }, access.canEdit))
-      : missingEvent(month, { ...opened, scope: null });
+    if (access.status === "visible") {
+      // A series is shown one occurrence at a time. A single event is its own occurrence, and no date identifies it.
+      const date = opened.occurrenceDate ?? "";
+      const occurrence = occurrenceOn(access.event, date);
+      if (!access.event.recurrence || occurrence) {
+        return wallHtml(wallEventDetailsPage({
+          event: access.event, householdTimezone: timezone, month, occurrence: occurrence && { date, ...occurrence },
+        }, access.canEdit));
+      }
+    }
+    return missingEvent(month, { ...opened, scope: null });
   }
 
   type Responder<View> = (opened: SavedEventRequest, current: View) => Response | Promise<Response>;
@@ -369,29 +397,43 @@ export function openAdministration({ directory, origin, now = Date.now, password
    * asks for the administrator password. A request about an occurrence that names neither asks about nothing there
    * is, and is answered as missing.
    *
+   * The occurrence's own page is there while the series has that occurrence. The page about the entire series is
+   * there while the series is, whatever has become of the occurrence it was reached from: a change to that
+   * occurrence makes its form out of date like a change to any other, and the form keeps its draft.
+   *
    * A single event is its own occurrence. Whatever scope a request about one names is ignored, except where the
    * route can make a single event a series: there exactly `series` reaches the same page a series' does.
    */
   function changingWallEvent(
-    respond: Responder<EventView>, respondForOccurrence: Responder<OccurrenceView>, respondForSeries: Responder<EventView>,
+    respond: Responder<EventView>, respondForOccurrence: Responder<OccurrenceView>, respondForSeries: Responder<SeriesView>,
     { makesSeries = false } = {},
   ) {
-    return (opened: SavedEventRequest, access: ReadableWallEvent) => {
-      const { timezone, month } = opened;
+    return (opened: SavedEventRequest, access: StoredWallEvent) => {
+      const { timezone, month, occurrenceDate, scope, form } = opened;
       if (!access.canEdit) return readOnlyCalendar(month);
       if (access.status === "missing") return missingEvent(month, opened);
-      const current = { event: access.event, householdTimezone: timezone, month };
-      if (!access.occurrence) {
-        return makesSeries && opened.scope === changeScopes.series ? respondForSeries(opened, current) : respond(opened, current);
+      const { event } = access;
+      const current = { event, householdTimezone: timezone, month };
+      if (!event.recurrence) {
+        return makesSeries && scope === changeScopes.series ? respondForSeries(opened, current) : respond(opened, current);
       }
-      if (opened.scope === changeScopes.occurrence) return respondForOccurrence(opened, { ...current, occurrence: access.occurrence });
-      if (opened.scope === changeScopes.series) return respondForSeries(opened, { ...current, occurrence: access.occurrence });
+      if (scope === changeScopes.occurrence) {
+        const date = occurrenceDate ?? "";
+        const occurrence = occurrenceOn(event, date);
+        if (occurrence) return respondForOccurrence(opened, { ...current, occurrence: { date, ...occurrence } });
+      }
+      if (scope === changeScopes.series) {
+        const outOfDateRepeatForm = makesSeries && form !== undefined && form.get(wallFormFields.revision) !== event.revision;
+        if (reachesSeries(occurrenceDate, outOfDateRepeatForm)) {
+          return respondForSeries(opened, occurrenceDate === null ? current : { ...current, occurrence: { date: occurrenceDate } });
+        }
+      }
       return missingEvent(month, opened);
     };
   }
 
   // The response to a change the store did not apply, given how this route shows an event that changed since it was read.
-  function refusedChange(result: WallEventChange, current: EventView, staleRevision: (current: EventView) => Response) {
+  function refusedChange<View extends SeriesView>(result: WallEventChange, current: View, staleRevision: (current: View) => Response) {
     if (result.status === "denied") return readOnlyCalendar(current.month);
     if (result.status === "missing") return missingEvent(current.month, { occurrenceDate: null, scope: current.event.recurrence ? changeScopes.series : null });
     if (result.status === "stale") return staleRevision({ ...current, event: result.event });
@@ -463,11 +505,11 @@ export function openAdministration({ directory, origin, now = Date.now, password
    * Deletes an entire series with all its recurrence exceptions, which needs the administrator password. The
    * password is checked last, on a confirmation that is not out of date.
    */
-  const deleteWallSeries = async (opened: SavedEventRequest, current: EventView) => {
+  const deleteWallSeries = async (opened: SavedEventRequest, current: SeriesView) => {
     const { display, id, month, form, respondWithReceipt } = opened;
     if (!form) return wallHtml(seriesDeletionPage(current));
     const revision = form.get(wallFormFields.revision) ?? "";
-    const staleRevision = (changed: EventView) => wallHtml(seriesDeletionPage(changed, {
+    const staleRevision = (changed: SeriesView) => wallHtml(seriesDeletionPage(changed, {
       error: "Another wall display changed this series. Review the current series before confirming deletion.",
     }), 409);
     if (revision !== current.event.revision) return staleRevision(current);
@@ -484,7 +526,7 @@ export function openAdministration({ directory, origin, now = Date.now, password
    * exceptions unmatched and has not been reviewed, and then the post that would save. So a password posted with
    * anything but the saving post is neither checked nor counted, and is dropped with the request.
    */
-  const editWallSeries = async (opened: SavedEventRequest, current: EventView) => {
+  const editWallSeries = async (opened: SavedEventRequest, current: SeriesView) => {
     const { display, timezone, month, form, respondWithReceipt } = opened;
     const { event } = current;
     if (!supportsEventEditing(event)) return editingUnavailable(month);
@@ -492,11 +534,17 @@ export function openAdministration({ directory, origin, now = Date.now, password
 
     const fields = readEventFields(form, timezone);
     const revision = form.get(wallFormFields.revision) ?? "";
-    const subject = event.recurrence ? "series" : "event";
-    const staleRevision = (changed: EventView) => wallHtml(editSeriesPage(fields, changed, {
-      error: `Another wall display changed this ${subject}. Review the current ${subject} before saving your changes.`,
-      showCurrent: true,
-    }), 409);
+    const staleRevision = (changed: SeriesView) => {
+      const subject = changed.event.recurrence ? "series" : "event";
+      // The form that makes a single event repeat names no occurrence. When the event has become a series, what is
+      // shown is its series form, reached from the series' first occurrence.
+      const reached = changed.event.recurrence && !changed.occurrence
+        ? { ...changed, occurrence: { date: firstOccurrenceDate(changed.event, timezone) } } : changed;
+      return wallHtml(editSeriesPage(fields, reached, {
+        error: `Another wall display changed this ${subject}. Review the current ${subject} before saving your changes.`,
+        showCurrent: true,
+      }), 409);
+    };
     if (revision !== event.revision) return staleRevision(current);
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
@@ -596,9 +644,17 @@ export function openAdministration({ directory, origin, now = Date.now, password
       }
       const { calendar } = view;
       if (refreshingSnapshot) {
-        const event = view.event && withOccurrence(view.event, occurrenceDate);
+        // A page about an entire series says so, and is told about the series: the occurrence it was reached from
+        // may be gone. Every other page about a series is told about its occurrence.
+        const heldRevision = url.searchParams.get("revision");
+        const asked = view.event;
+        const aboutSeries = asked?.status === "visible" && asked.event.recurrence !== undefined
+          && namedOnce(url.searchParams.getAll(scopeParameter)) === changeScopes.series;
+        const event = !aboutSeries ? asked && withOccurrence(asked, occurrenceDate)
+          : reachesSeries(occurrenceDate, heldRevision !== asked.event.revision) ? asked
+          : { status: "missing", canEdit: asked.canEdit } as const;
         const eventState: SnapshotEventState | undefined = event?.status === "visible"
-          ? event.event.revision === url.searchParams.get("revision") ? "current" : "changed"
+          ? event.event.revision === heldRevision ? "current" : "changed"
           : event?.status;
         const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar);
         const reply: SnapshotReply = {

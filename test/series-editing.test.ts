@@ -678,6 +678,148 @@ test("a series form opened before another wall display changed one occurrence is
   assert.deepEqual(storedExceptions(directory), []);
 });
 
+test("a series form, the review of its edit and a series deletion confirmation, each opened from an occurrence that another wall display then cancelled, are refused as stale when posted and not as missing: each reply shows the draft or the confirmation with the current state, nothing is stored, and the pages open again at the same address", async (t) => {
+  const household = await seriesHousehold(t);
+  const { send, post, wall, pairWall, openSeriesForm, addresses, open, directory } = household;
+  const otherWall = await pairWall();
+  await household.cancelOccurrence("2027-06-21");
+  // All three are opened from the occurrence of June 14.
+  const { path, fields } = await openSeriesForm("2027-06-14");
+  const deletion = await open(addresses(lesson, "2027-06-14").seriesDeletion);
+  const draft = withFields(fields, { title: "My stale draft", location: "Library", weekdays: ["thursday"], password });
+  const reviewing = await post(path, draft, wall);
+  assert.equal(reviewing.status, 428);
+  const review = postedBy(await reviewing.text());
+  assert.deepEqual(fieldValues(review.fields, "reviewed"), ["2027-06-21"]);
+
+  // Another wall display cancels that very occurrence.
+  await household.cancelOccurrence("2027-06-14", otherWall);
+  assert.equal((await send(addresses(lesson, "2027-06-14").details, wall)).status, 404);
+  const stored = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
+  const staleMessage = /<p class="error" role="alert" data-mutation-error>Another wall display changed this series\. Review the current series before saving your changes\.<\/p>/;
+  const currentSeries = /<div data-reviewed-event>\s*<h2>Current series<\/h2>\s*<p><strong>Piano lesson<\/strong><\/p>\s*<p>Native calendar<\/p>\s*<p>First occurrence: Jun 10, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)<\/p>\s*<p>Every week on Monday and Thursday, until June 30, 2027<\/p>/;
+
+  let shown: ReturnType<typeof postedBy> | undefined;
+  for (const [about, posted] of [["the series form", draft], ["the review", withFields(review.fields, { password })]] as const) {
+    const refused = await post(path, posted, wall);
+    assert.equal(refused.status, 409, about);
+    const page = await refused.text();
+    assert.match(page, /<h1>Edit entire series<\/h1>/, about);
+    assert.match(page, staleMessage, about);
+    assert.match(page, currentSeries, about);
+    // The draft as typed, at the same address, with the series' revision now and an empty password field.
+    shown = postedBy(page);
+    assert.equal(shown.path, path, about);
+    assert.deepEqual(draftOf(shown.fields).filter(([name]) => name !== "revision"), draftOf(draft).filter(([name]) => name !== "revision"), about);
+    assert.notDeepEqual(fieldValues(shown.fields, "revision"), fieldValues(fields, "revision"), about);
+    assertPasswordFieldIsEmpty(page);
+    assert.ok(!page.includes(password), about);
+    assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, stored, about);
+  }
+  assert.ok(shown);
+
+  const staleDeletion = await post(deletion.path, withFields(deletion.fields, { password }), wall);
+  assert.equal(staleDeletion.status, 409);
+  const confirmation = await staleDeletion.text();
+  assert.match(confirmation, /<h1>Delete entire series<\/h1>/);
+  assert.match(confirmation, /<p class="error" role="alert" data-mutation-error>Another wall display changed this series\. Review the current series before confirming deletion\.<\/p>/);
+  assert.match(confirmation, /<h2>Piano lesson<\/h2>/);
+  assert.equal(postedBy(confirmation).path, deletion.path);
+  assert.deepEqual(fieldValues(postedBy(confirmation).fields, "revision"), fieldValues(shown.fields, "revision"));
+  assertPasswordFieldIsEmpty(confirmation);
+  assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, stored);
+
+  // Both pages open again from the cancelled occurrence, and from a date the series has no occurrence on.
+  for (const date of ["2027-06-14", "2027-06-15"]) {
+    assert.match((await open(addresses(lesson, date).seriesForm)).page, /<h1>Edit entire series<\/h1>/, date);
+    assert.match((await open(addresses(lesson, date).seriesDeletion)).page, /<h1>Delete entire series<\/h1>/, date);
+  }
+  // The reviewed draft, posted at the series' revision now, is reviewed and stored: both cancelled Mondays are unmatched.
+  const again = await post(shown.path, withFields(shown.fields, { password }), wall);
+  assert.equal(again.status, 428);
+  const confirmed = postedBy(await again.text());
+  assert.deepEqual(fieldValues(confirmed.fields, "reviewed"), ["2027-06-14,2027-06-21"]);
+  assert.equal((await post(confirmed.path, withFields(confirmed.fields, { password }), wall)).status, 303);
+  assert.equal(lessonRow(directory)?.title, "My stale draft");
+  assert.deepEqual(storedExceptions(directory), []);
+});
+
+test("a \"Make this repeat\" form opened before another wall display made the event a series is refused as stale when posted and not as missing: the reply shows the draft and the current series, nothing is stored, and the reviewed draft is then saved", async (t) => {
+  const household = await seriesHousehold(t);
+  const { send, post, wall, pairWall, addresses, open, directory } = household;
+  const otherWall = await pairWall();
+  const makeRepeat = await open(addresses(picnic, undefined, "2027-05").seriesForm);
+  const draft = withFields(makeRepeat.fields, { title: "Family picnic, every month", repeats: "monthly", notes: "Bring two blankets", password });
+
+  const elsewhere = await open(addresses(picnic, undefined, "2027-05").seriesForm, otherWall);
+  assert.equal((await post(elsewhere.path, withFields(elsewhere.fields, { repeats: "yearly", password }), otherWall)).status, 303);
+  const stored = storedEvents(directory);
+  const refused = await post(makeRepeat.path, draft, wall);
+
+  assert.equal(refused.status, 409);
+  const page = await refused.text();
+  assert.match(page, /<h1>Edit entire series<\/h1>/);
+  assert.match(page, /<p class="error" role="alert" data-mutation-error>Another wall display changed this series\. Review the current series before saving your changes\.<\/p>/);
+  assert.match(page, /<div data-reviewed-event>\s*<h2>Current series<\/h2>\s*<p><strong>Family picnic<\/strong><\/p>\s*<p>Native calendar<\/p>\s*<p>First occurrence: May 14, 2027 · All day<\/p>\s*<p>Every year on May 14<\/p>/);
+  const shown = postedBy(page);
+  const withoutAddress = (fields: Fields) => draftOf(fields).filter(([name]) => name !== "revision" && name !== "occurrence");
+  assert.deepEqual(withoutAddress(shown.fields), withoutAddress(draft));
+  assertPasswordFieldIsEmpty(page);
+  assert.ok(!page.includes(password));
+  assert.deepEqual(storedEvents(directory), stored);
+  // The form is now the series form, reached from the series' first occurrence.
+  assert.equal(shown.path, addresses(picnic, "2027-05-14", "2027-05").seriesForm);
+  assert.deepEqual(fieldValues(shown.fields, "occurrence"), ["2027-05-14"]);
+  // A link to the series without an occurrence stays missing, and so does a post at the series' revision now.
+  assert.equal((await send(makeRepeat.path, wall)).status, 404);
+  const unaddressed = await post(makeRepeat.path, withFields(shown.fields, { occurrence: undefined, password }), wall);
+  assert.equal(unaddressed.status, 404);
+  assert.match(await unaddressed.text(), /<h1>Series no longer available<\/h1>/);
+  assert.deepEqual(storedEvents(directory), stored);
+
+  assert.equal((await post(shown.path, withFields(shown.fields, { password }), wall)).status, 303);
+  assert.equal(storedEvents(directory).find(({ id }) => id === picnic)?.recurrence_frequency, "monthly");
+  assert.equal(storedEvents(directory).find(({ id }) => id === picnic)?.title, "Family picnic, every month");
+});
+
+test("a snapshot request from an open series page is answered changed, not missing, after the occurrence in its address was cancelled, current at the series' revision now, and missing only when its address names no date or the series no longer exists; from a \"Make this repeat\" form it is answered changed once the event is a series", async (t) => {
+  const household = await seriesHousehold(t);
+  const { send, post, wall, addresses, open } = household;
+  const ask = async (query: string, id = lesson, month = "2027-06") =>
+    JSON.parse(await (await send(`/wall/snapshot?event=${id}&month=${month}${query}`, wall)).text()).eventState;
+  const revisionOf = async (path: string) => fieldValues((await open(path)).fields, "revision")[0];
+  const opened = await revisionOf(addresses(lesson, "2027-06-14").seriesForm);
+  const picnicForm = await open(addresses(picnic, undefined, "2027-05").seriesForm);
+  const picnicOpened = fieldValues(picnicForm.fields, "revision")[0];
+  assert.equal(await ask(`&occurrence=2027-06-14&revision=${opened}&scope=series`), "current");
+  assert.equal(await ask(`&revision=${picnicOpened}&scope=series`, picnic, "2027-05"), "current");
+
+  await household.cancelOccurrence("2027-06-14");
+  const now = await revisionOf(addresses(lesson, "2027-06-24").seriesForm);
+
+  assert.equal(await ask(`&occurrence=2027-06-14&revision=${opened}&scope=series`), "changed");
+  assert.equal(await ask(`&occurrence=2027-06-14&revision=${now}&scope=series`), "current");
+  // A date the series has no occurrence on is no different: the page is about the series.
+  assert.equal(await ask(`&occurrence=2027-06-15&revision=${now}&scope=series`), "current");
+  // An occurrence page of the cancelled occurrence is told it is missing, as before.
+  assert.equal(await ask(`&occurrence=2027-06-14&revision=${opened}`), "missing");
+  assert.equal(await ask(`&occurrence=2027-06-14&revision=${opened}&scope=occurrence`), "missing");
+  // No date, or what is not one, names no page about the series.
+  for (const occurrence of ["&occurrence=", "&occurrence=2027-6-14", "&occurrence=2027-02-30", "&occurrence=tomorrow", ""]) {
+    assert.equal(await ask(`${occurrence}&revision=${now}&scope=series`), "missing", occurrence);
+  }
+  for (const occurrence of ["&occurrence=", "&occurrence=2027-6-14"]) assert.equal(await ask(`${occurrence}&revision=${opened}&scope=series`), "missing", occurrence);
+
+  // The picnic becomes a series: the form that was opened to make it repeat is out of date, not without its event.
+  assert.equal((await post(picnicForm.path, withFields(picnicForm.fields, { repeats: "yearly", password }), wall)).status, 303);
+  assert.equal(await ask(`&revision=${picnicOpened}&scope=series`, picnic, "2027-05"), "changed");
+  assert.equal(await ask(`&revision=${picnicOpened}`, picnic, "2027-05"), "missing");
+
+  const deletion = await open(addresses(lesson, "2027-06-24").seriesDeletion);
+  assert.equal((await post(deletion.path, withFields(deletion.fields, { password }), wall)).status, 303);
+  assert.equal(await ask(`&occurrence=2027-06-14&revision=${now}&scope=series`), "missing");
+});
+
 test("a snapshot request from an open occurrence page is answered changed after a series edit, and missing when the edit removed that occurrence's exception as unmatched or the series was deleted, with the keys and version the reply had", async (t) => {
   const household = await lessonWithExceptions(t);
   const { send, post, wall, addresses, open } = household;
@@ -757,14 +899,14 @@ test("the password does not appear in the snapshot reply or anywhere in a page r
   assert.ok(!JSON.stringify([storedEvents(directory), storedExceptions(directory)]).includes(password));
 });
 
-test("a request about an entire series is answered as missing when the occurrence it was reached from is not one, and a missing page names what was asked about: the series, the occurrence, or the event", async (t) => {
+test("a request about an entire series is answered as missing when its address names no occurrence date, or names what is not a date, and a missing page names what was asked about: the series, the occurrence, or the event", async (t) => {
   const household = await lessonWithExceptions(t);
   const { send, post, wall, addresses, open, directory } = household;
   const before = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
   const { fields } = await household.openSeriesForm("2027-06-24");
 
-  // June 15 is no date of the series, and June 21 was cancelled.
-  for (const date of ["2027-06-15", "2027-06-21"]) {
+  // No date at all, an empty one, and four that are not calendar dates.
+  for (const date of [undefined, "", "2027-6-14", "2027-02-30", "2027-06-14T16:00", "tomorrow"]) {
     for (const path of [addresses(lesson, date).seriesForm, addresses(lesson, date).seriesDeletion]) {
       const opened = await send(path, wall);
       assert.equal(opened.status, 404, path);
@@ -773,6 +915,9 @@ test("a request about an entire series is answered as missing when the occurrenc
       assert.equal(posted.status, 404, path);
       assert.match(await posted.text(), /<h1>Series no longer available<\/h1>/, path);
     }
+  }
+  // June 15 is no date of the series, and June 21 was cancelled: neither has an occurrence to show or to change.
+  for (const date of ["2027-06-15", "2027-06-21"]) {
     for (const path of [addresses(lesson, date).details, addresses(lesson, date).occurrenceForm, addresses(lesson, date).occurrenceCancellation]) {
       const opened = await send(path, wall);
       assert.equal(opened.status, 404, path);

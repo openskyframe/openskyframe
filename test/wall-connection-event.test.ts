@@ -710,7 +710,9 @@ test("the series deletion confirmation is sent by the browser as an ordinary for
 
   assert.equal(current.form.nativeSubmissions, 1);
   assert.deepEqual(current.deletionRequests(), []);
-  assert.deepEqual(current.snapshotRequests().map((request) => request.url), [occurrenceSnapshot("revision-1"), occurrenceSnapshot("revision-1")]);
+  // It asks about the entire series: the occurrence it was reached from may be cancelled, and the series still be there.
+  const seriesSnapshot = occurrenceSnapshot("revision-1") + "&scope=series";
+  assert.deepEqual(current.snapshotRequests().map((request) => request.url), [seriesSnapshot, seriesSnapshot]);
   for (const request of current.network.requests) assert.doesNotMatch(request.url + String(request.form), /password|typed at the wall display/);
   assert.doesNotMatch(JSON.stringify([current.display.snapshots.lastKept(), ...current.display.storage.entries]), /typed at the wall display/);
 

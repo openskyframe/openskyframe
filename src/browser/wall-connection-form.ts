@@ -2,7 +2,7 @@
 // form shows about the connection and the event, whether its button can be pressed, and how its change is sent.
 // The draft stays as the household typed it throughout.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
-import { changeScopes, occurrenceParameter, wallCalendarUrl } from "./wall-addresses.ts";
+import { changeScopes, occurrenceParameter, scopeParameter, wallCalendarUrl } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
@@ -58,9 +58,11 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       if (view.event === undefined) return { month: view.month };
       // The form holds a newer revision once the household has reviewed a stale change. A form about one
       // occurrence of a series asks about that occurrence: the series' one revision changes with any of them.
+      // A form about an entire series says that it is: its series is there whatever became of that occurrence.
       return {
         month: view.month, event: view.event, revision: String(view.read().revision),
         ...(view.occurrence === undefined ? {} : { [occurrenceParameter]: view.occurrence }),
+        ...(view.scope === changeScopes.series ? { [scopeParameter]: view.scope } : {}),
       };
     },
     afterReply(reply) {

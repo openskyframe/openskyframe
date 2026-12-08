@@ -50,7 +50,9 @@ export const occurrenceParameter = "occurrence";
 
 /**
  * The query parameter by which the addresses of "Edit this occurrence" and "Edit entire series" differ, and those
- * of the delete pair: what a change to a series reaches. A form posts the same word in its `scope` field.
+ * of the delete pair: what a change to a series reaches. A form posts the same word in its `scope` field, and a
+ * page about an entire series sends `series` with its snapshot request, which is then answered about the series
+ * and not about the occurrence the page was reached from.
  */
 export const scopeParameter = "scope";
 export const changeScopes = { occurrence: "occurrence", series: "series" } as const;

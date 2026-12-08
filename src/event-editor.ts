@@ -128,6 +128,13 @@ export interface EventView {
 /** A view of one occurrence of a series. */
 export type OccurrenceView = EventView & { occurrence: NonNullable<EventView["occurrence"]> };
 
+/**
+ * A view of an entire series, or of a single event that is to repeat. Of the occurrence its page was reached from
+ * it holds the date alone, which is in the page's address and leads back from it: the series is shown and changed
+ * whatever has become of that occurrence since.
+ */
+export type SeriesView = Omit<EventView, "occurrence"> & { occurrence?: { date: string } };
+
 /** The title, notes and location that are shown: a changed occurrence's own, and otherwise its event's. */
 function shownDetails({ event, occurrence }: EventView) {
   return occurrence?.replacement ?? event;
@@ -149,7 +156,7 @@ function eventDetails(view: EventView) {
 }
 
 /** The address of a page about what a view shows: a single event, or one occurrence of a series by its date. */
-function viewUrl(path: string, { event, month, occurrence }: EventView, scope?: keyof typeof changeScopes) {
+function viewUrl(path: string, { event, month, occurrence }: SeriesView, scope?: keyof typeof changeScopes) {
   return escapeHtml(wallEventUrl(path, event.id, month, occurrence?.date, scope));
 }
 
@@ -193,7 +200,7 @@ function mutationStatus(month: string) {
  * A form's hidden fields. A form about a series names the occurrence it was reached from and the scope of its
  * change: that occurrence, or the entire series. The form that makes a single event a series names the scope alone.
  */
-function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: EventView["occurrence"], scope?: keyof typeof changeScopes) {
+function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: SeriesView["occurrence"], scope?: keyof typeof changeScopes) {
   return `<input type="hidden" name="${wallFormFields.month}" value="${month}">
     ${event ? `<input type="hidden" name="${wallFormFields.revision}" value="${escapeHtml(event.revision)}">
     <input type="hidden" name="${wallFormFields.event}" value="${escapeHtml(event.id)}">` : ""}${occurrence ? `
@@ -277,12 +284,12 @@ export function editEventPage(fields: EventFields, editing: EventView, options: 
  * series, and it is what makes a single event repeat. Opened from an occurrence, it keeps that occurrence's date
  * in its address and leads back to it.
  */
-export function editSeriesPage(fields: EventFields, editing: EventView, options: EventEditorOptions = {}) {
+export function editSeriesPage(fields: EventFields, editing: SeriesView, options: EventEditorOptions = {}) {
   return eventEditorPage(fields, editing.month, { ...options, editing, entireSeries: true });
 }
 
 /** A series as its own pages show it: its first occurrence, its recurrence rule in words, and its details. */
-function seriesDetails({ event, householdTimezone }: EventView) {
+function seriesDetails({ event, householdTimezone }: SeriesView) {
   const rule = recurrenceRuleText(event, householdTimezone);
   const timing = escapeHtml(eventTimingText(event, householdTimezone));
   return `<p>Native calendar</p>
@@ -294,7 +301,7 @@ function seriesDetails({ event, householdTimezone }: EventView) {
 }
 
 /** The address of a page about the entire series a view shows, or of the details it was reached from. */
-function seriesUrl(path: string, view: EventView) {
+function seriesUrl(path: string, view: SeriesView) {
   return viewUrl(path, view, path === wallEventDetailsPath ? undefined : "series");
 }
 
@@ -302,7 +309,7 @@ function seriesUrl(path: string, view: EventView) {
  * The confirmation that names the series that will be removed with every one of its occurrences, and asks for the
  * administrator password that authorizes it.
  */
-export function seriesDeletionPage(view: EventView, { error }: { error?: string } = {}) {
+export function seriesDeletionPage(view: SeriesView, { error }: { error?: string } = {}) {
   const { event, month, occurrence } = view;
   return adminPage("Delete entire series", `
     ${mutationError(error)}
@@ -333,7 +340,7 @@ function carried(name: string, value: string) {
  * There is no way to keep one as an event of its own.
  */
 export function seriesReviewPage(
-  fields: EventFields, editing: EventView, unmatched: readonly NativeRecurrenceException[], { error }: { error?: string } = {},
+  fields: EventFields, editing: SeriesView, unmatched: readonly NativeRecurrenceException[], { error }: { error?: string } = {},
 ) {
   const { event, householdTimezone, month, occurrence } = editing;
   const { recurrence } = fields;
@@ -490,7 +497,7 @@ function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
 
 function eventEditorPage(
   fields: EventFields, month: string,
-  { error, showCurrent, editing, entireSeries = false }: EventEditorOptions & { editing?: EventView; entireSeries?: boolean },
+  { error, showCurrent, editing, entireSeries = false }: EventEditorOptions & { editing?: SeriesView; entireSeries?: boolean },
 ) {
   const allDay = fields.kind === "all-day";
   // The series form is reached from an occurrence, or from a single event that is to repeat, and leads back there.
@@ -504,7 +511,7 @@ function eventEditorPage(
   const current = !editing ? "" : `<div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
       ${showCurrent ? `<h2>${isSeries ? "Current series" : "Current event"}</h2>
         <p><strong>${escapeHtml(editing.event.title)}</strong></p>
-        ${entireSeries ? seriesDetails(editing) : eventDetails(editing)}` : ""}
+        ${entireSeries ? seriesDetails(editing) : eventDetails({ ...editing, occurrence: undefined })}` : ""}
     </div>`;
   return adminPage(heading, `
     <p>Native calendar</p>${entireSeries ? `

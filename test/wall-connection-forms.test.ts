@@ -1363,6 +1363,10 @@ test("the occurrence form is sent by fetch as the edit form of a single event is
 
 // --- The pages about an entire series: the series form and the review of the recurrence exceptions its edit leaves unmatched ---
 
+// A page about an entire series says so in its snapshot request: it is told about the series, whatever has become
+// of the occurrence it was reached from.
+const seriesSnapshot = (revision: string) => occurrenceSnapshot(revision) + "&scope=series";
+
 /** An open series form, reached from the occurrence of June 17, whose first snapshot request was answered. */
 async function connectedSeriesForm() {
   const opened = openForm(wallDisplay(), "edit", {}, "2027-06-17", "series");
@@ -1379,9 +1383,9 @@ test("a form whose scope is the entire series is sent by the browser as an ordin
 
   page.pressSubmit();
   await settled();
-  // First the snapshot request about the occurrence the form was reached from, at the revision the form holds.
+  // First the snapshot request about the series, at the revision the form holds.
   assert.equal(form.nativeSubmissions, 0);
-  assert.deepEqual(snapshotRequests().map((request) => request.url), [occurrenceSnapshot("revision-1"), occurrenceSnapshot("revision-1")]);
+  assert.deepEqual(snapshotRequests().map((request) => request.url), [seriesSnapshot("revision-1"), seriesSnapshot("revision-1")]);
   network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
   await settled();
 
@@ -1422,6 +1426,28 @@ test("an open series form reacts to a reply saying the series changed, and to on
   await settled();
   assert.equal(missing.form.nativeSubmissions, 0);
   assert.deepEqual(missing.changeRequests(), []);
+});
+
+test("an open series form asks about the entire series, not about the occurrence it was reached from, and when another wall display cancels that occurrence the form keeps its draft and offers the review", async () => {
+  const { display, network, form, page } = await connectedSeriesForm();
+  assert.equal(network.requests[0].url, "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1&occurrence=2027-06-17&scope=series");
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(network.requests[1].url, seriesSnapshot("revision-1"));
+
+  // The occurrence of June 17 was cancelled elsewhere: the series changed, and it is still there.
+  network.requests[1].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  await settled();
+
+  assert.equal(form.shown?.showsDraft, true);
+  assert.equal(form.shown?.message, "Another wall display changed this series.");
+  assert.equal(form.shown?.buttonReads, "Review current series");
+  assert.equal(form.shown?.offersReturn, false);
+  assert.deepEqual(form.fields, { ...typed, password: "typed at the wall display" });
+  assert.equal(page.revealed(), true);
+  // An occurrence form goes on asking about its occurrence alone.
+  const occurrenceForm = await connectedOccurrenceForm();
+  assert.equal(occurrenceForm.network.requests[0].url, occurrenceSnapshot("revision-1"));
 });
 
 test("a series form is not sent while the calendar connection is lost or wall editing is off, and the draft stays as typed", async () => {
