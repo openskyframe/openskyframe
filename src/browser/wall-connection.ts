@@ -90,7 +90,8 @@ export type EventDetailsView = {
  * An open form that changes the calendar, as the server rendered it, and what only a form can do: the add form,
  * the edit form, or the delete confirmation, which has no draft and shows the event it deletes in the
  * "Current event" panel. The occurrence form and the occurrence cancellation are the edit form and the delete
- * confirmation of one occurrence of a series.
+ * confirmation of one occurrence of a series; the series form, the review of the recurrence exceptions its edit
+ * leaves unmatched and the series deletion confirmation are those of an entire series.
  */
 export type FormView = {
   kind: "form";
@@ -100,8 +101,14 @@ export type FormView = {
   month: string;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
   event: string | undefined;
-  /** On a form about one occurrence of a series: the date that identifies the occurrence (YYYY-MM-DD). */
+  /** On a form about a series: the date that identifies the occurrence the form was reached from (YYYY-MM-DD). */
   occurrence?: string;
+  /**
+   * On a form about a series, what its change reaches: `occurrence` for that one occurrence, `series` for the
+   * entire series. The browser sends a form whose scope is `series` as an ordinary form, as it does the add form:
+   * it carries the administrator password, which no script reads.
+   */
+  scope?: string;
   /** Where its change is posted. */
   address: string;
   /** Shows the form in this state. The draft's fields are never touched. */

@@ -176,6 +176,7 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
     month: form.elements[wallFormFields.month]?.value ?? "",
     event: form.elements[wallFormFields.event]?.value,
     occurrence: form.elements[wallFormFields.occurrence]?.value,
+    scope: form.elements[wallFormFields.scope]?.value,
     address: form.action,
     show(state) {
       if (draft) draft.hidden = !state.showsDraft;

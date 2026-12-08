@@ -47,6 +47,7 @@ function openForm(
   which: "edit" | "add" = "edit",
   browser: { disconnectedPage?: "ready" | "installing" | "unsupported" } = {},
   occurrence?: string,
+  scope: string | undefined = occurrence === undefined ? undefined : "occurrence",
 ) {
   const network = inMemoryNetwork(display.clock, browser);
   const moments: Moment[] = [];
@@ -57,6 +58,7 @@ function openForm(
     event: which === "edit" ? "event-7" : undefined,
     address: which === "edit" ? editAddress : addAddress,
     ...(occurrence === undefined ? {} : { occurrence }),
+    ...(scope === undefined ? {} : { scope }),
   }, (told) => moments.push({
     told,
     at: display.clock.now(),
@@ -1279,7 +1281,7 @@ test("an open occurrence form sends occurrence with its snapshot request, on ope
   assert.deepEqual(network.requests.map((request) => request.url), [occurrenceSnapshot("revision-1"), occurrenceSnapshot("revision-2")]);
 });
 
-test("an open occurrence form reacts to a reply saying the series changed, and to one saying the occurrence is missing, as the edit form of a single event does", async () => {
+test("an open occurrence form reacts to a reply saying the series changed, and to one saying the occurrence is missing, as the edit form of a single event does, in messages that name the occurrence and not the event", async () => {
   const changed = await connectedOccurrenceForm();
   const missing = await connectedOccurrenceForm();
   for (const { display } of [changed, missing]) display.clock.advance(15_000);
@@ -1292,15 +1294,26 @@ test("an open occurrence form reacts to a reply saying the series changed, and t
   await settled();
 
   assert.deepEqual(changed.form.shown, {
-    ...savingAllowed, message: "Another wall display changed this event.", canSubmit: true,
-    buttonReads: "Review current event", checksRequiredFields: false, showsCurrentEvent: false,
+    ...savingAllowed, message: "Another wall display changed this occurrence or its series.", canSubmit: true,
+    buttonReads: "Review current occurrence", checksRequiredFields: false, showsCurrentEvent: false,
   });
   assert.deepEqual(changed.form.fields, typed);
   assert.deepEqual(missing.form.shown, {
-    ...savingAllowed, message: "Event no longer available.", canSubmit: false, offersReturn: true,
+    ...savingAllowed, message: "Occurrence no longer available.", canSubmit: false, offersReturn: true,
     showsDraft: false, showsCurrentEvent: false,
   });
   assert.deepEqual(missing.changeRequests(), []);
+  for (const { form } of [changed, missing]) assert.doesNotMatch(String(form.shown?.message) + form.shown?.buttonReads, /event/i);
+
+  // The edit form of a single event keeps its wording.
+  const single = [await connectedForm(), await connectedForm()];
+  for (const { display } of single) display.clock.advance(15_000);
+  await settled();
+  single[0].network.requests[1].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  single[1].network.requests[1].reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+  await settled();
+  assert.deepEqual([single[0].form.shown?.message, single[0].form.shown?.buttonReads, single[1].form.shown?.message],
+    ["Another wall display changed this event.", "Review current event", "Event no longer available."]);
 });
 
 test("the occurrence form is sent by fetch as the edit form of a single event is, its post carries scope and occurrence and no password, and after a stale refusal the form still shows the draft as typed", async () => {
@@ -1346,4 +1359,88 @@ test("the occurrence form is sent by fetch as the edit form of a single event is
   await settled();
   assert.deepEqual(changeRequests().map((request) => request.form), [occurrenceBody("revision-1"), occurrenceBody("revision-2")]);
   assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
+// --- The pages about an entire series: the series form and the review of the recurrence exceptions its edit leaves unmatched ---
+
+/** An open series form, reached from the occurrence of June 17, whose first snapshot request was answered. */
+async function connectedSeriesForm() {
+  const opened = openForm(wallDisplay(), "edit", {}, "2027-06-17", "series");
+  opened.form.fields.password = "typed at the wall display";
+  await settled();
+  opened.network.requests[0].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  return opened;
+}
+
+test("a form whose scope is the entire series is sent by the browser as an ordinary form, after the server said the display may still make the change: the script sends no change itself, and so never reads the administrator password", async () => {
+  const { display, network, page, form, moments, changeRequests, snapshotRequests } = await connectedSeriesForm();
+  assert.deepEqual(form.shown, savingAllowed);
+
+  page.pressSubmit();
+  await settled();
+  // First the snapshot request about the occurrence the form was reached from, at the revision the form holds.
+  assert.equal(form.nativeSubmissions, 0);
+  assert.deepEqual(snapshotRequests().map((request) => request.url), [occurrenceSnapshot("revision-1"), occurrenceSnapshot("revision-1")]);
+  network.requests[1].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+
+  assert.equal(form.nativeSubmissions, 1);
+  assert.deepEqual(changeRequests(), []);
+  assert.equal(told(moments).at(-1), "submit natively");
+  // Nothing the display sent, and nothing it keeps, carries what was typed into the password field.
+  for (const request of network.requests) assert.doesNotMatch(request.url + String(request.form), /password|typed at the wall display/);
+  assert.doesNotMatch(JSON.stringify([display.snapshots.lastKept(), ...display.storage.entries]), /typed at the wall display/);
+});
+
+test("an open series form reacts to a reply saying the series changed, and to one saying it is missing, in messages that name the series, and its review is fetched by the browser's own post", async () => {
+  const changed = await connectedSeriesForm();
+  const missing = await connectedSeriesForm();
+  for (const { display } of [changed, missing]) display.clock.advance(15_000);
+  await settled();
+
+  changed.network.requests[1].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  missing.network.requests[1].reply(200, snapshotReply({ eventState: "missing" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(changed.form.shown, {
+    ...savingAllowed, message: "Another wall display changed this series.", canSubmit: true,
+    buttonReads: "Review current series", checksRequiredFields: false, showsCurrentEvent: false,
+  });
+  assert.deepEqual(missing.form.shown, {
+    ...savingAllowed, message: "Series no longer available.", canSubmit: false, offersReturn: true,
+    showsDraft: false, showsCurrentEvent: false,
+  });
+  // "Review current series" has the browser post the form, which the server answers with the series as it is now.
+  changed.page.pressSubmit();
+  await settled();
+  changed.network.requests[2].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  await settled();
+  assert.equal(changed.form.nativeSubmissions, 1);
+  assert.deepEqual(changed.changeRequests(), []);
+  missing.page.pressSubmit();
+  await settled();
+  assert.equal(missing.form.nativeSubmissions, 0);
+  assert.deepEqual(missing.changeRequests(), []);
+});
+
+test("a series form is not sent while the calendar connection is lost or wall editing is off, and the draft stays as typed", async () => {
+  const lost = await connectedSeriesForm();
+  const readOnly = await connectedSeriesForm();
+
+  lost.page.pressSubmit();
+  readOnly.page.pressSubmit();
+  await settled();
+  lost.network.requests[1].fail();
+  readOnly.network.requests[1].reply(200, snapshotReply({ eventState: "current", canEdit: false }));
+  await settled();
+
+  assert.equal(lost.form.shown?.message, "Calendar connection lost. Saving is unavailable.");
+  assert.equal(readOnly.form.shown?.message, "Calendar is read-only. Saving is unavailable.");
+  for (const { form, changeRequests } of [lost, readOnly]) {
+    assert.equal(form.nativeSubmissions, 0);
+    assert.deepEqual(changeRequests(), []);
+    assert.equal(form.shown?.showsDraft, true);
+    assert.deepEqual(form.fields, { ...typed, password: "typed at the wall display" });
+  }
 });

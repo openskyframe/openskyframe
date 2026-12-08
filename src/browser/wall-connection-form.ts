@@ -2,14 +2,25 @@
 // form shows about the connection and the event, whether its button can be pressed, and how its change is sent.
 // The draft stays as the household typed it throughout.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
-import { occurrenceParameter, wallCalendarUrl } from "./wall-addresses.ts";
+import { changeScopes, occurrenceParameter, wallCalendarUrl } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { FormState, FormView, WallDisplayAdapters } from "./wall-connection.ts";
 
+/** What a form's messages call what it changes: a single event, one occurrence of a series, or an entire series. */
+function subjectOf(view: FormView) {
+  if (view.scope === changeScopes.series) return { name: "series", changed: "this series", missing: "Series" };
+  if (view.occurrence !== undefined) return { name: "occurrence", changed: "this occurrence or its series", missing: "Occurrence" };
+  return { name: "event", changed: "this event", missing: "Event" };
+}
+
 export function connectFormView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: FormView) {
   const { network } = adapters;
+  const subject = subjectOf(view);
+  // The add form, and a form about an entire series, which carries the administrator password: the browser sends
+  // it as an ordinary form, and no script reads what was typed into it.
+  const sentByBrowser = view.event === undefined || view.scope === changeScopes.series;
   // From the press of the button until the change has an outcome. Nothing else is asked meanwhile.
   let saving = false;
   // What the form shows now. Until the first reply it shows what the server rendered.
@@ -56,12 +67,12 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       const panels = { showsDraft: reply.eventState !== "missing", showsCurrentEvent: reply.eventState === "current" };
       if (reply.eventState === "restricted") return { goTo: wallCalendarUrl(view.month) };
       if (reply.eventState === "missing") {
-        show("Event no longer available.", { ...panels, offersReturn: true });
+        show(subject.missing + " no longer available.", { ...panels, offersReturn: true });
       } else if (reply.canEdit !== true) {
         show("Calendar is read-only. " + view.action + " is unavailable.", panels);
       } else if (reply.eventState === "changed") {
-        show("Another wall display changed this event.", {
-          ...panels, canSubmit: true, buttonReads: "Review current event", checksRequiredFields: false,
+        show("Another wall display changed " + subject.changed + ".", {
+          ...panels, canSubmit: true, buttonReads: "Review current " + subject.name, checksRequiredFields: false,
         });
       } else {
         // Saving has come back. An error line from before the form could not be saved is about a draft the household
@@ -132,7 +143,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     try {
       const reply = await live.askServer();
       if (reply?.canEdit !== true || !canSubmit || live.isLeaving()) return;
-      if (view.event === undefined) view.submitNatively();
+      if (sentByBrowser) view.submitNatively();
       else await sendChange();
     } finally {
       saving = false;
