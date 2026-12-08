@@ -373,10 +373,19 @@ const unmatchedReasons: Record<UnmatchedReason, string> = {
   "times no longer fit": "this occurrence's times no longer fit the series",
 };
 
+// The review page's second form, which its Cancel sends, and how that button looks: as the Cancel link of every
+// other form does, so that it does not look like a second way to save.
+const backToSeriesForm = "back-to-series-form";
+const asLink = 'style="color:LinkText;background:none;border:0;box-shadow:none;font-weight:400;text-decoration:underline"';
+
 /**
  * The series review: the review of the recurrence exceptions a series edit leaves unmatched. It lists each with its
  * date, why it no longer matches and what was changed, carries the drafted edit, and asks for the administrator
  * password: saving from here removes them all. There is no way to keep one as an event of its own.
+ *
+ * Cancel goes back to the series form with the draft kept. The pages about a series are sent by the browser, with
+ * or without JavaScript, so Cancel is a button that sends a second form: the same draft, and no password field, so
+ * that a password typed here goes nowhere.
  */
 export function seriesReviewPage(
   fields: EventFields, editing: SeriesView, unmatched: readonly (NativeRecurrenceException & { reason: UnmatchedReason })[],
@@ -398,7 +407,6 @@ export function seriesReviewPage(
     carried(wallFormFields.repeats, recurrence.repeats), ...recurrence.weekdays.map((weekday) => carried(wallFormFields.weekdays, weekday)),
     carried(wallFormFields.ends, recurrence.ends), carried(wallFormFields.endDate, recurrence.endDate),
     carried(wallFormFields.count, recurrence.count),
-    carried(seriesFormFields.reviewed, unmatched.map(({ occurrenceDate }) => occurrenceDate).join(",")),
   ];
   return adminPage("Review occurrences this edit removes", `
     <p>Native calendar</p>
@@ -416,10 +424,16 @@ export function seriesReviewPage(
       <p>Saving the series removes ${unmatched.length === 1 ? "this change" : "these changes"}. ${
         unmatched.length === 1 ? "It" : "They"} cannot be kept.</p>
       ${draft.join("\n      ")}
+      ${carried(seriesFormFields.reviewed, unmatched.map(({ occurrenceDate }) => occurrenceDate).join(","))}
       ${passwordField("this edit")}
       </div>
       <button type="submit">Save series and remove ${unmatched.length === 1 ? "this change" : "these changes"}</button>
-      <a class="cancel" href="${seriesCancelUrl(editing)}">Cancel</a>
+      <button class="cancel" type="submit" form="${backToSeriesForm}" ${asLink}>Cancel</button>
+    </form>
+    <form method="post" action="${seriesUrl(wallEventEditPath, editing)}" id="${backToSeriesForm}">
+      ${mutationFields(month, event, occurrence, "series")}
+      ${draft.join("\n      ")}
+      ${carried(seriesFormFields.back, "form")}
     </form>`, wallScriptPath);
 }
 

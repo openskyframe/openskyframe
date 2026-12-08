@@ -10,7 +10,7 @@ function dayCell(wall: Page, date: string) {
   return wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${date}"]`) });
 }
 
-test("a wall display edits an entire series and then deletes it using only the keyboard, with the administrator password: a wrong password keeps the draft and empties the password field, the review of a cancelled occurrence asks for the password again, and the display is not signed in", { timeout: 150_000 }, async (t) => {
+test("a wall display edits an entire series and then deletes it using only the keyboard, with the administrator password: a wrong password keeps the draft and empties the password field, the review of a cancelled occurrence asks for the password again, its Cancel returns to the series form with the draft kept, and the display is not signed in", { timeout: 150_000 }, async (t) => {
   const { wall: paired, origin, display } = await pairedEditingWall(t);
   // The series, added from a new page that replaces the live month view (see replaceWithNewPage): a swim lesson
   // from 4:00 PM to 5:00 PM on each of June 8, 9, 10 and 11, 2027. The lesson of June 10 is then cancelled.
@@ -116,6 +116,28 @@ test("a wall display edits an entire series and then deletes it using only the k
   assert.equal(await wall.getByRole("listitem").count(), 1);
   assert.equal(await passwordField.inputValue(), "");
   assert.equal((await wall.content()).includes(testAdministratorPassword), false);
+  // Cancel on the review, with a password already typed there: the series form again, holding the draft, and the
+  // password went nowhere. Saving from it leads to the review again.
+  await tabTo(passwordField);
+  await wall.keyboard.type(wrongPassword);
+  await activate(wall.getByRole("button", { name: "Cancel", exact: true }));
+  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+  assert.equal(await title.inputValue(), "Swim practice");
+  assert.equal(await wall.getByLabel("Location").inputValue(), "City pool");
+  assert.equal(await wall.getByLabel("Number of occurrences", { exact: true }).inputValue(), "2");
+  assert.equal(await passwordField.inputValue(), "");
+  assert.equal(await alert.count(), 0);
+  assert.equal(posts.length, 3);
+  assert.equal(posts[2].navigation, true);
+  assert.equal(posts[2].body.get("back"), "form");
+  assert.equal(posts[2].body.has("password"), false);
+  assert.equal(posts[2].body.get("title"), "Swim practice");
+  await tabTo(passwordField);
+  await wall.keyboard.type(testAdministratorPassword);
+  await activate(wall.getByRole("button", { name: "Save series" }));
+  await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
+  assert.equal(await wall.getByRole("listitem").count(), 1);
+  assert.equal(await passwordField.inputValue(), "");
   // A wrong password on the review page: the review is shown again, with its list.
   await tabTo(passwordField);
   await wall.keyboard.type(wrongPassword);
@@ -154,10 +176,10 @@ test("a wall display edits an entire series and then deletes it using only the k
   assert.equal(await lessons.count(), 0);
 
   // Every post was the browser's own, and what the display keeps holds no password and no administrator session.
-  assert.equal(posts.length, 6);
+  assert.equal(posts.length, 8);
   for (const post of posts) assert.equal(post.navigation, true);
   // No script read a whole form on the series form, the review or the series deletion confirmation, through their
-  // snapshot requests and their six posts: the password fields were never read.
+  // snapshot requests and their eight posts: the password fields were never read.
   assert.deepEqual(wholeFormReads, []);
   const kept = await wall.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
   for (const typed of [testAdministratorPassword, wrongPassword]) assert.equal(kept.includes(typed), false);

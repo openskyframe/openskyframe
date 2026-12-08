@@ -29,10 +29,13 @@ function attribute(tag: string, name: string) {
 
 /**
  * What a browser without JavaScript posts for a page's form as the server rendered it, and where: every field
- * that is not in a disabled group, in the order of the page, with a checkbox only when it is ticked.
+ * that is not in a disabled group, in the order of the page, with a checkbox only when it is ticked. A page with
+ * a second form names it by its id.
  */
-export function postedBy(page: string) {
-  const form = page.match(/<form method="post" action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/);
+export function postedBy(page: string, { id }: { id?: string } = {}) {
+  // The page's first form, or the one with the id given.
+  const form = Array.from(page.matchAll(/<form method="post" action="([^"]+)"([^>]*)>([\s\S]*?)<\/form>/g), ([, action, attributes, content]) =>
+    [attributes, action, content]).find(([attributes]) => id === undefined || attribute(`<form${attributes}>`, "id") === id);
   assert.ok(form, "Expected a form");
   const enabled = form[2].replace(/<fieldset[^>]*\sdisabled[^>]*>[\s\S]*?<\/fieldset>/g, "");
   const fields: Fields = [];

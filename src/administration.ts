@@ -660,6 +660,8 @@ export function openAdministration({
    * step checks the password: a form that is out of date, an invalid edit, a form that changes nothing, an edit that
    * leaves recurrence exceptions unmatched and has not been reviewed, and then the post that would save. So a
    * password posted with anything but the saving post is neither checked nor counted, and is dropped with the request.
+   * A post from the review's Cancel saves nothing either: once it is found not out of date, it is answered with the
+   * series form again.
    */
   const editWallSeries = async (opened: SavedEventRequest, current: SeriesView) => {
     const { display, timezone, month, form, respondWithReceipt } = opened;
@@ -682,6 +684,9 @@ export function openAdministration({
       }), 409);
     };
     if (revision !== event.revision) return staleRevision(current);
+    // Cancel on the series review asks for the series form again: it is shown holding the draft the review carried,
+    // which that review was shown for. Nothing is saved, so no password is looked at.
+    if (form.has(seriesFormFields.back)) return wallHtml(editSeriesPage(fields, current));
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined });

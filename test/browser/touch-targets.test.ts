@@ -215,6 +215,12 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
   await assertEveryControlIsTouchSized(wall, "series review");
   await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
+  // The review's Cancel is a button, which returns to the series form with the draft: it is seen focused as a link is.
+  await assertKeyboardFocusIsVisible(wall.getByRole("button", { name: "Cancel", exact: true }));
+  await wall.getByRole("button", { name: "Cancel", exact: true }).click();
+  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+  assert.equal(await repeats.inputValue(), "none");
+  await assertEveryControlIsTouchSized(wall, "series form after the review's Cancel");
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("heading", { name: "Chess club" }).waitFor();
   await back.press("Enter");

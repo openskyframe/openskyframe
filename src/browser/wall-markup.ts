@@ -107,6 +107,9 @@ export const seriesFormFields = {
   // Hidden, on the review page only: the dates of the recurrence exceptions the page listed, separated by commas,
   // which says that the post comes from someone who was shown them.
   reviewed: "reviewed",
+  // Hidden, in the form that the review page's Cancel sends: says that the post asks for the series form again,
+  // holding the draft the post carries, and saves nothing. That form has no password field.
+  back: "back",
 } as const;
 
 /** The selector that finds the element carrying a hook. */

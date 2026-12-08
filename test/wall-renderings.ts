@@ -175,6 +175,8 @@ export async function wallRenderings() {
     await page("series-review", post("/wall/events/edit?" + seriesChange, { ...tuesdays, password: "typed before the review" }, wall), 428);
     const reviewed = { ...tuesdays, reviewed: "2027-07-07,2027-07-19", password: "" };
     await page("series-review-after-wrong-password", post("/wall/events/edit?" + seriesChange, reviewed, wall), 401);
+    // Cancel on the review: the series form again, holding the draft.
+    await page("series-form-after-review-cancel", post("/wall/events/edit?" + seriesChange, { ...tuesdays, back: "form" }, wall));
     // A series edit that needs no review, and a series deletion, each posted without the password. With the review
     // above, the second of these is the wall display's fifth wrong password, which starts a refusal period.
     const renamed = { ...tuesdays, title: "Cello lesson", startsAt: "2027-07-05T16:00", endsAt: "2027-07-05T17:00", weekdays: "wednesday", password: "" };

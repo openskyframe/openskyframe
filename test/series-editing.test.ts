@@ -556,17 +556,107 @@ test("a series edit that removes a weekday on which an exception sits is answere
   assert.deepEqual(fieldValues(review.fields, "password"), [""]);
   assertPasswordFieldIsEmpty(page);
   assert.ok(!page.includes(password));
-  // No way to keep an exception as its own event: the one thing to fill in is the password, the one button saves
-  // the series, and the links lead away without saving.
+  // No way to keep an exception as its own event: the one thing to fill in is the password, one button saves the
+  // series, the other goes back to the series form, and the links lead away without saving.
   const controls = page.match(/<(?:input|select|textarea|button)[^>]*>/g) ?? [];
-  assert.deepEqual(controls.filter((control) => !control.startsWith('<input type="hidden"')), [passwordFieldOf(page), '<button type="submit">']);
+  assert.deepEqual(controls.filter((control) => !control.startsWith('<input type="hidden"')).map((control) => control.replace(/ style="[^"]*"/, "")),
+    [passwordFieldOf(page), '<button type="submit">', '<button class="cancel" type="submit" form="back-to-series-form">']);
   assert.match(page, /<button type="submit">Save series and remove these changes<\/button>/);
+  assert.match(page, /<button class="cancel" type="submit" form="back-to-series-form"[^>]*>Cancel<\/button>/);
   assert.deepEqual(linksOf(page), [
     { name: "Return to the calendar", href: "/wall/calendar?month=2027-06" },
     { name: "View calendar in another tab", href: "/wall/calendar?month=2027-06" },
-    { name: "Cancel", href: addresses(lesson, "2027-06-24").details },
   ]);
-  assert.equal(page.match(/<form/g)?.length, 1);
+  // The second form is the one Cancel sends: the draft, to the series form's address, and no password.
+  assert.equal(page.match(/<form/g)?.length, 2);
+  const cancel = postedBy(page, { id: "back-to-series-form" });
+  assert.equal(cancel.path, path);
+  assert.deepEqual(draftOf(cancel.fields.filter(([name]) => name !== "back")), draftOf(review.fields));
+  assert.deepEqual(fieldValues(cancel.fields, "back"), ["form"]);
+  assert.deepEqual(cancel.fields.filter(([name]) => name === "password" || name === "reviewed"), []);
+  assert.doesNotMatch(page.slice(page.indexOf('id="back-to-series-form"')), /type="password"/);
+});
+
+test("Cancel on the series review returns to the series form with the draft kept: the browser posts the draft without a password, the reply is the series form holding every drafted value and an empty password field, nothing is stored, no password is checked or counted, and saving from that form leads to the review again", async (t) => {
+  const { post, wall, openSeriesForm, pass, directory } = await lessonWithExceptions(t);
+  const before = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
+  const { path, fields } = await openSeriesForm("2027-06-24");
+  const draft = withFields(fields, {
+    title: "Cello lesson", weekdays: ["thursday"], notes: "Bring the bow\r\nand rosin", location: "Room 4", startsAt: "2027-06-10T17:15", endsAt: "2027-06-10T18:45",
+    ends: "after-count", count: "6", password,
+  });
+  const reviewPage = await (await post(path, draft, wall)).text();
+  const review = postedBy(reviewPage);
+  const cancel = postedBy(reviewPage, { id: "back-to-series-form" });
+
+  const returned = await post(cancel.path, cancel.fields, wall);
+
+  assert.equal(returned.status, 200);
+  assert.equal(returned.headers.get("location"), null);
+  assert.equal(returned.headers.get("set-cookie"), null);
+  const page = await returned.text();
+  assert.match(page, /<h1>Edit entire series<\/h1>/);
+  // No refusal is shown: nothing was refused.
+  assert.match(page, /<p class="error" role="alert" data-mutation-error hidden><\/p>/);
+  const shown = postedBy(page);
+  assert.equal(shown.path, path);
+  // Every drafted value, as the series form posts it: the end date it was opened with is still in its field.
+  assert.deepEqual(Object.fromEntries(draftOf(shown.fields)), Object.fromEntries(draftOf(draft)));
+  assert.deepEqual(fieldValues(shown.fields, "weekdays"), ["thursday"]);
+  assertPasswordFieldIsEmpty(page);
+  assert.ok(!page.includes(password));
+  assert.equal(linksOf(page).find(({ name }) => name === "Cancel")?.href, `/wall/events/view?event=${lesson}&month=2027-06&occurrence=2027-06-24`);
+  assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, before);
+
+  // A password sent along with it is neither checked nor counted nor shown: six such posts start no refusal period.
+  for (const typed of [wrongPassword, wrongPassword, "", "short", wrongPassword, wrongPassword]) {
+    const again = await post(cancel.path, withFields(cancel.fields, { password: typed }), wall);
+    assert.equal(again.status, 200, `typed ${JSON.stringify(typed)}`);
+    const formAgain = await again.text();
+    assertPasswordFieldIsEmpty(formAgain);
+    if (typed) assert.ok(!formAgain.includes(typed));
+  }
+  // Saved from the form it returned to, the draft is reviewed again, and the review is saved with the password.
+  const reviewedAgain = await post(shown.path, withFields(shown.fields, { password }), wall);
+  assert.equal(reviewedAgain.status, 428);
+  assert.deepEqual(postedBy(await reviewedAgain.text()), review);
+  // In a refusal period too, Cancel returns to the form: only the post that would save is refused.
+  for (let count = 1; count <= 5; count++) assert.equal((await post(review.path, withFields(review.fields, { password: wrongPassword }), wall)).status, 401);
+  assert.equal((await post(review.path, withFields(review.fields, { password }), wall)).status, 429);
+  assert.equal((await post(cancel.path, cancel.fields, wall)).status, 200);
+  assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, before);
+  pass(60_000);
+  assert.equal((await post(review.path, withFields(review.fields, { password }), wall)).status, 303);
+  assert.equal(lessonRow(directory)?.title, "Cello lesson");
+});
+
+test("Cancel on a series review that is out of date returns to the series form with the draft and the current series, as a stale save does, and on one whose series is gone it is answered as missing", async (t) => {
+  const household = await lessonWithExceptions(t);
+  const { post, wall, pairWall, openSeriesForm, addresses, open, directory } = household;
+  const otherWall = await pairWall();
+  const { path, fields } = await openSeriesForm("2027-06-24");
+  const draft = withFields(fields, { title: "Cello lesson", weekdays: ["thursday"], password });
+  const cancel = postedBy(await (await post(path, draft, wall)).text(), { id: "back-to-series-form" });
+
+  await household.cancelOccurrence("2027-06-28", otherWall);
+  const stored = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
+  const stale = await post(cancel.path, cancel.fields, wall);
+
+  assert.equal(stale.status, 409);
+  const page = await stale.text();
+  assert.match(page, /<h1>Edit entire series<\/h1>/);
+  assert.match(page, /Another wall display changed this series\. Review the current series before saving your changes\./);
+  assert.match(page, /<h2>Current series<\/h2>/);
+  const shown = postedBy(page);
+  assert.deepEqual(draftOf(shown.fields).filter(([name]) => name !== "revision"), draftOf(draft).filter(([name]) => name !== "revision"));
+  assert.notDeepEqual(fieldValues(shown.fields, "revision"), fieldValues(fields, "revision"));
+  assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, stored);
+
+  const deletion = await open(addresses(lesson, "2027-06-24").seriesDeletion, otherWall);
+  assert.equal((await post(deletion.path, withFields(deletion.fields, { password }), otherWall)).status, 303);
+  const missing = await post(cancel.path, cancel.fields, wall);
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /<h1>Series no longer available<\/h1>/);
 });
 
 test("the review page posted with the correct password typed there stores the edit and removes the listed exceptions; posted with a wrong one it stores nothing, is shown again with its list intact and its password field with no value, and the attempt counts as a failure", async (t) => {
