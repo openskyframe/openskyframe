@@ -114,6 +114,7 @@ test("the series form contains the sentence saying the edit changes every occurr
   const confirmation = await open(links["Delete entire series"]);
 
   assert.match(form.page, /<p>This changes every occurrence of the series, including past ones\. An occurrence that was changed or cancelled on its own stays as it is\. To change only later occurrences, end this series on a date and create a new one\.<\/p>/);
+  assert.doesNotMatch(form.page, /Choose how often this event repeats/);
   // Each posts to its own address, which carries the scope, and posts the scope as a field too.
   assert.equal(form.path, links["Edit entire series"]);
   assert.equal(confirmation.path, links["Delete entire series"]);
@@ -168,7 +169,9 @@ test("a single event's details page on a wall-editable calendar offers \"Make th
   assert.match(page, /name="endDate"/);
   assert.match(page, /name="count"/);
   assertPasswordFieldIsEmpty(page);
-  assert.match(page, /This changes every occurrence of the series, including past ones\./);
+  // It says what saving does to this event, which is not yet a series: not what the series form says of one.
+  assert.match(page, /<p>Native calendar<\/p>\s*<p>Choose how often this event repeats: saving then makes it a series that starts on the event's own date\.<\/p>/);
+  assert.doesNotMatch(page, /every occurrence of the series|end this series|create a new one|changed or cancelled on its own/);
   assert.deepEqual(Object.fromEntries(fields.filter(([name]) => name !== "revision")), {
     month: "2027-05", event: picnic, scope: "series", title: "Family picnic", kind: "all-day", date: "2027-05-14",
     repeats: "none", ends: "never", endDate: "", count: "", location: "", notes: "Bring a blanket", password: "",

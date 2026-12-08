@@ -530,9 +530,13 @@ function eventEditorPage(
         <p><strong>${escapeHtml(editing.event.title)}</strong></p>
         ${entireSeries ? seriesDetails(editing) : eventDetails({ ...editing, occurrence: undefined })}` : ""}
     </div>`;
+  // What saving does: to a series, and to a single event that is to repeat, which has no occurrences to speak of yet.
+  const reach = isSeries
+    ? "This changes every occurrence of the series, including past ones. An occurrence that was changed or cancelled on its own stays as it is. To change only later occurrences, end this series on a date and create a new one."
+    : "Choose how often this event repeats: saving then makes it a series that starts on the event's own date.";
   return adminPage(heading, `
     <p>Native calendar</p>${entireSeries ? `
-    <p>This changes every occurrence of the series, including past ones. An occurrence that was changed or cancelled on its own stays as it is. To change only later occurrences, end this series on a date and create a new one.</p>` : ""}
+    <p>${reach}</p>` : ""}
     ${editing ? mutationError(error) : errorMessage(error)}
     ${current}
     ${mutationStatus(month)}
