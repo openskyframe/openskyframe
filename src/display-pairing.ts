@@ -9,7 +9,7 @@ export const pairingDurationMinutes = 5;
  * wall display is paired again after a restore. A row means nothing without its credential, so it goes with it.
  */
 export const displayPairingTables: readonly TableDeclaration[] = [{
-  table: "wall_display", holds: "secrets", columns: {
+  table: "wall_display", holds: "secrets", onRestore: "kept", columns: {
     id: { kind: "not-a-secret" },
     credential_hash: { kind: "live-credential", removal: "row" },
     pairing_code: { kind: "live-credential", removal: "row" },

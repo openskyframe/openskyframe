@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
-import { putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
+import { clearInstallationRecords, putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
 import { lockDataDirectoryUnlessInUse, serverLockFile } from "./directory-lock.ts";
 import { besideDatabase, besideDatabasePattern, householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, supportedSchemaVersion, type Migration } from "./household-migrations.ts";
@@ -24,7 +24,7 @@ import { updateInProgress } from "./update-sequence.ts";
 
 /** The restored record holds the archive's name and times, and no secret. */
 export const restoredHouseholdTables: readonly TableDeclaration[] = [
-  { table: "restored_household", holds: "no-secret" },
+  { table: "restored_household", holds: "no-secret", onRestore: "cleared" },
 ];
 
 /** That this household was restored: from which archive, made when, and when it was restored. */
@@ -187,8 +187,9 @@ function dated(at: number) {
 
 /**
  * Checks the opened archive's database, then readies it to be the household database: migrated to this version's
- * schema version, its live credentials removed, the old installation's backup runs, update records, recovery key
- * checks, backup destination confirmations and manifest cleared, and the restored record written.
+ * schema version, its live credentials removed, the tables of the old installation's own records cleared, as each
+ * table declares (its backup runs, update records, recovery key checks, backup destination confirmations, manifest
+ * and restored record), and the restored record written.
  */
 function readyRestoredDatabase(path: string, { migrations = householdMigrations, credentials, log = noOperationalLog }: RestoreOptions,
   record: { archiveName: string; restoredAt: number }) {
@@ -226,10 +227,7 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
     try {
       // An archive never holds a live credential, but a restore does not rely on that.
       removeLiveCredentials(database, credentials);
-      database.exec(`
-        DELETE FROM backup_runs; DELETE FROM update_records; DELETE FROM recovery_key_checks;
-        DELETE FROM backup_destination_confirmations; DELETE FROM backup_manifest; DELETE FROM restored_household;
-      `);
+      clearInstallationRecords(database, credentials);
       database.prepare("INSERT INTO restored_household (singleton, archive_name, archive_made_at, restored_at) VALUES (1, ?, ?, ?)")
         .run(record.archiveName, archiveMadeAt, record.restoredAt);
       database.exec("COMMIT");

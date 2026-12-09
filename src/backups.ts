@@ -34,15 +34,15 @@ export type BackupFailureReason = keyof typeof backupFailureReasons;
  */
 export const backupTables: readonly TableDeclaration[] = [
   {
-    table: "backup_public_key", holds: "secrets", columns: {
+    table: "backup_public_key", holds: "secrets", onRestore: "kept", columns: {
       singleton: { kind: "not-a-secret" },
       public_key: { kind: "setting-to-keep" },
       fingerprint: { kind: "not-a-secret" },
       set_up_at: { kind: "not-a-secret" },
     },
   },
-  { table: "backup_runs", holds: "no-secret" },
-  { table: "backup_manifest", holds: "no-secret" },
+  { table: "backup_runs", holds: "no-secret", onRestore: "cleared" },
+  { table: "backup_manifest", holds: "no-secret", onRestore: "cleared" },
 ];
 
 /** How many archives of successful runs retention keeps: scheduled ones, and on-demand and pre-update ones counted apart. */

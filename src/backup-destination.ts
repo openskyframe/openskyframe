@@ -9,7 +9,7 @@ import type { TableDeclaration } from "./credential-registry.ts";
 
 /** The record of each configured destination confirmed holds its path and time, and no secret. */
 export const backupDestinationTables: readonly TableDeclaration[] = [
-  { table: "backup_destination_confirmations", holds: "no-secret" },
+  { table: "backup_destination_confirmations", holds: "no-secret", onRestore: "cleared" },
 ];
 
 /** The marker "Use this destination" writes in a configured destination. */

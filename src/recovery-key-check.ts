@@ -13,7 +13,7 @@ import { passesIntegrityCheck } from "./household-database.ts";
 
 /** The record of each recovery key check holds its time and outcome, and no secret. */
 export const recoveryKeyCheckTables: readonly TableDeclaration[] = [
-  { table: "recovery_key_checks", holds: "no-secret" },
+  { table: "recovery_key_checks", holds: "no-secret", onRestore: "cleared" },
 ];
 
 export type RecoveryKeyCheckOutcome =

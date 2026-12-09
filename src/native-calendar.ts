@@ -124,10 +124,10 @@ function rowException(row: EventRow, kind: EventTiming["kind"]): NativeRecurrenc
 
 /** The native calendar's settings, events, deleted events and recurrence exceptions hold no secret. */
 export const nativeCalendarTables: readonly TableDeclaration[] = [
-  { table: "native_calendar", holds: "no-secret" },
-  { table: "native_calendar_events", holds: "no-secret" },
-  { table: "native_calendar_deleted_events", holds: "no-secret" },
-  { table: "native_calendar_recurrence_exceptions", holds: "no-secret" },
+  { table: "native_calendar", holds: "no-secret", onRestore: "kept" },
+  { table: "native_calendar_events", holds: "no-secret", onRestore: "kept" },
+  { table: "native_calendar_deleted_events", holds: "no-secret", onRestore: "kept" },
+  { table: "native_calendar_recurrence_exceptions", holds: "no-secret", onRestore: "kept" },
 ];
 
 export function prepareNativeCalendar(database: DatabaseSync) {

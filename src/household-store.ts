@@ -27,7 +27,7 @@ interface Household {
  */
 export const credentialRegistry: readonly TableDeclaration[] = [
   {
-    table: "household", holds: "secrets", columns: {
+    table: "household", holds: "secrets", onRestore: "kept", columns: {
       singleton: { kind: "not-a-secret" },
       administrator_hash: { kind: "setting-to-keep" },
       administrator_salt: { kind: "not-a-secret" },

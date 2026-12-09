@@ -287,7 +287,7 @@ test("a credential a test declares as a live credential is absent from the archi
   const household = await recordedHousehold(t, {
     migrations: [...householdMigrations, integration],
     credentials: [{
-      table: "test_integration", holds: "secrets", columns: {
+      table: "test_integration", holds: "secrets", onRestore: "kept", columns: {
         singleton: { kind: "not-a-secret" },
         access_token: { kind: "live-credential", removal: "value" },
         client_secret: {
@@ -328,7 +328,7 @@ test("a column a test declares as a live credential is absent from the archive w
   const household = await recordedHousehold(t, {
     migrations: [...householdMigrations, bearerIntegration],
     credentials: [{
-      table: "test_bearer_integration", holds: "secrets", columns: {
+      table: "test_bearer_integration", holds: "secrets", onRestore: "kept", columns: {
         singleton: { kind: "not-a-secret" },
         bearer: { kind: "live-credential", removal: "value" },
         refresh_token: { kind: "not-a-secret" },
@@ -375,6 +375,8 @@ function undeclared(directory: string, declarations: readonly TableDeclaration[]
       ? Object.keys(declaration.columns).filter((column) => !has(declaration.table, column))
         .map((column) => `classified column ${declaration.table}.${column} does not exist`)
       : []),
+    ...declarations.filter(({ onRestore }) => onRestore !== "kept" && onRestore !== "cleared")
+      .map(({ table }) => `table ${table} does not say whether a restore clears it`),
   ];
 }
 
@@ -388,7 +390,7 @@ function migratedDirectory(t: TestContext, ...later: typeof householdMigrations[
 test("every table of the household database after every migration is declared to the credential registry, and every column of each table declared as holding secrets is classified", (t) => {
   assert.deepEqual(undeclared(migratedDirectory(t), credentialRegistry), [],
     "Declare each table to the credential registry, beside the code that owns it: as holding no secret, or as holding secrets "
-    + "with every column classified as a live credential, a setting to keep or not a secret.");
+    + "with every column classified as a live credential, a setting to keep or not a secret; and whether a restore clears it.");
 });
 
 test("today's tables are declared as they were kept and left out before: wall display credentials and pending pairing codes are live credentials, the administrator password hash and the backup public key are settings to keep, and every other table holds no secret", () => {
@@ -401,6 +403,21 @@ test("today's tables are declared as they were kept and left out before: wall di
     wall_display: { credential_hash: "live-credential", pairing_code: "live-credential" },
     backup_public_key: { public_key: "setting-to-keep" },
   });
+});
+
+test("restore clears the tables that hold the old installation's own records, as each declares, and keeps every other", () => {
+  assert.deepEqual(credentialRegistry.filter(({ onRestore }) => onRestore === "cleared").map(({ table }) => table).sort(), [
+    "backup_destination_confirmations", "backup_manifest", "backup_runs", "recovery_key_checks", "restored_household", "update_records",
+  ]);
+});
+
+test("a declaration that does not say whether a restore clears its table fails the guard, which names the table", (t) => {
+  const declarations = credentialRegistry.map((declaration) => {
+    if (declaration.table !== "backup_runs") return declaration;
+    const { onRestore: _, ...withoutRestore } = declaration;
+    return withoutRestore as TableDeclaration;
+  });
+  assert.deepEqual(undeclared(migratedDirectory(t), declarations), ["table backup_runs does not say whether a restore clears it"]);
 });
 
 test("a table the household database has with no declaration fails the guard, which names the table", (t) => {
@@ -422,7 +439,7 @@ test("a declaration that names a table or a column the household database does n
   const declarations: TableDeclaration[] = [
     ...credentialRegistry.filter((declaration) => declaration !== wallDisplay),
     { ...wallDisplay, columns: { ...wallDisplay.columns, display_name: { kind: "not-a-secret" } } },
-    { table: "test_retired_integration", holds: "no-secret" },
+    { table: "test_retired_integration", holds: "no-secret", onRestore: "kept" },
   ];
   assert.deepEqual(undeclared(migratedDirectory(t), declarations),
     ["declared table test_retired_integration does not exist", "classified column wall_display.display_name does not exist"]);
