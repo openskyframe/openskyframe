@@ -1,5 +1,6 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
+import { keepRegion } from "./kept-regions.ts";
 import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
@@ -8,13 +9,22 @@ import type {
   WallStorage, WallView,
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
+import { startWidgetBehaviours } from "./widget-behaviours.ts";
 
 export type PageElement = {
   dataset: Record<string, string | undefined>;
   hidden: boolean;
   textContent: string | null;
   innerHTML: string;
+  outerHTML: string;
+  className: string;
+  attributes: Iterable<{ name: string; value: string }>;
   childNodes: Iterable<unknown>;
+  hasAttribute(name: string): boolean;
+  append(...nodes: unknown[]): void;
+  before(...nodes: unknown[]): void;
+  after(...nodes: unknown[]): void;
+  remove(): void;
   cloneNode(deep: boolean): PageElement;
   closest(selector: string): PageElement | null;
   querySelectorAll(selector: string): Iterable<PageElement>;
@@ -39,6 +49,7 @@ type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean }
 export type BrowserWindow = {
   document: {
     querySelector(selector: string): PageElement | null;
+    createElement(tag: string): PageElement;
     title: string;
     addEventListener(type: string, listener: () => void): void;
   };
@@ -127,6 +138,19 @@ function unwrapLinks(calendar: PageElement) {
   for (const link of calendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
 }
 
+/** The regions of the frame: elements of the page's body itself, around its centre. */
+const regionsOfFrame = ":scope > " + hookSelector(wallHooks.region);
+
+/** The regions of the page as the disconnected calendar page shows them (kept-regions.ts), in document order. */
+function keptRegions(browser: BrowserWindow) {
+  const body = browser.document.querySelector("body");
+  return Array.from(body?.querySelectorAll(regionsOfFrame) ?? [], (region) => {
+    const kept = region.cloneNode(true);
+    keepRegion(kept, (tag) => browser.document.createElement(tag));
+    return kept.outerHTML;
+  }).join("");
+}
+
 function monthView(browser: BrowserWindow, calendar: PageElement): MonthView {
   const withoutLinks = calendar.cloneNode(true);
   unwrapLinks(withoutLinks);
@@ -135,6 +159,7 @@ function monthView(browser: BrowserWindow, calendar: PageElement): MonthView {
     month: calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? "",
     title: browser.document.querySelector("h1")?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
+    perimeterHtml: keptRegions(browser),
     refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),
     revision: calendar.dataset[hookDataKey(wallHooks.calendarRevision)],
     requestedAt: Math.floor(browser.Date.now() - browser.performance.now()),
@@ -215,6 +240,36 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
   };
 }
 
+/**
+ * Puts the snapshot's regions around the disconnected calendar page's centre, in place of any it shows, and starts the
+ * widgets' behaviours on them with the server's clock as it was last learned. `stillDrawn` says whether these regions
+ * are still on the page: a behaviour of regions that were replaced does nothing more.
+ */
+function drawRegions(
+  browser: BrowserWindow, snapshotCalendar: PageElement, calendar: DisconnectedScreen["calendar"], stillDrawn: () => boolean,
+) {
+  const body = browser.document.querySelector("body");
+  for (const shown of Array.from(body?.querySelectorAll(regionsOfFrame) ?? [])) shown.remove();
+  const centre = calendar?.perimeterHtml ? snapshotCalendar.closest("main") : null;
+  if (!calendar || !centre) return;
+  const holder = browser.document.createElement("div");
+  holder.innerHTML = calendar.perimeterHtml;
+  const regions = Array.from(holder.querySelectorAll(regionsOfFrame));
+  // Kept again as it is drawn, as the calendar's links are removed again: nothing in a region can be tapped.
+  for (const region of regions) keepRegion(region, (tag) => browser.document.createElement(tag));
+  const beforeCentre = (region: PageElement) => ["top", "left"].includes(region.dataset[hookDataKey(wallHooks.region)] ?? "");
+  centre.before(...regions.filter(beforeCentre));
+  centre.after(...regions.filter((region) => !beforeCentre(region)));
+  startWidgetBehaviours({
+    find: (selector) => regions.map((region) => region.querySelector(selector)).find((found) => found !== null) ?? null,
+    findAll: (selector) => regions.flatMap((region) => Array.from(region.querySelectorAll(selector))),
+    serverTime: calendar.refreshedAt,
+    displayTimeAtRefresh: calendar.displayTimeAtRefresh,
+    displayTime: () => browser.Date.now(),
+    later: (action, delay) => { browser.setTimeout(() => { if (stillDrawn()) action(); }, delay); },
+  });
+}
+
 /** Puts a screen of the disconnected calendar page into its markup. */
 function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement, screen: DisconnectedScreen) {
   const title = browser.document.querySelector("h1");
@@ -245,10 +300,16 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
 }
 
 function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement): DisconnectedView {
+  // Each drawing of the regions replaces the one before it.
+  let drawings = 0;
   return {
     kind: "disconnected",
     month: new URLSearchParams(browser.location.search).get("month"),
-    show: (screen) => drawDisconnected(browser, snapshotCalendar, screen),
+    show(screen) {
+      drawDisconnected(browser, snapshotCalendar, screen);
+      const drawing = ++drawings;
+      drawRegions(browser, snapshotCalendar, screen.calendar, () => drawing === drawings);
+    },
   };
 }
 

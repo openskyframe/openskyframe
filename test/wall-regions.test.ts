@@ -163,7 +163,7 @@ test("a region's size and a widget's units are names in the markup, with no styl
     top: { on: true, size: "tall", placements: [{ type: "clock", size: "small", options: {} }] },
   }), registeredWidgetTypes, page);
 
-  assert.match(regions.top ?? "", /^<aside class="region" data-region="top" data-region-size="tall" aria-label="Top region"><section class="widget" data-widget="clock" data-widget-units="2"/);
+  assert.match(regions.top ?? "", /^<aside class="region" data-region="top" data-region-size="tall" aria-label="Top region"><section class="widget" data-widget="clock" data-widget-kept data-widget-units="2"/);
   assert.doesNotMatch(regions.top ?? "", /style=/);
 });
 

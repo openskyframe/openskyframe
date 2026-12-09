@@ -113,6 +113,11 @@ export async function pairedEditingWall(t: TestContext) {
       await pairWall(admin, other, origin);
       return other;
     },
+    /** Stops the server, which then answers nothing, as a wall display that lost it sees. */
+    async stopServer() {
+      await server?.close();
+      server = undefined;
+    },
     async restartServer() {
       await server?.close();
       server = undefined;

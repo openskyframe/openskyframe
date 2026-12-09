@@ -112,6 +112,8 @@ ${regionsHiddenBelow("height", ["top", "bottom"], frame.endRegion, frame.calenda
   padding: var(--space-12) var(--space-16); box-shadow: var(--shadow-low); }
 .widget h2 { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; line-height: 1.2; }
 .widget-error { color: var(--color-error); font-weight: 600; }
+/* A widget on the disconnected calendar page whose content is not kept: its title, and that it is unavailable. */
+.widget-unavailable { color: var(--color-text-secondary); font-weight: 600; }
 /* The clock: the time large, the date beneath it, and the whole of it a link back to today. */
 .widget > .clock { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; flex: 1; min-height: var(--touch);
   padding: 0; border: 0; border-radius: var(--radius-compact); background: none; color: inherit; text-align: left; text-decoration: none; }

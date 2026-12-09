@@ -101,3 +101,40 @@ test("the clock shows the time the server's household clock gives, on a wall dis
   await wall.waitForFunction((before) => document.querySelector("[data-clock-time]")?.textContent?.replace(/\s/g, " ") !== before, shown);
   assert.equal((await time.innerText()).replace(/\s/g, " "), next);
 });
+
+test("with the server stopped, the disconnected calendar page shows the right region with nothing to tap, the clock advances, and an entry whose end has passed is no longer shown", { timeout: 90_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory, stopServer } = await pairedEditingWall(t);
+  const minute = 60_000;
+  const now = Date.now();
+  // One event that ends in two minutes, and one in an hour.
+  const ending = new Date(now + 2 * minute).toISOString();
+  withDatabase(dataDirectory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+      ('ending', 'timed', '${new Date(now - 10 * minute).toISOString()}', '${ending}', 'Short call', '', '', 'America/Chicago'),
+      ('later', 'timed', '${new Date(now + 60 * minute).toISOString()}', '${new Date(now + 90 * minute).toISOString()}', 'Long walk', '', '', 'America/Chicago');`));
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.clock.install({ time: now });
+  await wall.goto(origin + "/wall/calendar");
+  await wall.locator("[data-paired-calendar]").waitFor();
+  await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar")?.includes("data-region"));
+
+  await stopServer();
+  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+
+  const region = wall.getByRole("complementary", { name: "Right region" });
+  await region.waitFor();
+  assert.deepEqual(await region.locator("[data-widget]").evaluateAll((widgets) => widgets.map((widget) => widget.getAttribute("data-widget"))),
+    ["clock", "upcoming", "agenda"]);
+  assert.equal(await region.locator("a, form, button, input").count(), 0);
+  const upNext = (endsAt: number) => region.locator(`[data-widget="upcoming"] [data-entry][data-entry-ends-at="${endsAt}"]`);
+  assert.equal(await upNext(Date.parse(ending)).isVisible(), true);
+  const time = region.locator("[data-clock-time]");
+  await wall.waitForFunction(() => document.querySelector("[data-clock-time]")?.textContent !== "");
+  const before = await time.innerText();
+
+  await wall.clock.fastForward(3 * minute);
+  await wall.waitForFunction((shown) => document.querySelector("[data-clock-time]")?.textContent !== shown, before);
+  await upNext(Date.parse(ending)).waitFor({ state: "hidden" });
+  assert.equal(await upNext(now + 90 * minute).isVisible(), true);
+});
