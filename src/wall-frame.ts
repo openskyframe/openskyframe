@@ -2,16 +2,16 @@
 // the navigation bar at the top or the bottom, four places for regions around the centre, and the centre, which holds
 // the screen's own content: the calendar, or another part of OpenSkyframe. Its rules are in the one stylesheet.
 import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
+import type { RegionName } from "./wall-layout.ts";
 import { wallScript } from "./wall-view.ts";
-
-export type RegionPlace = "top" | "right" | "bottom" | "left";
 
 export type WallFrame = {
   title: string;
   /** The screen's own content, which the frame puts in its centre. */
   centre: string;
   navigation?: { position: "top" | "bottom"; markup: string };
-  regions?: Partial<Record<RegionPlace, string>>;
+  /** The regions that are on, as the layout module renders them (`wallRegions`). */
+  regions?: Partial<Record<RegionName, string>>;
   /** The script the page runs: the live wall pages' script unless the page is the disconnected calendar page. */
   script?: string;
   /** Serves the centre hidden for the script to reveal, and reveals it without scripts. */

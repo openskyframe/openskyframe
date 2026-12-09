@@ -310,6 +310,30 @@ function wallLayout(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 10: the regions of the household's layout. A region record for each of the four regions, on or off
+ * with its size, and the widget placements of each region in order, each with its type, its size and its type's
+ * options. A household with no region records is shown the default regions, which is how a household from before is
+ * shown them, with its navigation bar where it was.
+ */
+function wallLayoutRegions(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_layout_region (
+      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
+      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
+      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
+    ) STRICT;
+    CREATE TABLE wall_widget_placement (
+      region TEXT NOT NULL REFERENCES wall_layout_region (region),
+      position INTEGER NOT NULL CHECK (position >= 0),
+      type TEXT NOT NULL,
+      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
+      options TEXT NOT NULL,
+      PRIMARY KEY (region, position)
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -324,6 +348,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 7, name: "household profiles", change: householdProfiles },
   { number: 8, name: "integration secrets", change: integrationSecrets },
   { number: 9, name: "wall layout", change: wallLayout },
+  { number: 10, name: "wall layout regions", change: wallLayoutRegions },
 ];
 
 /**

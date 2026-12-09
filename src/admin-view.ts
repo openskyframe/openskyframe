@@ -3,12 +3,10 @@ import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { profilesPaths } from "./household-profiles.ts";
-import { pageDocument } from "./page-shell.ts";
+import { escapeHtml, pageDocument } from "./page-shell.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
 
-export function escapeHtml(value: string) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-}
+export { escapeHtml };
 
 /** A moment as administration shows it, in the household timezone. */
 export function time(at: number, timezone: string) {

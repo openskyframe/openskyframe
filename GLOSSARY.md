@@ -86,6 +86,18 @@ _Avoid_: Dashboard, theme (the design system's), view, which is what the calenda
 The one bar, at the top or the bottom of a main screen of the **Wall display**, that leads to the calendar and the other turned-on parts of OpenSkyframe. It holds no way into administration.
 _Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
 
+**Region**
+One of the four areas of the **Layout** around the calendar (top, right, bottom, left) that can hold widgets. A region is on or off, has one of three sizes, and is one track of equal units that its widgets are packed into in order.
+_Avoid_: Rail (but for the name of the "Right rail" layout preset), strip, sidebar, panel (which is what a widget or the review of a change is drawn on), zone
+
+**Widget**
+A built-in panel in a **Region** that shows one kind of **Household** information, drawn by a widget type registered against the widget contract.
+_Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin
+
+**Widget placement**
+One widget in one **Region** of the **Layout**, with its type, its size and its type's options. A placement whose type is not registered is kept and shown as nothing.
+_Avoid_: Instance, slot
+
 **Pending calendar edit**
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.
 
