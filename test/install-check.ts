@@ -269,25 +269,46 @@ export async function runInstallCheck({ address, certificateAuthority, adapter, 
   return reported;
 }
 
+/** Runs `docker` with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
+export type DockerRunner = (args: string[], timeout: number) => Promise<string>;
+
 const runProgram = promisify(execFile);
+
+async function runDocker(args: string[], timeout: number) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-install-check-docker-"));
+  try {
+    // Run in an empty directory, so Compose reads no Compose file or .env file that happens to be where the check runs.
+    const { stdout } = await runProgram("docker", args, { cwd: directory, timeout });
+    return stdout;
+  } catch (error) {
+    const said = error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
+    throw new Error(`docker ${args.join(" ")} failed${said ? `: ${said.split("\n").at(-1)}` : ""}`);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/** How long the container adapter waits for a started server's container to report itself healthy. */
+const healthyWithin = 90_000;
 
 /**
  * The container adapter: the Compose path's own means, Docker Compose, for the project and service given. It names the
- * project and no Compose file, so it runs from another machine too, with DOCKER_HOST naming the server's Docker.
+ * project and no Compose file, so it runs from another machine too, with DOCKER_HOST naming the server's Docker. It
+ * uses only commands and flags that the Compose releases on hosted CI runners have: `start` there has no `--wait`, and
+ * `up --wait` needs the Compose file, so after `start` it reads the container's health from Docker itself.
  */
-export function containerAdapter(project: string, service = "openskyframe"): InstallationAdapter {
-  async function compose(args: string[], timeout: number) {
-    const directory = mkdtempSync(join(tmpdir(), "openskyframe-install-check-compose-"));
-    try {
-      // Run in an empty directory, so Compose reads no Compose file or .env file that happens to be where the check runs.
-      const { stdout } = await runProgram("docker", ["compose", "--project-name", project, ...args], { cwd: directory, timeout });
-      return stdout;
-    } catch (error) {
-      const said = error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
-      throw new Error(`docker compose ${args.join(" ")} failed${said ? `: ${said.split("\n").at(-1)}` : ""}`);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+export function containerAdapter(project: string, service = "openskyframe", {
+  docker = runDocker,
+  pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
+}: { docker?: DockerRunner; pause?: (milliseconds: number) => Promise<void> } = {}): InstallationAdapter {
+  const compose = (args: string[], timeout: number) => docker(["compose", "--project-name", project, ...args], timeout);
+  async function healthOfService() {
+    const containers = (await docker(["ps", "--all", "--quiet", "--filter", `label=com.docker.compose.project=${project}`,
+      "--filter", `label=com.docker.compose.service=${service}`], 30_000)).split("\n").filter(Boolean);
+    if (containers.length === 0) throw new Error(`Docker has no container for service ${service} of Compose project ${project}`);
+    // A container without a health check is as ready as Compose's own --wait takes it to be once it is running.
+    return (await docker(["inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
+      ...containers], 30_000)).split("\n").filter(Boolean);
   }
   return {
     async setupCode() {
@@ -295,7 +316,21 @@ export function containerAdapter(project: string, service = "openskyframe"): Ins
     },
     async restart() { await compose(["restart", service], 120_000); },
     async stop() { await compose(["stop", service], 120_000); },
-    async start() { await compose(["start", "--wait", "--wait-timeout", "90", service], 120_000); },
+    async start() {
+      await compose(["start", service], 120_000);
+      const deadline = Date.now() + healthyWithin;
+      for (;;) {
+        const health = await healthOfService();
+        if (health.every((status) => status === "healthy" || status === "running")) return;
+        if (health.some((status) => status === "unhealthy" || status === "exited" || status === "dead")) {
+          throw new Error(`service ${service} of Compose project ${project} is ${health.join(", ")} after starting`);
+        }
+        if (Date.now() >= deadline) {
+          throw new Error(`service ${service} of Compose project ${project} is still ${health.join(", ")} ${healthyWithin / 1000} seconds after starting`);
+        }
+        await pause(1_000);
+      }
+    },
   };
 }
 
