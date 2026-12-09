@@ -344,11 +344,11 @@ const restoreCommand: Command = async (args, options) => {
         + "and each integration authorized again.",
     };
   }
-  log({ step: "restore", outcome: "refused", reason: restored.why });
-  const why = restored.why === "schema-version-newer"
+  log({ step: "restore", outcome: "refused", reason: restored.reason });
+  const said = restored.reason === "schema-version-newer"
     ? `The backup archive is at schema version ${restored.archiveSchemaVersion}, and this version of OpenSkyframe supports schema version `
       + `${restored.supported} at most. Restore it with that version of OpenSkyframe or a later one.`
-    : restored.why === "update-in-progress"
+    : restored.reason === "update-in-progress"
       ? `An update${restored.to === undefined ? "" : ` to version ${restored.to}`} is under way. Finish it first: run the update command `
         + `again${restored.to === undefined ? "" : ` with --to ${restored.to}`}.`
       : {
@@ -364,8 +364,8 @@ const restoreCommand: Command = async (args, options) => {
         "archive-damaged": "The backup archive is damaged or incomplete.",
         "not-a-household-archive": "The backup archive does not hold an OpenSkyframe household database.",
         "migration-failed": "The household database in the backup archive could not be brought to this version's schema version.",
-      }[restored.why];
-  return { status: 1, output: `${why} Nothing was changed.` };
+      }[restored.reason];
+  return { status: 1, output: `${said} Nothing was changed.` };
 };
 
 /**
@@ -389,15 +389,15 @@ const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace
   } else if (prepared.outcome === "not-started") {
     log({ step: "prepare-update", outcome: "not-started", reason: prepared.reason, backupReason: prepared.backupFailureReason });
   } else {
-    log({ step: "prepare-update", outcome: "refused", reason: prepared.why });
+    log({ step: "prepare-update", outcome: "refused", reason: prepared.reason });
   }
   if (prepared.outcome === "refused") {
-    const why = {
+    const said = {
       "no-household": "There is no household database in the data directory.",
       "server-running": "A server is using the data directory. Stop it before preparing an update.",
       "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before preparing another.`,
-    }[prepared.why];
-    return { status: 1, output: `${why} Nothing was changed.` };
+    }[prepared.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
   }
   if (prepared.outcome === "not-started") {
     const backupReason = prepared.backupFailureReason ? ` ${backupFailureReasons[prepared.backupFailureReason]}` : "";
@@ -427,12 +427,12 @@ const backUpNowCommand: Command = async (args, { environment = {}, migrations, c
   }
   if (run.outcome === "succeeded") return { status: 0, output: `The backup archive ${run.name} was written to the backup destination.` };
   if (run.outcome === "failed") return { status: 1, output: `The backup was not written. ${backupFailureReasons[run.reason]}` };
-  const why = {
+  const said = {
     "no-household": "There is no household database in the data directory.",
     "server-running": "A server is using the data directory. Use Back up now in the Backups section of administration instead.",
     "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before backing up.`,
-  }[run.why];
-  return { status: 1, output: `${why} Nothing was written.` };
+  }[run.reason];
+  return { status: 1, output: `${said} Nothing was written.` };
 };
 
 const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at schema version ${schemaVersion}`;
@@ -456,9 +456,9 @@ const completeUpdateCommand: Command = async (args, { environment = {}, migratio
   if (completed.outcome === "completed") {
     log({ step: "complete-update", outcome: "completed", ...completed.to });
   } else {
-    log({ step: "complete-update", outcome: "refused", reason: completed.why });
+    log({ step: "complete-update", outcome: "refused", reason: completed.reason });
   }
-  if (completed.outcome === "refused" && completed.why === "schema-version-differs") {
+  if (completed.outcome === "refused" && completed.reason === "schema-version-differs") {
     return {
       status: 1,
       output: `The household database is at schema version ${completed.schemaVersion}, and this version expects schema version ${completed.expected}. `
@@ -466,13 +466,13 @@ const completeUpdateCommand: Command = async (args, { environment = {}, migratio
     };
   }
   if (completed.outcome === "refused") {
-    const why = {
+    const said = {
       "no-update": "There is no unfinished update to complete.",
       "hold-unreadable": `The update hold cannot be read, so the version being left is not known. End the update with ${updateEndingCommands.rollBack}.`,
       "no-household": "There is no household database in the data directory.",
       "rolled-back": `This update was already rolled back. Finish it with ${updateEndingCommands.rollBack}, which removes the update hold.`,
-    }[completed.why];
-    return { status: 1, output: `${why} Nothing was changed.` };
+    }[completed.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
   }
   return {
     status: 0,
@@ -504,16 +504,16 @@ const rollBackUpdateCommand: Command = async (args, { environment = {}, log = no
   if (rolledBack.outcome === "rolled-back") {
     log({ step: "roll-back-update", outcome: "rolled-back", reason, ...rolledBack.to });
   } else {
-    log({ step: "roll-back-update", outcome: "refused", reason: rolledBack.why });
+    log({ step: "roll-back-update", outcome: "refused", reason: rolledBack.reason });
   }
   if (rolledBack.outcome === "refused") {
-    const why = {
+    const said = {
       "no-update": "There is no unfinished update to roll back.",
       "server-running": "A server is using the data directory. Stop it before rolling back an update.",
       "no-rollback-copy": "There is no rollback copy in the data directory to put back.",
       "rollback-copy-damaged": "The rollback copy failed its integrity check.",
-    }[rolledBack.why];
-    return { status: 1, output: `${why} Nothing was changed.` };
+    }[rolledBack.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
   }
   return {
     status: 0,

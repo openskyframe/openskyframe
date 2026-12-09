@@ -27,7 +27,7 @@ export interface OnDemandBackupOptions {
 
 export type OnDemandBackup =
   /** Refused before the household database was opened: nothing was written or recorded. */
-  | { outcome: "refused"; why: "no-household" | "server-running" | "update-unfinished" }
+  | { outcome: "refused"; reason: "no-household" | "server-running" | "update-unfinished" }
   | { outcome: "failed"; reason: BackupFailureReason }
   | { outcome: "succeeded"; name: string };
 
@@ -38,12 +38,12 @@ export type OnDemandBackup =
  * changes to the household are paused.
  */
 export async function backUpOnDemand({ directory, backupDestination, migrations, credentials = [], log }: OnDemandBackupOptions): Promise<OnDemandBackup> {
-  if (!existsSync(join(directory, householdDatabaseFile))) return { outcome: "refused", why: "no-household" };
+  if (!existsSync(join(directory, householdDatabaseFile))) return { outcome: "refused", reason: "no-household" };
   const release = lockDataDirectoryUnlessInUse(directory);
-  if (!release) return { outcome: "refused", why: "server-running" };
+  if (!release) return { outcome: "refused", reason: "server-running" };
   try {
     // Checked before the household database is opened, which could migrate it.
-    if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
+    if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
     const declared = [...credentialRegistry, ...credentials];
     const store = openHouseholdStore(directory, { migrations, log, credentials: declared });
     try {

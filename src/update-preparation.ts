@@ -40,7 +40,7 @@ export interface UpdatePreparationOptions {
 
 export type UpdatePreparation =
   /** Refused before anything was looked at: nothing in the data directory changed. */
-  | { outcome: "refused"; why: "no-household" | "server-running" | "update-unfinished" }
+  | { outcome: "refused"; reason: "no-household" | "server-running" | "update-unfinished" }
   | { outcome: "not-started"; reason: UpdateNotStartedReason; backupFailureReason?: BackupFailureReason }
   | { outcome: "prepared"; archive: string; hold: UpdateHold };
 
@@ -84,12 +84,12 @@ async function writeHold(directory: string, hold: UpdateHold) {
  * there is no household database, when a server holds the directory, and when an update is unfinished.
  */
 export async function prepareUpdate({ directory, backupDestination, freeSpace = freeSpaceAt, now = Date.now, credentials = [], log, migrations }: UpdatePreparationOptions): Promise<UpdatePreparation> {
-  if (!existsSync(join(directory, householdDatabaseFile))) return { outcome: "refused", why: "no-household" };
+  if (!existsSync(join(directory, householdDatabaseFile))) return { outcome: "refused", reason: "no-household" };
   const release = lockDataDirectoryUnlessInUse(directory);
-  if (!release) return { outcome: "refused", why: "server-running" };
+  if (!release) return { outcome: "refused", reason: "server-running" };
   try {
     // Checked before the household database is opened, which could migrate it.
-    if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
+    if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
     const store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials] });
     try {
       const left = { version: applicationVersion, schemaVersion: store.checkedSchemaVersion() };

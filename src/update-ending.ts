@@ -31,8 +31,8 @@ export interface UpdateCompletionOptions {
 
 export type UpdateCompletion =
   /** Refused: nothing in the data directory changed, and an unfinished update is still unfinished. */
-  | { outcome: "refused"; why: "no-update" | "hold-unreadable" | "no-household" | "rolled-back" }
-  | { outcome: "refused"; why: "schema-version-differs"; schemaVersion: number; expected: number }
+  | { outcome: "refused"; reason: "no-update" | "hold-unreadable" | "no-household" | "rolled-back" }
+  | { outcome: "refused"; reason: "schema-version-differs"; schemaVersion: number; expected: number }
   | { outcome: "completed"; from: LeftVersion; to: LeftVersion };
 
 /** The update hold, when it says everything it records, by which the update it holds is known. */
@@ -53,11 +53,11 @@ export function completeUpdate({
   directory, migrations = householdMigrations, version = applicationVersion, now = Date.now, interrupt,
 }: UpdateCompletionOptions): UpdateCompletion {
   const read = readUpdateHold(directory);
-  if (!read) return { outcome: "refused", why: "no-update" };
+  if (!read) return { outcome: "refused", reason: "no-update" };
   const hold = completeHold(read);
-  if (!hold) return { outcome: "refused", why: "hold-unreadable" };
+  if (!hold) return { outcome: "refused", reason: "hold-unreadable" };
   const path = join(directory, householdDatabaseFile);
-  if (!existsSync(path)) return { outcome: "refused", why: "no-household" };
+  if (!existsSync(path)) return { outcome: "refused", reason: "no-household" };
   // Opened beside the running server's own connection, and not through the household store, which would migrate it.
   const database = new DatabaseSync(path);
   let to: LeftVersion;
@@ -65,9 +65,9 @@ export function completeUpdate({
     database.exec("PRAGMA busy_timeout = 5000");
     const schemaVersion = schemaVersionOf(database);
     // Checked before the schema version: the version the update left expects the schema version it left.
-    if (prepareUpdateRecords(database).endingOf(hold) === "rolled-back") return { outcome: "refused", why: "rolled-back" };
+    if (prepareUpdateRecords(database).endingOf(hold) === "rolled-back") return { outcome: "refused", reason: "rolled-back" };
     const expected = supportedSchemaVersion(migrations);
-    if (schemaVersion !== expected) return { outcome: "refused", why: "schema-version-differs", schemaVersion, expected };
+    if (schemaVersion !== expected) return { outcome: "refused", reason: "schema-version-differs", schemaVersion, expected };
     const records = prepareUpdateRecords(database);
     to = { version, schemaVersion };
     if (records.endingOf(hold) !== "completed") records.recordCompleted({ version: hold.version, schemaVersion: hold.schemaVersion }, to, hold.heldAt, now());
@@ -102,7 +102,7 @@ export interface UpdateRollBackOptions {
 
 export type UpdateRollBack =
   /** Refused: nothing in the data directory changed. */
-  | { outcome: "refused"; why: "no-update" | "server-running" | "no-rollback-copy" | "rollback-copy-damaged" }
+  | { outcome: "refused"; reason: "no-update" | "server-running" | "no-rollback-copy" | "rollback-copy-damaged" }
   | { outcome: "rolled-back"; to: LeftVersion };
 
 /**
@@ -115,17 +115,17 @@ export type UpdateRollBack =
  */
 export function rollBackUpdate({ directory, reason, now = Date.now, interrupt }: UpdateRollBackOptions): UpdateRollBack {
   // Read before the lock is taken, so that a directory with nothing to roll back is not touched at all.
-  if (!readUpdateHold(directory)) return { outcome: "refused", why: "no-update" };
+  if (!readUpdateHold(directory)) return { outcome: "refused", reason: "no-update" };
   const release = lockDataDirectoryUnlessInUse(directory);
-  if (!release) return { outcome: "refused", why: "server-running" };
+  if (!release) return { outcome: "refused", reason: "server-running" };
   try {
     const hold = readUpdateHold(directory);
-    if (!hold) return { outcome: "refused", why: "no-update" };
+    if (!hold) return { outcome: "refused", reason: "no-update" };
     const copyPath = join(directory, rollbackCopyFile);
     const path = join(directory, householdDatabaseFile);
     const known = completeHold(hold);
     if (!existsSync(copyPath)) {
-      if (!known || !existsSync(path) || endingIn(path, known) !== "rolled-back") return { outcome: "refused", why: "no-rollback-copy" };
+      if (!known || !existsSync(path) || endingIn(path, known) !== "rolled-back") return { outcome: "refused", reason: "no-rollback-copy" };
       rmSync(join(directory, updateHoldFile), { force: true });
       return { outcome: "rolled-back", to: { version: known.version, schemaVersion: known.schemaVersion } };
     }
@@ -138,7 +138,7 @@ export function rollBackUpdate({ directory, reason, now = Date.now, interrupt }:
       } catch {
         // A file that is not a database is no rollback copy.
       }
-      if (!intact) return { outcome: "refused", why: "rollback-copy-damaged" };
+      if (!intact) return { outcome: "refused", reason: "rollback-copy-damaged" };
       // Run with the version the update left, which is the version to name when the hold cannot say it.
       to = { version: hold.version ?? applicationVersion, schemaVersion: hold.schemaVersion ?? schemaVersionOf(copy) };
       const records = prepareUpdateRecords(copy);

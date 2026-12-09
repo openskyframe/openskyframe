@@ -19,7 +19,10 @@ import {
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
-import { backupFailureNotice, backupPaths, backupsSection, type BackupNotice, recoveryKeyCheckPage, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
+import {
+  backupFailureNotice, backupNoticePath, backupPaths, backupsSection, readBackupNotice, type BackupNotice, recoveryKeyCheckPage, recoveryKeyNotConfirmedPage,
+  recoveryKeyPage,
+} from "./backup-view.ts";
 import { backupPublicKey, generateRecoveryKey, MalformedKey } from "./backup-archive.ts";
 import { backupDestinationOf, confirmDestination, destinationAvailability } from "./backup-destination.ts";
 import { startBackupScheduler, type BackupScheduleTimer } from "./backup-schedule.ts";
@@ -219,7 +222,9 @@ interface AdministrationOptions {
   origin: string;
   /**
    * The clock, in milliseconds, that the limit on wrong passwords at a wall display and the backup scheduler run on,
-   * and that backup runs are recorded by. A test drives it. Sessions, receipts and the calendar read the system clock.
+   * and that backup runs, the backup public key, recovery key checks, backup destination confirmations and the
+   * dismissal of the restored notice are recorded by. A test drives it. Sessions, receipts and the calendar read the
+   * system clock.
    */
   now?: () => number;
   /**
@@ -439,16 +444,16 @@ export function openAdministration({
     if (publicKey !== shown) {
       return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it."), 400);
     }
-    store.backups.savePublicKey(publicKey, Date.now());
+    store.backups.savePublicKey(publicKey, now());
     shownRecoveryKeys.delete(session);
-    return redirect("/admin?backups=set-up");
+    return redirect(backupNoticePath("set-up"));
   }
 
   /** Writes a backup archive now, on the administrator's request, and shows the Backups section with the outcome. */
   async function backUpNow(household: { timezone: string }) {
     const run = await runBackup("on-demand");
     if (!run) return administrationPage(household, { error: "A backup is being written now. Try again when it has finished." }, 409);
-    if (run.outcome === "succeeded") return redirect("/admin?backup=made");
+    if (run.outcome === "succeeded") return redirect(backupNoticePath("made"));
     return administrationPage(household, {}, run.reason === "not-set-up" ? 409 : 500);
   }
 
@@ -470,7 +475,7 @@ export function openAdministration({
         error: "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1. Nothing was checked.",
       }), 400);
     }
-    store.recoveryKeyChecks.record(Date.now(), check.outcome);
+    store.recoveryKeyChecks.record(now(), check.outcome);
     log({ step: "recovery-key-check", outcome: check.outcome });
     return html(recoveryKeyCheckPage(household.timezone, { check }));
   }
@@ -480,10 +485,10 @@ export function openAdministration({
    * mounted, so that backups to it run from now on and wait while it is not.
    */
   function useThisDestination(household: { timezone: string }) {
-    const confirmed = confirmDestination(store.backupDestinations, backupDestination, Date.now());
+    const confirmed = confirmDestination(store.backupDestinations, backupDestination, now());
     if (confirmed === "confirmed") {
       log({ step: "destination-confirmation", outcome: "confirmed" });
-      return redirect("/admin?backups=destination-confirmed");
+      return redirect(backupNoticePath("destination-confirmed"));
     }
     log({
       step: "destination-confirmation", outcome: "not-confirmed",
@@ -1360,9 +1365,7 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === "/admin") {
         const household = store.household();
         if (!household) return redirect("/setup");
-        const backupNotice = url.searchParams.get("backups") === "set-up" ? "set-up" as const
-          : url.searchParams.get("backups") === "destination-confirmed" ? "destination-confirmed" as const
-          : url.searchParams.get("backup") === "made" ? "made" as const : undefined;
+        const backupNotice = readBackupNotice(url.searchParams);
         return activeSession(request)
           ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",

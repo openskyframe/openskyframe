@@ -17,7 +17,24 @@ export const backupPaths = {
   useDestination: "/admin/backups/destination",
 } as const;
 
-export type BackupNotice = "set-up" | "made" | "destination-confirmed";
+const backupNotices = ["set-up", "made", "destination-confirmed"] as const;
+
+/** What the Backups section says once, after backups were set up, a backup was made or the destination confirmed. */
+export type BackupNotice = typeof backupNotices[number];
+
+/** The query parameter of the administration page that names the Backups section's notice. */
+const backupNoticeParameter = "backups";
+
+/** The administration page showing a notice of the Backups section. */
+export function backupNoticePath(notice: BackupNotice) {
+  return `/admin?${backupNoticeParameter}=${notice}`;
+}
+
+/** The notice of the Backups section the administration page's address names, if it names one. */
+export function readBackupNotice(parameters: URLSearchParams): BackupNotice | undefined {
+  const named = parameters.get(backupNoticeParameter);
+  return backupNotices.find((notice) => notice === named);
+}
 
 export interface BackupsState {
   /** The fingerprint of the backup public key, or nothing when backups are not set up. */

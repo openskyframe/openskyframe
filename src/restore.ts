@@ -103,10 +103,10 @@ export type RestoreRefusalReason =
   | "not-a-household-archive" | "schema-version-newer" | "migration-failed";
 
 export type Restore =
-  | { outcome: "refused"; why: Exclude<RestoreRefusalReason, "update-in-progress" | "schema-version-newer"> }
+  | { outcome: "refused"; reason: Exclude<RestoreRefusalReason, "update-in-progress" | "schema-version-newer"> }
   /** An update command run is under way, to the version given. */
-  | { outcome: "refused"; why: "update-in-progress"; to?: string }
-  | { outcome: "refused"; why: "schema-version-newer"; archiveSchemaVersion: number; supported: number }
+  | { outcome: "refused"; reason: "update-in-progress"; to?: string }
+  | { outcome: "refused"; reason: "schema-version-newer"; archiveSchemaVersion: number; supported: number }
   | {
     outcome: "restored"; archiveName: string; archiveMadeAt: number; archiveSchemaVersion: number; schemaVersion: number;
     /** The name the household database that was there is set aside under, if one was. */
@@ -217,9 +217,9 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
     } catch {
       // What the archive holds is not a database.
     }
-    if (!intact) return { outcome: "refused", why: "archive-damaged" } as const;
+    if (!intact) return { outcome: "refused", reason: "archive-damaged" } as const;
     if (database.prepare("PRAGMA application_id").get()?.application_id !== householdApplicationId) {
-      return { outcome: "refused", why: "not-a-household-archive" } as const;
+      return { outcome: "refused", reason: "not-a-household-archive" } as const;
     }
     let manifest;
     try {
@@ -227,16 +227,16 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
     } catch {
       manifest = undefined;
     }
-    if (!manifest) return { outcome: "refused", why: "not-a-household-archive" } as const;
+    if (!manifest) return { outcome: "refused", reason: "not-a-household-archive" } as const;
     const archiveSchemaVersion = schemaVersionOf(database);
     const supported = supportedSchemaVersion(migrations);
     if (archiveSchemaVersion > supported) {
-      return { outcome: "refused", why: "schema-version-newer", archiveSchemaVersion, supported } as const;
+      return { outcome: "refused", reason: "schema-version-newer", archiveSchemaVersion, supported } as const;
     }
     try {
       migrateHouseholdDatabase(database, migrations, log);
     } catch {
-      return { outcome: "refused", why: "migration-failed" } as const;
+      return { outcome: "refused", reason: "migration-failed" } as const;
     }
     const archiveMadeAt = Number(manifest.made_at);
     database.exec("BEGIN IMMEDIATE");
@@ -270,29 +270,29 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
 export async function restoreHousehold(options: RestoreOptions): Promise<Restore> {
   const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now, temporaryDirectory: systemTemporary = tmpdir() } = options;
   removeAbandonedTemporaryDirectories(systemTemporary);
-  if (partWrittenFor(basename(archive)) !== undefined) return { outcome: "refused", why: "archive-part-written" };
-  if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
+  if (partWrittenFor(basename(archive)) !== undefined) return { outcome: "refused", reason: "archive-part-written" };
+  if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
   const progress = updateInProgress(directory);
-  if (progress !== undefined) return { outcome: "refused", why: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
+  if (progress !== undefined) return { outcome: "refused", reason: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
   const existed = existsSync(directory);
   if (existed) {
     const stat = lstatSync(directory);
-    if (!stat.isDirectory() || (stat.mode & 0o077) !== 0) return { outcome: "refused", why: "directory-not-private" };
+    if (!stat.isDirectory() || (stat.mode & 0o077) !== 0) return { outcome: "refused", reason: "directory-not-private" };
   }
   // A directory where no server has taken the lock has had no server: the lock is taken, making its file, only
   // when something is about to change.
   const lockedBefore = existed && existsSync(join(directory, serverLockFile));
   let release = lockedBefore ? lockDataDirectoryUnlessInUse(directory) : undefined;
-  if (lockedBefore && !release) return { outcome: "refused", why: "server-running" };
+  if (lockedBefore && !release) return { outcome: "refused", reason: "server-running" };
   const path = join(directory, householdDatabaseFile);
   let opened: string | undefined;
   let temporaryDirectory: string | undefined;
   let restored = false;
   try {
-    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", why: "household-exists" };
-    if (!isFile(archive)) return { outcome: "refused", why: "archive-missing" };
+    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", reason: "household-exists" };
+    if (!isFile(archive)) return { outcome: "refused", reason: "archive-missing" };
     const recoveryKey = await askRecoveryKey();
-    if (!recoveryKey) return { outcome: "refused", why: "no-recovery-key" };
+    if (!recoveryKey) return { outcome: "refused", reason: "no-recovery-key" };
 
     // Made owner-only, as the data directory is.
     if (!existed) temporaryDirectory = mkdtempSync(join(systemTemporary, temporaryDirectoryPrefix));
@@ -301,9 +301,9 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
     try {
       await openBackupArchive({ archive, recoveryKey, to: opened });
     } catch (error) {
-      if (error instanceof MalformedKey) return { outcome: "refused", why: "not-a-recovery-key" };
-      if (error instanceof WrongRecoveryKey) return { outcome: "refused", why: "wrong-recovery-key" };
-      if (error instanceof DamagedBackupArchive) return { outcome: "refused", why: "archive-damaged" };
+      if (error instanceof MalformedKey) return { outcome: "refused", reason: "not-a-recovery-key" };
+      if (error instanceof WrongRecoveryKey) return { outcome: "refused", reason: "wrong-recovery-key" };
+      if (error instanceof DamagedBackupArchive) return { outcome: "refused", reason: "archive-damaged" };
       throw error;
     }
     const restoredAt = now();
@@ -313,9 +313,9 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
 
     // Every check of the archive has passed: from here on the data directory changes, made if it is not there.
     release ??= lockDataDirectoryUnlessInUse(directory);
-    if (!release) return { outcome: "refused", why: "server-running" };
+    if (!release) return { outcome: "refused", reason: "server-running" };
     // A server may have started, made a household database and stopped while the archive was being opened.
-    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", why: "household-exists" };
+    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", reason: "household-exists" };
     for (const name of readdirSync(directory)) {
       const leftover = join(directory, name);
       // A part-written file written to within the hour may be one a recovery key check is writing now.

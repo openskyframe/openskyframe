@@ -149,7 +149,7 @@ test("the setup page shows a recovery key and tells the administrator to save it
     await household.post("/admin/backups/recovery-key/confirm", { recoveryKey }, household.admin),
     await household.send("/admin?backups=set-up", household.admin),
     await household.post("/admin/backups", {}, household.admin),
-    await household.send("/admin?backup=made", household.admin),
+    await household.send("/admin?backups=made", household.admin),
     await household.send("/admin/backups/recovery-key", household.admin),
     await household.post("/admin/backups/recovery-key/confirm", { recoveryKey }, household.admin),
     await household.send("/health"),
@@ -215,6 +215,33 @@ test("back up now before setup is refused with the not set up reason, and no fil
 });
 
 const archiveName = /^openskyframe-on-demand-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z\.sqlite3\.gz\.age$/;
+
+test("setting up backups, back up now and using the configured destination each send the administrator to the administration page with a notice named by the one query parameter, backups, which the Backups section shows", async (t) => {
+  const household = await recordedHousehold(t);
+  const recoveryKey = await shownRecoveryKey(household);
+  const setUp = await household.post("/admin/backups/recovery-key/confirm", { recoveryKey }, household.admin);
+  const made = await household.post("/admin/backups", {}, household.admin);
+
+  assert.equal(setUp.headers.get("location"), "/admin?backups=set-up");
+  assert.equal(made.headers.get("location"), "/admin?backups=made");
+  assert.match(await (await household.send("/admin?backups=set-up", household.admin)).text(), /<p role="status">Backups are set up\./);
+  assert.match(await (await household.send("/admin?backups=made", household.admin)).text(), /<p role="status">The backup archive was written\.<\/p>/);
+});
+
+test("setting up backups, checking the recovery key and confirming the configured backup destination are recorded at the time of the administration's clock", async (t) => {
+  const at = Date.UTC(2031, 0, 2, 3, 4, 5);
+  const household = await recordedHousehold(t, { now: () => at, backupDestination: privateDataDirectory(t) });
+  const recoveryKey = await setUpBackups(household);
+
+  assert.equal((await household.post("/admin/backups/destination", {}, household.admin)).status, 303);
+  assert.equal((await household.post("/admin/backups/recovery-key/check", { recoveryKey }, household.admin)).status, 200);
+
+  assert.deepEqual(withDatabase(household.directory, (database) => ({
+    setUp: database.prepare("SELECT set_up_at FROM backup_public_key").get()?.set_up_at,
+    checked: database.prepare("SELECT checked_at FROM recovery_key_checks").get()?.checked_at,
+    confirmed: database.prepare("SELECT confirmed_at FROM backup_destination_confirmations").get()?.confirmed_at,
+  })), { setUp: at, checked: at, confirmed: at });
+});
 
 test("after back up now, the default destination holds one owner-only archive named for its kind and time and no temporary file, and the Backups section lists it with its time and size", async (t) => {
   const household = await recordedHousehold(t);
