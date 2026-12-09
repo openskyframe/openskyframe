@@ -30,7 +30,7 @@ export function errorMessage(error?: string) {
 export function setupPage(error?: string) {
   const { min, max } = administratorPasswordLength;
   return adminPage("Claim this installation", `
-    <p>Use the one-time setup code shown on the server console.</p>
+    <p>Use the one-time setup code that the setup-code command shows on the server.</p>
     ${errorMessage(error)}
     <form method="post" action="/setup">
       <label>Setup code<input name="setupCode" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>

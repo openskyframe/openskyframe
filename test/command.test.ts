@@ -405,6 +405,9 @@ test("each command the release carries refuses to run on a Node version outside 
     "complete-update": [],
     "roll-back-update": ["--reason", "health-check-failed"],
     update: ["--to", "0.2.0"],
+    "set-up-certificates": ["192.168.50.20"],
+    "renew-certificate": ["--address", "192.168.50.20"],
+    "setup-code": [],
   };
   assert.deepEqual(Object.keys(invocations).sort(), [...commandNames].sort());
   const before = filesUnder(directory);
@@ -415,7 +418,10 @@ test("each command the release carries refuses to run on a Node version outside 
       let read = false;
       const input = new Readable({ read() { read = true; this.push(null); } });
       const result = await runCommand([name, ...args], {
-        nodeVersion, input, environment: { OPENSKYFRAME_DATA_DIR: directory }, log: operationalLog((line) => lines.push(line)),
+        nodeVersion, input, environment: {
+          OPENSKYFRAME_DATA_DIR: directory, OPENSKYFRAME_TLS_CERT: join(elsewhere, "server.pem"),
+          OPENSKYFRAME_TLS_KEY: join(elsewhere, "server.key"), OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR: join(elsewhere, "certificate-authority"),
+        }, log: operationalLog((line) => lines.push(line)),
       });
 
       assert.deepEqual(result, {
