@@ -301,6 +301,10 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("heading", { name: "Meals", exact: true }).waitFor();
   const slots = wall.locator(".meal-slots a");
   assert.equal(await slots.count(), 28);
+  // The three controls that move through the weeks are shown, so the two checks below measure and name them.
+  const weekSteps = wall.getByRole("navigation", { name: "Meal plan navigation" }).getByRole("link");
+  assert.deepEqual(await weekSteps.allTextContents(), ["Previous week", "This week", "Next week"]);
+  for (const weekStep of await weekSteps.all()) assert.ok(await weekStep.isVisible(), await weekStep.textContent() ?? "");
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "meal plan");
   // Each slot is named by its date and its slot name.
   const firstDate = await wall.locator(".meal-day h2").first().textContent() ?? "";

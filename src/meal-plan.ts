@@ -43,6 +43,15 @@ export function weekOf(date: string) {
   return Array.from({ length: 7 }, (_, offset) => dateOf(sunday + offset));
 }
 
+/**
+ * The Sundays of the weeks before and after the week that contains a date. Weeks are stepped in whole days, so a
+ * month's end, a year's end or a change of the household's clocks does not move them.
+ */
+export function adjacentWeeks(date: string) {
+  const sunday = dayOf(weekOf(date)[0]);
+  return { previous: dateOf(sunday - 7), next: dateOf(sunday + 7) };
+}
+
 /** A slot as it is stored now: its entry, absent when the slot is empty, and its revision. */
 export interface MealSlotState {
   entry?: string;
