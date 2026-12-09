@@ -114,3 +114,74 @@ test("a paired display keeps its month view without links, shows it when the ser
   assert.equal(await restartedWall.getByText(eventTitle, { exact: true }).count(), 0);
   assert.equal(await restartedWall.evaluate((key) => localStorage.getItem(key), storageKey), null);
 });
+
+// #129: the snapshot is of whichever calendar view the display last showed live.
+test("a paired display showing the agenda keeps it without links, shows it when the server stops answering, still has it after a browser restart, and opens the live agenda at the same date when the server returns", { timeout: 90_000 }, async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-disconnected-agenda-"));
+  let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
+  let administrator: BrowserContext | undefined;
+  let display: BrowserContext | undefined;
+  t.after(async () => {
+    await display?.close();
+    await administrator?.close();
+    await server?.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const dataDirectory = join(directory, "data");
+  const certificates = testCertificates(directory);
+  const configuration = { directory: dataDirectory, host: "127.0.0.1", ...certificates };
+  server = await startAdministrationServer({ ...configuration, port: 0 });
+  const { origin, setupCode } = server;
+  assert.ok(setupCode);
+  const wallProfile = join(directory, "wall-firefox");
+  administrator = await launchTrustedFirefox(join(directory, "admin-firefox"), certificates.caPath);
+  display = await launchTrustedFirefox(wallProfile, certificates.caPath);
+  const admin = await administrator.newPage();
+  let wall = await display.newPage();
+  await claimAndPairWall(admin, wall, origin, setupCode);
+
+  const database = new DatabaseSync(join(dataDirectory, "household.sqlite3"));
+  try {
+    database.prepare(`
+      INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location)
+      VALUES ('private-snapshot-id', 'timed', ?, ?, ?, ?, ?)
+    `).run(eventStart, "2027-05-14T16:00:00.000Z", eventTitle, eventNotes, eventLocation);
+  } finally {
+    database.close();
+  }
+
+  const agendaUrl = origin + "/wall/calendar?view=agenda&date=2027-05-10";
+  const agendaHeading = "May 10 – June 6, 2027";
+  // Pairing left a live month view open, so the agenda opens in a new page (see replaceWithNewPage).
+  wall = await replaceWithNewPage(wall, agendaUrl);
+  await wall.getByRole("heading", { name: agendaHeading }).waitFor();
+  await wall.getByRole("link", { name: eventTitle }).waitFor();
+  const kept = await storedSnapshot(wall, eventTitle);
+  const { view, date, month } = JSON.parse(kept.raw);
+  assert.deepEqual([view, date, month], ["agenda", "2027-05-10", undefined]);
+  assert.doesNotMatch(kept.raw, /\/wall\/events|private-snapshot-id/);
+
+  await server.close();
+  server = undefined;
+  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  assert.equal(new URL(wall.url()).search, "?disconnected=1&view=agenda&date=2027-05-10");
+  await wall.getByRole("heading", { name: agendaHeading }).waitFor();
+  await wall.getByText(eventTitle, { exact: true }).waitFor();
+  assert.equal(await wall.getByRole("link", { name: eventTitle }).count(), 0);
+  assert.equal(await wall.getByRole("navigation", { name: "Calendar navigation" }).count(), 0);
+
+  await display.close();
+  display = undefined;
+  display = await firefox.launchPersistentContext(wallProfile, { ignoreHTTPSErrors: false });
+  const restartedWall = await display.newPage();
+  await restartedWall.goto(origin);
+  await restartedWall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await restartedWall.getByRole("heading", { name: agendaHeading }).waitFor();
+  await restartedWall.getByText(eventTitle, { exact: true }).waitFor();
+
+  server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
+  await restartedWall.waitForURL(agendaUrl, { timeout: 20_000 });
+  await restartedWall.getByRole("heading", { name: agendaHeading }).waitFor();
+  await restartedWall.getByRole("link", { name: eventTitle }).waitFor();
+});
