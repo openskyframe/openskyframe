@@ -11,6 +11,7 @@ import { backUp, type BackupFailureReason } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
+import type { Migration } from "./household-migrations.ts";
 import type { OperationalLog } from "./operational-log.ts";
 import { rollbackCopyFile, updateHeld, updateHoldFile, type UpdateHold, type UpdateNotStartedReason } from "./updates.ts";
 
@@ -31,6 +32,8 @@ export interface UpdatePreparationOptions {
   credentials?: readonly TableDeclaration[];
   /** The operational log, where the pre-update backup and any migration write their lines. */
   log?: OperationalLog;
+  /** The migrations of the version being left. A test brings its own to stand in for another build. */
+  migrations?: readonly Migration[];
 }
 
 export type UpdatePreparation =
@@ -108,7 +111,7 @@ async function writeHold(directory: string, hold: UpdateHold) {
  * Prepares an update of the household in a data directory that no server holds. It refuses, changing nothing, when
  * there is no household database, when a server holds the directory, and when an update is unfinished.
  */
-export async function prepareUpdate({ directory, backupDestination, freeSpace = freeSpaceAt, now = Date.now, credentials = [], log }: UpdatePreparationOptions): Promise<UpdatePreparation> {
+export async function prepareUpdate({ directory, backupDestination, freeSpace = freeSpaceAt, now = Date.now, credentials = [], log, migrations }: UpdatePreparationOptions): Promise<UpdatePreparation> {
   if (!existsSync(join(directory, "household.sqlite3"))) return { outcome: "refused", why: "no-household" };
   let release;
   try {
@@ -120,7 +123,7 @@ export async function prepareUpdate({ directory, backupDestination, freeSpace = 
   try {
     // Checked before the household database is opened, which could migrate it.
     if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
-    const store = openHouseholdStore(directory, { log });
+    const store = openHouseholdStore(directory, { migrations, log });
     try {
       const left = { version: applicationVersion, schemaVersion: store.checkedSchemaVersion() };
       const notStarted = (reason: UpdateNotStartedReason, backupFailureReason?: BackupFailureReason): UpdatePreparation => {

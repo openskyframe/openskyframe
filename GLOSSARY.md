@@ -138,6 +138,10 @@ _Avoid_: Safety backup
 The temporary, access-restricted, unencrypted copy of the household database kept on the server during an update so that the previous version can be put back.
 _Avoid_: Backup (it is not a **Backup archive**), snapshot
 
+**Diagnostics report**
+The redacted plain text account of an installation (its versions, its backup, update and migration history, and each component's status) that the **Administrator** downloads from administration or prints from the server's shell, and that never holds household content or secrets.
+_Avoid_: Debug dump, support bundle, log export
+
 **Write pause**
 The period during an update in which the server refuses every change to stored data.
 _Avoid_: Maintenance mode, read-only mode, lockout

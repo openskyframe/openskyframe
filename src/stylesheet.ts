@@ -123,6 +123,12 @@ section > :last-child { margin-bottom: 0; }
 .sheet h2 { margin: var(--space-32) 0 var(--space-16); padding-top: var(--space-24); border-top: 1px solid var(--color-border);
   font-size: var(--type-heading); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
 .sheet p { margin-bottom: var(--space-16); }
+/* Diagnostics: named fields, a name beside each value. */
+.sheet dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--space-8) var(--space-16); margin-bottom: var(--space-16); }
+.sheet dt { color: var(--color-text-secondary); font-weight: 600; }
+.sheet dd { margin: 0; overflow-wrap: anywhere; }
+.diagnostics-items { list-style: none; padding: 0; }
+.diagnostics-items li + li { padding-top: var(--space-16); border-top: 1px solid var(--color-border); }
 /* An event's details open with the calendar it is in and, larger, when it is. */
 .sheet ${eventDetails} > p:first-child { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .sheet ${eventDetails} > p:first-child + p { font-size: var(--type-heading); font-weight: 600; line-height: 1.25; }

@@ -12,6 +12,7 @@ import { healthPath, type HealthReply } from "./health.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 import type { Migration } from "./household-migrations.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
+import type { DiagnosticsSectionSource } from "./diagnostics.ts";
 import {
   isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
 } from "./updates.ts";
@@ -28,13 +29,18 @@ export interface CommandOptions {
   environment?: Record<string, string | undefined>;
   /** The free space at a path, in bytes, for preparing an update. A test brings its own to stand in for a full disk. */
   freeSpace?: (path: string) => number;
-  /** The migrations of the installed version, for completing an update. A test brings its own to stand in for a later build. */
+  /**
+   * The migrations of the installed version, for preparing and completing an update and for diagnostics. A test
+   * brings its own to stand in for another build.
+   */
   migrations?: readonly Migration[];
   /**
    * The operational log, where each update step writes its line: standard output when run from a shell. Without
    * one nothing is logged.
    */
   log?: OperationalLog;
+  /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
+  diagnosticsSections?: readonly DiagnosticsSectionSource[];
 }
 
 export interface CommandResult {
@@ -49,6 +55,7 @@ type Command = (args: readonly string[], options: CommandOptions) => Promise<Com
 /** How each subcommand is used, in the one usage line every misuse is answered with. */
 const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "health [--expect-version <version>] [--expect-schema-version <number>] [--wait <seconds>]; "
+  + "diagnostics, which prints the diagnostics report without a running server; "
   + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
@@ -263,14 +270,14 @@ const openArchive: Command = async (args, options) => {
  * Prepares an update with the server stopped, run with the version being left: the pre-update backup, the rollback
  * copy and the update hold. On failure the reason the update was not started is recorded for administration too.
  */
-const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace, log = noOperationalLog }) => {
+const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace, migrations, log = noOperationalLog }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory, backupDestination } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const [{ prepareUpdate }, { backupFailureReasons }] = await Promise.all([import("./update-preparation.ts"), import("./backups.ts")]);
   let prepared;
   try {
-    prepared = await prepareUpdate({ directory, backupDestination, freeSpace, log });
+    prepared = await prepareUpdate({ directory, backupDestination, freeSpace, migrations, log });
   } catch {
     log({ step: "prepare-update", outcome: "refused", reason: "household-database-not-opened" });
     return { status: 1, output: "The update could not be prepared: the household database could not be opened. Nothing was changed." };
@@ -388,8 +395,29 @@ const rollBackUpdateCommand: Command = async (args, { environment = {}, log = no
   };
 };
 
+/**
+ * Prints the Diagnostics report from the data directory without a running server, for a server that will not start.
+ * The household database is read, never changed or migrated. A database newer than this version supports is reported
+ * as far as this version can read it, and the command says so and fails.
+ */
+const diagnosticsCommand: Command = async (args, { environment = {}, migrations, diagnosticsSections }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory, backupDestination, buildIdentity } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const { diagnosticsReport, readDiagnostics } = await import("./diagnostics.ts");
+  let diagnostics;
+  try {
+    diagnostics = readDiagnostics({ directory, migrations, backupDestination, buildIdentity, sections: diagnosticsSections });
+  } catch (error) {
+    if (error instanceof Error && error.message === "There is no household database in the data directory.") return { status: 1, output: error.message };
+    return { status: 1, output: "The household database could not be read." };
+  }
+  return { status: diagnostics.newerThanSupported ? 1 : 0, output: diagnosticsReport(diagnostics) };
+};
+
 const commands: Record<string, Command> = {
   health,
+  diagnostics: diagnosticsCommand,
   "open-archive": openArchive,
   "prepare-update": prepareUpdateCommand,
   [updateEndingCommands.complete]: completeUpdateCommand,

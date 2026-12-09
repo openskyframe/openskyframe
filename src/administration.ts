@@ -29,6 +29,7 @@ import {
 import type { TableDeclaration } from "./credential-registry.ts";
 import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
+import { diagnosticsPage, diagnosticsPaths, diagnosticsReport, readDiagnostics, type DiagnosticsSectionSource } from "./diagnostics.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, unmatchedExceptions } from "./event-timing.ts";
 import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
@@ -257,12 +258,14 @@ interface AdministrationOptions {
    * confirmation of the backup destination. The server brings standard output; without one nothing is logged.
    */
   log?: OperationalLog;
+  /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
+  diagnosticsSections?: readonly DiagnosticsSectionSource[];
 }
 
 export function openAdministration({
   directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog,
+  log = noOperationalLog, diagnosticsSections = [],
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -291,6 +294,7 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
+  const startedAt = now();
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display. Held in memory, as sessions are: a restart
@@ -1300,6 +1304,20 @@ export function openAdministration({
         return store.household() ? html(signInPage()) : redirect("/setup");
       }
       if (request.method === "POST" && url.pathname === "/sign-in") return signIn(request);
+      if (request.method === "GET" && (url.pathname === diagnosticsPaths.page || url.pathname === diagnosticsPaths.report)) {
+        if (!store.household()) return redirect("/setup");
+        if (!activeSession(request)) return redirect("/sign-in");
+        const diagnostics = readDiagnostics({
+          directory, migrations, backupDestination: configuredDestination, buildIdentity, runningFor: now() - startedAt, sections: diagnosticsSections,
+        });
+        if (url.pathname === diagnosticsPaths.page) return html(diagnosticsPage(diagnostics));
+        return new Response(diagnosticsReport(diagnostics), {
+          headers: {
+            ...headers, "Content-Type": "text/plain; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="openskyframe-diagnostics.txt"',
+          },
+        });
+      }
       if (request.method === "GET" && url.pathname === "/admin") {
         const household = store.household();
         if (!household) return redirect("/setup");

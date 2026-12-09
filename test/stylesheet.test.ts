@@ -85,6 +85,7 @@ test("every page links the stylesheet, carries no style of its own but the two n
   pages["recovery key not confirmed"] = await post("/admin/backups/recovery-key/confirm", { recoveryKey: "" }, admin);
   pages["backup refused"] = await post("/admin/backups", {}, admin);
   pages["household administration"] = await send("/admin", { Cookie: admin });
+  pages.diagnostics = await send("/admin/diagnostics", { Cookie: admin });
   pages["month view"] = await send("/wall/calendar?month=2027-06", { Cookie: wall });
   pages["add form"] = await send("/wall/events/new?month=2027-06", { Cookie: wall });
   pages["page unavailable"] = await send("/nowhere");
