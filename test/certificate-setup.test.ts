@@ -35,6 +35,16 @@ function installation(t: TestContext) {
 
 const mode = (path: string) => statSync(path).mode & 0o777;
 
+test("on an installation whose settings name how its administrator runs the command-line entry point, the certificate setup command names that command for showing the setup code", async (t) => {
+  const { environment } = installation(t);
+
+  const setUp = await runCommand(["set-up-certificates", "192.168.50.20"], { environment: { ...environment, OPENSKYFRAME_COMMAND: "openskyframe" } });
+
+  assert.equal(setUp.status, 0, setUp.output);
+  assert.match(setUp.output, /^Once the server has started, show the one-time setup code with: openskyframe setup-code$/m);
+  assert.doesNotMatch(setUp.output, /node src\/command\.ts/);
+});
+
 test("the setup code is in an owner-only file in the data directory while the server runs, shown by the setup-code command and by no other output, and the file is deleted once the first administrator is claimed with it", async (t) => {
   const { environment } = installation(t);
   const directory = environment.OPENSKYFRAME_DATA_DIR;

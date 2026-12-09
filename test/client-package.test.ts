@@ -1,26 +1,14 @@
-// The packaged client's .deb as its build describes it: the version Debian orders it by, and the pinned Node runtime
-// it carries, taken only with the checksum nodejs.org publishes. CI builds the package itself, installs it in Debian 13
-// and runs the install check with it as the wall display.
+// The packaged client's .deb as its build describes it: the version Debian orders it by and what it depends on. The
+// pinned Node runtime it carries is checked as the server package's is (test/server-package.test.ts). CI builds the
+// package itself, installs it in Debian 13 and runs the install check with it as the wall display.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { clientControl, debianVersion, nodeArchiveName, verifyNodeArchive } from "../packaging/client-package.ts";
-import { AssemblyRefused } from "../packaging/release-tree.ts";
+import { clientControl, nodeArchiveName } from "../packaging/client-package.ts";
 
-test("a pre-release or development version is ordered by Debian before its release", () => {
-  assert.equal(debianVersion("1.4.2"), "1.4.2");
-  assert.equal(debianVersion("1.4.2-rc.1"), "1.4.2~rc.1");
-  assert.equal(debianVersion("0.1.0-dev"), "0.1.0~dev");
+test("the client package carries the release's version as Debian orders it, depends on Debian's Firefox ESR and certutil, and names the pinned Node's archive for its architecture", () => {
   assert.match(clientControl("0.1.0-dev", "arm64", 120_000), /^Version: 0\.1\.0~dev\nArchitecture: arm64\n/m);
+  assert.match(clientControl("1.4.2-rc.1", "amd64", 120_000), /^Version: 1\.4\.2~rc\.1$/m);
   assert.match(clientControl("0.1.0-dev", "amd64", 120_000), /^Depends: firefox-esr, libnss3-tools$/m);
-});
-
-test("the Node archive is taken only when its checksum is the one published for its name", () => {
-  const name = nodeArchiveName("24.23.0", "arm64");
-  assert.equal(name, "node-v24.23.0-linux-arm64.tar.xz");
-  const archive = Buffer.from("a Node archive");
-  const published = `${createHash("sha256").update(archive).digest("hex")}  ${name}\n`;
-  verifyNodeArchive(archive, name, published);
-  assert.throws(() => verifyNodeArchive(Buffer.from("another archive"), name, published), AssemblyRefused);
-  assert.throws(() => verifyNodeArchive(archive, nodeArchiveName("24.23.0", "amd64"), published), AssemblyRefused);
+  assert.equal(nodeArchiveName("24.23.0", "arm64"), "node-v24.23.0-linux-arm64.tar.xz");
+  assert.equal(nodeArchiveName("24.23.0", "amd64"), "node-v24.23.0-linux-x64.tar.xz");
 });

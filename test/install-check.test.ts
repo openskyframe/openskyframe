@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { startAdministrationServer } from "../src/server.ts";
 import {
   containerAdapter, firefoxWallDisplay, InstallCheckFailure, installCheckFlows, installCheckFlowsFor, packagedClientFlows,
-  readInstallCheckArguments, runInstallCheck, type InstallationAdapter,
+  readInstallCheckArguments, runInstallCheck, serviceAdapter, type InstallationAdapter,
 } from "./install-check.ts";
 import { testCertificates } from "./test-certificates.ts";
 
@@ -127,6 +127,70 @@ test("the container adapter's start fails when the started container reports its
     /service openskyframe of Compose project openskyframe is unhealthy after starting/);
 });
 
+/** A stand-in for the programs the service adapter runs, which records each command line and shows a setup code. */
+function recordingPrograms() {
+  const commands: string[] = [];
+  const run = async (program: string, args: string[]) => {
+    commands.push([program, ...args].join(" "));
+    return args.includes("setup-code") ? "654321\n" : "";
+  };
+  return { commands, run };
+}
+
+test("the service adapter drives the native server package through systemctl and shows the setup code with the package's own command, each through the command given to reach the server", async () => {
+  const { commands, run } = recordingPrograms();
+  const adapter = serviceAdapter(["docker", "exec", "openskyframe-target"], { run });
+  assert.equal(await adapter.setupCode(), "654321");
+  await adapter.restart();
+  await adapter.stop();
+  await adapter.start();
+  const through = "docker exec openskyframe-target";
+  assert.deepEqual(commands, [
+    `${through} openskyframe setup-code`,
+    `${through} systemctl restart openskyframe.service`,
+    `${through} systemctl stop openskyframe.service`,
+    `${through} systemctl start openskyframe.service`,
+  ]);
+});
+
+test("the service adapter runs systemctl and the package's command on the machine the check runs on when it is given no command to reach the server", async () => {
+  const { commands, run } = recordingPrograms();
+  const adapter = serviceAdapter([], { run });
+  await adapter.setupCode();
+  await adapter.start();
+  assert.deepEqual(commands, ["openskyframe setup-code", "systemctl start openskyframe.service"]);
+});
+
+test("the install check is asked for the service adapter with --adapter service and, optionally, the command that reaches the server", () => {
+  const asked = readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--through", "ssh admin@192.168.50.20"]);
+  assert.equal(asked?.address, "https://127.0.0.1:8443");
+  assert.ok(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service"]));
+  assert.equal(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--compose-project", "x"]), undefined);
+  assert.equal(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "container", "--through", "ssh x"]), undefined);
+  assert.equal(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--through", " "]), undefined);
+});
+
+test("told to restart the container engine, the container adapter's restart restarts the engine, starts nothing itself, and resolves once the server's container reports itself healthy again", async () => {
+  const { commands, docker } = recordingDocker("starting", "healthy");
+  let engineRestarts = 0;
+  const adapter = containerAdapter("openskyframe", "openskyframe", {
+    docker, pause: async () => {}, restartEngine: async () => { engineRestarts += 1; },
+  });
+
+  await adapter.restart();
+
+  assert.equal(engineRestarts, 1);
+  assert.deepEqual(commands.filter((command) => !command.startsWith("ps ") && !command.startsWith("inspect ")), []);
+  assert.equal(commands.filter((command) => command.startsWith("inspect ")).length, 2);
+});
+
+test("the install check, run as a command, takes --restart engine and refuses any other way to restart", async () => {
+  const base = ["https://192.168.1.20:8443", "--certificate-authority", "ca.pem", "--adapter", "container", "--compose-project", "openskyframe"];
+  assert.ok(readInstallCheckArguments([...base, "--restart", "engine"]));
+  assert.ok(readInstallCheckArguments([...base, "--restart", "service"]));
+  assert.equal(readInstallCheckArguments([...base, "--restart", "machine"]), undefined);
+});
+
 test("with --packaged-client the wall display is the packaged client, which the check restarts with the server stopped and again with it running", () => {
   const base = ["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "container", "--compose-project", "openskyframe"];
   assert.equal(readInstallCheckArguments(base)?.wallDisplay, firefoxWallDisplay);
@@ -138,4 +202,6 @@ test("with --packaged-client the wall display is the packaged client, which the 
   assert.equal(after(packagedClientFlows.restartWhileStopped), "stop the server and see the disconnected calendar snapshot");
   assert.equal(after(packagedClientFlows.restartWhileRunning), "start the server and see the wall display resume");
   assert.deepEqual(installCheckFlowsFor(firefoxWallDisplay), [...installCheckFlows]);
+  const service = ["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--packaged-client", "/usr/bin/openskyframe-client"];
+  assert.equal(readInstallCheckArguments(service)?.wallDisplay.packagedClient, true);
 });

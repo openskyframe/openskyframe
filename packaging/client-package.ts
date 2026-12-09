@@ -9,15 +9,15 @@
  *          [--version-tag vX.Y.Z] [--commit <commit>] [--node-archive <file> --node-checksums <file>]
  *
  * The Node archive is downloaded from nodejs.org unless given, and is used only when its SHA-256 checksum is the one
- * nodejs.org publishes for it. Building needs `tar` and `dpkg-deb`.
+ * nodejs.org publishes for it, as the server package checks it (packaging/server-package.ts). Building needs `tar` and `dpkg-deb`.
  */
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { assembleReleaseTree, AssemblyRefused } from "./release-tree.ts";
+import { packageVersion, PackageRefused, pinnedNodeVersion, verifiedNodeArchive } from "./server-package.ts";
 
 export const clientPackageName = "openskyframe-client";
 /** Where the package installs the client's files. */
@@ -26,17 +26,11 @@ export const clientInstallDirectory = `/usr/lib/${clientPackageName}`;
 const nodeArchitectures = { amd64: "x64", arm64: "arm64" } as const;
 export type DebianArchitecture = keyof typeof nodeArchitectures;
 
-/** A release's version as Debian orders it: a pre-release such as 1.4.2-rc.1 or 0.1.0-dev sorts before 1.4.2. */
-export function debianVersion(version: string) {
-  const [release, ...preRelease] = version.split("-");
-  return preRelease.length === 0 ? release as string : `${release}~${preRelease.join("-").replaceAll("-", ".")}`;
-}
-
 /** The package's control file. */
 export function clientControl(version: string, architecture: DebianArchitecture, installedKiB: number) {
   return [
     `Package: ${clientPackageName}`,
-    `Version: ${debianVersion(version)}`,
+    `Version: ${packageVersion(version)}`,
     `Architecture: ${architecture}`,
     "Maintainer: OpenSkyframe project <https://github.com/openskyframe/openskyframe/issues>",
     `Installed-Size: ${installedKiB}`,
@@ -52,24 +46,9 @@ export function clientControl(version: string, architecture: DebianArchitecture,
   ].join("\n");
 }
 
-/** The exact pinned Node version, as .node-version records it. */
-export function pinnedNodeVersion(source: string) {
-  const version = readFileSync(join(source, ".node-version"), "utf8").trim();
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new AssemblyRefused(`.node-version holds ${version}, not one exact version.`);
-  return version;
-}
-
 /** The file name nodejs.org publishes the Linux archive of a Node version under, for an architecture. */
 export function nodeArchiveName(version: string, architecture: DebianArchitecture) {
   return `node-v${version}-linux-${nodeArchitectures[architecture]}.tar.xz`;
-}
-
-/** Refuses an archive whose SHA-256 checksum is not the one the checksum list publishes for its name. */
-export function verifyNodeArchive(archive: Buffer, name: string, checksums: string) {
-  const published = checksums.split("\n").map((line) => line.trim().split(/\s+/)).find(([, file]) => file === name)?.[0];
-  if (!published) throw new AssemblyRefused(`The published checksums name no ${name}.`);
-  const actual = createHash("sha256").update(archive).digest("hex");
-  if (actual !== published) throw new AssemblyRefused(`${name} has the SHA-256 checksum ${actual}, and nodejs.org publishes ${published}.`);
 }
 
 async function download(url: string) {
@@ -105,12 +84,12 @@ export interface ClientPackageBuild {
 
 /** Builds the package into the output directory and returns its path and version. */
 export async function buildClientPackage({ source, output, architecture, versionTag, commit, nodeArchive, nodeChecksums }: ClientPackageBuild) {
-  const nodeVersion = pinnedNodeVersion(source);
+  const nodeVersion = pinnedNodeVersion();
   const archiveName = nodeArchiveName(nodeVersion, architecture);
   const published = `https://nodejs.org/dist/v${nodeVersion}`;
   const archive = nodeArchive ? readFileSync(nodeArchive) : await download(`${published}/${archiveName}`);
   const checksums = nodeChecksums ? readFileSync(nodeChecksums, "utf8") : (await download(`${published}/SHASUMS256.txt`)).toString("utf8");
-  verifyNodeArchive(archive, archiveName, checksums);
+  verifiedNodeArchive(archive, archiveName, checksums, nodeVersion);
 
   const work = mkdtempSync(join(tmpdir(), "openskyframe-client-package-"));
   try {
@@ -144,7 +123,7 @@ export async function buildClientPackage({ source, output, architecture, version
     file(join(root, "DEBIAN", "control"), clientControl(version, architecture, installedKiB));
     directory(join(root, "DEBIAN"));
     mkdirSync(output, { recursive: true });
-    const built = join(output, `${clientPackageName}_${debianVersion(version)}_${architecture}.deb`);
+    const built = join(output, `${clientPackageName}_${packageVersion(version)}_${architecture}.deb`);
     execFileSync("dpkg-deb", ["--root-owner-group", "-Zxz", "--build", root, built], { stdio: ["ignore", "ignore", "inherit"] });
     return { path: built, version };
   } finally {
@@ -182,7 +161,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { path, version } = await buildClientPackage({ source, ...asked });
     console.log(`Built the OpenSkyframe packaged client ${version} for ${asked.architecture}: ${path}`);
   } catch (error) {
-    if (!(error instanceof AssemblyRefused)) throw error;
+    if (!(error instanceof AssemblyRefused || error instanceof PackageRefused)) throw error;
     console.error(error.message);
     process.exit(1);
   }

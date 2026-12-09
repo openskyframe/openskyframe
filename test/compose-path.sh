@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # The commands run in containers expand their own variables.
+# The Compose path in CI (spec #90): an installation from the private-LAN Compose definition (packaging/compose),
+# made and checked as an administrator makes it, and updated with its update script. The images are built in CI and
+# kept on the host under the image name given, which is a test-only name except when a release publishes the image
+# it checked. Run from the checkout, with Docker and jq, as a user who can run sudo without a password.
+#
+#   test/compose-path.sh build <version> [<test patch>]   build the image of a version, from the checkout with the
+#                                                          test patch applied when one is given
+#   test/compose-path.sh install <version>                install and start that version, with and then without the
+#                                                          optional backup destination, and check its mounts
+#   test/compose-path.sh install-check                    run the install check, restarting the container engine
+#   test/compose-path.sh set-up-backups                   set up backups, as an update needs them
+#   test/compose-path.sh install-step <version>           install a version with the install step, by hand
+#   test/compose-path.sh update <version> <expected>      run the update script as root without Node, recording what
+#                                                          it gives Docker; <expected> is completed or rolled-back
+#   test/compose-path.sh reports <version>                the server reports that version and holds the event
+#
+# Settings: IMAGE, the image name; INSTALL, the installation directory; COMPOSE_PROJECT_NAME. On a machine where the
+# check may not restart Docker or run sudo, RESTART=service restarts the service instead of the engine, and AS_ROOT=
+# runs as the user what CI runs as root, and HOST_PATH replaces the PATH the update script is run with, which
+# has no Node on the hosted runners; CI sets none of them.
+set -euo pipefail
+
+: "${IMAGE:?Set IMAGE to the image name}" "${INSTALL:?Set INSTALL to the installation directory}"
+: "${COMPOSE_PROJECT_NAME:=openskyframe}" "${RESTART:=engine}"
+as_root=${AS_ROOT-sudo}
+host_path=${HOST_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
+export COMPOSE_PROJECT_NAME
+checkout=$(cd "$(dirname "$0")/.." && pwd)
+origin=https://127.0.0.1:8443
+tls_dir=$INSTALL-tls
+backup_dir=$INSTALL-backups
+event_title="Install check appointment"
+
+compose() { (cd "$INSTALL" && docker compose "$@"); }
+setting() { sed -n "s/^$1=//p" "$INSTALL/.env" | tail -n 1; }
+
+# The household's data that an update keeps: the household, its wall displays and its events, as rows.
+household_data() {
+  compose exec -T openskyframe node --input-type=module -e '
+    import { DatabaseSync } from "node:sqlite";
+    const database = new DatabaseSync(process.env.OPENSKYFRAME_DATA_DIR + "/household.sqlite3", { readOnly: true });
+    for (const table of ["household", "wall_display", "native_calendar", "native_calendar_events", "native_calendar_deleted_events"]) {
+      console.log(table, JSON.stringify(database.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()));
+    }'
+}
+
+build() {
+  local version=$1 patch=${2:-}
+  if [ -n "$patch" ]; then git -C "$checkout" apply -C1 "$patch"; fi
+  local built=0
+  # One image for the runner's architecture, with no attestation beside it, so that what is pushed is that image.
+  docker build --pull --provenance=false --sbom=false --target runtime --build-arg "OPENSKYFRAME_VERSION_TAG=v$version" \
+    --build-arg "OPENSKYFRAME_COMMIT=$(git -C "$checkout" rev-parse HEAD)" --tag "$IMAGE:$version" "$checkout" || built=$?
+  if [ -n "$patch" ]; then git -C "$checkout" apply -R -C1 "$patch"; fi
+  return "$built"
+}
+
+install_path() {
+  local version=$1
+  mkdir -p "$INSTALL"
+  cp "$checkout"/packaging/compose/{compose.yaml,backup-destination.yaml,update.sh} "$INSTALL/"
+  $as_root install -d -o 1000 -g 1000 -m 0755 "$tls_dir"
+  $as_root install -d -o 1000 -g 1000 -m 0700 "$backup_dir"
+  # The settings env.example names, and no tunnel setting.
+  sed -e "s|^OPENSKYFRAME_VERSION=.*|OPENSKYFRAME_VERSION=$version|" -e "s|^OPENSKYFRAME_ORIGIN=.*|OPENSKYFRAME_ORIGIN=$origin|" \
+    "$checkout/packaging/compose/env.example" >"$INSTALL/.env"
+  printf 'COMPOSE_PROJECT_NAME=%s\nOPENSKYFRAME_IMAGE=%s\nOPENSKYFRAME_PUBLISH=127.0.0.1:8443\nOPENSKYFRAME_TLS_DIR=%s\n' \
+    "$COMPOSE_PROJECT_NAME" "$IMAGE" "$tls_dir" >>"$INSTALL/.env"
+  if grep -i -E 'tunnel|cloudflare' "$INSTALL/.env" | grep -v '^#'; then echo "The installation's .env has a tunnel setting"; exit 1; fi
+  if compose --profile setup config --format json | jq -e '[.. | strings | select(test("tunnel|cloudflare"; "i"))] | length > 0'; then
+    echo "The private-LAN definition has a tunnel setting or service"
+    exit 1
+  fi
+
+  compose run --rm certificate-setup set-up-certificates 127.0.0.1
+  test -s "$tls_dir/ca.pem"
+
+  # Without the backup destination: the server starts and has none.
+  compose up --detach --wait --wait-timeout 120 openskyframe
+  compose exec -T openskyframe sh -c 'test -z "${OPENSKYFRAME_BACKUP_DESTINATION:-}" && test ! -e /var/lib/openskyframe-backups'
+  compose run --rm --no-deps -T openskyframe sh -c 'test -z "${OPENSKYFRAME_BACKUP_DESTINATION:-}"'
+
+  # With it: the server and a one-off container of its service both write to it.
+  printf 'COMPOSE_FILE=compose.yaml:backup-destination.yaml\nOPENSKYFRAME_BACKUP_DIR=%s\n' "$backup_dir" >>"$INSTALL/.env"
+  compose up --detach --wait --wait-timeout 120 openskyframe
+  compose exec -T openskyframe sh -c 'test "$OPENSKYFRAME_BACKUP_DESTINATION" = /var/lib/openskyframe-backups && test -w /var/lib/openskyframe-backups'
+  compose run --rm --no-deps -T openskyframe sh -c 'test "$OPENSKYFRAME_BACKUP_DESTINATION" = /var/lib/openskyframe-backups && test -w /var/lib/openskyframe-backups'
+
+  # The certificate authority's key: in its own volume, which only the one-off setup container mounts.
+  compose run --rm --entrypoint sh certificate-setup -c 'test -s "$OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR/ca.key"'
+  local server
+  server=$(compose ps --quiet openskyframe)
+  if docker inspect --format '{{json .Mounts}}' "$server" \
+    | jq -e 'any(.[]; (.Destination | test("certificate-authority")) or (.Name // "" | test("certificate-authority")))' >/dev/null; then
+    echo "The server container mounts the certificate authority's volume"
+    exit 1
+  fi
+  compose exec -T openskyframe sh -c '! ls /var/lib/openskyframe-certificate-authority 2>/dev/null && test -z "${OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR:-}"'
+  compose run --rm --no-deps -T openskyframe sh -c '! ls /var/lib/openskyframe-certificate-authority 2>/dev/null && test -z "${OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR:-}"'
+  echo "Version $version is installed and started from the private-LAN definition."
+}
+
+install_check() {
+  (cd "$checkout" && npm run install-check -- "$origin" --certificate-authority "$tls_dir/ca.pem" \
+    --adapter container --compose-project "$COMPOSE_PROJECT_NAME" --restart "$RESTART")
+}
+
+set_up_backups() {
+  (cd "$checkout" && NODE_EXTRA_CA_CERTS="$tls_dir/ca.pem" node test/compose-path.ts set-up-backups "$origin")
+}
+
+reports() {
+  local version=$1 reply
+  compose exec -T openskyframe node src/command.ts health --expect-version "$version"
+  reply=$(curl --silent --show-error --fail --cacert "$tls_dir/ca.pem" "$origin/health")
+  jq --exit-status --arg version "$version" '.status == "working" and .version == $version' <<<"$reply"
+  household_data | grep -F "\"title\":\"$event_title\"" >/dev/null || { echo "The event the install check created is gone"; exit 1; }
+}
+
+# The install step, by hand, as compose.yaml documents it: stop the server, install the version, start the server.
+install_step() {
+  local version=$1
+  compose stop openskyframe
+  sed -i "s/^OPENSKYFRAME_VERSION=.*/OPENSKYFRAME_VERSION=$version/" "$INSTALL/.env"
+  compose up --detach --wait --wait-timeout 120 openskyframe
+  reports "$version"
+}
+
+# Runs the update script as root, with Docker and Compose and no Node on its PATH, through a stand-in for docker that
+# records each command, with the version .env names and whether the previous version's image is on the host as the
+# command is given, while every one-off container of the server's service is inspected as it starts.
+update() {
+  local version=$1 expected=$2 previous record status=0
+  previous=$(setting OPENSKYFRAME_VERSION)
+  record=$(mktemp -d)
+  mkdir "$record/bin"
+  cat >"$record/bin/docker" <<SH
+#!/bin/sh
+if $(command -v docker) image inspect '$IMAGE:$previous' >/dev/null 2>&1; then previous=present; else previous=absent; fi
+printf '%s\t%s\t%s\n' "\$previous" "\$(sed -n 's/^OPENSKYFRAME_VERSION=//p' .env | tail -n 1)" "\$*" >>'$record/given'
+exec $(command -v docker) "\$@"
+SH
+  chmod 0755 "$record/bin/docker"
+  : >"$record/given"
+  : >"$record/one-offs"
+  local before
+  before=$(household_data)
+
+  mkfifo "$record/events"
+  docker events --filter type=container --filter event=start --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    --filter label=com.docker.compose.oneoff=True --format '{{.Actor.ID}}' >"$record/events" &
+  local events=$!
+  while read -r id; do
+    docker inspect --format '{{json .}}' "$id" >>"$record/one-offs" 2>/dev/null || echo "{\"gone\":\"$id\"}" >>"$record/one-offs"
+  done <"$record/events" &
+  local reader=$!
+  sleep 1
+
+  local home=/root
+  if [ -z "$as_root" ]; then home=$HOME; fi
+  $as_root env -i "PATH=$record/bin:$host_path" "HOME=$home" sh -c '
+    if command -v node; then echo "Node is on the update script'"'"'s PATH"; exit 100; fi
+    exec sh "$1/update.sh" "$2"' _ "$INSTALL" "$version" | tee "$record/output" || status=$?
+  sleep 2
+  kill "$events"
+  wait "$reader" || true
+  echo "The update script exited with $status. It gave Docker:"
+  cat "$record/given"
+
+  local server_settings questions
+  server_settings=$(docker inspect --format '{{json .Config.Env}}' "$(compose ps --quiet openskyframe)" | jq -c '[.[] | select(startswith("OPENSKYFRAME_"))] | sort')
+  questions=$(grep -c $'\tcompose run --rm --no-deps -T openskyframe sh -c exec node src/command.ts "$@" 2>&1 sh update --to '"$version" "$record/given" || true)
+  # Every command the script gave Docker was a question to the update command, a part it named, or an image.
+  if grep -v -E $'\t(compose (run --rm --no-deps -T openskyframe sh -c exec node src/command.ts "\$@" 2>&1 sh update --to |stop openskyframe$|up --detach --wait --wait-timeout 120 openskyframe$|exec -T openskyframe node src/command.ts health )|image (inspect|rm) |pull )' "$record/given"; then
+    echo "The update script gave Docker a command that is no part of the install step"
+    exit 1
+  fi
+  # Each one-off container was started from the server's service definition, with its settings, data volume and
+  # backup destination, and without the certificate authority's volume.
+  test "$(wc -l <"$record/one-offs")" -eq "$questions"
+  jq -e -s --argjson settings "$server_settings" --arg project "$COMPOSE_PROJECT_NAME" 'all(.[];
+    .Config.Labels["com.docker.compose.service"] == "openskyframe"
+    and .Config.Labels["com.docker.compose.oneoff"] == "True"
+    and ([.Config.Env[] | select(startswith("OPENSKYFRAME_"))] | sort) == $settings
+    and any(.Mounts[]; .Type == "volume" and .Name == ($project + "_household") and .Destination == "/var/lib/openskyframe")
+    and any(.Mounts[]; .Type == "bind" and .Destination == "/var/lib/openskyframe-backups" and .RW)
+    and all(.Mounts[]; (.Name // "" | test("certificate-authority") | not) and (.Destination | test("certificate-authority") | not)))' \
+    "$record/one-offs" >/dev/null || { echo "A one-off container was not started from the server's service definition:"; cat "$record/one-offs"; exit 1; }
+  # When the update command named check health, it ran in the running server container, and its result was told.
+  if grep -q $'\tcompose exec -T openskyframe node src/command.ts health ' "$record/given"; then
+    grep -A1 $'\tcompose exec -T openskyframe node src/command.ts health ' "$record/given" | tail -n 1 \
+      | grep -E -- '--part check-health --result (succeeded|failed)$' >/dev/null
+  fi
+  # The previous version's image was on the host at every moment of the run, until the update command's last line.
+  local last_question
+  last_question=$(grep -n $'\tcompose run ' "$record/given" | tail -n 1 | cut -d: -f1)
+  if head -n "$last_question" "$record/given" | grep -v '^present'; then echo "The previous version's image was not on the host"; exit 1; fi
+
+  case $expected in
+    completed)
+      test "$status" -eq 0
+      grep -x "finished: .*" "$record/output" >/dev/null
+      # .env named the previous version until the update command named the install of the new one, and the new
+      # one after; the previous version's image was removed after the last line, and only then.
+      awk -F '\t' -v previous="$previous" -v version="$version" '
+        index($3, "--part install --result succeeded") { installed = 1 }
+        installed { if ($2 != version) exit 1; next }
+        { if ($2 != previous) exit 1 }' "$record/given"
+      tail -n +"$((last_question + 1))" "$record/given" | cut -f3 | grep -x "image rm $IMAGE:$previous" >/dev/null
+      if docker image inspect "$IMAGE:$previous" >/dev/null 2>&1; then echo "The previous version's image is still on the host"; exit 1; fi
+      test "$(setting OPENSKYFRAME_VERSION)" = "$version"
+      reports "$version"
+      (cd "$checkout" && NODE_EXTRA_CA_CERTS="$tls_dir/ca.pem" node test/compose-path.ts updates "$origin") | tee "$record/updates"
+      grep -F "An update from version $previous at schema version" "$record/updates" \
+        | grep -F " to version $version at schema version" | grep -F "was completed" >/dev/null
+      ;;
+    rolled-back)
+      test "$status" -ne 0
+      grep -x "finished: .*" "$record/output" >/dev/null
+      docker image inspect "$IMAGE:$previous" >/dev/null
+      test "$(setting OPENSKYFRAME_VERSION)" = "$previous"
+      reports "$previous"
+      test "$(household_data)" = "$before" || { echo "The household's data changed in an update that was rolled back"; exit 1; }
+      (cd "$checkout" && NODE_EXTRA_CA_CERTS="$tls_dir/ca.pem" node test/compose-path.ts updates "$origin") | tee "$record/updates"
+      grep -F "was rolled back" "$record/updates" >/dev/null
+      ;;
+    *) echo "Expected completed or rolled-back, not $expected"; exit 2 ;;
+  esac
+  echo "The update to version $version ended as expected: $expected."
+}
+
+# Removes the installation: its containers, volumes and network, found by the Compose project's label, its images
+# and its directories.
+remove() {
+  local project=label=com.docker.compose.project=$COMPOSE_PROJECT_NAME
+  docker ps --all --quiet --filter "$project" | xargs -r docker rm --force || true
+  docker volume ls --quiet --filter "$project" | xargs -r docker volume rm || true
+  docker network ls --quiet --filter "$project" | xargs -r docker network rm || true
+  docker image ls --format '{{.Repository}}:{{.Tag}}' "$IMAGE" | xargs -r docker image rm || true
+  $as_root rm -rf "$INSTALL" "$tls_dir" "$backup_dir"
+}
+
+command=${1:-}
+shift || true
+case $command in
+  build) build "$@" ;;
+  install) install_path "$@" ;;
+  install-check) install_check ;;
+  set-up-backups) set_up_backups ;;
+  install-step) install_step "$@" ;;
+  update) update "$@" ;;
+  reports) reports "$@" ;;
+  remove) remove ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;;
+esac

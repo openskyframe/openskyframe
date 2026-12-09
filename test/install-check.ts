@@ -5,6 +5,7 @@
 // administrator, so it is run against a new installation whose household is not claimed yet.
 //
 //   npm run install-check -- <address> --certificate-authority <file> --adapter container --compose-project <name>
+//   npm run install-check -- <address> --certificate-authority <file> --adapter service [--through <command>]
 //     [--packaged-client <launcher>]
 //
 // With --packaged-client, the wall display is the packaged client, started by its launcher as the check starts a
@@ -393,6 +394,11 @@ async function runDocker(args: string[], timeout: number) {
   }
 }
 
+/** Restarts the Docker engine of this machine through its service manager, as a reboot would stop and start it. */
+async function restartDockerEngine() {
+  await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000 });
+}
+
 /** How long the container adapter waits for a started server's container to report itself healthy. */
 const healthyWithin = 90_000;
 
@@ -405,7 +411,16 @@ const healthyWithin = 90_000;
 export function containerAdapter(project: string, service = "openskyframe", {
   docker = runDocker,
   pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
-}: { docker?: DockerRunner; pause?: (milliseconds: number) => Promise<void> } = {}): InstallationAdapter {
+  restartEngine,
+}: {
+  docker?: DockerRunner;
+  pause?: (milliseconds: number) => Promise<void>;
+  /**
+   * Restarts the container engine itself. Given, the adapter's restart restarts the engine instead of the service,
+   * and the server must come back by its restart policy alone, as it does when the machine boots.
+   */
+  restartEngine?: () => Promise<void>;
+} = {}): InstallationAdapter {
   const compose = (args: string[], timeout: number) => docker(["compose", "--project-name", project, ...args], timeout);
   async function healthOfService() {
     const containers = (await docker(["ps", "--all", "--quiet", "--filter", `label=com.docker.compose.project=${project}`,
@@ -415,34 +430,90 @@ export function containerAdapter(project: string, service = "openskyframe", {
     return (await docker(["inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
       ...containers], 30_000)).split("\n").filter(Boolean);
   }
+  /** Resolves once the service's container reports itself healthy, reading Docker's own health status once a second. */
+  async function healthyAgain(after: string) {
+    const deadline = Date.now() + healthyWithin;
+    for (;;) {
+      const health = await healthOfService();
+      if (health.every((status) => status === "healthy" || status === "running")) return;
+      if (health.some((status) => status === "unhealthy" || status === "exited" || status === "dead")) {
+        throw new Error(`service ${service} of Compose project ${project} is ${health.join(", ")} ${after}`);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`service ${service} of Compose project ${project} is still ${health.join(", ")} ${healthyWithin / 1000} seconds ${after}`);
+      }
+      await pause(1_000);
+    }
+  }
   return {
     async setupCode() {
       return (await compose(["exec", "-T", service, "node", "src/command.ts", "setup-code"], 60_000)).trim();
     },
-    async restart() { await compose(["restart", service], 120_000); },
+    async restart() {
+      if (!restartEngine) {
+        await compose(["restart", service], 120_000);
+        return;
+      }
+      await restartEngine();
+      await healthyAgain("after the container engine restarted");
+    },
     async stop() { await compose(["stop", service], 120_000); },
     async start() {
       await compose(["start", service], 120_000);
-      const deadline = Date.now() + healthyWithin;
-      for (;;) {
-        const health = await healthOfService();
-        if (health.every((status) => status === "healthy" || status === "running")) return;
-        if (health.some((status) => status === "unhealthy" || status === "exited" || status === "dead")) {
-          throw new Error(`service ${service} of Compose project ${project} is ${health.join(", ")} after starting`);
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(`service ${service} of Compose project ${project} is still ${health.join(", ")} ${healthyWithin / 1000} seconds after starting`);
-        }
-        await pause(1_000);
-      }
+      await healthyAgain("after starting");
     },
   };
 }
 
-const usage = "Usage: npm run install-check -- <address> --certificate-authority <file> --adapter container "
-  + "--compose-project <name> [--service <name>] [--packaged-client <launcher>], where <address> is the installation's "
-  + "HTTPS address and <launcher> starts the packaged client to use as the wall display. "
+/** Runs a program with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
+export type ProgramRunner = (program: string, args: string[], timeout: number) => Promise<string>;
+
+async function runAnyProgram(program: string, args: string[], timeout: number) {
+  try {
+    return (await runProgram(program, args, { timeout })).stdout;
+  } catch (error) {
+    const said = error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
+    throw new Error(`${[program, ...args].join(" ")} failed${said ? `: ${said.split("\n").at(-1)}` : ""}`);
+  }
+}
+
+/** The native server package's service unit. */
+const serviceUnit = "openskyframe.service";
+
+/**
+ * The service adapter: the native server package's own means, systemd and the package's `openskyframe` command, which
+ * runs the setup-code command as the service account. Each is run through the command given to reach the server, such
+ * as `ssh root@<address>` or `docker exec <container>`, or on this machine when none is given. Starting the unit
+ * resolves only once its own health check after start passes, so the adapter waits for nothing more.
+ */
+export function serviceAdapter(through: readonly string[], { run = runAnyProgram }: { run?: ProgramRunner } = {}): InstallationAdapter {
+  const onServer = (args: string[], timeout: number) => {
+    const [program, ...rest] = [...through, ...args];
+    return run(program, rest, timeout);
+  };
+  return {
+    async setupCode() {
+      return (await onServer(["openskyframe", "setup-code"], 60_000)).trim();
+    },
+    async restart() { await onServer(["systemctl", "restart", serviceUnit], 180_000); },
+    async stop() { await onServer(["systemctl", "stop", serviceUnit], 120_000); },
+    async start() { await onServer(["systemctl", "start", serviceUnit], 180_000); },
+  };
+}
+
+const usage = "Usage: npm run install-check -- <address> --certificate-authority <file> "
+  + "(--adapter container --compose-project <name> [--service <name>] [--restart service | engine] | --adapter service [--through <command>]), "
+  + "where <address> is the installation's HTTPS address and <command> reaches the server's shell, such as \"ssh root@192.168.50.20\". "
+  + "With --restart engine, the restart step restarts the container engine (sudo systemctl restart docker.service) "
+  + "on the machine the check runs on, which must then be the server. "
+  + "With --packaged-client, <launcher> starts the packaged client, which is then the wall display. "
   + "Run it against a new installation: it claims the first administrator.";
+
+/** The flags each adapter is asked for with. */
+const adapterFlags: Record<string, readonly string[]> = {
+  container: ["--compose-project", "--service", "--restart"],
+  service: ["--through"],
+};
 
 /** Reads the command's arguments, or nothing when it was not asked properly. */
 export function readInstallCheckArguments(args: readonly string[]) {
@@ -451,7 +522,7 @@ export function readInstallCheckArguments(args: readonly string[]) {
   const flags = new Map<string, string>();
   for (let index = 0; index < rest.length; index += 2) {
     const [flag, value] = [rest[index], rest[index + 1]];
-    if (!["--certificate-authority", "--adapter", "--compose-project", "--service", "--packaged-client"].includes(flag) || flags.has(flag)) return undefined;
+    if (flags.has(flag)) return undefined;
     flags.set(flag, value);
   }
   let url;
@@ -461,11 +532,27 @@ export function readInstallCheckArguments(args: readonly string[]) {
     return undefined;
   }
   const certificateAuthority = flags.get("--certificate-authority");
-  const project = flags.get("--compose-project");
-  if (url.protocol !== "https:" || !certificateAuthority || flags.get("--adapter") !== "container" || !project) return undefined;
+  const adapterName = flags.get("--adapter") ?? "";
+  const allowed = Object.hasOwn(adapterFlags, adapterName) ? adapterFlags[adapterName] : undefined;
+  if (url.protocol !== "https:" || !certificateAuthority || !allowed) return undefined;
+  const anyAdapter = ["--certificate-authority", "--adapter", "--packaged-client"];
+  if ([...flags.keys()].some((flag) => !anyAdapter.includes(flag) && !allowed.includes(flag))) return undefined;
+  let adapter;
+  if (adapterName === "container") {
+    const project = flags.get("--compose-project");
+    if (!project) return undefined;
+    const restart = flags.get("--restart") ?? "service";
+    if (restart !== "service" && restart !== "engine") return undefined;
+    const restartEngine = restart === "engine" ? restartDockerEngine : undefined;
+    adapter = containerAdapter(project, flags.get("--service"), { restartEngine });
+  } else {
+    const through = flags.get("--through")?.split(/\s+/).filter(Boolean) ?? [];
+    if (flags.has("--through") && through.length === 0) return undefined;
+    adapter = serviceAdapter(through);
+  }
   const launcher = flags.get("--packaged-client");
   return {
-    address: url.origin, certificateAuthority, adapter: containerAdapter(project, flags.get("--service")),
+    address: url.origin, certificateAuthority, adapter,
     wallDisplay: launcher ? packagedClientWallDisplay(launcher) : firefoxWallDisplay,
   };
 }
