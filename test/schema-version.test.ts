@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
-import { householdMigrations, type Migration } from "../src/household-migrations.ts";
+import { householdMigrations, migrateHouseholdDatabase, type Migration } from "../src/household-migrations.ts";
 import { requireOnlineBackup } from "../src/household-store.ts";
 import { databaseDump, newDatabaseDump, recordedDatabase, recordedDatabases, recordedSchema } from "./database-recording.ts";
 import {
@@ -354,6 +354,182 @@ test("the recorded database at schema version 1 is the recorded database from be
     .replace(/^.*\n.*\n/, `PRAGMA application_id = ${householdApplicationId};\nPRAGMA user_version = 1;\n`);
 
   assert.equal(statementsOf(recordedDatabase("schema-version-1")), adopted);
+});
+
+/** The events table with one constraint changed: an event may end at the moment it starts, which the baseline's table refuses. */
+const eventsTableRebuilt = `
+  CREATE TABLE native_calendar_events_rebuilt (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('timed', 'all-day')),
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL CHECK (ends_at >= starts_at),
+    title TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    timezone TEXT,
+    revision TEXT NOT NULL DEFAULT 'initial',
+    recurrence_frequency TEXT CHECK (recurrence_frequency IN ('daily', 'weekly', 'monthly', 'yearly')),
+    recurrence_weekdays TEXT,
+    recurrence_end_date TEXT,
+    recurrence_count INTEGER
+  ) STRICT;
+`;
+
+/** Rebuilds the events table in the usual way: create the new table, copy the rows, drop the old table, rename the new one. */
+function rebuildEventsTable(database: DatabaseSync, which = "") {
+  database.exec(`
+    ${eventsTableRebuilt}
+    INSERT INTO native_calendar_events_rebuilt SELECT * FROM native_calendar_events ${which};
+    DROP TABLE native_calendar_events;
+    ALTER TABLE native_calendar_events_rebuilt RENAME TO native_calendar_events;
+  `);
+}
+
+const rebuildName = "let an event end when it starts";
+
+/** A migration a later build would hold, which says that it rebuilds the events table. */
+function rebuildingMigration(change: Migration["change"] = rebuildEventsTable): Migration {
+  return { ...laterMigration(1, rebuildName, change), rebuilds: ["native_calendar_events"] };
+}
+
+const recurrenceExceptions = (directory: string) => withDatabase(directory, (database) =>
+  database.prepare("SELECT * FROM native_calendar_recurrence_exceptions ORDER BY series_id, original_date").all().map((row) => ({ ...row })));
+
+/** Writes an event that ends at the moment it starts, which the baseline's events table refuses. */
+function writeEventEndingWhenItStarts(directory: string) {
+  withDatabase(directory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title)
+    VALUES ('2f1d6c3a-0b7e-4d59-8c21-5a9e4b7f6d10', 'timed', '2027-08-12T15:00:00.000Z', '2027-08-12T15:00:00.000Z', 'School bell')
+  `));
+}
+
+/** A data directory that holds the recorded database at schema version 1, as this build's own migrations leave it. */
+function recordedHousehold(t: TestContext) {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-1"));
+  start(directory);
+  return directory;
+}
+
+test("a migration that says it rebuilds the events table, with a changed constraint, keeps every recurrence exception of the recorded database at schema version 1, each changed and each cancelled occurrence is served as before, and the table carries the changed constraint", async (t) => {
+  const directory = recordedHousehold(t);
+  const exceptions = recurrenceExceptions(directory);
+  assert.deepEqual(exceptions.map(({ cancelled }) => cancelled), [0, 1]);
+  assert.throws(() => writeEventEndingWhenItStarts(directory), /CHECK constraint failed/);
+
+  const app = open(directory, [...householdMigrations, rebuildingMigration()]);
+  t.after(() => app.close());
+
+  assert.deepEqual(await servedFrom(app), servedBefore);
+  assert.deepEqual(await retryDeletedEvent(app), deletedEventStaysDeleted);
+  assert.equal(header(directory).schemaVersion, currentSchemaVersion + 1);
+  assert.deepEqual(recurrenceExceptions(directory), exceptions);
+  // The recurrence exceptions still refer to the events table, under its own name.
+  assert.deepEqual(withDatabase(directory, (database) =>
+    database.prepare("SELECT \"table\" FROM pragma_foreign_key_list('native_calendar_recurrence_exceptions')").all().map((row) => row.table)),
+  ["native_calendar_events"]);
+
+  // The old constraint refused this write, and the new one allows it and still refuses an end before the start.
+  writeEventEndingWhenItStarts(directory);
+  assert.throws(() => withDatabase(directory, (database) =>
+    database.exec("UPDATE native_calendar_events SET ends_at = '2027-08-12T14:00:00.000Z' WHERE title = 'School bell'")), /CHECK constraint failed/);
+});
+
+for (const [about, change] of [
+  ["fails part way, after it has dropped the old table", (database: DatabaseSync) => {
+    rebuildEventsTable(database);
+    database.exec("UPDATE native_calendar_events SET title = 'Changed part way'");
+    throw new Error("UNIQUE constraint failed: Dentist at Main Street");
+  }],
+  ["leaves a row that breaks a foreign key, by not copying the series", (database: DatabaseSync) => {
+    rebuildEventsTable(database, "WHERE recurrence_frequency IS NULL");
+  }],
+  ["drops the events table and does not put it back", (database: DatabaseSync) => {
+    database.exec("DELETE FROM native_calendar_recurrence_exceptions; DROP TABLE native_calendar_events");
+  }],
+  ["leaves the recurrence exceptions referring to another table, by renaming the old events table away", (database: DatabaseSync) => {
+    database.exec(`
+      ALTER TABLE native_calendar_events RENAME TO native_calendar_events_before;
+      ${eventsTableRebuilt.replace("native_calendar_events_rebuilt", "native_calendar_events")}
+      INSERT INTO native_calendar_events SELECT * FROM native_calendar_events_before;
+    `);
+  }],
+] as const) {
+  test(`when a migration that says it rebuilds the events table ${about}, opening the application fails with a message naming that migration and no row, the schema version is what it was, and the events, the recurrence exceptions and the tables are as they were`, async (t) => {
+    const directory = recordedHousehold(t);
+    const before = dump(directory);
+    assert.equal(recurrenceExceptions(directory).length, 2);
+
+    assert.throws(() => open(directory, [...householdMigrations, rebuildingMigration(change)]), (error: Error) =>
+      error.message.includes(`Migration ${currentSchemaVersion + 1} (${rebuildName}) failed`)
+      && error.message.includes(`schema version ${currentSchemaVersion}.`) && !/Dentist|Main Street|Recital|7777/.test(error.message));
+
+    assert.equal(header(directory).schemaVersion, currentSchemaVersion);
+    assert.equal(dump(directory), before);
+    assert.deepEqual(readdirSync(directory), ["household.sqlite3"]);
+    await assertServed(directory, servedBefore, t);
+  });
+}
+
+for (const [about, change] of [
+  ["rebuilds it with every row copied", (database: DatabaseSync) => { rebuildEventsTable(database); }],
+  ["drops it and creates it again as it was", (database: DatabaseSync) => {
+    const created = database.prepare("SELECT sql FROM sqlite_schema WHERE name = 'native_calendar_events'").get()?.sql;
+    database.exec(`
+      CREATE TABLE events_aside AS SELECT * FROM native_calendar_events;
+      DROP TABLE native_calendar_events;
+      ${created};
+      INSERT INTO native_calendar_events SELECT * FROM events_aside;
+      DROP TABLE events_aside;
+    `);
+  }],
+  ["drops it", (database: DatabaseSync) => { database.exec("DROP TABLE native_calendar_events"); }],
+] as const) {
+  test(`a migration that removes the events table without saying that it rebuilds it, one that ${about}, fails with a message naming the migration, and every recurrence exception is still there afterwards`, async (t) => {
+    const directory = recordedHousehold(t);
+    const before = dump(directory);
+    const exceptions = recurrenceExceptions(directory);
+    assert.equal(exceptions.length, 2);
+    let cause: unknown;
+
+    assert.throws(() => open(directory, [...householdMigrations, laterMigration(1, rebuildName, change)]), (error: Error) => {
+      cause = error.cause;
+      return error.message.includes(`Migration ${currentSchemaVersion + 1} (${rebuildName}) failed`)
+        && error.message.includes(`schema version ${currentSchemaVersion}.`);
+    });
+
+    assert.match(String(cause), /removes the table native_calendar_events, which another table refers to, without saying that it rebuilds it/);
+    assert.deepEqual(recurrenceExceptions(directory), exceptions);
+    assert.equal(dump(directory), before);
+    await assertServed(directory, servedBefore, t);
+  });
+}
+
+test("once a migration that rebuilds a table has run, whether it was kept or failed, the connection enforces foreign keys again and holds nothing of the migration runner's", (t) => {
+  for (const change of [rebuildEventsTable, () => { throw new Error("fails"); }]) {
+    const database = new DatabaseSync(":memory:");
+    t.after(() => database.close());
+    migrateHouseholdDatabase(database);
+    database.exec(`
+      INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, recurrence_frequency)
+      VALUES ('series', 'timed', '2027-06-07T15:00:00.000Z', '2027-06-07T16:00:00.000Z', 'Piano lesson', 'weekly');
+      INSERT INTO native_calendar_recurrence_exceptions (series_id, original_date, cancelled) VALUES ('series', '2027-06-14', 1);
+    `);
+
+    try {
+      migrateHouseholdDatabase(database, [...householdMigrations, rebuildingMigration(change)]);
+    } catch {
+      // The second change fails, and the connection is left the same.
+    }
+
+    assert.equal(database.prepare("PRAGMA foreign_keys").get()?.foreign_keys, 1);
+    assert.equal(database.prepare("SELECT count(*) AS held FROM sqlite_temp_schema").get()?.held, 0);
+    assert.throws(() => database.exec("INSERT INTO native_calendar_recurrence_exceptions (series_id, original_date, cancelled) VALUES ('no-such-series', '2027-06-14', 1)"),
+      /FOREIGN KEY constraint failed/);
+    // Deleting the series still removes its recurrence exceptions.
+    database.exec("DELETE FROM native_calendar_events WHERE id = 'series'");
+    assert.equal(database.prepare("SELECT count(*) AS held FROM native_calendar_recurrence_exceptions").get()?.held, 0);
+  }
 });
 
 test("the migration numbers are contiguous from 1 and unique, and each migration has a name of its own", () => {
