@@ -19,6 +19,7 @@ if [ ! -f "$tls/server.pem" ]; then
 fi
 ip=$(cat "$tls/address")
 mkdir -p "$SNAP_DATA/household"
+chmod 0700 "$SNAP_DATA/household"
 export OPENSKYFRAME_HOST=0.0.0.0 OPENSKYFRAME_PORT=8443 OPENSKYFRAME_ORIGIN="https://$ip:8443" \
   OPENSKYFRAME_DATA_DIR="$SNAP_DATA/household" OPENSKYFRAME_TLS_CERT="$tls/server.pem" OPENSKYFRAME_TLS_KEY="$tls/server.key"
 exec "$SNAP/node/bin/node" "$SNAP/app/src/server.ts"

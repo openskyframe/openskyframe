@@ -53,7 +53,7 @@ inside systemctl is-enabled openskyframe
 inside systemctl is-active openskyframe
 state
 first_request installed
-inside sh -c 'ps -o rss=,args= -C node' | tee "$out/memory-rss-kib.txt"
+inside systemctl show openskyframe -p MemoryCurrent -p MemoryPeak | tee "$out/memory.txt"
 inside journalctl -u openskyframe --no-pager -o cat | grep -v 'setup code' | tail -5
 
 log "reboot the container: the unit must start at boot"

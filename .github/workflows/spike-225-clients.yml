@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir -p out
           timeout --signal=TERM --kill-after=10s 1500s docker run --rm \
-            --security-opt seccomp=unconfined --security-opt apparmor=unconfined --shm-size=1g \
+            --privileged --shm-size=1g \
             -e GITHUB_TOKEN -v "$PWD:/repo:ro" -v "$PWD/out:/out" debian:trixie \
             bash /repo/spike-225/client/run.sh ${{ matrix.client }} /repo /out
       - name: Keep the screenshots and logs

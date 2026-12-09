@@ -54,7 +54,8 @@ useradd --create-home --shell /bin/bash wall
 home=/home/wall
 runtime=/run/user/$(id -u wall); mkdir -p "$runtime"; chown wall: "$runtime"; chmod 0700 "$runtime"
 data=$home/client-data; mkdir -p "$data"
-url="$origin/"
+# The launcher opens the wall display's own address; the connect form is given the server's address.
+url="$origin/wall"
 
 log "give the $client client the certificate authority, without turning verification off"
 case $client in
@@ -155,7 +156,7 @@ see 01-connect 90 "Connect this wall display"
 log "enter the server address through the Wayland virtual keyboard"
 sleep 2
 as_wall wtype -k Tab
-as_wall wtype "$url"
+as_wall wtype "$origin"
 as_wall wtype -k Return
 node "$repo/spike-225/client/admin.mjs" approve "$origin" "$work/data/household" &
 approve=$!

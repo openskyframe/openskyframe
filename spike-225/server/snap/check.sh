@@ -37,7 +37,7 @@ for _ in $(seq 60); do
   sleep 1
 done
 test -s "$out/health.json" || { sudo journalctl -u snap.openskyframe-spike225.server --no-pager | tail -40; exit 1; }
-ps -o rss=,args= -C node | tee "$out/memory-rss-kib.txt"
+systemctl show snap.openskyframe-spike225.server.service -p MemoryCurrent -p MemoryPeak | tee "$out/memory.txt"
 log "kill the daemon: systemd restarts it"
 pid=$(systemctl show -p MainPID --value snap.openskyframe-spike225.server.service)
 sudo kill -KILL "$pid"
