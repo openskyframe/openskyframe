@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applicationVersion } from "./application-version.ts";
 import { UnverifiedBackupArchive, writeBackupArchive } from "./backup-archive.ts";
-import { removeCredentials, type CredentialDeclaration } from "./credential-registry.ts";
+import { removeCredentials, type TableDeclaration } from "./credential-registry.ts";
 
 export type BackupKind = "scheduled" | "on-demand" | "pre-update";
 
@@ -24,9 +24,21 @@ export const backupFailureReasons = {
 
 export type BackupFailureReason = keyof typeof backupFailureReasons;
 
-/** The backup public key is a setting to keep: a restored household backs up under the same recovery key. */
-export const backupCredentials: readonly CredentialDeclaration[] = [
-  { table: "backup_public_key", column: "public_key", kind: "setting-to-keep" },
+/**
+ * The backup public key is a setting to keep: a restored household backs up under the same recovery key. The record
+ * of backup runs and the manifest hold no secret.
+ */
+export const backupTables: readonly TableDeclaration[] = [
+  {
+    table: "backup_public_key", holds: "secrets", columns: {
+      singleton: { kind: "not-a-secret" },
+      public_key: { kind: "setting-to-keep" },
+      fingerprint: { kind: "not-a-secret" },
+      set_up_at: { kind: "not-a-secret" },
+    },
+  },
+  { table: "backup_runs", holds: "no-secret" },
+  { table: "backup_manifest", holds: "no-secret" },
 ];
 
 /** A short fingerprint of a backup public key, which tells the recovery key that opens an archive from another. */
@@ -146,7 +158,7 @@ class RunFailure extends Error {
  * copy is rebuilt, so nothing removed is left in its free pages.
  */
 async function preparedCopy(source: BackupSource, copy: string, run: { kind: BackupKind; at: number; fingerprint: string },
-  credentials: readonly CredentialDeclaration[]) {
+  credentials: readonly TableDeclaration[]) {
   // The online backup facility makes a file that others may read; this one is the server's account's alone from the start.
   closeSync(openSync(copy, "wx", 0o600));
   await source.copyDatabase(copy);
@@ -180,7 +192,7 @@ export async function backUp(options: {
   directory: string;
   destination: string;
   kind: BackupKind;
-  credentials: readonly CredentialDeclaration[];
+  credentials: readonly TableDeclaration[];
   now?: () => number;
 }) {
   const { source, directory, destination, kind, credentials, now = Date.now } = options;

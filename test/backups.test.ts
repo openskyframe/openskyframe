@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { openBackupArchive, WrongRecoveryKey } from "../src/backup-archive.ts";
-import { credentialColumnName, type CredentialDeclaration } from "../src/credential-registry.ts";
+import type { TableDeclaration } from "../src/credential-registry.ts";
 import { householdMigrations } from "../src/household-migrations.ts";
 import { credentialRegistry } from "../src/household-store.ts";
 import { recordedDatabase } from "./database-recording.ts";
@@ -19,9 +19,9 @@ import { origin, password } from "./series-fixture.ts";
 type Options = Partial<Parameters<typeof openAdministration>[0]>;
 
 /** A data directory holding the recorded household, with the application open on it and its administrator signed in. */
-async function recordedHousehold(t: TestContext, options: Options = {}) {
+async function recordedHousehold(t: TestContext, options: Options = {}, statements = recordedDatabase("schema-version-1")) {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-1"));
+  writeDatabase(directory, statements);
   const open = () => openAdministration({ directory, origin, passwordCost: recordedPasswordCost, ...options });
   let app = open();
   let closed = false;
@@ -286,13 +286,15 @@ const sealed = (secret: string) => "sealed:" + Buffer.from(secret).toString("bas
 test("a credential a test declares as a live credential is absent from the archive, and a secret it declares as a setting to keep is in the archive, readable with the recovery key alone, while the live database still holds both", async (t) => {
   const household = await recordedHousehold(t, {
     migrations: [...householdMigrations, integration],
-    credentials: [
-      { table: "test_integration", column: "access_token", kind: "live-credential", removal: "value" },
-      {
-        table: "test_integration", column: "client_secret", kind: "setting-to-keep",
-        readThroughStore: (stored) => Buffer.from(stored.slice("sealed:".length), "base64").toString(),
+    credentials: [{
+      table: "test_integration", holds: "secrets", columns: {
+        singleton: { kind: "not-a-secret" },
+        access_token: { kind: "live-credential", removal: "value" },
+        client_secret: {
+          kind: "setting-to-keep", readThroughStore: (stored) => Buffer.from(stored.slice("sealed:".length), "base64").toString(),
+        },
       },
-    ],
+    }],
   });
   const token = "MARKER-ACCESS-TOKEN-8c1f";
   const clientSecret = "MARKER-CLIENT-SECRET-2b7d";
@@ -309,25 +311,182 @@ test("a credential a test declares as a live credential is absent from the archi
     [{ singleton: 1, access_token: token, client_secret: sealed(clientSecret) }]);
 });
 
-/** The columns of a household database whose names mark them as credentials and that are declared neither way. */
-function undeclaredCredentials(directory: string, declarations: readonly CredentialDeclaration[]) {
-  return withDatabase(directory, (database) => database.prepare(`
+/** A later build's migration that adds a table holding an integration's bearer value and a value named like a token. */
+const bearerIntegration: typeof householdMigrations[number] = {
+  number: householdMigrations.length + 1,
+  name: "an integration that stores a bearer value",
+  change: (database) => database.exec(`
+    CREATE TABLE test_bearer_integration (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      bearer TEXT,
+      refresh_token TEXT
+    ) STRICT;
+  `),
+};
+
+test("a column a test declares as a live credential is absent from the archive whatever its name, and a column it declares as not a secret is in the archive, readable with the recovery key alone, whatever its name, while the live database still holds both", async (t) => {
+  const household = await recordedHousehold(t, {
+    migrations: [...householdMigrations, bearerIntegration],
+    credentials: [{
+      table: "test_bearer_integration", holds: "secrets", columns: {
+        singleton: { kind: "not-a-secret" },
+        bearer: { kind: "live-credential", removal: "value" },
+        refresh_token: { kind: "not-a-secret" },
+      },
+    }],
+  });
+  const bearer = "MARKER-BEARER-5e0a";
+  const refreshToken = "MARKER-NOT-A-SECRET-93d2";
+  withDatabase(household.directory, (live) => live.prepare("INSERT INTO test_bearer_integration VALUES (1, ?, ?)").run(bearer, refreshToken));
+  const recoveryKey = await setUpBackups(household);
+
+  assert.equal((await household.post("/admin/backups", {}, household.admin)).status, 303);
+
+  const [name] = destinationFiles(household);
+  const { database: archived, bytes } = await openedArchive(t, join(destination(household), name), recoveryKey);
+  assert.deepEqual(rowsOf(archived, "test_bearer_integration"), [{ singleton: 1, bearer: null, refresh_token: refreshToken }]);
+  assert.ok(!bytes.includes(bearer), "The archive holds the live credential");
+  assert.deepEqual(withDatabase(household.directory, (live) => rowsOf(live, "test_bearer_integration")),
+    [{ singleton: 1, bearer, refresh_token: refreshToken }]);
+});
+
+/**
+ * What the household database of a data directory holds that the tables' declarations do not match: a table with no
+ * declaration, a column of a table declared as holding secrets with no classification, and a table or a column a
+ * declaration names that the database does not have.
+ */
+function undeclared(directory: string, declarations: readonly TableDeclaration[]) {
+  const columns = withDatabase(directory, (database) => database.prepare(`
     SELECT schema.name AS tableName, columns.name AS columnName
     FROM sqlite_schema AS schema, pragma_table_info(schema.name) AS columns
-    WHERE schema.type = 'table' AND schema.name NOT LIKE 'sqlite_%' ORDER BY 1, 2
-  `).all().map(({ tableName, columnName }) => `${tableName}.${columnName}`)
-    .filter((column) => credentialColumnName.test(column.split(".")[1])
-      && !declarations.some(({ table, column: declared }) => `${table}.${declared}` === column)));
+    WHERE schema.type = 'table' AND schema.name NOT LIKE 'sqlite_%' ORDER BY schema.rowid, columns.cid
+  `).all().map(({ tableName, columnName }) => ({ table: String(tableName), column: String(columnName) })));
+  const tables = [...new Set(columns.map(({ table }) => table))];
+  const declarationOf = (table: string) => declarations.find((declaration) => declaration.table === table);
+  const has = (table: string, column: string) => columns.some((found) => found.table === table && found.column === column);
+  return [
+    ...tables.filter((table) => !declarationOf(table)).map((table) => `table ${table} is not declared`),
+    ...columns.filter(({ table, column }) => {
+      const declaration = declarationOf(table);
+      return declaration?.holds === "secrets" && !Object.hasOwn(declaration.columns, column);
+    }).map(({ table, column }) => `column ${table}.${column} is not classified`),
+    ...declarations.filter(({ table }) => !tables.includes(table)).map(({ table }) => `declared table ${table} does not exist`),
+    ...declarations.flatMap((declaration) => declaration.holds === "secrets" && tables.includes(declaration.table)
+      ? Object.keys(declaration.columns).filter((column) => !has(declaration.table, column))
+        .map((column) => `classified column ${declaration.table}.${column} does not exist`)
+      : []),
+  ];
 }
 
-test("every column of the household database whose name marks it as a credential is declared to the credential registry as a live credential or a setting to keep, and one that is not is found", (t) => {
+/** A data directory whose household database has had every migration, then the ones given. */
+function migratedDirectory(t: TestContext, ...later: typeof householdMigrations[number][]) {
   const directory = privateDataDirectory(t);
-  openAdministration({ directory, origin, migrations: [...householdMigrations, integration] }).close();
+  openAdministration({ directory, origin, migrations: [...householdMigrations, ...later] }).close();
+  return directory;
+}
 
-  assert.deepEqual(undeclaredCredentials(directory, credentialRegistry), ["test_integration.access_token", "test_integration.client_secret"],
-    "Declare each credential a component stores to the credential registry, as a live credential or as a setting to keep.");
-  assert.ok(credentialRegistry.some(({ column, kind }) => column === "credential_hash" && kind === "live-credential"));
-  assert.ok(credentialRegistry.some(({ column, kind }) => column === "administrator_hash" && kind === "setting-to-keep"));
+test("every table of the household database after every migration is declared to the credential registry, and every column of each table declared as holding secrets is classified", (t) => {
+  assert.deepEqual(undeclared(migratedDirectory(t), credentialRegistry), [],
+    "Declare each table to the credential registry, beside the code that owns it: as holding no secret, or as holding secrets "
+    + "with every column classified as a live credential, a setting to keep or not a secret.");
+});
+
+test("today's tables are declared as they were kept and left out before: wall display credentials and pending pairing codes are live credentials, the administrator password hash and the backup public key are settings to keep, and every other table holds no secret", () => {
+  const secrets = Object.fromEntries(credentialRegistry.flatMap((declaration) => declaration.holds === "secrets"
+    ? [[declaration.table, Object.fromEntries(Object.entries(declaration.columns).filter(([, { kind }]) => kind !== "not-a-secret")
+      .map(([column, { kind }]) => [column, kind]))]]
+    : []));
+  assert.deepEqual(secrets, {
+    household: { administrator_hash: "setting-to-keep" },
+    wall_display: { credential_hash: "live-credential", pairing_code: "live-credential" },
+    backup_public_key: { public_key: "setting-to-keep" },
+  });
+});
+
+test("a table the household database has with no declaration fails the guard, which names the table", (t) => {
+  assert.deepEqual(undeclared(migratedDirectory(t, bearerIntegration), credentialRegistry), ["table test_bearer_integration is not declared"]);
+});
+
+test("a column added to a table declared as holding secrets and not classified fails the guard, which names the table and the column", (t) => {
+  const nickname: typeof householdMigrations[number] = {
+    number: householdMigrations.length + 1,
+    name: "a wall display's nickname",
+    change: (database) => database.exec("ALTER TABLE wall_display ADD COLUMN nickname TEXT"),
+  };
+  assert.deepEqual(undeclared(migratedDirectory(t, nickname), credentialRegistry), ["column wall_display.nickname is not classified"]);
+});
+
+test("a declaration that names a table or a column the household database does not have fails the guard, which names it", (t) => {
+  const wallDisplay = credentialRegistry.find(({ table }) => table === "wall_display");
+  assert.ok(wallDisplay?.holds === "secrets");
+  const declarations: TableDeclaration[] = [
+    ...credentialRegistry.filter((declaration) => declaration !== wallDisplay),
+    { ...wallDisplay, columns: { ...wallDisplay.columns, display_name: { kind: "not-a-secret" } } },
+    { table: "test_retired_integration", holds: "no-secret" },
+  ];
+  assert.deepEqual(undeclared(migratedDirectory(t), declarations),
+    ["declared table test_retired_integration does not exist", "classified column wall_display.display_name does not exist"]);
+});
+
+/** A wall display waiting for its pairing code to be approved, written into the seeded household. */
+const pendingWallDisplay = `
+  INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at)
+  VALUES (2, '9e4d1c7a2b58f03e6a1d4c9b7e2f5a8d0c3b6e9f1a4d7c0b3e6f9a2d5c8b1e4f', 'A1B2C3D4E5F6', 4102444800000);
+`;
+/** The recovery key of the backup public key in the recorded database at schema version 2: the age specification's test key. */
+const recordedRecoveryKey = "AGE-SECRET-KEY-1GFPYYSJZGFPYYSJZGFPYYSJZGFPYYSJZGFPYYSJZGFPYYSJZGFPQ4EGAEX";
+/** The seeded household's archive, opened with the recovery key, as it was recorded before each table declared its credentials. */
+const recordedArchive = new URL("./recorded/archives/seeded-household.sql", import.meta.url);
+
+/** A row of an archive with the archive's own time and version, and the start of the run that made it, written as the recording writes them. */
+function asRecorded(table: string, row: Record<string, unknown>) {
+  if (table === "backup_manifest") return { ...row, made_at: 0, application_version: "recorded" };
+  if (table === "backup_runs" && row.outcome === "running") return { ...row, started_at: 0 };
+  return row;
+}
+
+test("the archive of a household seeded with a paired wall display, a pending pairing code, events, series, settings, the administrator password and a backup key matches, table by table and row by row, the archive recorded before each table declared its credentials, and holds no wall display credential or pairing code and holds the password hash and the backup public key, while the live database holds all four", async (t) => {
+  const household = await recordedHousehold(t, {}, recordedDatabase("schema-version-2") + pendingWallDisplay);
+
+  assert.equal((await household.post("/admin/backups", {}, household.admin)).status, 303);
+
+  const [name] = destinationFiles(household);
+  const { database: archived, bytes } = await openedArchive(t, join(destination(household), name), recordedRecoveryKey);
+  const recorded = new DatabaseSync(":memory:");
+  t.after(() => recorded.close());
+  recorded.exec(readFileSync(recordedArchive, "utf8"));
+  const recordedTables = recorded.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all()
+    .map(({ name: table }) => String(table));
+  assert.ok(recordedTables.length > 0);
+  for (const table of recordedTables) {
+    const columns = recorded.prepare("SELECT name FROM pragma_table_info(?) ORDER BY cid").all(table).map(({ name: column }) => String(column));
+    const archivedRows = archived.prepare(`SELECT ${columns.join(", ")} FROM ${table}`).all()
+      .map((row) => asRecorded(table, { ...row })).sort((one, other) => JSON.stringify(one).localeCompare(JSON.stringify(other)));
+    assert.deepEqual(archivedRows, rowsOf(recorded, table), table);
+  }
+
+  assert.deepEqual(rowsOf(archived, "wall_display"), []);
+  withDatabase(household.directory, (live) => {
+    const displays = live.prepare("SELECT credential_hash, pairing_code FROM wall_display ORDER BY id").all();
+    assert.deepEqual(displays.map(({ pairing_code: code }) => code), [null, "A1B2C3D4E5F6"]);
+    for (const { credential_hash: credential } of displays) assert.ok(!bytes.includes(String(credential)), "The archive holds a wall display credential");
+    assert.ok(!bytes.includes("A1B2C3D4E5F6"), "The archive holds a pairing code");
+    const passwordHash = live.prepare("SELECT administrator_hash FROM household").get()?.administrator_hash;
+    const publicKey = live.prepare("SELECT public_key FROM backup_public_key").get()?.public_key;
+    assert.ok(passwordHash && publicKey);
+    assert.equal(archived.prepare("SELECT administrator_hash FROM household").get()?.administrator_hash, passwordHash);
+    assert.equal(archived.prepare("SELECT public_key FROM backup_public_key").get()?.public_key, publicKey);
+  });
+});
+
+test("no source file or test decides from a column's name whether the column holds a credential", () => {
+  const words = ["credential", "secret", "token", "password", "hash", "pairing_code", "key"];
+  const alternation = new RegExp(`(?:${words.join("|")})\\|(?:[^|/\\n]*\\|)*(?:${words.join("|")})`, "i");
+  const sources = ["../src/", "./"].flatMap((folder) => (readdirSync(new URL(folder, import.meta.url), { recursive: true }) as string[])
+    .filter((file) => file.endsWith(".ts")).map((file) => new URL(folder + file, import.meta.url)));
+  assert.ok(sources.length > 10);
+  assert.deepEqual(sources.filter((file) => alternation.test(readFileSync(file, "utf8"))).map((file) => file.pathname), [],
+    "Declare a table's credentials to the credential registry instead of guessing them from column names.");
 });
 
 test("a file in the data directory beside the database, standing in for the key file of the integration secret store, is in no archive and is not copied to the destination", async (t) => {
