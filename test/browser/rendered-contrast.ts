@@ -1,0 +1,120 @@
+// Contrast measured on a page as the browser drew it: the colour each visible text was rendered in against the
+// colour painted behind it, and each field's and outlined control's boundary against what surrounds it.
+import type { Page } from "playwright-core";
+import { colourRoles, materials } from "../../src/design-tokens.ts";
+
+/** What fell short: the element, written as a selector and its text, and the ratio it reached against the one it needs. */
+export type ShortContrast = { element: string; what: "text" | "boundary"; ratio: number; needs: number };
+
+function channels(hex: string) {
+  return [0, 2, 4].map((at) => parseInt(hex.slice(1 + at, 3 + at), 16));
+}
+
+// Each translucent material as the browser computes its background, with the lightest and darkest backdrop it declares.
+const translucent = Object.values(materials).map(({ surface, opacity, lightest, darkest }) => ({
+  surface: channels(colourRoles[surface]), opacity, backdrops: [channels(colourRoles[lightest]), channels(colourRoles[darkest])],
+}));
+
+/**
+ * Measures every visible text and every field's and outlined control's boundary on the page, once any transition
+ * under way has finished, and returns each one below WCAG 2.2 AA: 4.5:1 for text, 3:1 for large text and for a boundary. The colour behind an element is its own
+ * background and its ancestors', composited from the page's canvas up as the browser paints them; a background that
+ * is one of the translucent materials is composited over the lightest and over the darkest backdrop the material
+ * declares, and the weaker result counts, so a measurement does not depend on what happens to lie under it.
+ * Background images are not measured: the stylesheet draws only the arrow of a select with one, in the text colour.
+ */
+export async function measureContrast(page: Page) {
+  return page.evaluate((translucent) => {
+    // A colour on its way to another is measured where it ends.
+    for (const animation of document.getAnimations()) animation.finish();
+    type Colour = number[];
+    const parse = (value: string): Colour => {
+      const numbers = (value.match(/[\d.]+/g) ?? []).map(Number);
+      if (numbers.length < 3 || !/^rgba?\(/.test(value)) throw new Error(`Cannot measure the colour ${value}`);
+      return [numbers[0], numbers[1], numbers[2], numbers[3] ?? 1];
+    };
+    const over = ([r, g, b, a]: Colour, under: Colour) => [r, g, b].map((channel, index) => channel * a + under[index] * (1 - a));
+    const luminance = (colour: Colour) => {
+      const [r, g, b] = colour.map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (one: Colour, other: Colour) => {
+      const [lighter, darker] = [luminance(one), luminance(other)].sort((a, b) => b - a);
+      return (lighter + 0.05) / (darker + 0.05);
+    };
+    // The opaque colours that may lie behind an element's content: one, or two under a translucent material.
+    const behind = (element: Element): Colour[] => {
+      const chain: Element[] = [];
+      for (let at: Element | null = element; at; at = at.parentElement) chain.unshift(at);
+      let under: Colour[] = [[255, 255, 255]];
+      for (const layer of chain) {
+        const background = parse(getComputedStyle(layer).backgroundColor);
+        if (background[3] === 0) continue;
+        const material = background[3] < 1 && translucent.find(({ surface, opacity }) =>
+          surface.every((channel, index) => Math.abs(channel - background[index]) < 1) && Math.abs(opacity - background[3]) < 0.01);
+        under = material ? material.backdrops.map((backdrop) => over(background, backdrop)) : under.map((colour) => over(background, colour));
+      }
+      return under;
+    };
+    // Opacity on an element or its ancestors fades what it draws into what lies behind.
+    const opacity = (element: Element) => {
+      let product = 1;
+      for (let at: Element | null = element; at; at = at.parentElement) product *= parseFloat(getComputedStyle(at).opacity);
+      return product;
+    };
+    const describe = (element: Element, text: string) => {
+      const classes = [...element.classList].map((name) => "." + name).join("");
+      const words = text.trim().replace(/\s+/g, " ");
+      return `${element.localName}${classes} "${words.length > 48 ? words.slice(0, 47) + "…" : words}"`;
+    };
+    const weakest = (drawn: Colour, element: Element, on: Colour[]) =>
+      Math.min(...on.map((surface) => ratio(over([drawn[0], drawn[1], drawn[2], drawn[3] * opacity(element)], surface), surface)));
+
+    const short: { element: string; what: "text" | "boundary"; ratio: number; needs: number }[] = [];
+    let measured = 0;
+    // Text: every element that holds visible text of its own, and every field, whose text is its value.
+    const holders = new Map<Element, string>();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const holder = node.parentElement;
+      if (!holder || !node.textContent?.trim() || holder.closest("option, noscript, script, style")) continue;
+      holders.set(holder, (holders.get(holder) ?? "") + node.textContent);
+    }
+    for (const field of document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      "input:not([type=hidden], [type=checkbox], [type=radio]), select, textarea")) {
+      holders.set(field, field instanceof HTMLSelectElement ? field.selectedOptions[0]?.text ?? "" : field.value || (field.labels?.[0]?.textContent ?? ""));
+    }
+    for (const [element, text] of holders) {
+      if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      const style = getComputedStyle(element);
+      const size = parseFloat(style.fontSize);
+      const large = size >= 24 || (size >= 18.66 && parseInt(style.fontWeight) >= 700);
+      const needs = large ? 3 : 4.5;
+      const reached = weakest(parse(style.color), element, behind(element));
+      measured += 1;
+      if (reached < needs) short.push({ element: describe(element, text), what: "text", ratio: Math.floor(reached * 100) / 100, needs });
+    }
+    // Boundaries: every field, and every control outlined on all four sides, against what lies around it.
+    const controls = "input:not([type=hidden]), select, textarea, a[href], button, summary, [role=button], [role=link]";
+    for (const control of document.querySelectorAll(controls)) {
+      if (!control.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || !control.parentElement) continue;
+      const style = getComputedStyle(control);
+      const outlined = ["top", "right", "bottom", "left"].every((side) => style.getPropertyValue(`border-${side}-style`) !== "none"
+        && parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0 && parse(style.getPropertyValue(`border-${side}-color`))[3] > 0);
+      if (!outlined) continue;
+      const reached = weakest(parse(style.borderTopColor), control, behind(control.parentElement));
+      measured += 1;
+      const name = control.getAttribute("aria-label") ?? ("labels" in control ? (control as HTMLInputElement).labels?.[0]?.textContent : undefined) ?? control.textContent ?? "";
+      if (reached < 3) short.push({ element: describe(control, name), what: "boundary", ratio: Math.floor(reached * 100) / 100, needs: 3 });
+    }
+    return { measured, short };
+  }, translucent);
+}
+
+/** The measurement's findings, each naming the page, the element and the ratio, for an assertion's message. */
+export function describeShortContrast(screen: string, short: ShortContrast[]) {
+  return short.map(({ element, what, ratio, needs }) => `${screen}: the ${what} of ${element} is ${ratio}:1, needs ${needs}:1`);
+}

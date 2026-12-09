@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+import { colourRoles, contrast, materialExtremes } from "../../src/design-tokens.ts";
+import { startAdministrationServer } from "../../src/server.ts";
+import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
+import {
+  allowWallEditing, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword, testCertificates,
+  unclaimedHousehold, type BrowserPreferences,
+} from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
 const minimumTarget = 48;
+// The 1920 x 1080 landscape reference screen of DESIGN.md.
+const referenceScreen = { width: 1920, height: 1080 };
 
 async function target(control: Locator) {
   const box = await control.boundingBox();
@@ -64,228 +75,436 @@ async function assertKeyboardFocusIsVisible(control: Locator) {
   assert.ok(focus.width >= 2, `Expected a visible focus outline, got ${focus.width}px`);
 }
 
+// The smallest size DESIGN.md §6 gives each role, in CSS px: headings 24, body text and what a control says 16, and
+// 14 for a secondary label, the smallest of all, which every other text must reach.
+const smallestTextSizes = { "h1, h2": 24, "p:not(.help), input, select, textarea, button": 16 };
+const smallestText = 14;
+
 // What the shared stylesheet gives a page at 1920 x 1080, read from what the browser computed: text at the sizes
 // DESIGN.md §6 sets, nothing cut off sideways, and nothing that moves for a browser that asks for reduced motion.
-async function assertReadableAndStill(page: Page, screen: string, sizes: Record<string, number>) {
-  const measured = await page.evaluate((selectors) => ({
-    sizes: Object.fromEntries(selectors.map((selector) => {
-      const element = [...document.querySelectorAll<HTMLElement>(selector)].find((candidate) => candidate.checkVisibility());
-      return [selector, element ? parseFloat(getComputedStyle(element).fontSize) : 0];
-    })),
-    scrollsSideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-  }), Object.keys(sizes));
+async function assertReadableAndStill(page: Page, screen: string, sizes: Record<string, number>, preferences: BrowserPreferences) {
+  const measured = await page.evaluate(({ roles, smallest }) => {
+    const visible = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => element.checkVisibility());
+    const holders = new Set<HTMLElement>();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.textContent?.trim() && node.parentElement && !node.parentElement.closest("option, noscript")) holders.add(node.parentElement);
+    }
+    const describe = (element: HTMLElement) => `${element.localName} "${(element.textContent ?? "").trim().slice(0, 40)}"`;
+    const size = (element: HTMLElement) => parseFloat(getComputedStyle(element).fontSize);
+    return {
+      // The first visible element of each role, which must be there.
+      first: Object.fromEntries(Object.keys(roles).map((selector) => [selector, visible(selector).length ? size(visible(selector)[0]) : 0])),
+      small: [
+        ...Object.entries(roles).flatMap(([selector, atLeast]) => visible(selector).filter((element) => size(element) < atLeast)
+          .map((element) => `${describe(element)} is ${size(element)}px, needs ${atLeast}px`)),
+        ...[...holders].filter((element) => element.checkVisibility() && size(element) < smallest)
+          .map((element) => `${describe(element)} is ${size(element)}px, needs ${smallest}px`),
+      ],
+      scrollsSideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  }, { roles: { ...smallestTextSizes, ...sizes }, smallest: smallestText });
   for (const [selector, atLeast] of Object.entries(sizes)) {
-    assert.ok(measured.sizes[selector] >= atLeast, `${screen}: expected ${selector} at least ${atLeast}px, got ${measured.sizes[selector]}px`);
+    assert.ok(measured.first[selector] >= atLeast, `${screen}: expected ${selector} at least ${atLeast}px, got ${measured.first[selector]}px`);
   }
+  assert.deepEqual(measured.small.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected text at the sizes DESIGN.md §6 gives`);
   assert.equal(measured.scrollsSideways, false, `${screen} scrolls sideways`);
   const moving = () => page.evaluate(() => [...document.querySelectorAll("*")].filter((element) => {
     const style = getComputedStyle(element);
     return style.transitionDuration.split(",").some((duration) => parseFloat(duration) > 0) || style.animationName !== "none";
   }).length);
-  assert.ok(await moving() > 0, `${screen}: expected controls to answer a press with a short transition`);
+  if (preferences.reducedMotion !== "reduce") assert.ok(await moving() > 0, `${screen}: expected controls to answer a press with a short transition`);
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await moving(), 0, `${screen}: expected nothing to move with reduced motion`);
-  await page.emulateMedia({ reducedMotion: null });
+  await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
 }
 
-test("opening, expanding, editing and deleting an event are separate touch targets, and every control on each kind of wall page is touch sized", { timeout: 120_000 }, async (t) => {
-  const { admin, wall: paired, origin, display } = await pairedEditingWall(t);
-  const june = origin + "/wall/calendar?month=2027-06";
-  // The paired page is a live month view, so June opens in a new page (see replaceWithNewPage).
-  const wall = await replaceWithNewPage(paired);
-  await wall.setViewportSize({ width: 1920, height: 1080 });
-  await wall.goto(june);
-  await wall.getByRole("link", { name: "Add event" }).click();
-  await wall.getByLabel("Title").waitFor();
-  await assertEveryControlIsTouchSized(wall, "add form");
-  await assertReadableAndStill(wall, "add form", { h1: 24, label: 14, input: 16, button: 16 });
-  // The status line a form shows while its change is unconfirmed, revealed here to be measured, then hidden again.
-  const revealStatus = (reveal: boolean) => wall.evaluate((reveal) => {
-    for (const element of document.querySelectorAll<HTMLElement>("[role=status], [role=status] a")) element.hidden = !reveal;
-  }, reveal);
-  await revealStatus(true);
-  await assertEveryControlIsTouchSized(wall, "add form with its status line");
-  await revealStatus(false);
+// Every visible text against the colour painted behind it, and every field's and outlined control's boundary.
+async function assertRenderedContrast(page: Page, screen: string) {
+  const { measured, short } = await measureContrast(page);
+  assert.ok(measured > 0, `Expected text on ${screen}`);
+  assert.deepEqual(describeShortContrast(screen, short), [], `${screen}: expected WCAG 2.2 AA contrast as the browser drew it`);
+}
+
+/** The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes. */
+type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page };
+
+/**
+ * One page or state the walk opens, in the order it opens them: `arrive` takes the walk there from the entry before
+ * and returns the page that shows it, after asserting what is particular to it. `sizes` gives the smallest size of
+ * text a role takes on that page beyond what every page gives it.
+ */
+type Entry = { screen: string; arrive: (walk: Walk) => Promise<Page>; sizes?: Record<string, number> };
+
+// May 2027 begins on a Saturday: its 31 days span six weeks of a calendar that starts on Sunday.
+const sixWeekMonth = "/wall/calendar?month=2027-05";
+const monthSizes = { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 };
+
+// The controls of the forms and pages the walk passes through, found again on whichever wall page is current.
+const repeats = (wall: Page) => wall.getByRole("combobox", { name: "Repeats", exact: true });
+const ends = (wall: Page) => wall.getByRole("combobox", { name: "Ends", exact: true });
+const firstDay = (wall: Page) => wall.getByLabel("First day", { exact: true });
+const lastDay = (wall: Page) => wall.getByLabel("Last day", { exact: true });
+const notes = (wall: Page) => wall.getByText("Bring a blanket", { exact: true });
+const disclosure = (wall: Page) => wall.locator(".events summary");
+const occurrenceActions = (wall: Page) => ["Edit this occurrence", "Edit entire series", "Delete this occurrence", "Delete entire series"]
+  .map((name) => wall.getByRole("link", { name, exact: true }));
+const eventActions = (wall: Page) => [
+  wall.getByRole("link", { name: "Edit", exact: true }), wall.getByRole("link", { name: "Delete", exact: true }),
+  wall.getByRole("link", { name: "Return to calendar" }),
+];
+async function cancelTo(wall: Page, heading: string) {
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.getByRole("heading", { name: heading }).waitFor();
+}
+// The status line a form shows while its change is unconfirmed, revealed to be measured, then hidden again.
+const revealStatus = (wall: Page, reveal: boolean) => wall.evaluate((reveal) => {
+  for (const element of document.querySelectorAll<HTMLElement>("[role=status], [role=status] a")) element.hidden = !reveal;
+}, reveal);
+
+/**
+ * Every page and state the walk opens, wall and administration, each checked in the same way. A new page, or a new
+ * state of one, joins the walk as one entry here.
+ */
+const entries: Entry[] = [
+  // The administrator's pages, from the claim of a new installation.
+  { screen: "claim", async arrive({ admin, origin }) {
+    await admin.goto(origin);
+    await admin.getByRole("heading", { name: "Claim this installation" }).waitFor();
+    return admin;
+  } },
+  { screen: "claim with an error", async arrive({ admin }) {
+    await admin.getByLabel("Setup code").fill("incorrect");
+    await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
+    await admin.getByRole("button", { name: "Create administrator" }).click();
+    await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  { screen: "sign-in", async arrive({ admin, setupCode }) {
+    await admin.getByLabel("Setup code").fill(setupCode);
+    await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
+    await admin.getByLabel("Household timezone").selectOption("America/Chicago");
+    await admin.getByRole("button", { name: "Create administrator" }).click();
+    await admin.getByRole("heading", { name: "Administrator sign-in" }).waitFor();
+    return admin;
+  } },
+  { screen: "sign-in with an error", async arrive({ admin }) {
+    await admin.getByLabel("Administrator password").fill("not the administrator password");
+    await admin.getByRole("button", { name: "Sign in" }).click();
+    await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  { screen: "household administration", async arrive({ admin }) {
+    await signInTestAdministrator(admin);
+    return admin;
+  } },
+  { screen: "household administration with a status message", async arrive({ admin, wall, origin }) {
+    await pairWall(admin, wall, origin);
+    await allowWallEditing(admin);
+    return admin;
+  } },
+  { screen: "household administration with an error", async arrive({ admin }) {
+    await admin.getByLabel("Pairing code").fill("NOT-A-CODE");
+    await admin.getByRole("button", { name: "Approve display" }).click();
+    await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+
+  // The wall display's pages, from a month that spans six weeks.
+  { screen: "six-week month view", sizes: { h1: 36, th: 14, ".day-number": 24, "nav a": 16 }, async arrive(walk) {
+    // The paired page is a live month view, so the month opens in a new page (see replaceWithNewPage).
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + sixWeekMonth);
+    const { wall } = walk;
+    await wall.getByRole("heading", { name: "May 2027" }).waitFor();
+    const shown = await wall.evaluate(() => ({
+      weeks: document.querySelectorAll("tbody tr").length,
+      calendarBottom: document.querySelector("table")!.getBoundingClientRect().bottom,
+      viewport: innerHeight,
+      scrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight,
+    }));
+    assert.equal(shown.weeks, 6);
+    assert.ok(shown.calendarBottom <= shown.viewport, `Expected six weeks to show whole, the calendar ends at ${shown.calendarBottom}px of ${shown.viewport}px`);
+    assert.equal(shown.scrolls, false, "Expected a six-week month without scrolling");
+    return wall;
+  } },
+  { screen: "add form", sizes: { h1: 24, label: 14 }, async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Next month" }).click();
+    await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    await wall.getByRole("link", { name: "Add event" }).click();
+    await wall.getByLabel("Title").waitFor();
+    return wall;
+  } },
+  { screen: "add form with its status line", async arrive({ wall }) {
+    await revealStatus(wall, true);
+    return wall;
+  } },
   // The recurrence controls, which the form shows only for the Repeats and Ends that ask for them.
-  const repeats = wall.getByRole("combobox", { name: "Repeats", exact: true });
-  const ends = wall.getByRole("combobox", { name: "Ends", exact: true });
-  await repeats.selectOption({ label: "Weekly" });
-  await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "add form for a weekly series");
-  await ends.selectOption({ label: "On a date" });
-  await wall.getByLabel("End date", { exact: true }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "add form for a series that ends on a date");
-  await ends.selectOption({ label: "After a number of occurrences" });
-  await wall.getByLabel("Number of occurrences", { exact: true }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "add form for a series that ends after a number of occurrences");
-  await repeats.selectOption({ label: "Does not repeat" });
-  await wall.getByLabel("Title").fill("Picnic");
-  await wall.getByLabel("Event type").selectOption("all-day");
+  { screen: "add form for a weekly series", async arrive({ wall }) {
+    await revealStatus(wall, false);
+    await repeats(wall).selectOption({ label: "Weekly" });
+    await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
+    return wall;
+  } },
+  { screen: "add form for a series that ends on a date", async arrive({ wall }) {
+    await ends(wall).selectOption({ label: "On a date" });
+    await wall.getByLabel("End date", { exact: true }).waitFor();
+    return wall;
+  } },
+  { screen: "add form for a series that ends after a number of occurrences", async arrive({ wall }) {
+    await ends(wall).selectOption({ label: "After a number of occurrences" });
+    await wall.getByLabel("Number of occurrences", { exact: true }).waitFor();
+    return wall;
+  } },
   // The all-day fields, which the form shows only for an all-day event: its first day and its last day.
-  const firstDay = wall.getByLabel("First day", { exact: true });
-  const lastDay = wall.getByLabel("Last day", { exact: true });
-  await lastDay.waitFor();
-  assertTouchSized(await target(firstDay), await target(lastDay));
-  await assertEveryControlIsTouchSized(wall, "add form for an all-day event");
-  await firstDay.fill("2027-06-19");
-  await lastDay.fill("2027-06-19");
-  await wall.getByLabel("Location").fill("Riverside park");
-  await wall.getByLabel("Notes").fill("Bring a blanket");
-  await wall.getByRole("button", { name: "Save event" }).click();
-  await wall.getByText("Event saved.", { exact: true }).waitFor();
-
-  const eventLink = wall.getByRole("link", { name: "Picnic" });
-  const disclosure = wall.locator(".events summary");
-  const notes = wall.getByText("Bring a blanket", { exact: true });
-  await eventLink.waitFor();
-  const monthUrl = wall.url();
-  assert.equal(await wall.locator("summary a").count(), 0);
-  assert.equal(await disclosure.count(), 1);
-  // The visible text stays "Details"; the accessible name says which event it expands.
-  assert.equal(await disclosure.innerText(), "Details");
-  assert.equal(await labelledName(disclosure), "Picnic Details");
-  const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure)];
-  assertTouchSized(linkBox, disclosureBox);
-  assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
-  assert.equal(await notes.isVisible(), false);
-  await assertEveryControlIsTouchSized(wall, "month view");
-  // The month's name takes the 36-48 px size; event text is at least 16 px and weekday headings at least 14 px.
-  await assertReadableAndStill(wall, "month view", { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 });
-  await assertKeyboardFocusIsVisible(eventLink);
-  await assertKeyboardFocusIsVisible(disclosure);
-  await disclosure.press("Enter");
-  await notes.waitFor();
-  await wall.getByText("Riverside park", { exact: true }).waitFor();
-  assert.equal(wall.url(), monthUrl);
-  await assertEveryControlIsTouchSized(wall, "month view");
-  await disclosure.click();
-  await notes.waitFor({ state: "hidden" });
-  assert.equal(wall.url(), monthUrl);
-
-  await eventLink.click();
-  await wall.getByRole("heading", { name: "Picnic" }).waitFor();
-  const edit = wall.getByRole("link", { name: "Edit", exact: true });
-  const deletion = wall.getByRole("link", { name: "Delete", exact: true });
-  const back = wall.getByRole("link", { name: "Return to calendar" });
-  const [editBox, deleteBox, backBox] = [await target(edit), await target(deletion), await target(back)];
-  assertTouchSized(editBox, deleteBox, backBox);
-  const besideGap = deleteBox.x - (editBox.x + editBox.width);
-  const belowGap = deleteBox.y - (editBox.y + editBox.height);
-  assert.ok(Math.max(besideGap, belowGap) >= 8, "Expected visible spacing between Edit and Delete");
-  assert.ok(backBox.y - (deleteBox.y + deleteBox.height) >= 8, "Expected Return to calendar to sit clear of Delete");
-  await assertEveryControlIsTouchSized(wall, "event details");
-  for (const control of [edit, deletion, back]) await assertKeyboardFocusIsVisible(control);
-  for (const [link, heading, screen] of [[edit, "Edit event", "edit form"], [deletion, "Delete event", "delete confirmation"]] as const) {
-    await link.click();
-    await wall.getByRole("heading", { name: heading }).waitFor();
-    // The edit form of an all-day event shows its first day and its last day.
-    if (screen === "edit form") assertTouchSized(await target(firstDay), await target(lastDay));
-    await assertEveryControlIsTouchSized(wall, screen);
-    await wall.getByRole("link", { name: "Cancel" }).click();
+  { screen: "add form for an all-day event", async arrive({ wall }) {
+    await repeats(wall).selectOption({ label: "Does not repeat" });
+    await wall.getByLabel("Title").fill("Picnic");
+    await wall.getByLabel("Event type").selectOption("all-day");
+    await lastDay(wall).waitFor();
+    assertTouchSized(await target(firstDay(wall)), await target(lastDay(wall)));
+    return wall;
+  } },
+  { screen: "month view", sizes: monthSizes, async arrive({ wall }) {
+    await firstDay(wall).fill("2027-06-19");
+    await lastDay(wall).fill("2027-06-19");
+    await wall.getByLabel("Location").fill("Riverside park");
+    await wall.getByLabel("Notes").fill("Bring a blanket");
+    await wall.getByRole("button", { name: "Save event" }).click();
+    await wall.getByText("Event saved.", { exact: true }).waitFor();
+    const eventLink = wall.getByRole("link", { name: "Picnic" });
+    await eventLink.waitFor();
+    assert.equal(await wall.locator("summary a").count(), 0);
+    assert.equal(await disclosure(wall).count(), 1);
+    // The visible text stays "Details"; the accessible name says which event it expands.
+    assert.equal(await disclosure(wall).innerText(), "Details");
+    assert.equal(await labelledName(disclosure(wall)), "Picnic Details");
+    const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure(wall))];
+    assertTouchSized(linkBox, disclosureBox);
+    assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
+    assert.equal(await notes(wall).isVisible(), false);
+    await assertKeyboardFocusIsVisible(eventLink);
+    await assertKeyboardFocusIsVisible(disclosure(wall));
+    return wall;
+  } },
+  { screen: "month view with an event's details open", sizes: monthSizes, async arrive({ wall }) {
+    const monthUrl = wall.url();
+    await disclosure(wall).press("Enter");
+    await notes(wall).waitFor();
+    await wall.getByText("Riverside park", { exact: true }).waitFor();
+    assert.equal(wall.url(), monthUrl);
+    return wall;
+  } },
+  { screen: "event details", async arrive({ wall }) {
+    const monthUrl = wall.url();
+    await disclosure(wall).click();
+    await notes(wall).waitFor({ state: "hidden" });
+    assert.equal(wall.url(), monthUrl);
+    await wall.getByRole("link", { name: "Picnic" }).click();
     await wall.getByRole("heading", { name: "Picnic" }).waitFor();
-  }
-  await back.press("Enter");
-  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    const [edit, deletion, back] = eventActions(wall);
+    const [editBox, deleteBox, backBox] = [await target(edit), await target(deletion), await target(back)];
+    assertTouchSized(editBox, deleteBox, backBox);
+    const besideGap = deleteBox.x - (editBox.x + editBox.width);
+    const belowGap = deleteBox.y - (editBox.y + editBox.height);
+    assert.ok(Math.max(besideGap, belowGap) >= 8, "Expected visible spacing between Edit and Delete");
+    assert.ok(backBox.y - (deleteBox.y + deleteBox.height) >= 8, "Expected Return to calendar to sit clear of Delete");
+    for (const control of [edit, deletion, back]) await assertKeyboardFocusIsVisible(control);
+    return wall;
+  } },
+  { screen: "edit form", async arrive({ wall }) {
+    await eventActions(wall)[0].click();
+    await wall.getByRole("heading", { name: "Edit event" }).waitFor();
+    // The edit form of an all-day event shows its first day and its last day.
+    assertTouchSized(await target(firstDay(wall)), await target(lastDay(wall)));
+    return wall;
+  } },
+  { screen: "delete confirmation", async arrive({ wall }) {
+    await cancelTo(wall, "Picnic");
+    await eventActions(wall)[1].click();
+    await wall.getByRole("heading", { name: "Delete event" }).waitFor();
+    return wall;
+  } },
 
   // One occurrence of a series: its details with the four actions, its form and its cancellation.
-  await wall.getByRole("link", { name: "Add event" }).click();
-  await wall.getByLabel("Title").fill("Chess club");
-  await wall.getByLabel("Start", { exact: true }).fill("2027-06-22T16:00");
-  await wall.getByLabel("End", { exact: true }).fill("2027-06-22T17:00");
-  await repeats.selectOption({ label: "Daily" });
-  await ends.selectOption({ label: "After a number of occurrences" });
-  await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
-  await wall.getByRole("button", { name: "Save event" }).click();
-  await wall.getByText("Event saved.", { exact: true }).waitFor();
-  await wall.getByRole("link", { name: "Chess club" }).first().click();
-  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "occurrence details");
-  const occurrenceActions = ["Edit this occurrence", "Edit entire series", "Delete this occurrence", "Delete entire series"]
-    .map((name) => wall.getByRole("link", { name, exact: true }));
-  const actionBoxes = await Promise.all(occurrenceActions.map(target));
-  for (const [index, box] of actionBoxes.entries()) {
-    for (const other of actionBoxes.slice(index + 1)) {
-      const apart = Math.max(other.x - (box.x + box.width), box.x - (other.x + other.width), other.y - (box.y + box.height), box.y - (other.y + other.height));
-      assert.ok(apart >= 8, "Expected visible spacing between the actions of an occurrence");
-    }
-  }
-  for (const control of occurrenceActions) await assertKeyboardFocusIsVisible(control);
-  for (const [link, heading, screen] of [
-    [occurrenceActions[0], "Edit this occurrence", "occurrence form"], [occurrenceActions[2], "Delete this occurrence", "occurrence cancellation"],
-  ] as const) {
-    await link.click();
-    await wall.getByRole("heading", { name: heading }).waitFor();
-    await assertEveryControlIsTouchSized(wall, screen);
-    await wall.getByRole("link", { name: "Cancel" }).click();
+  { screen: "occurrence details", async arrive({ wall }) {
+    await cancelTo(wall, "Picnic");
+    await eventActions(wall)[2].press("Enter");
+    await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    await wall.getByRole("link", { name: "Add event" }).click();
+    await wall.getByLabel("Title").fill("Chess club");
+    await wall.getByLabel("Start", { exact: true }).fill("2027-06-22T16:00");
+    await wall.getByLabel("End", { exact: true }).fill("2027-06-22T17:00");
+    await repeats(wall).selectOption({ label: "Daily" });
+    await ends(wall).selectOption({ label: "After a number of occurrences" });
+    await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
+    await wall.getByRole("button", { name: "Save event" }).click();
+    await wall.getByText("Event saved.", { exact: true }).waitFor();
+    await wall.getByRole("link", { name: "Chess club" }).first().click();
     await wall.getByRole("heading", { name: "Chess club" }).waitFor();
-  }
+    const actionBoxes = await Promise.all(occurrenceActions(wall).map(target));
+    for (const [index, box] of actionBoxes.entries()) {
+      for (const other of actionBoxes.slice(index + 1)) {
+        const apart = Math.max(other.x - (box.x + box.width), box.x - (other.x + other.width), other.y - (box.y + box.height), box.y - (other.y + other.height));
+        assert.ok(apart >= 8, "Expected visible spacing between the actions of an occurrence");
+      }
+    }
+    for (const control of occurrenceActions(wall)) await assertKeyboardFocusIsVisible(control);
+    return wall;
+  } },
+  { screen: "occurrence form", async arrive({ wall }) {
+    await occurrenceActions(wall)[0].click();
+    await wall.getByRole("heading", { name: "Edit this occurrence" }).waitFor();
+    return wall;
+  } },
+  { screen: "occurrence cancellation", async arrive({ wall }) {
+    await cancelTo(wall, "Chess club");
+    await occurrenceActions(wall)[2].click();
+    await wall.getByRole("heading", { name: "Delete this occurrence" }).waitFor();
+    return wall;
+  } },
   // The entire series: its form, with the recurrence controls and the password field, and its deletion confirmation.
-  await occurrenceActions[1].click();
-  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "series form");
-  await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
-  await repeats.selectOption({ label: "Weekly" });
-  await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
-  await ends.selectOption({ label: "On a date" });
-  await wall.getByLabel("End date", { exact: true }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "series form for a weekly series that ends on a date");
-  await wall.getByRole("link", { name: "Cancel" }).click();
-  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
-  await occurrenceActions[3].click();
-  await wall.getByRole("heading", { name: "Delete entire series" }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "series deletion confirmation");
-  await wall.getByRole("link", { name: "Cancel" }).click();
-  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+  { screen: "series form", async arrive({ wall }) {
+    await cancelTo(wall, "Chess club");
+    await occurrenceActions(wall)[1].click();
+    await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+    await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
+    return wall;
+  } },
+  { screen: "series form for a weekly series that ends on a date", async arrive({ wall }) {
+    await repeats(wall).selectOption({ label: "Weekly" });
+    await wall.getByRole("checkbox", { name: "Monday" }).waitFor();
+    await ends(wall).selectOption({ label: "On a date" });
+    await wall.getByLabel("End date", { exact: true }).waitFor();
+    return wall;
+  } },
+  { screen: "series deletion confirmation", async arrive({ wall }) {
+    await cancelTo(wall, "Chess club");
+    await occurrenceActions(wall)[3].click();
+    await wall.getByRole("heading", { name: "Delete entire series" }).waitFor();
+    return wall;
+  } },
   // The review of the recurrence exceptions a series edit leaves unmatched: this occurrence is cancelled, and the
   // series is then drafted as an event that does not repeat. The review asks for the password, so none is needed here.
-  await occurrenceActions[2].click();
-  await wall.getByRole("button", { name: "Delete occurrence" }).click();
-  await wall.getByText("Occurrence cancelled.", { exact: true }).waitFor();
-  await wall.getByRole("link", { name: "Chess club" }).click();
-  await occurrenceActions[1].click();
-  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
-  await repeats.selectOption({ label: "Does not repeat" });
-  await wall.getByLabel("Administrator password").fill("not checked before the review");
-  await wall.getByRole("button", { name: "Save series" }).click();
-  await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "series review");
-  await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
-  // The review's Cancel is a button, which returns to the series form with the draft: it is seen focused as a link is.
-  await assertKeyboardFocusIsVisible(wall.getByRole("button", { name: "Cancel", exact: true }));
-  await wall.getByRole("button", { name: "Cancel", exact: true }).click();
-  await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
-  assert.equal(await repeats.inputValue(), "none");
-  await assertEveryControlIsTouchSized(wall, "series form after the review's Cancel");
-  await wall.getByRole("link", { name: "Cancel" }).click();
-  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
-  await back.press("Enter");
-  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+  { screen: "series review", async arrive({ wall }) {
+    await cancelTo(wall, "Chess club");
+    await occurrenceActions(wall)[2].click();
+    await wall.getByRole("button", { name: "Delete occurrence" }).click();
+    await wall.getByText("Occurrence cancelled.", { exact: true }).waitFor();
+    await wall.getByRole("link", { name: "Chess club" }).click();
+    await occurrenceActions(wall)[1].click();
+    await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+    await repeats(wall).selectOption({ label: "Does not repeat" });
+    await wall.getByLabel("Administrator password").fill("not checked before the review");
+    await wall.getByRole("button", { name: "Save series" }).click();
+    await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
+    await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
+    // The review's Cancel is a button, which returns to the series form with the draft: it is seen focused as a link is.
+    await assertKeyboardFocusIsVisible(wall.getByRole("button", { name: "Cancel", exact: true }));
+    return wall;
+  } },
+  { screen: "series form after the review's Cancel", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Cancel", exact: true }).click();
+    await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+    assert.equal(await repeats(wall).inputValue(), "none");
+    return wall;
+  } },
 
-  await display.setOffline(true);
-  await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
-  await wall.getByText("Picnic", { exact: true }).waitFor();
-  assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
-  await assertEveryControlIsTouchSized(wall, "disconnected calendar page");
-  // The disconnected calendar page carries the stylesheet itself, and its policy lets the browser apply it: it is drawn as the live month view is.
-  await assertReadableAndStill(wall, "disconnected calendar page", { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 });
-  assert.equal(await notes.isVisible(), false);
-  await disclosure.press("Enter");
-  await notes.waitFor();
-  await wall.getByText("Riverside park", { exact: true }).waitFor();
-  await assertEveryControlIsTouchSized(wall, "disconnected calendar page");
+  // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
+  { screen: "disconnected calendar page", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
+    async arrive({ wall, display }) {
+      await cancelTo(wall, "Chess club");
+      await eventActions(wall)[2].press("Enter");
+      await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+      await display.setOffline(true);
+      await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+      await wall.getByText("Picnic", { exact: true }).waitFor();
+      assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
+      assert.equal(await notes(wall).isVisible(), false);
+      return wall;
+    } },
+  { screen: "disconnected calendar page with an event's details open", sizes: { ".events summary": 16 }, async arrive({ wall }) {
+    await disclosure(wall).press("Enter");
+    await notes(wall).waitFor();
+    await wall.getByText("Riverside park", { exact: true }).waitFor();
+    return wall;
+  } },
 
   // A browser that is not a paired wall display: the administrator's.
-  const unpaired = await admin.context().newPage();
-  await unpaired.setViewportSize({ width: 1920, height: 1080 });
-  await unpaired.goto(origin + "/wall/calendar");
-  await unpaired.getByRole("heading", { name: "Display access required" }).waitFor();
-  await assertEveryControlIsTouchSized(unpaired, "display access required");
-  await unpaired.goto(origin + "/wall");
-  await unpaired.getByLabel("Server URL").fill(origin);
-  await assertEveryControlIsTouchSized(unpaired, "connect");
-  await unpaired.getByRole("button", { name: "Connect display" }).click();
-  await unpaired.getByRole("heading", { name: "Pair this wall display" }).waitFor();
-  await assertEveryControlIsTouchSized(unpaired, "pairing code");
+  { screen: "display access required", async arrive(walk) {
+    walk.unpaired = await walk.admin.context().newPage();
+    await walk.unpaired.goto(walk.origin + "/wall/calendar");
+    await walk.unpaired.getByRole("heading", { name: "Display access required" }).waitFor();
+    return walk.unpaired;
+  } },
+  { screen: "connect", async arrive({ unpaired, origin }) {
+    assert.ok(unpaired);
+    await unpaired.goto(origin + "/wall");
+    await unpaired.getByLabel("Server URL").fill(origin);
+    return unpaired;
+  } },
+  { screen: "pairing code", async arrive({ unpaired }) {
+    assert.ok(unpaired);
+    await unpaired.getByRole("button", { name: "Connect display" }).click();
+    await unpaired.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+    return unpaired;
+  } },
+];
 
+/**
+ * Opens every entry in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the browser
+ * drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving under
+ * reduced motion, and text and boundary contrast. Another colour-scheme preference is one more call.
+ */
+async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
+  const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences });
+  for (const entry of entries) {
+    const page = await entry.arrive(walk);
+    await assertEveryControlIsTouchSized(page, entry.screen);
+    await assertReadableAndStill(page, entry.screen, entry.sizes ?? {}, preferences);
+    await assertRenderedContrast(page, entry.screen);
+  }
   assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
+}
+
+test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, and the contrast WCAG 2.2 AA asks of what the browser drew", { timeout: 180_000 }, async (t) => {
+  await walkEveryEntry(t, {});
+});
+
+test("the measurement of rendered contrast fails a text or a boundary drawn below its ratio, with text on glass measured over the darkest backdrop the material declares", { timeout: 60_000 }, async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-contrast-browser-"));
+  const certificates = testCertificates(directory);
+  let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
+  let browser: Awaited<ReturnType<typeof launchTrustedFirefox>> | undefined;
+  t.after(async () => {
+    await browser?.close();
+    await server?.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  server = await startAdministrationServer({ directory: join(directory, "data"), host: "127.0.0.1", port: 0, ...certificates });
+  browser = await launchTrustedFirefox(join(directory, "firefox"), certificates.caPath, { viewport: referenceScreen });
+  const page = await browser.newPage();
+  await page.goto(server.origin);
+  await page.getByRole("heading", { name: "Claim this installation" }).waitFor();
+  assert.deepEqual((await measureContrast(page)).short, []);
+
+  // Rules no pairing declares, set through the page's own style object, which its policy allows: help text in the
+  // divider colour, a field bounded by the divider colour, and the brand mark on glass in the accent colour, which
+  // reaches 4.5:1 over the lightest backdrop glass declares but not over the darkest.
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>(".help")!.style.color = "var(--color-border)";
+    document.querySelector<HTMLElement>("input[name=setupCode]")!.style.borderColor = "var(--color-border)";
+    document.querySelector<HTMLElement>(".brand")!.style.color = "var(--color-accent)";
+  });
+  const { short } = await measureContrast(page);
+  assert.deepEqual(short.map(({ element, what, needs }) => ({ element, what, needs })), [
+    { element: 'p.brand "OpenSkyframe"', what: "text", needs: 4.5 },
+    { element: 'div.help "Use at least 15 characters."', what: "text", needs: 4.5 },
+    { element: 'input "Setup code"', what: "boundary", needs: 3 },
+  ]);
+  // Over the darkest backdrop, as the declaration computes it; over what lies under the mark here it would pass.
+  const overDarkest = contrast(colourRoles["color.accent"], materialExtremes("glass")[1]);
+  assert.ok(Math.abs(short[0].ratio - overDarkest) < 0.05, `Expected ${overDarkest.toFixed(2)}:1, got ${short[0].ratio}:1`);
+  assert.ok(short[1].ratio < 1.5, `Expected the divider colour far below 4.5:1, got ${short[1].ratio}`);
+  assert.ok(short[2].ratio < 1.5, `Expected the divider colour far below 3:1, got ${short[2].ratio}`);
+  assert.deepEqual(describeShortContrast("claim", short.slice(0, 1)), [`claim: the text of p.brand "OpenSkyframe" is ${short[0].ratio}:1, needs 4.5:1`]);
 });
