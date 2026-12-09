@@ -99,6 +99,16 @@ export async function wallRenderings() {
         VALUES ('${dentist}', 'timed', '2027-06-10T19:00:00.000Z', '2027-06-10T20:00:00.000Z',
                 'Dentist & "checkup"', 'Bring <forms>', 'Main Street', 'America/Chicago'),
                ('${holiday}', 'all-day', '2027-06-21', '2027-06-22', 'School holiday', '', '', NULL);
+        -- Thursday August 12, 2027, for the day view: three timed events that chain, a night shift that continues
+        -- from the day before, stargazing that continues into the next day, a fair all day and a camping trip of 30 hours.
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('1a2b3c4d-0001-4e5f-8a9b-0c1d2e3f4a51', 'timed', '2027-08-12T14:00:00.000Z', '2027-08-12T15:30:00.000Z', 'Swimming', 'Bring goggles', '', 'America/Chicago'),
+               ('1a2b3c4d-0002-4e5f-8a9b-0c1d2e3f4a52', 'timed', '2027-08-12T15:00:00.000Z', '2027-08-12T16:00:00.000Z', 'Optician', '', 'Main Street', 'America/Chicago'),
+               ('1a2b3c4d-0003-4e5f-8a9b-0c1d2e3f4a53', 'timed', '2027-08-12T15:15:00.000Z', '2027-08-12T15:45:00.000Z', 'Call with school', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0004-4e5f-8a9b-0c1d2e3f4a54', 'timed', '2027-08-12T03:00:00.000Z', '2027-08-12T06:00:00.000Z', 'Night shift', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0005-4e5f-8a9b-0c1d2e3f4a55', 'timed', '2027-08-13T04:00:00.000Z', '2027-08-13T06:00:00.000Z', 'Stargazing', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0006-4e5f-8a9b-0c1d2e3f4a56', 'all-day', '2027-08-12', '2027-08-13', 'Summer fair', '', '', NULL),
+               ('1a2b3c4d-0007-4e5f-8a9b-0c1d2e3f4a57', 'timed', '2027-08-12T13:00:00.000Z', '2027-08-13T19:00:00.000Z', 'Camping trip', '', 'Lake', 'America/Chicago');
         -- Two series, both from July 2027 so that June shows single events only: a lesson on Mondays and Wednesdays
         -- from 4:00 PM to 5:00 PM in America/Chicago until July 21, and a birthday every year.
         INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
@@ -211,6 +221,10 @@ export async function wallRenderings() {
     const fromAgenda = "month=2027-06&view=agenda&date=2027-06-20";
     await page("occurrence-details-from-agenda", send(`/wall/events/view?event=${lesson}&${fromAgenda}&occurrence=2027-07-05`, wall));
     await page("edit-form-from-agenda", send(`/wall/events/edit?event=${holiday}&${fromAgenda}`, wall));
+    // The day view of August 12: overlapping blocks, parts that cross midnight, and an all-day region holding the
+    // fair and the camping trip; and its snapshot reply, which contains no link.
+    await page("day-view", send("/wall/calendar?view=day&date=2027-08-12", wall));
+    await reply("day", "view=day&date=2027-08-12");
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence
@@ -243,6 +257,7 @@ export async function wallRenderings() {
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
     await page("agenda-view-busy-only", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
+    await page("day-view-busy-only", send("/wall/calendar?view=day&date=2027-08-12", wall));
     // The four changes the wall display's script sends, each refused because event details are restricted now, and
     // then each applied once the calendar may be edited again. They are sent last: every page and every other reply
     // above was rendered before any of them changed the calendar.

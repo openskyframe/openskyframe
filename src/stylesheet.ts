@@ -2,7 +2,7 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { wallHooks } from "./browser/wall-markup.ts";
+import { timedRegion, timedRegionHookValues, wallHooks } from "./browser/wall-markup.ts";
 import { paletteKeys, sizes, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
@@ -17,6 +17,20 @@ const region = (name?: string, size?: string) =>
   `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
 const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
 const frame = sizes.frame;
+
+// The timed region's grid: the hour axis, then as many tracks as every column count divides, and a row for each step.
+// Each value a hook can carry has its rule (timedRegionHookValues), so that no place is written as a style.
+const stepsInAnHour = 60 / timedRegion.stepMinutes;
+const columnCounts = timedRegionHookValues[wallHooks.columns];
+const tracks = columnCounts.reduce((lcm, count) => { let [a, b] = [lcm, count]; while (b) [a, b] = [b, a % b]; return lcm / a * count; }, 1);
+const hook = (name: string, value: number) => `[${name}="${value}"]`;
+const timedRegionPlaces = [
+  ...timedRegionHookValues[wallHooks.firstHour].map((hour) => `${hook(wallHooks.firstHour, hour)} { grid-template-rows: ${hour ? `repeat(${hour * stepsInAnHour}, 0)` : "none"}; }`),
+  ...timedRegionHookValues[wallHooks.startStep].map((step) => `${hook(wallHooks.startStep, step)} { grid-row-start: ${step + 1}; }`),
+  ...timedRegionHookValues[wallHooks.endStep].map((step) => `${hook(wallHooks.endStep, step)} { grid-row-end: ${step + 1}; }`),
+  ...columnCounts.flatMap((count) => timedRegionHookValues[wallHooks.column].filter((column) => column < count).map((column) =>
+    `${hook(wallHooks.columns, count)}${hook(wallHooks.column, column)} { grid-column: ${2 + column * tracks / count} / span ${tracks / count}; }`)),
+].join("\n");
 
 // Where the viewport cannot hold the regions that are on and the calendar's least size together, the frame shows the
 // calendar and the navigation bar without regions, as calendar-only mode does. One rule for each combination of the
@@ -202,6 +216,45 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 .agenda .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
 .nothing-scheduled { padding: var(--space-8) 0; color: var(--color-text-secondary); }
 
+/* The day view: its date, its all-day region, and its timed region, which scrolls under them when it is taller than
+   its space and opens at its first hour. Today's date is filled and heavier, as in the agenda. */
+.calendar:has(> .day-view) { min-height: 0; }
+.day-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.day-view h2 { padding: var(--space-16) var(--space-24) var(--space-8); font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.day-view h2 time { display: inline-block; padding: var(--space-4) 0; }
+.day-view h2 time[aria-current] { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill);
+  background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+.all-day-region { display: grid; grid-template-columns: var(--hour-axis) minmax(0, 1fr); align-items: start; gap: var(--space-8);
+  padding: var(--space-8) var(--space-24) var(--space-16) var(--space-24); border-bottom: 2px solid var(--color-border); }
+.all-day-region h3 { margin: 0; padding: var(--space-12) 0; color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.all-day-region .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
+.timed-region { flex: 1; min-height: 0; overflow-y: auto; display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
+  grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
+.timed-region > ol { display: contents; }
+.timed-region li { display: block; }
+/* An hour: its label in the axis and a line across the region. A skipped hour is an empty band. */
+.hours > li { grid-column: 1 / -1; grid-row-end: span ${stepsInAnHour}; padding: 0 var(--space-8); border-top: 1px solid var(--color-border);
+  color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* A block: a timed event's tinted entry with its bar, cut short visibly when it is narrow; and a group's "N more". */
+.blocks > li { position: relative; z-index: 1; min-width: 0; margin: 1px 2px; overflow: hidden; padding: var(--space-4) var(--space-8) var(--space-4) var(--space-16);
+  border-radius: var(--radius-compact); background: var(--fill-accent); box-shadow: inset 4px 0 0 var(--color-accent);
+  font-size: var(--type-event); line-height: 1.25; }
+.blocks > li > strong, .blocks .event-timing, .blocks p { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.blocks .event-timing { position: static; color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.blocks p { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.blocks .continues { font-style: italic; }
+/* A block's link is its title, laid over the whole block so that the whole block is pressed to follow it. */
+.blocks > li > strong { height: 1.25em; }
+.blocks > li > strong > a { position: absolute; inset: 0; overflow: hidden; padding: var(--space-4) var(--space-8) var(--space-4) var(--space-16); border-radius: var(--radius-compact);
+  color: inherit; text-decoration: none; text-overflow: ellipsis; }
+.blocks > li > strong > a:hover { text-decoration: underline; }
+.blocks > li > strong > a:focus-visible { outline-offset: -3px; }
+.blocks > li.more { display: flex; align-items: center; justify-content: center; padding: 0; background: var(--color-surface-calendar);
+  box-shadow: inset 0 0 0 1.5px var(--color-text-secondary); font-weight: 600; }
+.blocks > li.more > a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; text-decoration: none; }
+.blocks > li.more > a:hover { background: var(--fill-accent); }
+${timedRegionPlaces}
+
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
 .sheet { display: grid; justify-items: center; align-content: center; }
 .sheet main { width: min(100%, 760px); }
@@ -342,7 +395,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 }
 @media (forced-colors: active) {
   .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]),
-    .agenda > li:has(time[aria-current]) { border: 1px solid; }
+    .agenda > li:has(time[aria-current]), .blocks > li { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
 }
 

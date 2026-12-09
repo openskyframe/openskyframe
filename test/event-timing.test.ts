@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  eventTimingFields, eventTimingFromFields, eventTimingText, householdPeriod, occurrenceDatesIn, occurrenceOn, occurrencesIn, recurrenceRuleText,
+  clockParts, eventTimingFields, eventTimingFromFields, eventTimingText, hourLabels, householdPeriod, occurrenceDatesIn, occurrenceOn, occurrencesIn, recurrenceRuleText,
   seriesEndsBefore, unmatchedExceptions,
   type EventTiming, type RecurrenceRule,
 } from "../src/event-timing.ts";
@@ -317,6 +317,103 @@ test("occurrences for a period keep the order of the events they were given and 
 
   assert.deepEqual(occurrences.map(({ event }) => event), [schoolHoliday, dentist]);
 });
+
+// #131: where a timed occurrence sits on each household date it is shown on, as the household's clock reads it, in
+// minutes from that date's midnight; and the labels of a date's hours in the same clock.
+
+interface PartRow {
+  name: string;
+  event: EventTiming;
+  householdTimezone: string;
+  period: [firstDate: string, lastDate: string];
+  parts: { date: string; start: number; end: number }[];
+}
+
+const partRows: PartRow[] = [
+  ...([
+    ["America/Chicago", "2027-06-10", 14 * 60, 15 * 60],
+    ["Australia/Sydney", "2027-06-11", 5 * 60, 6 * 60],
+    ["Australia/Lord_Howe", "2027-06-11", 5 * 60 + 30, 6 * 60 + 30],
+    ["Asia/Kolkata", "2027-06-11", 30, 90],
+    ["UTC", "2027-06-10", 19 * 60, 20 * 60],
+  ] as const).map(([householdTimezone, date, start, end]): PartRow => ({
+    name: `a timed event within one date in ${householdTimezone} starts and ends on that date at the household's clock times`,
+    event: dentist, householdTimezone, period: june, parts: [{ date, start, end }],
+  })),
+  {
+    name: "an occurrence crossing midnight has a part on each of its two dates, the first ending at midnight and the second starting at it",
+    // 10:00 PM on May 20 to 2:00 AM on May 21 at UTC+10:30.
+    event: timed("2027-05-20T11:30:00.000Z", "2027-05-20T15:30:00.000Z"), householdTimezone: "Australia/Lord_Howe", period: may,
+    parts: [{ date: "2027-05-20", start: 22 * 60, end: 24 * 60 }, { date: "2027-05-21", start: 0, end: 2 * 60 }],
+  },
+  {
+    name: "an occurrence ending exactly at midnight has no part on the date that begins then",
+    // 10:00 PM on May 20 to midnight in America/Chicago.
+    event: timed("2027-05-21T03:00:00.000Z", "2027-05-21T05:00:00.000Z"), householdTimezone: "America/Chicago", period: may,
+    parts: [{ date: "2027-05-20", start: 22 * 60, end: 24 * 60 }],
+  },
+  {
+    name: "an occurrence over a whole date and into the next has a part from midnight to midnight on the date between",
+    event: nightShifts, householdTimezone: "America/Chicago", period: may,
+    parts: [
+      { date: "2027-05-14", start: 23 * 60, end: 24 * 60 }, { date: "2027-05-15", start: 0, end: 24 * 60 }, { date: "2027-05-16", start: 0, end: 60 },
+    ],
+  },
+  {
+    name: "a part is cut at the period's first date, from midnight, and its minutes are exact",
+    // 11:50 PM on May 31 to 12:10 AM on June 1 in America/Chicago, read for June.
+    event: timed("2027-06-01T04:50:00.000Z", "2027-06-01T05:10:00.000Z"), householdTimezone: "America/Chicago", period: june,
+    parts: [{ date: "2027-06-01", start: 0, end: 10 }],
+  },
+  {
+    name: "an occurrence over the hour the clocks skip in America/Chicago spans it, from 1:30 to 3:30 on the clock",
+    // 1:30 AM CST to 3:30 AM CDT on March 14, 2027: one hour long.
+    event: timed("2027-03-14T07:30:00.000Z", "2027-03-14T08:30:00.000Z"), householdTimezone: "America/Chicago", period: ["2027-03-14", "2027-03-14"],
+    parts: [{ date: "2027-03-14", start: 90, end: 210 }],
+  },
+  {
+    name: "an occurrence from the first to the second pass of 1:30 in America/Chicago starts and ends at the same clock time",
+    // 1:30 AM CDT to 1:30 AM CST on November 7, 2027: one hour long.
+    event: timed("2027-11-07T06:30:00.000Z", "2027-11-07T07:30:00.000Z"), householdTimezone: "America/Chicago", period: ["2027-11-07", "2027-11-07"],
+    parts: [{ date: "2027-11-07", start: 90, end: 90 }],
+  },
+  {
+    name: "an occurrence over the half hour the clocks skip in Australia/Lord_Howe spans it, from 1:45 to 2:45 on the clock",
+    // 1:45 AM at UTC+10:30 to 2:45 AM at UTC+11 on October 3, 2027: half an hour long.
+    event: timed("2027-10-02T15:15:00.000Z", "2027-10-02T15:45:00.000Z"), householdTimezone: "Australia/Lord_Howe", period: ["2027-10-03", "2027-10-03"],
+    parts: [{ date: "2027-10-03", start: 105, end: 165 }],
+  },
+];
+
+for (const row of partRows) {
+  test(`the parts of a timed occurrence on its dates: ${row.name}`, () => {
+    const [occurrence] = occurrencesIn([row.event], householdPeriod(...row.period, row.householdTimezone));
+
+    assert.deepEqual(clockParts(occurrence, row.householdTimezone), row.parts);
+  });
+}
+
+const clockHours = ["12 AM", ...Array.from({ length: 11 }, (_, hour) => `${hour + 1} AM`), "12 PM", ...Array.from({ length: 11 }, (_, hour) => `${hour + 1} PM`)];
+
+const hourLabelRows: { name: string; date: string; householdTimezone: string; labels: (string | undefined)[] }[] = [
+  { name: "a date with no clock change has every hour", date: "2027-06-10", householdTimezone: "America/Chicago", labels: clockHours },
+  {
+    name: "on the date the clocks go forward in America/Chicago, 2 AM is skipped",
+    date: "2027-03-14", householdTimezone: "America/Chicago", labels: clockHours.map((label, hour) => hour === 2 ? undefined : label),
+  },
+  { name: "on the date the clocks go back in America/Chicago, 1 AM is labelled once", date: "2027-11-07", householdTimezone: "America/Chicago", labels: clockHours },
+  {
+    name: "on the date the clocks go forward half an hour in Australia/Lord_Howe, 2 AM is skipped",
+    date: "2027-10-03", householdTimezone: "Australia/Lord_Howe", labels: clockHours.map((label, hour) => hour === 2 ? undefined : label),
+  },
+  { name: "in Asia/Kolkata", date: "2027-06-11", householdTimezone: "Asia/Kolkata", labels: clockHours },
+];
+
+for (const row of hourLabelRows) {
+  test(`the hour labels of a household date: ${row.name}`, () => {
+    assert.deepEqual(hourLabels(row.date, row.householdTimezone).map(plainSpaces), row.labels);
+  });
+}
 
 // Series. Each row gives a stored series, a household timezone and a period, and the start of every occurrence in
 // the period. RFC 5545's examples (section 3.8.5.3) all start at 9:00 AM on September 2, 1997 in America/New_York;

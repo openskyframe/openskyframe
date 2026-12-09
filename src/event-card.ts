@@ -10,14 +10,30 @@ import type { WallCalendarEvent } from "./native-calendar.ts";
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /**
+ * An occurrence drawn as a block of a timed region rather than as an entry in a list: the markup hooks that place
+ * it, written into its list item as attributes, and the words that say it continues from the day before or into
+ * the next, if it does.
+ */
+export interface Block {
+  hooks: string;
+  continues?: string;
+}
+
+function continues({ continues }: Block) {
+  return continues ? `<p class="continues">${continues}</p>` : "";
+}
+
+/**
  * One occurrence's card, as a list item. With `link`, a card of a full-detail occurrence links to its details,
  * which lead back to the calendar view `link.returnView`. A card is rendered once for each day its occurrence is shown on, so a linked
  * card takes that day (`link.date`) to keep its ids unique. With `allDayDates`, the card of an all-day occurrence
  * that occupies several dates names its first and last, as a timed one crossing midnight names its dated start and end.
+ * With `block`, the card is a block of a timed region: its title, its timing, the repeat marker and its location,
+ * with no disclosure and no notes.
  */
 export function eventCard(
   { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { returnView: CalendarViewAddress; date: string },
-  { allDayDates = false } = {},
+  { allDayDates = false, block }: { allDayDates?: boolean; block?: Block } = {},
 ) {
   const lastDate = allDayLastDate({ endsAt });
   const allDay = allDayDates && lastDate !== startsAt ? `All day, ${dateRangeText(startsAt, lastDate)}` : "All day";
@@ -27,7 +43,9 @@ export function eventCard(
     <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : allDay;
   if (event.visibility === "busy-only") {
     // A busy-only calendar shows time and availability: not that the time is part of a series.
-    return `<li><strong>Busy</strong><div class="event-timing">${clockTimes}</div></li>`;
+    return block
+      ? `<li${block.hooks}><strong>Busy</strong><div class="event-timing">${clockTimes}</div>${continues(block)}</li>`
+      : `<li><strong>Busy</strong><div class="event-timing">${clockTimes}</div></li>`;
   }
   // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
   const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
@@ -35,11 +53,17 @@ export function eventCard(
   const shown = replacement && "title" in replacement ? replacement : event;
   const title = escapeHtml(shown.title);
   const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
+  const href = link && escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.returnView, occurrenceDate));
+  if (block) {
+    // A block has no room for a disclosure: it writes its location, and leaves the notes to the event's details.
+    const location = shown.location ? `<p class="location">${escapeHtml(shown.location)}</p>` : "";
+    return `<li${block.hooks}><strong>${href ? `<a href="${href}">${title}</a>` : title}</strong>
+    <div class="event-timing">${timing}</div>${continues(block)}${location}</li>`;
+  }
   if (!link) {
     return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
   }
-  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.returnView, occurrenceDate));
   if (!details) {
     return `<li><strong><a href="${href}">${title}</a></strong>
     <div class="event-timing">${timing}</div></li>`;

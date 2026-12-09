@@ -6,8 +6,8 @@ import type { CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { dateRangeText } from "./calendar-date.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { eventCard } from "./event-card.ts";
-import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
-import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
+import { householdPeriod, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
+import type { WallCalendar } from "./native-calendar.ts";
 
 /** The number of household dates an agenda lists, and by which Previous and Next move it. */
 const agendaLength = 28;
@@ -22,15 +22,6 @@ const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "
  */
 function agendaPeriod({ date }: CalendarViewAddress, householdTimezone: string) {
   return householdPeriod(date, dateOf(Math.min(dayOf(date) + agendaLength - 1, lastShownDay)), householdTimezone);
-}
-
-/** The order of a date's entries: all-day occurrences first, then timed ones by start, ties in the calendar's order. */
-function inDayOrder(occurrences: Occurrence<WallCalendarEvent>[]) {
-  const startOf = ({ event, startsAt }: Occurrence<WallCalendarEvent>) => event.kind === "all-day" ? -Infinity : Date.parse(startsAt);
-  return [...occurrences].sort((one, other) => {
-    const [a, b] = [startOf(one), startOf(other)];
-    return a === b ? 0 : a < b ? -1 : 1;
-  });
 }
 
 /**
