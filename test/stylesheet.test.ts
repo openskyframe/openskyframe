@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { wallRootPath } from "../src/browser/wall-addresses.ts";
-import { colourRoles, materials, sizes } from "../src/design-tokens.ts";
+import { materials, sizes, themes, type Theme } from "../src/design-tokens.ts";
 import { reducedEffectsClass, stylesheet, stylesheetPath } from "../src/stylesheet.ts";
 
 const origin = "https://192.168.50.20:8443";
@@ -179,22 +179,25 @@ function rootProperties(features: string[], classes: string[] = []) {
   return Object.fromEntries(Object.entries(properties).map(([name, value]) => [name, resolve(value)]));
 }
 
-test("the browser's reduced-motion and reduced-transparency preferences select the same rules as reduced-effects mode: every material opaque and unblurred, and no motion", () => {
-  const full = rootProperties([]);
-  const mode = rootProperties([], [reducedEffectsClass]);
-  const reducedMotion = rootProperties(["(prefers-reduced-motion: reduce)"]);
-  const reducedTransparency = rootProperties(["(prefers-reduced-transparency: reduce)"]);
+test("the browser's reduced-motion and reduced-transparency preferences select the same rules as reduced-effects mode, in each theme: every material opaque and unblurred, and no motion", () => {
+  for (const [theme, scheme] of [["light", []], ["dark", ["(prefers-color-scheme: dark)"]]] as [Theme, string[]][]) {
+    const full = rootProperties(scheme);
+    const mode = rootProperties(scheme, [reducedEffectsClass]);
+    const reducedMotion = rootProperties([...scheme, "(prefers-reduced-motion: reduce)"]);
+    const reducedTransparency = rootProperties([...scheme, "(prefers-reduced-transparency: reduce)"]);
 
-  assert.deepEqual(reducedMotion, mode);
-  assert.deepEqual(reducedTransparency, mode);
-  assert.notDeepEqual(mode, full);
-  assert.equal(full["--motion"], `${sizes.motion}ms`);
-  assert.equal(mode["--motion"], "0s");
-  for (const [name, { surface, opacity, blur }] of Object.entries(materials)) {
-    assert.match(full[`--${name}`], new RegExp(`^rgb\\([\\d ]+ / ${opacity}\\)$`), name);
-    assert.match(full[`--${name}-backdrop`], new RegExp(`^blur\\(${blur}px\\)`), name);
-    assert.equal(mode[`--${name}`], colourRoles[surface], name);
-    assert.equal(mode[`--${name}-backdrop`], "none", name);
+    assert.deepEqual(reducedMotion, mode, theme);
+    assert.deepEqual(reducedTransparency, mode, theme);
+    assert.notDeepEqual(mode, full, theme);
+    assert.equal(full["--motion"], `${sizes.motion}ms`, theme);
+    assert.equal(mode["--motion"], "0s", theme);
+    for (const [name, { surface, opacity, blur }] of Object.entries(materials)) {
+      assert.match(full[`--${name}`], new RegExp(`^rgb\\([\\d ]+ / ${opacity}\\)$`), `${theme}: ${name}`);
+      assert.match(full[`--${name}-backdrop`], new RegExp(`^blur\\(${blur}px\\)`), `${theme}: ${name}`);
+      // The dark theme's colours come before the reduced-effects rules, so its translucent materials do not win over them.
+      assert.equal(mode[`--${name}`], themes[theme][surface], `${theme}: ${name}`);
+      assert.equal(mode[`--${name}-backdrop`], "none", `${theme}: ${name}`);
+    }
   }
   // The rules the preferences select set custom properties of the root element and nothing else.
   const selected = styleRules(stylesheet).filter(({ within }) => within.some((condition) => /prefers-reduced/.test(condition)));

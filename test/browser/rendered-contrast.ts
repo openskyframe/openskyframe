@@ -1,7 +1,7 @@
 // Contrast measured on a page as the browser drew it: the colour each visible text was rendered in against the
 // colour painted behind it, and each field's and outlined control's boundary against what surrounds it.
 import type { Page } from "playwright-core";
-import { colourRoles, materials } from "../../src/design-tokens.ts";
+import { materialBackdrops, materials, themes, type Material, type Theme } from "../../src/design-tokens.ts";
 
 /** What fell short: the element, written as a selector and its text, and the ratio it reached against the one it needs. */
 export type ShortContrast = { element: string; what: "text" | "boundary"; ratio: number; needs: number };
@@ -10,10 +10,12 @@ function channels(hex: string) {
   return [0, 2, 4].map((at) => parseInt(hex.slice(1 + at, 3 + at), 16));
 }
 
-// Each translucent material as the browser computes its background, with the lightest and darkest backdrop it declares.
-const translucent = Object.values(materials).map(({ surface, opacity, lightest, darkest }) => ({
-  surface: channels(colourRoles[surface]), opacity, backdrops: [channels(colourRoles[lightest]), channels(colourRoles[darkest])],
-}));
+// Each translucent material in each theme as the browser computes its background, with the lightest and darkest
+// backdrop it declares in that theme.
+const translucent = (Object.keys(themes) as Theme[]).flatMap((theme) => (Object.keys(materials) as Material[]).map((name) => ({
+  surface: channels(themes[theme][materials[name].surface]), opacity: materials[name].opacity,
+  backdrops: materialBackdrops(name, theme).map(channels),
+})));
 
 /**
  * Measures every visible text and every field's and outlined control's boundary on the page, once any transition

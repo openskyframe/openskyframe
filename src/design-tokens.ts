@@ -1,22 +1,37 @@
 // The one declaration of OpenSkyframe's design tokens: every colour, size and duration a page is drawn with.
-// The colour roles are the light starting values of docs/product/DESIGN.md §6, unchanged. Every other colour is
-// made from those roles here, as a mix or as a translucent material, so the stylesheet holds no colour of its own.
+// The colour roles are the light and dark starting values of docs/product/DESIGN.md §6, unchanged. Every other colour
+// is made from one theme's roles here, as a mix, a translucent material or a shadow, so the stylesheet holds no colour
+// of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme.
 
 type Rgb = [number, number, number];
 
-/** The nine colour roles of DESIGN.md §6, light theme. */
-export const colourRoles = {
-  "color.background": "#E7EEF5",
-  "color.surface.calendar": "#FAFCFF",
-  "color.text.primary": "#172337",
-  "color.text.secondary": "#46576B",
-  "color.border": "#CBD6E2",
-  "color.accent": "#285E9F",
-  "color.success": "#23664B",
-  "color.warning": "#815400",
-  "color.error": "#AA303A",
+/** The nine colour roles of DESIGN.md §6 in each theme. */
+export const themes = {
+  light: {
+    "color.background": "#E7EEF5",
+    "color.surface.calendar": "#FAFCFF",
+    "color.text.primary": "#172337",
+    "color.text.secondary": "#46576B",
+    "color.border": "#CBD6E2",
+    "color.accent": "#285E9F",
+    "color.success": "#23664B",
+    "color.warning": "#815400",
+    "color.error": "#AA303A",
+  },
+  dark: {
+    "color.background": "#111827",
+    "color.surface.calendar": "#1C2636",
+    "color.text.primary": "#F0F4FA",
+    "color.text.secondary": "#B7C4D5",
+    "color.border": "#435268",
+    "color.accent": "#90BDF4",
+    "color.success": "#88D4AA",
+    "color.warning": "#F4CB78",
+    "color.error": "#FFAAA9",
+  },
 } as const;
-export type ColourRole = keyof typeof colourRoles;
+export type Theme = keyof typeof themes;
+export type ColourRole = keyof typeof themes.light;
 
 function rgb(hex: string): Rgb {
   const value = /^#([0-9a-f]{6})$/i.exec(hex)?.[1];
@@ -34,22 +49,25 @@ export function composite(colour: string, share: number, backdrop: string) {
   return hex(top.map((channel, index) => channel * share + under[index] * (1 - share)) as Rgb);
 }
 
+/** The WCAG 2 relative luminance of an opaque colour: 0 for black, 1 for white. */
+export function luminance(colour: string) {
+  const [r, g, b] = rgb(colour).map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 /** The WCAG 2 contrast ratio of two opaque colours. */
 export function contrast(one: string, other: string) {
-  const luminance = (colour: string) => {
-    const [r, g, b] = rgb(colour).map((channel) => {
-      const value = channel / 255;
-      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
   const [lighter, darker] = [luminance(one), luminance(other)].sort((a, b) => b - a);
   return (lighter + 0.05) / (darker + 0.05);
 }
 
 /**
- * Colours made from the roles: a share of one role over another. A fill is a quiet tint of a surface; a pressed
- * or hovered control is its role darkened with the primary text colour.
+ * Colours made from one theme's roles: a share of one role over another. A fill is a quiet tint of a surface; a
+ * pressed or hovered control is its role moved toward the primary text colour, darker in the light theme and lighter
+ * in the dark one.
  */
 export const mixes = {
   // The weekend columns of the month grid: half way between the calendar surface and the page background.
@@ -66,35 +84,62 @@ export const mixes = {
   "accent.pressed": { of: "color.text.primary", share: 0.42, over: "color.accent" },
   "error.hover": { of: "color.text.primary", share: 0.22, over: "color.error" },
   "error.pressed": { of: "color.text.primary", share: 0.42, over: "color.error" },
-} as const satisfies Record<string, { of: ColourRole; share: number; over: ColourRole }>;
+  // A disabled control's fill: the border role, which in the dark theme lies a little toward the calendar surface so
+  // that the secondary text of the control's label reaches 4.5:1 on it.
+  "fill.disabled": { of: "color.border", share: { light: 1, dark: 0.9 }, over: "color.surface.calendar" },
+} as const satisfies Record<string, { of: ColourRole; share: number | Record<Theme, number>; over: ColourRole }>;
 export type Mix = keyof typeof mixes;
 
 type Opaque = ColourRole | Mix;
 
-/** The opaque colour of a role or of a mix. */
-export function colour(name: Opaque) {
-  if (name in colourRoles) return colourRoles[name as ColourRole];
-  const mix = mixes[name as Mix];
-  return composite(colourRoles[mix.of], mix.share, colourRoles[mix.over]);
+/** The opaque colour of a role or of a mix in a theme. */
+export function colour(name: Opaque, theme: Theme) {
+  const roles = themes[theme];
+  if (name in roles) return roles[name as ColourRole];
+  const mix: { of: ColourRole; share: number | Record<Theme, number>; over: ColourRole } = mixes[name as Mix];
+  return composite(roles[mix.of], typeof mix.share === "number" ? mix.share : mix.share[theme], roles[mix.over]);
 }
 
 /**
  * The three materials of DESIGN.md §5. Solid is opaque. Glass and frosted are a surface colour at an opacity, with a
- * blur, and each names the lightest and the darkest backdrop it may lie over: text on it is checked against both.
- * With reduced effects each is drawn as its opaque surface, unblurred (reducedEffectsDeclarations).
+ * blur, and each names the roles it may lie over: text on it is checked against the lightest and the darkest of them
+ * in each theme. With reduced effects each is drawn as its opaque surface,
+ * unblurred (reducedEffectsDeclarations).
  */
 export const materials = {
   // Navigation and the brand mark, which float over the page and, on a long month, over the calendar that scrolls under them.
-  glass: { surface: "color.surface.calendar", opacity: 0.8, blur: 20, lightest: "color.surface.calendar", darkest: "color.text.primary" },
+  glass: { surface: "color.surface.calendar", opacity: 0.8, blur: 20, over: ["color.background", "color.surface.calendar", "color.text.primary"] },
   // Widget surfaces and popovers. No existing page has one: declared for the components that add them.
-  frosted: { surface: "color.surface.calendar", opacity: 0.92, blur: 24, lightest: "color.surface.calendar", darkest: "color.text.primary" },
-} as const satisfies Record<string, { surface: ColourRole; opacity: number; blur: number; lightest: ColourRole; darkest: ColourRole }>;
+  frosted: { surface: "color.surface.calendar", opacity: 0.92, blur: 24, over: ["color.background", "color.surface.calendar", "color.text.primary"] },
+} as const satisfies Record<string, { surface: ColourRole; opacity: number; blur: number; over: readonly ColourRole[] }>;
 export type Material = keyof typeof materials;
 
-/** The opaque colours a translucent material shows over its lightest and its darkest backdrop. */
-export function materialExtremes(name: Material) {
-  const { surface, opacity, lightest, darkest } = materials[name];
-  return [lightest, darkest].map((backdrop) => composite(colourRoles[surface], opacity, colourRoles[backdrop]));
+/** The lightest and the darkest of the roles a translucent material may lie over, in a theme. */
+export function materialBackdrops(name: Material, theme: Theme) {
+  const backdrops = materials[name].over.map((role) => themes[theme][role] as string).sort((one, other) => luminance(other) - luminance(one));
+  return [backdrops[0], backdrops[backdrops.length - 1]];
+}
+
+/** The opaque colours a translucent material shows over its lightest and its darkest backdrop, in a theme. */
+export function materialExtremes(name: Material, theme: Theme) {
+  const { surface, opacity } = materials[name];
+  return materialBackdrops(name, theme).map((backdrop) => composite(themes[theme][surface], opacity, backdrop));
+}
+
+/**
+ * What lies outside a surface in each theme. A shadow is a colour at two layered opacities for a low and a raised
+ * surface; in the dark theme it is black, since the primary text colour that shades the light theme is the lightest
+ * colour there. The edge of a glass surface is a fine line in a role that sets it apart from the page behind it.
+ */
+export const outlines = {
+  light: { shadow: "color.text.primary", low: [0.08, 0.08], raised: [0.08, 0.14], glassEdge: "color.surface.calendar" },
+  dark: { shadow: "black", low: [0.32, 0.32], raised: [0.32, 0.48], glassEdge: "color.border" },
+} as const satisfies Record<Theme, { shadow: ColourRole | "black"; low: readonly [number, number]; raised: readonly [number, number]; glassEdge: ColourRole }>;
+
+/** The opaque colour a theme's shadows are made of. */
+export function shadowColour(theme: Theme) {
+  const { shadow } = outlines[theme];
+  return shadow === "black" ? "#000000" : themes[theme][shadow];
 }
 
 const text = 4.5;
@@ -128,7 +173,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the title of a timed event", colour: "color.text.primary", on: "fill.accent", atLeast: text },
   { what: "the time of a timed event", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
   { what: "the bar that marks a timed event", colour: "color.accent", on: "fill.accent", atLeast: graphic },
-  { what: "the label of a disabled control", colour: "color.text.secondary", on: "color.border", atLeast: text },
+  { what: "the label of a disabled control", colour: "color.text.secondary", on: "fill.disabled", atLeast: text },
   { what: "the dashed boundary of a disabled control on a solid surface", colour: "color.text.secondary", on: "color.surface.calendar", atLeast: graphic },
   { what: "the dashed boundary of the disabled Retry control on glass", colour: "color.text.secondary", on: "glass", atLeast: graphic },
   { what: "the text of a disabled field", colour: "color.text.secondary", on: "color.background", atLeast: text },
@@ -157,10 +202,10 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
 ];
 
-/** The lowest contrast a pairing produces: over each backdrop of a translucent material, or on the one opaque colour. */
-export function pairingContrast({ colour: drawn, on }: (typeof pairings)[number]) {
-  const surfaces = on in materials ? materialExtremes(on as Material) : [colour(on as Opaque)];
-  return Math.min(...surfaces.map((surface) => contrast(colour(drawn), surface)));
+/** The lowest contrast a pairing produces in a theme: over each backdrop of a translucent material, or on the one opaque colour. */
+export function pairingContrast({ colour: drawn, on }: (typeof pairings)[number], theme: Theme) {
+  const surfaces = on in materials ? materialExtremes(on as Material, theme) : [colour(on as Opaque, theme)];
+  return Math.min(...surfaces.map((surface) => contrast(colour(drawn, theme), surface)));
 }
 
 /** DESIGN.md §6: spacing, radius, type sizes, touch size, motion and the frame of the 1920 x 1080 reference screen, in CSS px and ms. */
@@ -181,19 +226,33 @@ function customProperty(name: string) {
   return "--" + name.replaceAll(".", "-");
 }
 
-/** The CSS declaration of every token, which the stylesheet opens with. Nothing else in the stylesheet names a colour. */
-export function tokenDeclarations() {
-  const shadow = (opacity: number) => `rgb(${rgb(colourRoles["color.text.primary"]).join(" ")} / ${opacity})`;
-  const lines = [
-    ...Object.entries(colourRoles).map(([name, value]) => `${customProperty(name)}: ${value};`),
-    ...Object.keys(mixes).map((name) => `${customProperty(name)}: ${colour(name as Mix)};`),
-    ...Object.entries(materials).flatMap(([name, { surface, opacity, blur }]) => [
-      `--${name}: rgb(${rgb(colourRoles[surface]).join(" ")} / ${opacity});`,
-      `--${name}-opaque: ${colourRoles[surface]};`,
-      `--${name}-backdrop: blur(${blur}px) saturate(140%);`,
+// The colours of one theme, as custom properties.
+function themeDeclarations(theme: Theme) {
+  const roles = themes[theme];
+  const { low, raised, glassEdge } = outlines[theme];
+  const shadow = (opacity: number) => `rgb(${rgb(shadowColour(theme)).join(" ")} / ${opacity})`;
+  return [
+    ...Object.entries(roles).map(([name, value]) => `${customProperty(name)}: ${value};`),
+    ...Object.keys(mixes).map((name) => `${customProperty(name)}: ${colour(name as Mix, theme)};`),
+    ...Object.entries(materials).flatMap(([name, { surface, opacity }]) => [
+      `--${name}: rgb(${rgb(roles[surface]).join(" ")} / ${opacity});`,
+      `--${name}-opaque: ${roles[surface]};`,
     ]),
-    `--shadow-low: 0 1px 2px ${shadow(0.08)}, 0 6px 20px ${shadow(0.08)};`,
-    `--shadow-raised: 0 2px 4px ${shadow(0.08)}, 0 18px 48px ${shadow(0.14)};`,
+    `--glass-edge: ${roles[glassEdge]};`,
+    `--shadow-low: 0 1px 2px ${shadow(low[0])}, 0 6px 20px ${shadow(low[1])};`,
+    `--shadow-raised: 0 2px 4px ${shadow(raised[0])}, 0 18px 48px ${shadow(raised[1])};`,
+  ];
+}
+
+/**
+ * The CSS declaration of every token, which the stylesheet opens with. Nothing else in the stylesheet names a colour.
+ * The light theme is declared for every browser; a browser that asks for a dark colour scheme has the dark theme's
+ * colours declared over it, and its own controls, such as a date picker, drawn dark.
+ */
+export function tokenDeclarations() {
+  const lines = [
+    ...themeDeclarations("light"),
+    ...Object.entries(materials).map(([name, { blur }]) => `--${name}-backdrop: blur(${blur}px) saturate(140%);`),
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
     ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value / 16}rem;`),
@@ -203,7 +262,8 @@ export function tokenDeclarations() {
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
   ];
-  return `:root {\n  ${lines.join("\n  ")}\n}`;
+  const dark = ["color-scheme: dark;", ...themeDeclarations("dark")];
+  return `:root {\n  ${lines.join("\n  ")}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    ${dark.join("\n    ")}\n  }\n}`;
 }
 
 /**
