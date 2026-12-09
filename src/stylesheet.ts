@@ -3,7 +3,7 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import { wallHooks } from "./browser/wall-markup.ts";
-import { tokenDeclarations } from "./design-tokens.ts";
+import { paletteKeys, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
@@ -30,8 +30,22 @@ a, button, summary, input, select, textarea {
 
 /* The wall frame (wall-frame.ts), whose centre fills the frame, and the calendar in it on the month view and the disconnected
    calendar page: a toolbar of glass over a calendar. */
-.wall-calendar main { display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap);
-  min-height: calc(100dvh - 2 * var(--frame-margin)); }
+.wall-calendar { display: flex; flex-direction: column; gap: var(--frame-gap); }
+.wall-calendar main { flex: 1 0 auto; display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap); }
+/* The skip link to the centre, out of sight until it has the keyboard's focus. */
+.skip-link { position: absolute; top: var(--frame-margin); left: var(--frame-margin); z-index: 3; transform: translateY(calc(-100% - 2 * var(--frame-margin)));
+  display: inline-flex; align-items: center; min-height: var(--control); padding: 0 var(--space-32); border-radius: var(--radius-pill);
+  background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
+.skip-link:focus { transform: none; }
+/* The navigation bar, at the top or the bottom of the frame and never over the centre. The current destination is
+   filled and heavier, so it is told by more than its colour, and says so to assistive technology. */
+.navigation-bar { flex: none; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
+  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-panel);
+  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low); }
+.navigation-bar a { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.navigation-bar a:hover { background: var(--fill-accent); }
+.navigation-bar a:active { background: var(--fill-accent-pressed); }
+.navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
@@ -244,16 +258,34 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
 .displays form { display: block; }
 
+/* A profile label: the profile's name in its colour, beside a swatch of it. The name is always there, so the colour
+   tells nothing the text does not. A palette option shows the same swatch beside the colour's name. */
+.profile-label { display: inline-flex; align-items: center; gap: var(--space-8); font-weight: 600; overflow-wrap: anywhere; }
+.profile-label::before, .profile-swatch { content: ""; flex: none; width: 16px; height: 16px; border-radius: var(--radius-pill); background: currentColor; }
+${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).join("\n")}
+.profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
+.profiles li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
+  padding: var(--space-12) 0; border-top: 1px solid var(--color-border); }
+.profiles li > a { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
+.profiles li > a:hover { background: var(--fill-accent); }
+.profiles li > a:active { background: var(--fill-accent-pressed); }
+fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
+input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
+
 /* What a browser asks for is honoured: no motion, opaque surfaces, and boundaries that survive forced colours. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
+  .wall-calendar header, .navigation-bar, .brand { background: var(--glass-opaque); backdrop-filter: none; }
 }
 @media (forced-colors: active) {
   .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]),
     .agenda > li:has(time[aria-current]) { border: 1px solid; }
+  .profile-label::before, .profile-swatch { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

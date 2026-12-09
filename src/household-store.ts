@@ -8,6 +8,8 @@ import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.
 import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { householdProfileTables, prepareHouseholdProfiles } from "./household-profiles.ts";
+import { integrationSecretTables, prepareIntegrationSecretStore } from "./integration-secret-store.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
@@ -17,6 +19,7 @@ import {
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+import { prepareWallLayout, wallLayoutTables } from "./wall-layout.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -58,6 +61,9 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...recoveryKeyCheckTables,
   ...backupDestinationTables,
   ...restoredHouseholdTables,
+  ...householdProfileTables,
+  ...integrationSecretTables,
+  ...wallLayoutTables,
 ];
 
 /**
@@ -125,7 +131,10 @@ export function openHouseholdStore(
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
-    restored.putSettingsBack(credentials, now());
+    const profiles = prepareHouseholdProfiles(database);
+    const integrationSecrets = prepareIntegrationSecretStore(database, directory);
+    const wallLayout = prepareWallLayout(database);
+    restored.putSettingsBack(credentials, directory, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -178,6 +187,17 @@ export function openHouseholdStore(
       updates,
       recoveryKeyChecks,
       backupDestinations,
+      /** The household profiles, which administration keeps. */
+      profiles,
+      /**
+       * The integration secret store, for server code alone: it refuses, in plain words, when its key file is there
+       * and any account but the server's may read it. Nothing else of the household store depends on it.
+       */
+      integrationSecrets() {
+        return integrationSecrets.open();
+      },
+      /** The household's layout of the wall display, which administration changes. */
+      wallLayout,
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
@@ -204,6 +224,7 @@ export function openHouseholdStore(
           if (!displays.paired(display)) return undefined;
           return {
             calendar: nativeCalendar.wallView(period),
+            layout: wallLayout.read(),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });

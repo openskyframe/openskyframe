@@ -149,6 +149,10 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
   assert.equal(await notes.isVisible(), false);
   await assertEveryControlIsTouchSized(wall, "month view");
+  // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it.
+  const barControls = await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link").all();
+  assert.ok(barControls.length > 0, "Expected the navigation bar's controls on the month view");
+  for (const control of barControls) assertTouchSized(await target(control));
   // The month's name takes the 36-48 px size; event text is at least 16 px and weekday headings at least 14 px.
   await assertReadableAndStill(wall, "month view", { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 });
   await assertKeyboardFocusIsVisible(eventLink);

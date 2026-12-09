@@ -13,7 +13,8 @@ import { wallHooks } from "./browser/wall-markup.ts";
 import type { Period } from "./event-timing.ts";
 import { monthView } from "./month-view.ts";
 import type { WallCalendar } from "./native-calendar.ts";
-import { wallFramePage } from "./wall-frame.ts";
+import { wallFramePage, type WallFrame } from "./wall-frame.ts";
+import { calendarPageRevision, type WallLayout } from "./wall-layout.ts";
 
 /** What one kind of calendar view decides for a view of that kind. */
 export type CalendarViewKind = {
@@ -106,14 +107,17 @@ function viewSelector(view: CalendarViewAddress, period: Period, today: string) 
         </span>`;
 }
 
-/** The live page of a calendar view, drawn in the wall frame. */
+/** The live page of a calendar view, drawn in the wall frame, arranged as the layout says, with the navigation bar given. */
 export function calendarViewPage(
-  view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
+  view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, refreshedAt: number,
+  receipt: EventReceiptKind | undefined,
+  { layout, navigation }: { layout: WallLayout; navigation: WallFrame["navigation"] },
 ) {
   const kind = kinds[view.kind];
   const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, true);
+  const revision = calendarPageRevision(calendarRevision, layout);
   const addEventUrl = escapeHtml(newWallEventUrl(view));
-  return wallFramePage({ title: heading, guardLiveView: true, centre: `
+  return wallFramePage({ title: heading, guardLiveView: true, navigation, centre: `
     <header>
       <div>
         <h1>${heading}</h1>
@@ -130,7 +134,7 @@ export function calendarViewPage(
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>` });
+    <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
 }
 
 /**

@@ -90,6 +90,14 @@ _Avoid_: List view (for the agenda view); schedule, which belongs to chores; day
 **Disconnected calendar snapshot**
 The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
 
+**Layout**
+The **Household**'s arrangement of the **Wall display**: its regions, their widgets, the **Navigation bar**'s position and calendar-only mode. Every paired **Wall display** shows the one layout, and a **Household** that has stored none is shown the default.
+_Avoid_: Dashboard, theme (the design system's), view, which is what the calendar shows
+
+**Navigation bar**
+The one bar, at the top or the bottom of a main screen of the **Wall display**, that leads to the calendar and the other turned-on parts of OpenSkyframe. It holds no way into administration.
+_Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
+
 **Pending calendar edit**
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.
 

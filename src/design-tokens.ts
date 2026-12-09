@@ -67,11 +67,35 @@ export const mixes = {
 } as const satisfies Record<string, { of: ColourRole; share: number; over: ColourRole }>;
 export type Mix = keyof typeof mixes;
 
-type Opaque = ColourRole | Mix;
+/**
+ * The palette a household profile's colour is chosen from: eight keys, each with its name in words, which the
+ * administrator is shown, and its light value. A profile stores the key, so a key never changes. The values are
+ * provisional until the palette is approved (DESIGN.md §6). Each is a text colour on every surface a profile label
+ * sits on, and none is the success, warning or error colour.
+ */
+export const profilePalette = {
+  sky: { name: "Sky", value: "#1D6290" },
+  teal: { name: "Teal", value: "#0F6B66" },
+  violet: { name: "Violet", value: "#6A3D9E" },
+  rose: { name: "Rose", value: "#A12E66" },
+  indigo: { name: "Indigo", value: "#3A47A3" },
+  moss: { name: "Moss", value: "#4A6620" },
+  clay: { name: "Clay", value: "#9C4222" },
+  slate: { name: "Slate", value: "#505D6C" },
+} as const satisfies Record<string, { name: string; value: string }>;
+export type PaletteKey = keyof typeof profilePalette;
+/** The token of a palette key's colour. */
+export type ProfileColour = `profile.${PaletteKey}`;
 
-/** The opaque colour of a role or of a mix. */
+/** The palette keys, in the order they are offered. */
+export const paletteKeys = Object.keys(profilePalette) as PaletteKey[];
+
+type Opaque = ColourRole | Mix | ProfileColour;
+
+/** The opaque colour of a role, of a mix or of a palette key. */
 export function colour(name: Opaque) {
   if (name in colourRoles) return colourRoles[name as ColourRole];
+  if (name.startsWith("profile.")) return profilePalette[name.slice("profile.".length) as PaletteKey].value;
   const mix = mixes[name as Mix];
   return composite(colourRoles[mix.of], mix.share, colourRoles[mix.over]);
 }
@@ -135,6 +159,9 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "secondary text on glass", colour: "color.text.secondary", on: "glass", atLeast: text },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
+  // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page or on a timed event.
+  ...paletteKeys.flatMap((key) => (["color.surface.calendar", "color.background", "fill.accent", "fill.weekend"] as const).map((on) =>
+    ({ what: `a profile label in ${profilePalette[key].name}`, colour: `profile.${key}` as const, on, atLeast: text }))),
 ];
 
 /** The lowest contrast a pairing produces: over each backdrop of a translucent material, or on the one opaque colour. */
@@ -154,7 +181,8 @@ export const sizes = {
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
   motion: 140,
-  frame: { margin: 24, gap: 16 },
+  // The navigation bar's height is DESIGN.md §3's, a proposed value to be checked on the reference hardware.
+  frame: { margin: 24, gap: 16, navigationBar: 72 },
 } as const;
 
 function customProperty(name: string) {
@@ -167,6 +195,7 @@ export function tokenDeclarations() {
   const lines = [
     ...Object.entries(colourRoles).map(([name, value]) => `${customProperty(name)}: ${value};`),
     ...Object.keys(mixes).map((name) => `${customProperty(name)}: ${colour(name as Mix)};`),
+    ...Object.entries(profilePalette).map(([key, { value }]) => `${customProperty(`profile.${key}`)}: ${value};`),
     ...Object.entries(materials).flatMap(([name, { surface, opacity, blur }]) => [
       `--${name}: rgb(${rgb(colourRoles[surface]).join(" ")} / ${opacity});`,
       `--${name}-opaque: ${colourRoles[surface]};`,
@@ -182,6 +211,7 @@ export function tokenDeclarations() {
     `--motion: ${sizes.motion}ms;`,
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
+    `--navigation-bar: ${sizes.frame.navigationBar}px;`,
   ];
   return `:root {\n  ${lines.join("\n  ")}\n}`;
 }
