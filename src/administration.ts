@@ -16,7 +16,7 @@ import {
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
-import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
+import { eventTimingFields, isCalendarDate, occurrenceOn, unmatchedExceptions } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import type { Migration } from "./household-migrations.ts";
 import { openHouseholdStore } from "./household-store.ts";
@@ -387,12 +387,6 @@ export function openAdministration({
     return unavailableEvent(`${subject} no longer available`, 404, month);
   }
 
-  function editingUnavailable(month: string) {
-    return wallHtml(adminPage("Editing unavailable", `
-        <p>This all-day event spans several days.</p>
-        <a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), 409);
-  }
-
   function readOnlyCalendar(month: string, sentByScript: boolean) {
     if (sentByScript) return changeReply({ outcome: "not-permitted" });
     return html(adminPage("Calendar is read-only", `<p><a href="${wallCalendarUrl(month)}">Return to calendar</a></p>`), 403);
@@ -739,7 +733,6 @@ export function openAdministration({
   const editWallSeries = async (opened: SavedEventRequest, current: SeriesView) => {
     const { display, timezone, month, form, respondWithReceipt } = opened;
     const { event } = current;
-    if (!supportsEventEditing(event)) return editingUnavailable(month);
     if (!form) return wallHtml(editSeriesPage(savedEventFields(event, timezone), current));
 
     const fields = readRepeatingEventFields(form, timezone);
@@ -797,7 +790,6 @@ export function openAdministration({
 
   const editWallEvent = changingWallEvent((opened, current) => {
     const { display, timezone, month, form, sentByScript, respondWithReceipt } = opened;
-    if (!supportsEventEditing(current.event)) return editingUnavailable(month);
     if (!form) return wallHtml(editEventPage(savedEventFields(current.event, timezone), current));
 
     const fields = readEventFields(form, timezone);

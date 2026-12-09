@@ -77,7 +77,8 @@ test("a wall display edits an existing timed event, keeps the draft on invalid i
   await wall.getByRole("link", { name: "Edit", exact: true }).click();
   await wall.getByLabel("Event type").selectOption("all-day");
   assert.equal(await start.isVisible(), false);
-  await wall.getByLabel("Date", { exact: true }).fill("2027-06-20");
+  await wall.getByLabel("First day", { exact: true }).fill("2027-06-20");
+  await wall.getByLabel("Last day", { exact: true }).fill("2027-06-20");
   await save.click();
   await saved.waitFor();
   const allDay = dayCell(wall, "2027-06-20");

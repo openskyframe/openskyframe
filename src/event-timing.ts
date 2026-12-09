@@ -689,7 +689,7 @@ interface EventTimingFields {
   kind: EventTiming["kind"];
   /** An all-day event's first day. */
   date: string;
-  /** The last day an all-day event occupies. Absent on a form that has one date, which holds an event on one day. */
+  /** The last day an all-day event occupies. Absent on the occurrence form, which has one date and holds an event on one day. */
   lastDate?: string;
   startsAt: string;
   endsAt: string;
@@ -820,11 +820,6 @@ export function eventTimingFromFields(
     timing: { kind, startsAt, endsAt, timezone, ...(repeating.rule ? { recurrence: repeating.rule } : {}) },
     firstDate: first,
   };
-}
-
-/** Whether an event editor's form can hold the timing: it has one date for an all-day event. */
-export function supportsEventEditing({ kind, startsAt, endsAt }: EventTiming) {
-  return kind === "timed" || exclusiveEndDate(startsAt) === endsAt;
 }
 
 function localTime(instant: string, timeZone: string) {

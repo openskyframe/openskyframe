@@ -431,7 +431,7 @@ test("a wall can inspect a native event when it has full-detail visibility", asy
   }
 });
 
-test("a saved all-day range remains viewable and cannot be shortened by the single-date editor", async (t) => {
+test("a saved all-day range is viewable and its edit form, which holds its first and last day, shortens it", async (t) => {
   const { send, post, wall, directory, original } = await nativeEventFixture(t);
   const database = new DatabaseSync(join(directory, "household.sqlite3"));
   try {
@@ -444,11 +444,15 @@ test("a saved all-day range remains viewable and cannot be shortened by the sing
   const page = await (await send(details, wall)).text();
   // The event details' one layout check: the page carries the event's timing in words.
   assert.match(page, /<p>May 14.*16, 2027 · All day<\/p>/);
-  assert.doesNotMatch(page, />Edit</);
-  const edit = details.replace("/view?", "/edit?");
-  assert.equal((await send(edit, wall)).status, 409);
-  assert.equal((await post(edit, { ...original, title: "New details" }, wall)).status, 409);
-  assert.match(await (await send(details, wall)).text(), /May 14.*16, 2027/);
+  const edit = linkTo(page, "Edit");
+  const opened = await send(edit, wall);
+  assert.equal(opened.status, 200);
+  const form = await opened.text();
+  assert.match(form, /name="date" required value="2027-05-14">/);
+  assert.match(form, /name="lastDate" required value="2027-05-16">/);
+  const { path, revision } = eventForm(form);
+  assert.equal((await post(path, { ...original, revision, lastDate: "2027-05-15" }, wall)).status, 303);
+  assert.match(await (await send(details, wall)).text(), /<p>May 14.*15, 2027 · All day<\/p>/);
 });
 
 function eventForm(page: string) {
