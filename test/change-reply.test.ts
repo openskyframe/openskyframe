@@ -333,3 +333,80 @@ test("a post asking for JSON that names no scope of a change to a series, or mor
   assert.match(series, /<h1>Edit entire series<\/h1>/);
   assert.deepEqual(stored(household), before);
 });
+
+// The review request (#105): a GET to the form's own address that asks for JSON. It sends no change, and is
+// answered with the change reply a change at another revision would be answered with.
+
+/** Asks a form's address as the wall display's script does for a review, or as the browser does when `accept` says so. */
+function ask(household: SeriesHousehold, path: string, { display = household.wall, accept = "application/json" } = {}) {
+  return household.app.handle(new Request(origin + path, { headers: { Cookie: display, ...(accept ? { Accept: accept } : {}) } }));
+}
+
+for (const form of forms) {
+  test(`a GET that asks for JSON to the address of ${form.name} is answered stale (409) with the message its stale page shows, the current event's HTML and the event's revision now, and nothing is stored or deleted`, async (t) => {
+    const household = await seriesHousehold(t);
+    const { fields } = await household.open(form.path);
+    const revision = await revisionNow(household, form.details);
+    const before = stored(household);
+
+    const review = await changeReply(await ask(household, form.path), "stale", "the review");
+
+    // What the stale page shows for the same event: its error line and the content of its current-event panel.
+    const stalePage = await page(await send(household, form.path, withFields(fields, { ...form.change, revision: "out-of-date" }), { accept: "" }), 409, "the stale page");
+    assert.ok(stalePage.includes(`<p class="error" role="alert" data-mutation-error>${form.staleMessage}</p>`));
+    assert.deepEqual(review, { outcome: "stale", message: form.staleMessage, currentEventHtml: currentEventPanel(stalePage), revision });
+    assert.match(review.currentEventHtml, form.shows);
+    assert.deepEqual(stored(household), before);
+    assert.equal(await revisionNow(household, form.details), revision);
+  });
+
+  test(`a GET that does not ask for JSON to the address of ${form.name} is answered with the form page, byte for byte the same whatever else it accepts`, async (t) => {
+    const household = await seriesHousehold(t);
+    const before = stored(household);
+
+    const formPage = await page(await ask(household, form.path, { accept: "" }), 200, "no Accept");
+    for (const accept of ["text/html", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "*/*", "application/json, text/html"]) {
+      assert.equal(await page(await ask(household, form.path, { accept }), 200, accept), formPage, accept);
+    }
+
+    assert.match(formPage, /<form method="post" action="[^"]+"[^>]* data-event-mutation="(?:Saving|Deleting)" hidden>/);
+    assert.doesNotMatch(formPage, /data-mutation-error>[^<]/);
+    assert.deepEqual(stored(household), before);
+  });
+
+  test(`the review request to the address of ${form.name} is answered missing (404) once what it is about is gone, and not-permitted (403) once the calendar is read-only`, async (t) => {
+    const household = await seriesHousehold(t);
+    const before = stored(household);
+
+    assert.deepEqual(await changeReply(await ask(household, form.missingPath), "missing", "none there"), { outcome: "missing" });
+
+    // Not permitted: wall editing is off, event details are restricted, or the wall display is not paired.
+    for (const [visibility, wallEditing] of [["public", false], ["busy-only", true], ["hidden", true]] as const) {
+      await household.setAccess(visibility, wallEditing);
+      assert.deepEqual(await changeReply(await ask(household, form.path), "not-permitted", visibility), { outcome: "not-permitted" }, visibility);
+    }
+    await household.setAccess("public", true);
+    assert.deepEqual(await changeReply(await ask(household, form.path, { display: "" }), "not-permitted", "unpaired"), { outcome: "not-permitted" });
+    assert.deepEqual(stored(household), before);
+
+    // Another wall display deletes the event, or cancels the occurrence.
+    const other = await household.pairWall();
+    const deletion = await household.open(form.path.replace("/wall/events/edit", "/wall/events/delete"));
+    assert.equal((await send(household, deletion.path, deletion.fields, { display: other, accept: "" })).status, 303);
+    assert.notDeepEqual(stored(household), before);
+    assert.deepEqual(await changeReply(await ask(household, form.path), "missing", "deleted"), { outcome: "missing" });
+  });
+}
+
+test("a GET that asks for JSON to the address of a page about an entire series is answered with that page: the series form, the form that makes a single event repeat and the series deletion confirmation", async (t) => {
+  const household = await seriesHousehold(t);
+  const about = household.addresses(lesson, "2027-06-17");
+  const before = stored(household);
+
+  for (const path of [about.seriesForm, about.seriesDeletion, `/wall/events/edit?${picnicAbout}&scope=series`]) {
+    const asked = await page(await ask(household, path), 200, path);
+    assert.equal(asked, await page(await ask(household, path, { accept: "" }), 200, path), path);
+    assert.match(asked, /name="password"/, path);
+  }
+  assert.deepEqual(stored(household), before);
+});
