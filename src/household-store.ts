@@ -1,15 +1,63 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import * as sqlite from "node:sqlite";
-import { prepareDisplayPairing } from "./display-pairing.ts";
+import { backupDestinationTables, prepareBackupDestinations } from "./backup-destination.ts";
+import { backupTables, prepareBackups } from "./backups.ts";
+import type { TableDeclaration } from "./credential-registry.ts";
+import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.ts";
+import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
+import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import type { Period } from "./event-timing.ts";
-import { prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent } from "./native-calendar.ts";
+import type { OperationalLog } from "./operational-log.ts";
+import {
+  nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
+} from "./native-calendar.ts";
+import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
+import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
+import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+
+/** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
+export const householdDiagnostics: DiagnosticsSectionSource = {
+  title: "Household",
+  read(database) {
+    const timezone = holdsTable(database, "household") ? database.prepare("SELECT timezone FROM household WHERE singleton = 1").get()?.timezone : undefined;
+    const { events, series } = nativeCalendarCounts(database);
+    return [
+      { name: "Household timezone", value: typeof timezone === "string" ? timezone : "not claimed" },
+      { name: "Events", value: events },
+      { name: "Series", value: series },
+      { name: "Paired wall displays", value: pairedDisplayCount(database) },
+    ];
+  },
+};
 
 interface Household {
   administrator: { passwordHash: string; salt: string };
   timezone: string;
 }
+
+/**
+ * The credential registry: every table of the household database, as the component that owns it declares it. The
+ * administrator password hash is a setting to keep, so a restored household signs in with the password it had.
+ */
+export const credentialRegistry: readonly TableDeclaration[] = [
+  {
+    table: "household", holds: "secrets", onRestore: "kept", columns: {
+      singleton: { kind: "not-a-secret" },
+      administrator_hash: { kind: "setting-to-keep" },
+      administrator_salt: { kind: "not-a-secret" },
+      timezone: { kind: "not-a-secret" },
+    },
+  },
+  ...displayPairingTables,
+  ...nativeCalendarTables,
+  ...backupTables,
+  ...updateTables,
+  ...recoveryKeyCheckTables,
+  ...backupDestinationTables,
+  ...restoredHouseholdTables,
+];
 
 /**
  * Fails, in plain words, on a runtime whose database module lacks the online backup function, which copies the
@@ -25,10 +73,16 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
 /**
  * Opens the household database of a data directory: checks the runtime and the file, brings the database to the
  * current schema version with the migrations it lacks, and only then prepares the statements of the modules built
- * on it, which create and alter nothing themselves. A test stands in for a later build of the server by bringing
- * that build's migrations.
+ * on it, which create and alter nothing themselves. At the first start after a restore, the settings to keep that
+ * the archive carried are put back into the store that keeps them, as `credentials` declares them. A test stands in
+ * for a later build of the server by bringing that build's migrations, and for a component by bringing its tables.
  */
-export function openHouseholdStore(directory: string, { migrations = householdMigrations }: { migrations?: readonly Migration[] } = {}) {
+export function openHouseholdStore(
+  directory: string,
+  { migrations = householdMigrations, log, credentials = credentialRegistry }: {
+    migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
+  } = {},
+) {
   requireOnlineBackup();
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const dataDirectory = lstatSync(directory);
@@ -36,7 +90,7 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
     throw new Error("Use a private data directory with permissions 0700.");
   }
 
-  const path = join(directory, "household.sqlite3");
+  const path = join(directory, householdDatabaseFile);
   const handle = openSync(path, constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try {
     const file = fstatSync(handle);
@@ -52,16 +106,23 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
   const database = new sqlite.DatabaseSync(path, { enableForeignKeyConstraints: true });
   try {
     database.exec("PRAGMA busy_timeout = 5000");
-    migrateHouseholdDatabase(database, migrations);
+    migrateHouseholdDatabase(database, migrations, log);
     const read = database.prepare("SELECT administrator_hash, administrator_salt, timezone FROM household WHERE singleton = 1");
     const claim = database.prepare(`
       INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone)
       VALUES (1, ?, ?, ?)
       ON CONFLICT (singleton) DO NOTHING
     `);
+    const quickCheck = database.prepare("PRAGMA quick_check(1)");
 
     const displays = prepareDisplayPairing(database);
     const nativeCalendar = prepareNativeCalendar(database);
+    const backups = prepareBackups(database);
+    const updates = prepareUpdateRecords(database);
+    const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
+    const backupDestinations = prepareBackupDestinations(database);
+    const restored = prepareRestoredRecord(database);
+    restored.putSettingsBack(credentials, Date.now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -110,6 +171,31 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
     return {
       displays,
       nativeCalendar,
+      backups,
+      updates,
+      recoveryKeyChecks,
+      backupDestinations,
+      /** That this household was restored from a backup archive, which other components read. */
+      restored,
+      /**
+       * Whether writes are paused: true while the update hold of an update under way is in the data directory.
+       * Every request that would change stored data asks it, and so does background work before it writes. It is
+       * asked each time, so the hold's removal is seen on the next write without a restart.
+       */
+      writesPaused() {
+        return updateHeld(directory);
+      },
+      /** Whether the household database passes its full integrity check. */
+      passesIntegrityCheck() {
+        return passesIntegrityCheck(database);
+      },
+      /**
+       * Copies the household database to a file with the online backup facility, through this connection: household
+       * writes go on while it runs, and the copy holds what was committed when it ends.
+       */
+      copyDatabase(to: string) {
+        return sqlite.backup(database, to);
+      },
       readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
@@ -151,6 +237,17 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
        */
       editWallSeries(display: string, event: NativeEvent, revision: string, unmatchedDates: readonly string[]) {
         return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates));
+      },
+      /**
+       * The schema version, read from the database file now and given only when the database passes its quick
+       * check. It throws when the file cannot be read or the check finds a fault, which is what makes the
+       * server's health failing.
+       */
+      checkedSchemaVersion() {
+        const schemaVersion = schemaVersionOf(database);
+        const { quick_check: found } = quickCheck.get() ?? {};
+        if (!Number.isInteger(schemaVersion) || found !== "ok") throw new Error("The household database failed its quick check.");
+        return schemaVersion;
       },
       household(): Household | undefined {
         const row = read.get();

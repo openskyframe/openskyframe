@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { householdPeriod, occurrencesIn, type RecurrenceRule } from "../src/event-timing.ts";
-import { migrateHouseholdDatabase } from "../src/household-migrations.ts";
+import { householdMigrations, migrateHouseholdDatabase } from "../src/household-migrations.ts";
 import { prepareNativeCalendar, type NativeEvent } from "../src/native-calendar.ts";
 
 function nativeCalendarFixture(t: TestContext) {
@@ -558,7 +558,8 @@ test("a busy-only native calendar answers a period with a changed occurrence's s
 test("a household stored before recurrence exceptions existed is opened with its series as they were, and none has an exception", (t) => {
   const database = new DatabaseSync(":memory:");
   t.after(() => database.close());
-  migrateHouseholdDatabase(database);
+  // The household as the first migration alone leaves it, which the shape from before schema versions is close to.
+  migrateHouseholdDatabase(database, householdMigrations.slice(0, 1));
   const before = prepareNativeCalendar(database);
   assert.ok(before.createEvent({
     id: "lesson", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z", title: "Lesson", notes: "", location: "",

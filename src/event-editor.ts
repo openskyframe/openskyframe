@@ -272,12 +272,12 @@ export function deletionPanel(view: EventView) {
  * The confirmation that names what will be removed: a single event, or one occurrence of a series, which is
  * cancelled while the rest of its series stays.
  */
-export function wallEventDeletionPage(view: EventView, { stale = false } = {}) {
+export function wallEventDeletionPage(view: EventView, { stale = false, error }: { stale?: boolean; error?: string } = {}) {
   const { event, month, occurrence } = view;
   const back = viewUrl(wallEventDetailsPath, view);
   const action = viewUrl(wallEventDeletePath, view, occurrence && "occurrence");
   return adminPage(occurrence ? "Delete this occurrence" : "Delete event", `
-    ${mutationError(stale ? staleDeletionMessage(view) : undefined)}
+    ${mutationError(stale ? staleDeletionMessage(view) : error)}
     <div ${wallHooks.reviewedEvent}>
       ${deletionPanel(view)}
     </div>

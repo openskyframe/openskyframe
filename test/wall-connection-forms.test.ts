@@ -697,6 +697,19 @@ test("a change refused as invalid shows the server's message and leaves the draf
   assert.deepEqual(told(moments), ["reveal", "show form", "show form", "show form"]);
 });
 
+test("a change refused because the household is being updated shows the server's message and leaves the draft as typed with saving enabled", async () => {
+  const { change, form, moments } = await savingForm();
+
+  change.reply(503, changeReply({ outcome: "paused", message: "The household is being updated. Nothing was changed. Try again in a few minutes." }));
+  await settled();
+
+  assert.deepEqual(form.shown, { ...savingAllowed, error: "The household is being updated. Nothing was changed. Try again in a few minutes." });
+  assert.deepEqual(form.fields, typed);
+  assert.equal(form.currentEvent, undefined);
+  assert.equal(form.revision, "revision-1");
+  assert.deepEqual(told(moments), ["reveal", "show form", "show form", "show form"]);
+});
+
 test("a refusal that carries no message is shown in the display's own words", async () => {
   const { change, form } = await savingForm();
 
@@ -893,6 +906,7 @@ const notChangeReplies: [string, unknown][] = [
   ["an outcome that names something every object has", { outcome: "toString" }],
   ["applied without a location", { outcome: "applied" }],
   ["invalid without a message", { outcome: "invalid" }],
+  ["paused without a message", { outcome: "paused" }],
   ["stale without the current event", { outcome: "stale", message: "Another wall display changed this event.", revision: "revision-2" }],
   ["stale without a revision", { outcome: "stale", message: "Another wall display changed this event.", currentEventHtml: "<h2>Dentist at 4 pm</h2>" }],
   ["stale with a revision that is not text", { outcome: "stale", message: "Another wall display changed this event.", currentEventHtml: "<h2>Dentist at 4 pm</h2>", revision: 2 }],

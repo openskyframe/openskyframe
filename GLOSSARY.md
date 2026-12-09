@@ -109,3 +109,59 @@ _Avoid_: Database version, data version
 **Migration**
 One numbered, permanent change that takes the household database from one **Schema version** to the next.
 _Avoid_: Upgrade script
+
+**Backup archive**
+One encrypted file holding a copy of the **Household**'s data as of one moment.
+_Avoid_: Dump, snapshot (which belongs to the **Disconnected calendar snapshot**), export
+
+**Recovery key**
+The secret the **Administrator** saves off the server and that alone opens a **Backup archive**.
+_Avoid_: Backup password, passphrase, encryption key
+
+**Backup destination**
+The directory, on the server or on a mounted drive or share, where **Backup archives** are written.
+_Avoid_: Backup location, target
+
+**Scheduled backup**
+The **Backup archive** the server writes by itself once for each date in the **Household timezone**.
+_Avoid_: Nightly job, automatic backup
+
+**Catch-up backup**
+The single **Scheduled backup** the server runs at start when it was off at the scheduled time.
+_Avoid_: Missed backup
+
+**Pre-update backup**
+The **Backup archive** that must be written successfully before an update changes anything.
+_Avoid_: Safety backup
+
+**Rollback copy**
+The temporary, access-restricted, unencrypted copy of the household database kept on the server during an update so that the previous version can be put back.
+_Avoid_: Backup (it is not a **Backup archive**), snapshot
+
+**Restore**
+Replacing an installation's household data with the contents of a **Backup archive**, using the **Recovery key**. The restored **Household** keeps its data, settings and administrator password, and needs each **Wall display** paired and each integration authorized again.
+_Avoid_: Import, recover (as a verb for this action)
+
+**Diagnostics report**
+The redacted plain text account of an installation (its versions, its backup, update and migration history, and each component's status) that the **Administrator** downloads from administration or prints from the server's shell, and that never holds household content or secrets.
+_Avoid_: Debug dump, support bundle, log export
+
+**Write pause**
+The period during an update in which the server refuses every change to stored data.
+_Avoid_: Maintenance mode, read-only mode, lockout
+
+**Update hold**
+What marks an update as unfinished, from when it is prepared until it is completed or rolled back. While it is in place the server is in a **Write pause**, and administration says that an update is unfinished and how to end it.
+_Avoid_: Update lock, maintenance flag
+
+**Operational log**
+The lines the server and its commands write as they work, one for each start, stop, **Migration**, **Backup run**, **Restore** and update step, for whatever runs the server to collect and keep. Like the **Diagnostics report**, it never holds household content or secrets.
+_Avoid_: Debug log, audit log
+
+**Backup run**
+One attempt to write a **Backup archive** (a **Scheduled backup**, one the **Administrator** asks for, or a **Pre-update backup**) and its outcome: it succeeded, or it failed for a reason administration shows.
+_Avoid_: Backup job, backup task
+
+**Set-aside household database**
+The household data that was in place when a **Restore** replaced it, kept on the server under a name dated with the time of that **Restore** until a later **Restore** sets other data aside.
+_Avoid_: Old database, previous backup (it is not a **Backup archive**)

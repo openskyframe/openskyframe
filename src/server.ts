@@ -3,6 +3,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import { pathToFileURL } from "node:url";
 import { openAdministration } from "./administration.ts";
+import { systemBackupScheduleTimer } from "./backup-schedule.ts";
+import type { Migration } from "./household-migrations.ts";
+import { standardOutputLog, type OperationalLog } from "./operational-log.ts";
+import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 
 interface ServerOptions {
   directory: string;
@@ -11,6 +15,16 @@ interface ServerOptions {
   certPath: string;
   keyPath: string;
   origin?: string;
+  /** The commit this build was made from, when the deployment supplied it. */
+  buildIdentity?: string;
+  /** The backup destination the deployment configured, if any. */
+  backupDestination?: string;
+  /** The migrations this build of the server holds. A test brings its own to stand in for a later build. */
+  migrations?: readonly Migration[];
+  /** The operational log. The server's own main brings standard output; without one nothing is logged. */
+  log?: OperationalLog;
+  /** The version this build reports. A test brings its own to stand in for another build. */
+  version?: string;
 }
 
 const maxFormBytes = 8 * 1024;
@@ -52,15 +66,18 @@ export async function startAdministrationServer(options: ServerOptions) {
   try {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The HTTPS listener has no IP address.");
-    const host = options.host.includes(":") ? `[${options.host}]` : options.host;
-    const requestedOrigin = options.origin ?? `https://${host}:${address.port}`;
+    const requestedOrigin = options.origin ?? listenerOrigin(options.host, address.port);
     const parsed = new URL(requestedOrigin);
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.pathname !== "/"
       || parsed.search || parsed.hash || parsed.hostname === "0.0.0.0" || parsed.hostname === "[::]") {
       throw new Error("Set OPENSKYFRAME_ORIGIN to the HTTPS address that browsers use to reach this server.");
     }
     const origin = parsed.origin;
-    const application = openAdministration({ directory: options.directory, origin });
+    const application = openAdministration({
+      directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
+      version: options.version, backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
+      log: options.log,
+    });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
       if (request.headers.host?.toLowerCase() !== parsed.host || !request.url?.startsWith("/") || request.url.startsWith("//")) {
@@ -108,28 +125,24 @@ export async function startAdministrationServer(options: ServerOptions) {
 }
 
 async function main() {
-  const {
-    OPENSKYFRAME_DATA_DIR: directory = ".openskyframe",
-    OPENSKYFRAME_HOST: host = "127.0.0.1",
-    OPENSKYFRAME_PORT: portText = "8443",
-    OPENSKYFRAME_TLS_CERT: certPath,
-    OPENSKYFRAME_TLS_KEY: keyPath,
-    OPENSKYFRAME_ORIGIN: origin,
-  } = process.env;
-  const port = Number(portText);
-  if (!certPath || !keyPath || !Number.isInteger(port) || port < 1 || port > 65535) {
+  const { directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination } = readServerSettings(process.env);
+  if (!certPath || !keyPath || port === undefined) {
     throw new Error("Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY and use a valid OPENSKYFRAME_PORT.");
   }
-  const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin });
-  console.log(`OpenSkyframe is available at ${running.origin}/`);
-  if (running.setupCode) console.log(`One-time administrator setup code: ${running.setupCode}`);
+  const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination, log: standardOutputLog,
+  });
   const stop = () => {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     void running.close().catch(() => { process.exitCode = 1; });
   };
+  // Listened for before the server says it is available: a signal with no listener ends the process at once, as a
+  // power cut does, and the stop line is never written.
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  console.log(`OpenSkyframe is available at ${running.origin}/`);
+  // Standard output carries the operational log, which is collected and kept: the setup code is written apart from it.
+  if (running.setupCode) console.error(`One-time administrator setup code: ${running.setupCode}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

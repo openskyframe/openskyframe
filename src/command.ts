@@ -1,0 +1,620 @@
+// The command-line entry point of a server installation: `node src/command.ts <subcommand> ...`. Each subcommand
+// exits zero on success, 2 when it was not asked properly, and 1 with a one-line reason on any other failure, so
+// that a deployment wrapper branches on the exit status alone.
+import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { request } from "node:https";
+import { Readable, type Writable } from "node:stream";
+import type { TLSSocket } from "node:tls";
+import { pathToFileURL } from "node:url";
+import { applicationVersion } from "./application-version.ts";
+import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
+import { healthPath, type HealthReply } from "./health.ts";
+import { listenerOrigin, readServerSettings } from "./server-settings.ts";
+import type { Migration } from "./household-migrations.ts";
+import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
+import type { DiagnosticsSectionSource } from "./diagnostics.ts";
+import type { TableDeclaration } from "./credential-registry.ts";
+import type { UpdateEndingStep } from "./update-ending.ts";
+import { installStepParts, versionPattern, type InstallStep, type InstallStepPartName, type InstallStepPartResult } from "./update-sequence.ts";
+import {
+  isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
+} from "./updates.ts";
+
+export type { InstallStep } from "./update-sequence.ts";
+
+export interface CommandOptions {
+  /**
+   * Where a command reads what must not be an argument, such as the recovery key: standard input when run from a
+   * shell. Without it there is nothing to read.
+   */
+  input?: Readable;
+  /** Where a prompt is written when the input is a terminal: standard error when run from a shell. */
+  prompt?: Writable;
+  /** The settings a command reads, as the server reads them: the environment when run from a shell. */
+  environment?: Record<string, string | undefined>;
+  /** The free space at a path, in bytes, for preparing an update. A test brings its own to stand in for a full disk. */
+  freeSpace?: (path: string) => number;
+  /**
+   * The migrations of the installed version, for preparing and completing an update, for the schema version the
+   * update command expects of it, and for diagnostics. A test brings its own to stand in for another build.
+   */
+  migrations?: readonly Migration[];
+  /** The version installed. A test brings its own to stand in for another build. */
+  version?: string;
+  /**
+   * The install step of the installation path, when the update command calls its parts from Node. Without it, the
+   * update command answers a caller that performs the parts: it names the next part and is told the result.
+   */
+  installStep?: InstallStep;
+  /**
+   * The operational log, where each update step writes its line: standard output when run from a shell. Without
+   * one nothing is logged.
+   */
+  log?: OperationalLog;
+  /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
+  diagnosticsSections?: readonly DiagnosticsSectionSource[];
+  /**
+   * Tables declared to the credential registry beside the household store's own, for a restore. A test brings its
+   * own, with the migration that adds them, to stand in for a component that stores a credential.
+   */
+  credentials?: readonly TableDeclaration[];
+  /** The system's temporary directory, for a restore onto a data directory not there yet. A test brings its own. */
+  temporaryDirectory?: string;
+  /**
+   * Called after each step of completing or rolling back an update. A test throws from it to stand in for a power
+   * cut there, and runs the command again to finish.
+   */
+  interruptUpdateEnding?: (step: UpdateEndingStep) => void;
+}
+
+export interface CommandResult {
+  /** The exit status: zero when the command did what was asked, 2 when it was not asked properly, 1 otherwise. */
+  status: number;
+  /** What the command says: on failure, the reason in one line. */
+  output: string;
+}
+
+type Command = (args: readonly string[], options: CommandOptions) => Promise<CommandResult>;
+
+/** The flag that confirms a restore may set aside the household database already in the data directory. */
+const replaceHouseholdFlag = "--replace-household";
+
+/** How each subcommand is used, in the one usage line every misuse is answered with. */
+const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
+  + "health [--expect-version <version>] [--expect-schema-version <number>] [--wait <seconds>]; "
+  + "diagnostics, which prints the diagnostics report without a running server; "
+  + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
+  + `restore <backup archive> [${replaceHouseholdFlag}], with the server stopped and the recovery key asked for at the prompt or read from standard input; `
+  + "back-up-now, which writes an on-demand backup archive to the backup destination with the server stopped; "
+  + "prepare-update, with the server stopped; "
+  + "complete-update, with the new version, once it passes the health command; "
+  + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped; `
+  + `update --to <version> [--part <${installStepParts.join(" | ")}> --result <succeeded | failed>], with the installed version, `
+  + "which prints the next part as its last line (next-part: stop | install <version> | start | check-health <version> <schema version>), "
+  + "or the outcome after \"finished: \" once the update is finished.";
+
+/** A failure the command reports as its one-line reason. Waiting longer would not change it. */
+class CommandFailure extends Error {}
+
+/** How long the health command waits for a server to answer when it is not told, in seconds. */
+const defaultHealthWait = 10;
+/** The pause between two attempts to reach a server that has not answered, in milliseconds. */
+const healthRetryPause = 100;
+const maxHealthReplyBytes = 4 * 1024;
+
+function readHealthArguments(args: readonly string[]) {
+  const options: { expectedVersion?: string; expectedSchemaVersion?: number; wait: number } = { wait: defaultHealthWait };
+  for (let index = 0; index < args.length; index += 2) {
+    const value = args[index + 1];
+    if (value === undefined) return undefined;
+    if (args[index] === "--expect-version") options.expectedVersion = value;
+    else if (args[index] === "--expect-schema-version" && /^\d+$/.test(value)) options.expectedSchemaVersion = Number(value);
+    else if (args[index] === "--wait" && /^\d+(\.\d+)?$/.test(value)) options.wait = Number(value);
+    else return undefined;
+  }
+  return options;
+}
+
+function isHealthReply(value: unknown): value is HealthReply {
+  if (typeof value !== "object" || value === null) return false;
+  const { status, version, schemaVersion } = value as Record<string, unknown>;
+  return (status === "working" || status === "failing") && typeof version === "string"
+    && (schemaVersion === undefined || typeof schemaVersion === "number");
+}
+
+/**
+ * Sends one health request to the server's own listener, with the configured host name, and gives its reply, or
+ * nothing when no server answered within the limit. The connection is accepted for exactly the configured
+ * certificate and no other, whatever authority signed it, so the command needs no trust configuration; the request
+ * holds no secret, and nothing of a reply is read before the certificate has been compared.
+ */
+function askHealth(listener: { host: string; port: number; hostName: string; certificate: X509Certificate }, limit: number) {
+  return new Promise<HealthReply | undefined>((resolve, reject) => {
+    const asked = request({
+      host: listener.host, port: listener.port, path: healthPath, method: "GET", headers: { Host: listener.hostName },
+      agent: false, rejectUnauthorized: false, timeout: Math.max(1, limit),
+    }, (response) => {
+      const presented = (response.socket as TLSSocket).getPeerX509Certificate();
+      if (!presented?.raw.equals(listener.certificate.raw)) {
+        asked.destroy();
+        return reject(new CommandFailure("The server that answered presents a certificate that is not the configured one."));
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      response.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size <= maxHealthReplyBytes) chunks.push(chunk);
+      });
+      response.on("error", () => resolve(undefined));
+      response.on("end", () => {
+        let reply: unknown;
+        try {
+          reply = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          // What answered is not a health reply.
+        }
+        if (isHealthReply(reply)) resolve(reply);
+        else reject(new CommandFailure("The server that answered did not answer the health request. Check OPENSKYFRAME_ORIGIN."));
+      });
+    });
+    asked.on("timeout", () => asked.destroy());
+    asked.on("error", () => resolve(undefined));
+    asked.on("close", () => resolve(undefined));
+    asked.end();
+  });
+}
+
+async function checkHealth(options: NonNullable<ReturnType<typeof readHealthArguments>>, environment: Record<string, string | undefined>) {
+  const settings = readServerSettings(environment);
+  if (settings.port === undefined) throw new CommandFailure("Use a valid OPENSKYFRAME_PORT.");
+  if (!settings.certPath) throw new CommandFailure("Set OPENSKYFRAME_TLS_CERT to the certificate the server is configured with.");
+  let certificate;
+  let hostName;
+  try {
+    certificate = new X509Certificate(readFileSync(settings.certPath));
+    hostName = new URL(settings.origin ?? listenerOrigin(settings.host, settings.port)).host;
+  } catch {
+    throw new CommandFailure("OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_ORIGIN must be the certificate and the address the server is configured with.");
+  }
+  // A server that listens on every address is asked at this machine's own.
+  const host = settings.host === "0.0.0.0" ? "127.0.0.1" : settings.host === "::" ? "::1" : settings.host;
+  const listener = { host, port: settings.port, hostName, certificate };
+
+  const deadline = Date.now() + options.wait * 1000;
+  let reply = await askHealth(listener, deadline - Date.now());
+  while (!reply && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(healthRetryPause, deadline - Date.now())));
+    reply = await askHealth(listener, deadline - Date.now());
+  }
+  if (!reply) throw new CommandFailure(`No OpenSkyframe server answered the health request within ${options.wait} seconds.`);
+  if (options.expectedVersion !== undefined && reply.version !== options.expectedVersion) {
+    throw new CommandFailure(`The server reports version ${reply.version}, and version ${options.expectedVersion} was expected.`);
+  }
+  if (reply.status !== "working" || reply.schemaVersion === undefined) {
+    throw new CommandFailure(`OpenSkyframe ${reply.version} is failing: it cannot read the household database.`);
+  }
+  if (options.expectedSchemaVersion !== undefined && reply.schemaVersion !== options.expectedSchemaVersion) {
+    throw new CommandFailure(`The server reports schema version ${reply.schemaVersion}, and schema version ${options.expectedSchemaVersion} was expected.`);
+  }
+  return `OpenSkyframe ${reply.version} is working, at schema version ${reply.schemaVersion}.`;
+}
+
+/**
+ * Asks the running server for its health reply, and succeeds when the server is working and reports the version and
+ * the schema version expected of it, when any is.
+ */
+const health: Command = async (args, { environment = {} }) => {
+  const options = readHealthArguments(args);
+  if (!options) return { status: 2, output: usage };
+  try {
+    return { status: 0, output: await checkHealth(options, environment) };
+  } catch (error) {
+    return { status: 1, output: error instanceof CommandFailure ? error.message : "OpenSkyframe could not complete the command." };
+  }
+};
+
+/** A terminal that can stop showing what is typed into it. */
+interface Terminal extends Readable {
+  isTTY: true;
+  setRawMode(raw: boolean): unknown;
+}
+
+function isTerminal(input: Readable): input is Terminal {
+  return "isTTY" in input && input.isTTY === true && "setRawMode" in input && typeof input.setRawMode === "function";
+}
+
+class Interrupted extends Error {}
+
+/**
+ * The first line of the input. At a terminal it is asked for at a prompt and is not shown as it is typed, so that a
+ * recovery key is left neither on the screen nor in the shell's history.
+ */
+async function readSecretLine(label: string, { input = Readable.from([]), prompt }: CommandOptions) {
+  const terminal = isTerminal(input) ? input : undefined;
+  if (terminal) {
+    prompt?.write(label);
+    terminal.setRawMode(true);
+  }
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      let line = "";
+      function finish(result: string | Error) {
+        input.off("data", read).off("end", end).off("error", finish);
+        input.pause();
+        if (typeof result === "string") resolve(result);
+        else reject(result);
+      }
+      function end() { finish(line); }
+      function read(bytes: Buffer | string) {
+        for (const character of bytes.toString()) {
+          if (character === "\n" || character === "\r") return finish(line);
+          if (terminal && (character === "\x03" || character === "\x04")) return finish(new Interrupted());
+          if (terminal && (character === "\x7f" || character === "\b")) line = line.slice(0, -1);
+          else line += character;
+        }
+      }
+      input.on("data", read).on("end", end).on("error", finish);
+    });
+  } finally {
+    if (terminal) {
+      terminal.setRawMode(false);
+      prompt?.write("\n");
+    }
+  }
+}
+
+function errorCode(error: unknown) {
+  return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+/** Whether an argument is a recovery key, which a command refuses to take there. */
+function givesRecoveryKey(args: readonly string[]) {
+  return args.some((argument) => /age-secret-key-/i.test(argument));
+}
+
+const recoveryKeyAsArgument: CommandResult = {
+  status: 2,
+  output: "The recovery key must not be given as an argument, where other accounts and the shell's history can see it. Supply it at the prompt or on standard input.",
+};
+
+/** Opens a backup archive with the recovery key and writes the database it holds to a new file. */
+const openArchive: Command = async (args, options) => {
+  if (givesRecoveryKey(args)) return recoveryKeyAsArgument;
+  const [archive, to] = args;
+  if (args.length !== 2 || !archive || !to) return { status: 2, output: usage };
+  let recoveryKey: string;
+  try {
+    recoveryKey = (await readSecretLine("Recovery key: ", options)).trim();
+  } catch (error) {
+    if (error instanceof Interrupted) return { status: 1, output: "No recovery key was given. Nothing was written." };
+    throw error;
+  }
+  if (!recoveryKey) return { status: 1, output: "No recovery key was given. Supply it at the prompt or on standard input. Nothing was written." };
+  try {
+    await openBackupArchive({ archive, recoveryKey, to });
+  } catch (error) {
+    if (error instanceof WrongRecoveryKey || error instanceof DamagedBackupArchive) return { status: 1, output: `${error.message} Nothing was written.` };
+    if (error instanceof MalformedKey) return { status: 1, output: `${error.message} Nothing was written.` };
+    if (errorCode(error) === "EEXIST") return { status: 1, output: `${to} is already there. Give the name of a file that does not exist yet.` };
+    if (errorCode(error) === "ENOENT") return { status: 1, output: `There is no backup archive at ${archive}, or no directory for ${to}. Nothing was written.` };
+    // Any other reason is named by its code alone: a message from below could repeat what it was given.
+    return { status: 1, output: `The backup archive could not be opened (${errorCode(error) ?? "unexpected failure"}). Nothing was written.` };
+  }
+  return { status: 0, output: `The backup archive was opened. The household database it holds is in ${to}.` };
+};
+
+/**
+ * Restores a backup archive onto the data directory, with the server stopped or never started: the recovery key is
+ * asked for at the prompt or read from standard input, and is written nowhere. Nothing in the data directory changes
+ * until the whole archive has been checked.
+ */
+const restoreCommand: Command = async (args, options) => {
+  const { environment = {}, migrations, credentials = [], log = noOperationalLog, temporaryDirectory } = options;
+  if (givesRecoveryKey(args)) {
+    log({ step: "restore", outcome: "refused", reason: "recovery-key-as-argument" });
+    return recoveryKeyAsArgument;
+  }
+  const [archive, ...flags] = args;
+  if (!archive || archive.startsWith("--") || flags.length > 1 || flags.some((flag) => flag !== replaceHouseholdFlag)) {
+    return { status: 2, output: usage };
+  }
+  const { directory } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const [{ restoreHousehold }, { credentialRegistry }] = await Promise.all([import("./restore.ts"), import("./household-store.ts")]);
+  let restored;
+  try {
+    restored = await restoreHousehold({
+      directory, archive, replaceHousehold: flags.length === 1, migrations, credentials: [...credentialRegistry, ...credentials], log, temporaryDirectory,
+      askRecoveryKey: async () => {
+        try {
+          return (await readSecretLine("Recovery key: ", options)).trim() || undefined;
+        } catch (error) {
+          if (error instanceof Interrupted) return undefined;
+          throw error;
+        }
+      },
+    });
+  } catch (error) {
+    log({ step: "restore", outcome: "refused", reason: "not-restored" });
+    // Named by its code alone: a message from below could repeat what it was given.
+    return { status: 1, output: `The backup archive could not be restored (${errorCode(error) ?? "unexpected failure"}).` };
+  }
+  if (restored.outcome === "restored") {
+    log({ step: "restore", outcome: "restored", archiveSchemaVersion: restored.archiveSchemaVersion, schemaVersion: restored.schemaVersion });
+    const setAside = restored.setAside ? ` The household database that was in the data directory is set aside as ${restored.setAside}.` : "";
+    return {
+      status: 0,
+      output: `The household was restored from the backup archive ${restored.archiveName}, made at ${new Date(restored.archiveMadeAt).toISOString()}, `
+        + `and is at schema version ${restored.schemaVersion}.${setAside} Start the server. Each wall display must be paired again, `
+        + "and each integration authorized again.",
+    };
+  }
+  log({ step: "restore", outcome: "refused", reason: restored.reason });
+  const said = restored.reason === "schema-version-newer"
+    ? `The backup archive is at schema version ${restored.archiveSchemaVersion}, and this version of OpenSkyframe supports schema version `
+      + `${restored.supported} at most. Restore it with that version of OpenSkyframe or a later one.`
+    : restored.reason === "update-in-progress"
+      ? `An update${restored.to === undefined ? "" : ` to version ${restored.to}`} is under way. Finish it first: run the update command `
+        + `again${restored.to === undefined ? "" : ` with --to ${restored.to}`}.`
+      : {
+        "archive-part-written": `${archive} is a part-written file left by an interrupted backup, not a backup archive.`,
+        "archive-missing": `There is no backup archive at ${archive}.`,
+        "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before restoring.`,
+        "directory-not-private": "Use a private data directory with permissions 0700.",
+        "server-running": "A server is using the data directory. Stop it before restoring.",
+        "household-exists": `There is a household database in the data directory. To set it aside and restore in its place, run the restore again with ${replaceHouseholdFlag}.`,
+        "no-recovery-key": "No recovery key was given. Supply it at the prompt or on standard input.",
+        "not-a-recovery-key": "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1.",
+        "wrong-recovery-key": "The recovery key does not open this backup archive.",
+        "archive-damaged": "The backup archive is damaged or incomplete.",
+        "not-a-household-archive": "The backup archive does not hold an OpenSkyframe household database.",
+        "migration-failed": "The household database in the backup archive could not be brought to this version's schema version.",
+      }[restored.reason];
+  return { status: 1, output: `${said} Nothing was changed.` };
+};
+
+/**
+ * Prepares an update with the server stopped, run with the version being left: the pre-update backup, the rollback
+ * copy and the update hold. On failure the reason the update was not started is recorded for administration too.
+ */
+const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace, migrations, log = noOperationalLog }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory, backupDestination } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const [{ prepareUpdate }, { backupFailureReasons }] = await Promise.all([import("./update-preparation.ts"), import("./backups.ts")]);
+  let prepared;
+  try {
+    prepared = await prepareUpdate({ directory, backupDestination, freeSpace, migrations, log });
+  } catch {
+    log({ step: "prepare-update", outcome: "refused", reason: "household-database-not-opened" });
+    return { status: 1, output: "The update could not be prepared: the household database could not be opened. Nothing was changed." };
+  }
+  if (prepared.outcome === "prepared") {
+    log({ step: "prepare-update", outcome: "prepared", version: prepared.hold.version, schemaVersion: prepared.hold.schemaVersion });
+  } else if (prepared.outcome === "not-started") {
+    log({ step: "prepare-update", outcome: "not-started", reason: prepared.reason, backupReason: prepared.backupFailureReason });
+  } else {
+    log({ step: "prepare-update", outcome: "refused", reason: prepared.reason });
+  }
+  if (prepared.outcome === "refused") {
+    const said = {
+      "no-household": "There is no household database in the data directory.",
+      "server-running": "A server is using the data directory. Stop it before preparing an update.",
+      "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before preparing another.`,
+    }[prepared.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
+  }
+  if (prepared.outcome === "not-started") {
+    const backupReason = prepared.backupFailureReason ? ` ${backupFailureReasons[prepared.backupFailureReason]}` : "";
+    return { status: 1, output: `The update was not started. ${updateNotStartedReasons[prepared.reason]}${backupReason}` };
+  }
+  return {
+    status: 0,
+    output: `The update is prepared: the pre-update backup ${prepared.archive} was written, the rollback copy kept and the update hold placed `
+      + `for version ${prepared.hold.version} at schema version ${prepared.hold.schemaVersion}.`,
+  };
+};
+
+/**
+ * Writes an on-demand backup archive to the backup destination with no server running, as "Back up now" in
+ * administration does: the same checks, the same record of the run and the same log line.
+ */
+const backUpNowCommand: Command = async (args, { environment = {}, migrations, credentials = [], log = noOperationalLog }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory, backupDestination } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const [{ backUpOnDemand }, { backupFailureReasons }] = await Promise.all([import("./on-demand-backup.ts"), import("./backups.ts")]);
+  let run;
+  try {
+    run = await backUpOnDemand({ directory, backupDestination, migrations, credentials, log });
+  } catch {
+    return { status: 1, output: "The backup was not written: the household database could not be opened." };
+  }
+  if (run.outcome === "succeeded") return { status: 0, output: `The backup archive ${run.name} was written to the backup destination.` };
+  if (run.outcome === "failed") return { status: 1, output: `The backup was not written. ${backupFailureReasons[run.reason]}` };
+  const said = {
+    "no-household": "There is no household database in the data directory.",
+    "server-running": "A server is using the data directory. Use Back up now in the Backups section of administration instead.",
+    "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before backing up.`,
+  }[run.reason];
+  return { status: 1, output: `${said} Nothing was written.` };
+};
+
+const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at schema version ${schemaVersion}`;
+
+/**
+ * Completes an update with the new version, once it has migrated and passed the health command: the outcome is
+ * recorded, the rollback copy and the update hold removed, and the running server accepts changes again.
+ */
+const completeUpdateCommand: Command = async (args, { environment = {}, migrations, version, log = noOperationalLog, interruptUpdateEnding }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const { completeUpdate } = await import("./update-ending.ts");
+  let completed;
+  try {
+    completed = completeUpdate({ directory, migrations, version, interrupt: interruptUpdateEnding });
+  } catch {
+    log({ step: "complete-update", outcome: "refused", reason: "household-database-not-opened" });
+    return { status: 1, output: "The update could not be completed: the household database could not be opened. Nothing was changed." };
+  }
+  if (completed.outcome === "completed") {
+    log({ step: "complete-update", outcome: "completed", ...completed.to });
+  } else {
+    log({ step: "complete-update", outcome: "refused", reason: completed.reason });
+  }
+  if (completed.outcome === "refused" && completed.reason === "schema-version-differs") {
+    return {
+      status: 1,
+      output: `The household database is at schema version ${completed.schemaVersion}, and this version expects schema version ${completed.expected}. `
+        + "Nothing was changed: the update is still unfinished.",
+    };
+  }
+  if (completed.outcome === "refused") {
+    const said = {
+      "no-update": "There is no unfinished update to complete.",
+      "hold-unreadable": `The update hold cannot be read, so the version being left is not known. End the update with ${updateEndingCommands.rollBack}.`,
+      "no-household": "There is no household database in the data directory.",
+      "rolled-back": `This update was already rolled back. Finish it with ${updateEndingCommands.rollBack}, which removes the update hold.`,
+    }[completed.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
+  }
+  return {
+    status: 0,
+    output: `The update is completed, from ${at(completed.from)} to ${at(completed.to)}. The rollback copy and the update hold are removed, and changes to the household are accepted again.`,
+  };
+};
+
+function readRollBackArguments(args: readonly string[]) {
+  const [flag, reason] = args;
+  return args.length === 2 && flag === "--reason" && reason !== undefined && isUpdateRolledBackReason(reason) ? reason : undefined;
+}
+
+/**
+ * Rolls back an update with the previous version and the server stopped: the rollback copy is put back as the
+ * household database, the reason given is recorded, and the update hold removed. It needs no recovery key.
+ */
+const rollBackUpdateCommand: Command = async (args, { environment = {}, log = noOperationalLog, interruptUpdateEnding }) => {
+  const reason = readRollBackArguments(args);
+  if (!reason) return { status: 2, output: usage };
+  const { directory } = readServerSettings(environment);
+  const { rollBackUpdate } = await import("./update-ending.ts");
+  let rolledBack;
+  try {
+    rolledBack = rollBackUpdate({ directory, reason, interrupt: interruptUpdateEnding });
+  } catch {
+    log({ step: "roll-back-update", outcome: "refused", reason: "rollback-copy-not-put-back" });
+    return { status: 1, output: "The update could not be rolled back: the rollback copy could not be put back. The update is still unfinished." };
+  }
+  if (rolledBack.outcome === "rolled-back") {
+    log({ step: "roll-back-update", outcome: "rolled-back", reason, ...rolledBack.to });
+  } else {
+    log({ step: "roll-back-update", outcome: "refused", reason: rolledBack.reason });
+  }
+  if (rolledBack.outcome === "refused") {
+    const said = {
+      "no-update": "There is no unfinished update to roll back.",
+      "server-running": "A server is using the data directory. Stop it before rolling back an update.",
+      "no-rollback-copy": "There is no rollback copy in the data directory to put back.",
+      "rollback-copy-damaged": "The rollback copy failed its integrity check.",
+    }[rolledBack.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
+  }
+  return {
+    status: 0,
+    output: `The update is rolled back: the household database is back at ${at(rolledBack.to)}, and the update hold is removed. `
+      + updateRolledBackReasons[reason],
+  };
+};
+
+/**
+ * Prints the Diagnostics report from the data directory without a running server, for a server that will not start.
+ * The household database is read, never changed or migrated. A database newer than this version supports is reported
+ * as far as this version can read it, and the command says so and fails.
+ */
+const diagnosticsCommand: Command = async (args, { environment = {}, migrations, version, diagnosticsSections }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory, backupDestination, buildIdentity } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const { diagnosticsReport, NoHouseholdDatabase, readDiagnostics } = await import("./diagnostics.ts");
+  let diagnostics;
+  try {
+    diagnostics = readDiagnostics({ directory, migrations, version, backupDestination, buildIdentity, sections: diagnosticsSections });
+  } catch (error) {
+    if (error instanceof NoHouseholdDatabase) return { status: 1, output: error.message };
+    return { status: 1, output: "The household database could not be read." };
+  }
+  return { status: diagnostics.newerThanSupported ? 1 : 0, output: diagnosticsReport(diagnostics) };
+};
+
+function readUpdateArguments(args: readonly string[]) {
+  const asked: { to?: string; part?: InstallStepPartName; result?: InstallStepPartResult } = {};
+  for (let index = 0; index < args.length; index += 2) {
+    const [flag, value] = [args[index], args[index + 1]];
+    if (value === undefined) return undefined;
+    if (flag === "--to" && asked.to === undefined && versionPattern.test(value)) asked.to = value;
+    else if (flag === "--part" && asked.part === undefined && (installStepParts as readonly string[]).includes(value)) asked.part = value as InstallStepPartName;
+    else if (flag === "--result" && asked.result === undefined && (value === "succeeded" || value === "failed")) asked.result = value;
+    else return undefined;
+  }
+  const { to, part, result } = asked;
+  if (to === undefined || (part === undefined) !== (result === undefined)) return undefined;
+  return { to, told: part && result ? { part, result } : undefined };
+}
+
+/**
+ * The update command: runs the update sequence to a version end to end. Given an installation path's install step,
+ * it calls its parts from Node; otherwise it answers one question of a caller that performs them: told the result
+ * of the last part, it runs the steps that follow with the installed version and names the next part, or says that
+ * the update is finished. It exits zero only after a completed update, or when it names a part.
+ */
+const updateCommand: Command = async (args, options) => {
+  const asked = readUpdateArguments(args);
+  if (!asked || (options.installStep && asked.told)) return { status: 2, output: usage };
+  const { askUpdate, finishedPrefix, nextPartLine, updateThrough } = await import("./update-sequence.ts");
+  if (options.installStep) return updateThrough(options.installStep, asked.to);
+  const { environment = {}, freeSpace, migrations, version = applicationVersion, log = noOperationalLog } = options;
+  const { directory } = readServerSettings(environment);
+  const { supportedSchemaVersion } = await import("./household-migrations.ts");
+  if (asked.told) log({ step: "update-part", outcome: asked.told.result, part: asked.told.part });
+  const answer = await askUpdate({
+    directory, to: asked.to, told: asked.told, version, schemaVersion: supportedSchemaVersion(migrations),
+    run: (steps) => runCommand(steps, { environment, freeSpace, migrations, version, log }),
+  });
+  if ("next" in answer) return { status: 0, output: [...answer.lines, nextPartLine(answer.next)].join("\n") };
+  if ("finished" in answer) {
+    log({ step: "update", outcome: answer.status === 0 ? "completed" : "not-completed" });
+    return { status: answer.status, output: [...answer.lines, finishedPrefix + answer.finished].join("\n") };
+  }
+  log({ step: "update", outcome: "stopped-unfinished" });
+  return { status: 1, output: [...answer.lines, answer.stopped].join("\n") };
+};
+
+const commands: Record<string, Command> = {
+  health,
+  diagnostics: diagnosticsCommand,
+  update: updateCommand,
+  "open-archive": openArchive,
+  restore: restoreCommand,
+  "back-up-now": backUpNowCommand,
+  "prepare-update": prepareUpdateCommand,
+  [updateEndingCommands.complete]: completeUpdateCommand,
+  [updateEndingCommands.rollBack]: rollBackUpdateCommand,
+};
+
+/** Runs one subcommand: its name first among the arguments, then its own arguments. */
+export async function runCommand(args: readonly string[], options: CommandOptions): Promise<CommandResult> {
+  const [name, ...rest] = args;
+  const command = name === undefined ? undefined : Object.hasOwn(commands, name) ? commands[name] : undefined;
+  if (!command) return { status: 2, output: usage };
+  return command(rest, options);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { status, output } = await runCommand(process.argv.slice(2), {
+    input: process.stdin, prompt: process.stderr, environment: process.env, log: standardOutputLog,
+  });
+  (status === 0 ? process.stdout : process.stderr).write(output + "\n");
+  process.exitCode = status;
+}

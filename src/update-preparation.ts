@@ -1,0 +1,126 @@
+// Preparing an update, with the server stopped and the version being left still installed: the first half of the
+// update sequence. It checks free space and the database's integrity, writes the pre-update backup by the same path
+// as every backup, keeps the rollback copy and places the update hold, in that order. When a part fails nothing is
+// left behind but the record of why the update was not started.
+import { existsSync, rmSync, statfsSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { applicationVersion } from "./application-version.ts";
+import { backupDestinationOf } from "./backup-destination.ts";
+import { backUp, type BackupFailureReason } from "./backups.ts";
+import type { TableDeclaration } from "./credential-registry.ts";
+import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
+import { householdDatabaseFile, passesIntegrityCheck } from "./household-database.ts";
+import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
+import type { Migration } from "./household-migrations.ts";
+import type { OperationalLog } from "./operational-log.ts";
+import { writeWhole } from "./part-written-file.ts";
+import { rollbackCopyFile, updateHeld, updateHoldFile, type UpdateHold, type UpdateNotStartedReason } from "./updates.ts";
+
+/** The bytes free for this account on the file system that holds a path. */
+export function freeSpaceAt(path: string) {
+  const { bavail, bsize } = statfsSync(path);
+  return bavail * bsize;
+}
+
+export interface UpdatePreparationOptions {
+  directory: string;
+  /** The backup destination the deployment configured, if any, as the server reads it from its settings. */
+  backupDestination?: string;
+  /** The free space at a path, in bytes. A test brings its own to stand in for a full disk. */
+  freeSpace?: (path: string) => number;
+  now?: () => number;
+  /** Credentials declared beside the household store's own, as the application takes them. */
+  credentials?: readonly TableDeclaration[];
+  /** The operational log, where the pre-update backup and any migration write their lines. */
+  log?: OperationalLog;
+  /** The migrations of the version being left. A test brings its own to stand in for another build. */
+  migrations?: readonly Migration[];
+}
+
+export type UpdatePreparation =
+  /** Refused before anything was looked at: nothing in the data directory changed. */
+  | { outcome: "refused"; reason: "no-household" | "server-running" | "update-unfinished" }
+  | { outcome: "not-started"; reason: UpdateNotStartedReason; backupFailureReason?: BackupFailureReason }
+  | { outcome: "prepared"; archive: string; hold: UpdateHold };
+
+/**
+ * Whether the file systems of the data directory and the backup destination have room for what preparing writes:
+ * on the destination's, the pre-update backup archive, and on the data directory's, the copy that goes into the
+ * archive and then the rollback copy. Each is at most the household database's size.
+ */
+function enoughFreeSpace(directory: string, destination: string, freeSpace: (path: string) => number) {
+  const size = statSync(join(directory, householdDatabaseFile)).size;
+  const destinationPath = existsSync(destination) ? destination : directory;
+  const needs = new Map<number, { path: string; bytes: number }>();
+  for (const path of [directory, destinationPath]) {
+    const device = statSync(path).dev;
+    const need = needs.get(device) ?? { path, bytes: 0 };
+    need.bytes += size;
+    needs.set(device, need);
+  }
+  return [...needs.values()].every(({ path, bytes }) => freeSpace(path) >= bytes);
+}
+
+/** The rollback copy: the whole household database, credentials included, checked for integrity. */
+async function writeRollbackCopy(store: ReturnType<typeof openHouseholdStore>, directory: string) {
+  await writeWhole(join(directory, rollbackCopyFile), { replacing: true }, async (_file, partWritten) => {
+    await store.copyDatabase(partWritten);
+    const copy = new DatabaseSync(partWritten, { readOnly: true });
+    try {
+      if (!passesIntegrityCheck(copy)) throw new Error("The rollback copy failed its integrity check.");
+    } finally {
+      copy.close();
+    }
+  });
+}
+
+async function writeHold(directory: string, hold: UpdateHold) {
+  await writeWhole(join(directory, updateHoldFile), { replacing: true }, (file) => file.writeFile(JSON.stringify(hold) + "\n"));
+}
+
+/**
+ * Prepares an update of the household in a data directory that no server holds. It refuses, changing nothing, when
+ * there is no household database, when a server holds the directory, and when an update is unfinished.
+ */
+export async function prepareUpdate({ directory, backupDestination, freeSpace = freeSpaceAt, now = Date.now, credentials = [], log, migrations }: UpdatePreparationOptions): Promise<UpdatePreparation> {
+  if (!existsSync(join(directory, householdDatabaseFile))) return { outcome: "refused", reason: "no-household" };
+  const release = lockDataDirectoryUnlessInUse(directory);
+  if (!release) return { outcome: "refused", reason: "server-running" };
+  try {
+    // Checked before the household database is opened, which could migrate it.
+    if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
+    const store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials] });
+    try {
+      const left = { version: applicationVersion, schemaVersion: store.checkedSchemaVersion() };
+      const notStarted = (reason: UpdateNotStartedReason, backupFailureReason?: BackupFailureReason): UpdatePreparation => {
+        store.updates.recordNotStarted(left, now(), reason, backupFailureReason);
+        return { outcome: "not-started", reason, ...(backupFailureReason ? { backupFailureReason } : {}) };
+      };
+      const destination = backupDestinationOf(directory, backupDestination);
+      if (!enoughFreeSpace(directory, destination.path, freeSpace)) return notStarted("not-enough-free-space");
+      if (!store.passesIntegrityCheck()) return notStarted("database-failed-integrity-check");
+      const run = await backUp({
+        source: store, directory, destination, kind: "pre-update", credentials: [...credentialRegistry, ...credentials], now, log,
+      });
+      if (run.outcome === "failed") return notStarted("pre-update-backup-failed", run.reason);
+      try {
+        await writeRollbackCopy(store, directory);
+      } catch {
+        return notStarted("rollback-copy-not-written");
+      }
+      const hold = { ...left, heldAt: now() };
+      try {
+        await writeHold(directory, hold);
+      } catch {
+        rmSync(join(directory, rollbackCopyFile), { force: true });
+        return notStarted("hold-not-written");
+      }
+      return { outcome: "prepared", archive: run.name, hold };
+    } finally {
+      store.close();
+    }
+  } finally {
+    release();
+  }
+}

@@ -1,5 +1,8 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
@@ -16,10 +19,26 @@ import {
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
+import {
+  backupFailureNotice, backupNoticePath, backupPaths, backupsSection, readBackupNotice, type BackupNotice, recoveryKeyCheckPage, recoveryKeyNotConfirmedPage,
+  recoveryKeyPage,
+} from "./backup-view.ts";
+import { backupPublicKey, generateRecoveryKey, MalformedKey } from "./backup-archive.ts";
+import { backupDestinationOf, confirmDestination, destinationAvailability } from "./backup-destination.ts";
+import { startBackupScheduler, type BackupScheduleTimer } from "./backup-schedule.ts";
+import {
+  backUp, keyFingerprint, removeArchivesBeyondKept, removeTemporaryCopies, runRecordsKeptFor, type BackupKind,
+} from "./backups.ts";
+import type { TableDeclaration } from "./credential-registry.ts";
+import { DataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
+import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
+import { diagnosticsPaths, diagnosticsReport, readDiagnostics, type DiagnosticsSectionSource } from "./diagnostics.ts";
+import { diagnosticsPage } from "./diagnostics-view.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, unmatchedExceptions } from "./event-timing.ts";
+import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import type { Migration } from "./household-migrations.ts";
-import { openHouseholdStore } from "./household-store.ts";
+import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
 import { pageStyleSources } from "./page-shell.ts";
@@ -27,6 +46,10 @@ import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
+import { checkRecoveryKey } from "./recovery-key-check.ts";
+import { readUpdateHold, writePauseMessage } from "./updates.ts";
+import { updatesSection } from "./update-view.ts";
+import { restoredPaths, restoredSection } from "./restore-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -78,6 +101,10 @@ function changeReply(reply: ChangeReply) {
 function retryAfter(seconds: number) {
   return { "Retry-After": String(seconds) };
 }
+
+/** The status a change refused during a write pause is answered with, and the wait it is told, in seconds. */
+const writePauseStatus = 503;
+const writePauseHeaders = retryAfter(60);
 
 function redirect(path: string, cookie?: string) {
   const responseHeaders = new Headers({ ...headers, Location: path });
@@ -194,10 +221,18 @@ interface AdministrationOptions {
   directory: string;
   origin: string;
   /**
-   * The clock that the limit on wrong passwords at a wall display runs on, in milliseconds. A test drives it.
-   * Sessions, receipts and the calendar read the system clock.
+   * The clock, in milliseconds, that the limit on wrong passwords at a wall display and the backup scheduler run on,
+   * and that backup runs, the backup public key, recovery key checks, backup destination confirmations and the
+   * dismissal of the restored notice are recorded by. A test drives it. Sessions, receipts and the calendar read the
+   * system clock.
    */
   now?: () => number;
+  /**
+   * Runs the backup scheduler's checks. The server brings the system timer; a test that drives the scheduler brings
+   * its own, and runs each check when it chooses. Without one no scheduled backup runs, so a test that opens a
+   * household with backups set up has no backup written behind its back.
+   */
+  backupScheduleTimer?: BackupScheduleTimer;
   /**
    * The work scrypt does for the administrator password. A hash is only ever checked at the cost it was made
    * with, so this is for a test's own household, which then spends its time on what it tests.
@@ -213,12 +248,64 @@ interface AdministrationOptions {
    * whose migration fails.
    */
   migrations?: readonly Migration[];
+  /** The version this build reports. A test brings its own to stand in for another build. */
+  version?: string;
+  /** The commit this build was made from, when the deployment supplied it. */
+  buildIdentity?: string;
+  /**
+   * Tables declared to the credential registry beside the household store's own. A test brings its own, with the
+   * migration that adds them, to stand in for a component that stores a credential.
+   */
+  credentials?: readonly TableDeclaration[];
+  /**
+   * The backup destination the deployment configured, a directory on a mounted drive or share. Without one, backups
+   * go to the default destination inside the data directory.
+   */
+  backupDestination?: string;
+  /**
+   * The operational log: a line for the start and the stop, each migration, backup run, recovery key check and
+   * confirmation of the backup destination. The server brings standard output; without one nothing is logged.
+   */
+  log?: OperationalLog;
+  /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
+  diagnosticsSections?: readonly DiagnosticsSectionSource[];
 }
 
 export function openAdministration({
   directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
+  version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
+  log = noOperationalLog, diagnosticsSections = [],
 }: AdministrationOptions) {
-  const store = openHouseholdStore(directory, { migrations });
+  // The server holds its data directory from start to stop: a second one is refused before it touches the database.
+  let releaseDataDirectory: () => void;
+  try {
+    releaseDataDirectory = lockDataDirectory(directory);
+  } catch (error) {
+    const inUse = error instanceof DataDirectoryInUse;
+    log({ step: "start", outcome: "failed", reason: inUse ? "another-server-running" : "household-database-not-opened" });
+    throw error;
+  }
+  let store: ReturnType<typeof openHouseholdStore>;
+  try {
+    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials] });
+  } catch (error) {
+    releaseDataDirectory();
+    log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
+    throw error;
+  }
+  try {
+    // A backup still recorded as running was cut short when an earlier server stopped, and may have left its
+    // temporary copy, which can still hold live credentials.
+    store.backups.recordInterruptedRuns();
+    removeTemporaryCopies(directory);
+    log({ step: "start", outcome: "started", version, schemaVersion: store.checkedSchemaVersion() });
+  } catch (error) {
+    store.close();
+    releaseDataDirectory();
+    log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
+    throw error;
+  }
+  const startedAt = now();
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display. Held in memory, as sessions are: a restart
@@ -231,9 +318,201 @@ export function openAdministration({
   const sessionDuration = 8 * 60 * 60;
   const displayCookieDuration = 365 * 24 * 60 * 60;
 
-  function activeSession(request: Request) {
+  /** The administrator session a request carries, when it is one that has not expired. */
+  function sessionOf(request: Request) {
     const id = credentialHash(request, sessionCookie);
-    return id !== undefined && (sessions.get(id) ?? 0) > Date.now();
+    return id !== undefined && (sessions.get(id) ?? 0) > Date.now() ? id : undefined;
+  }
+
+  function activeSession(request: Request) {
+    return sessionOf(request) !== undefined;
+  }
+
+  // Backups, retention, the archive listing and the recovery key check all use this one backup destination.
+  const backupDestination = backupDestinationOf(directory, configuredDestination);
+  const backupCredentials = [...credentialRegistry, ...credentials];
+  /**
+   * The backup public key of the recovery key last shown to each administrator session, until it is typed back.
+   * The recovery key itself is held only for the request that shows it.
+   */
+  const shownRecoveryKeys = new Map<string, string>();
+  let backupRunning = false;
+  let closed = false;
+
+  /** Runs one backup of the kind given, unless a backup is being written now. */
+  async function runBackup(kind: BackupKind) {
+    if (backupRunning) return undefined;
+    backupRunning = true;
+    try {
+      return await backUp({ source: store, directory, destination: backupDestination, kind, credentials: backupCredentials, now, log });
+    } finally {
+      backupRunning = false;
+    }
+  }
+
+  /**
+   * Runs a scheduled backup. Retention follows a successful one and only that; the records of runs older than ninety
+   * days are pruned after either outcome.
+   */
+  async function runScheduledBackup() {
+    const run = await runBackup("scheduled");
+    if (!run || closed) return;
+    if (run.outcome === "succeeded") await removeArchivesBeyondKept(store.backups, backupDestination.path);
+    store.backups.pruneRuns(now() - runRecordsKeptFor);
+  }
+
+  const scheduler = backupScheduleTimer && startBackupScheduler({ source: store, now, timer: backupScheduleTimer, runScheduledBackup, log });
+
+  function backupsState() {
+    // The archives listed are those of successful runs still in the destination: retention removes the others.
+    const recorded = store.backups.archives();
+    return {
+      keyFingerprint: store.backups.publicKey()?.fingerprint,
+      archives: recorded.filter((archive) => existsSync(join(backupDestination.path, archive.name))),
+      lastSucceededAt: recorded[0]?.madeAt,
+      latestRun: store.backups.latestRun(),
+      lastCheck: store.recoveryKeyChecks.latest(),
+      destination: { ...backupDestination, availability: destinationAvailability(store.backupDestinations, backupDestination) },
+    };
+  }
+
+  function administrationPage(
+    household: { timezone: string },
+    { backupNotice, ...options }: { error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice } = {},
+    status = 200,
+  ) {
+    const backups = backupsState();
+    return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
+      ...options,
+      version,
+      backups: backupsSection(backups, household.timezone, backupNotice),
+      backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
+      updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
+      restored: restoredSection(store.restored.latest(), household.timezone),
+    }), status);
+  }
+
+  /**
+   * The write-pause guard, which every request that would change stored data passes just before it writes: while
+   * writes are paused it gives the refusal, with the write pause's message and status, and the request writes
+   * nothing; otherwise it gives nothing, and the request goes on. The refusal is the page the change was asked from:
+   * the administration page, or a page given the message to show; to the wall display's script, the paused change reply.
+   */
+  function refusedWhilePaused(
+    refusal: { administration: { timezone: string } } | { page: (error: string) => string; wall?: boolean; sentByScript?: boolean },
+  ) {
+    if (!store.writesPaused()) return undefined;
+    if ("administration" in refusal) return administrationPage(refusal.administration, { error: writePauseMessage }, writePauseStatus);
+    if (refusal.sentByScript) return changeReply({ outcome: "paused", message: writePauseMessage });
+    return (refusal.wall ? wallHtml : html)(refusal.page(writePauseMessage), writePauseStatus, writePauseHeaders);
+  }
+
+  /** Dismisses the notice that this household was restored. The restored record itself stays, for other components. */
+  function dismissRestored(request: Request) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const paused = refusedWhilePaused({ administration: household });
+    if (paused) return paused;
+    store.restored.dismiss(now());
+    return redirect("/admin");
+  }
+
+  /** Shows a new recovery key, once, and remembers for the session only the backup public key it belongs to. */
+  function showRecoveryKey(session: string) {
+    const recoveryKey = generateRecoveryKey();
+    const publicKey = backupPublicKey(recoveryKey);
+    shownRecoveryKeys.set(session, publicKey);
+    return html(recoveryKeyPage(recoveryKey, keyFingerprint(publicKey)));
+  }
+
+  /**
+   * Keeps the backup public key of the recovery key typed back when it is the one shown to this session, in place of
+   * any earlier one. Anything else stores nothing.
+   */
+  async function confirmRecoveryKey(request: Request, session: string) {
+    const typed = new URLSearchParams(await request.text()).get("recoveryKey") ?? "";
+    const shown = shownRecoveryKeys.get(session);
+    if (!shown) {
+      return html(recoveryKeyNotConfirmedPage("No recovery key is waiting to be confirmed. Nothing was stored. Return to administration and set up backups."), 409);
+    }
+    let publicKey: string | undefined;
+    try {
+      publicKey = backupPublicKey(typed);
+    } catch {
+      publicKey = undefined;
+    }
+    if (publicKey !== shown) {
+      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it."), 400);
+    }
+    store.backups.savePublicKey(publicKey, now());
+    shownRecoveryKeys.delete(session);
+    return redirect(backupNoticePath("set-up"));
+  }
+
+  /** Writes a backup archive now, on the administrator's request, and shows the Backups section with the outcome. */
+  async function backUpNow(household: { timezone: string }) {
+    const run = await runBackup("on-demand");
+    if (!run) return administrationPage(household, { error: "A backup is being written now. Try again when it has finished." }, 409);
+    if (run.outcome === "succeeded") return redirect(backupNoticePath("made"));
+    return administrationPage(household, {}, run.reason === "not-set-up" ? 409 : 500);
+  }
+
+  /**
+   * Checks the recovery key typed in against the backup archives held, and records the check's time and outcome and
+   * nothing else. The key is held only for this request: it is in no reply, no error and no stored row.
+   */
+  async function checkTypedRecoveryKey(request: Request, household: { timezone: string }) {
+    let check;
+    try {
+      check = await checkRecoveryKey({
+        recoveryKey: new URLSearchParams(await request.text()).get("recoveryKey") ?? "",
+        archives: store.backups.archives(), destination: backupDestination.path, directory,
+      });
+    } catch (error) {
+      if (!(error instanceof MalformedKey)) throw error;
+      log({ step: "recovery-key-check", outcome: "not-a-recovery-key" });
+      return html(recoveryKeyCheckPage(household.timezone, {
+        error: "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1. Nothing was checked.",
+      }), 400);
+    }
+    store.recoveryKeyChecks.record(now(), check.outcome);
+    log({ step: "recovery-key-check", outcome: check.outcome });
+    return html(recoveryKeyCheckPage(household.timezone, { check }));
+  }
+
+  /**
+   * Confirms the configured backup destination, as "Use this destination" does: writes its marker there while it is
+   * mounted, so that backups to it run from now on and wait while it is not.
+   */
+  function useThisDestination(household: { timezone: string }) {
+    const confirmed = confirmDestination(store.backupDestinations, backupDestination, now());
+    if (confirmed === "confirmed") {
+      log({ step: "destination-confirmation", outcome: "confirmed" });
+      return redirect(backupNoticePath("destination-confirmed"));
+    }
+    log({
+      step: "destination-confirmation", outcome: "not-confirmed",
+      reason: ({ default: "default-destination", missing: "destination-missing", "not-writable": "destination-not-writable" } as const)[confirmed],
+    });
+    const error = {
+      default: "The default backup destination needs no confirmation.",
+      missing: "The backup destination does not exist. Mount the drive or share, then use this destination again. Nothing was written.",
+      "not-writable": "The backup destination cannot be written to. Nothing was confirmed.",
+    }[confirmed];
+    return administrationPage(household, { error }, 409);
+  }
+
+  async function manageBackups(request: Request, path: string) {
+    const household = store.household();
+    const session = sessionOf(request);
+    if (!household || !session) return html(adminPage("Administrator access required", ""), 403);
+    const paused = refusedWhilePaused({ administration: household });
+    if (paused) return paused;
+    if (path === backupPaths.recoveryKey) return showRecoveryKey(session);
+    if (path === backupPaths.confirmRecoveryKey) return confirmRecoveryKey(request, session);
+    if (path === backupPaths.checkRecoveryKey) return checkTypedRecoveryKey(request, household);
+    if (path === backupPaths.useDestination) return useThisDestination(household);
+    return backUpNow(household);
   }
 
   async function claim(request: Request) {
@@ -241,6 +520,8 @@ export function openAdministration({
       return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
     }
     const { setupCode: submittedCode = "", password = "", timezone = "" } = Object.fromEntries(new URLSearchParams(await request.text()));
+    const paused = refusedWhilePaused({ page: setupPage });
+    if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
       return html(setupPage("Enter the one-time setup code shown on the server console."), 400);
     }
@@ -425,6 +706,8 @@ export function openAdministration({
       return wallHtml(newEventPage(fields, month, validated.error), 400);
     }
 
+    const paused = refusedWhilePaused({ wall: true, page: (error) => newEventPage(fields, month, error) });
+    if (paused) return paused;
     const { event, calendarDate } = validated;
     const result = store.createWallEvent(display, event);
     if (result === "denied") return readOnlyCalendar(month, false);
@@ -540,6 +823,14 @@ export function openAdministration({
   /** The answer to a change to what is at another revision now: the stale page, or to the wall display's script what that page shows. */
   function staleChange(opened: SavedEventRequest, shown: CurrentEventShown, page: string) {
     return opened.sentByScript ? currentEventReply(shown) : wallHtml(page, 409);
+  }
+
+  /**
+   * The write-pause guard for a change to a saved event: to the wall display's script the paused change reply, and
+   * otherwise the page the form was posted from, holding the draft as it was posted.
+   */
+  function refusedChangeWhilePaused(opened: Pick<SavedEventRequest, "sentByScript">, page: (error: string) => string) {
+    return refusedWhilePaused({ wall: true, sentByScript: opened.sentByScript, page });
   }
 
   interface SavedEventRequest {
@@ -701,6 +992,8 @@ export function openAdministration({
     const revision = form.get(wallFormFields.revision) ?? "";
     const staleRevision = (changed: OccurrenceView) => staleDeletion(opened, changed);
     if (revision !== current.event.revision) return staleRevision(current);
+    const paused = refusedChangeWhilePaused(opened, (error) => wallEventDeletionPage(current, { error }));
+    if (paused) return paused;
     const result = store.changeWallOccurrence(display, id, revision, { occurrenceDate: current.occurrence.date });
     return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(month, "occurrence cancelled");
   };
@@ -732,6 +1025,8 @@ export function openAdministration({
     const unchanged = startsAt === occurrence.startsAt && endsAt === occurrence.endsAt
       && title === shown.title && notes === shown.notes && location === shown.location;
     if (unchanged) return respondWithReceipt(receiptMonth, "occurrence saved");
+    const paused = refusedChangeWhilePaused(opened, (error) => editOccurrencePage(fields, current, { error }));
+    if (paused) return paused;
     const result = store.changeWallOccurrence(display, id, revision, {
       occurrenceDate: occurrence.date, replacement: { startsAt, endsAt, title, notes, location },
     });
@@ -751,6 +1046,9 @@ export function openAdministration({
       error: "Another wall display changed this series. Review the current series before confirming deletion.",
     }), 409);
     if (revision !== current.event.revision) return staleRevision(current);
+    // Nothing would be stored, so the password is neither checked nor counted.
+    const paused = refusedChangeWhilePaused(opened, (error) => seriesDeletionPage(current, { error }));
+    if (paused) return paused;
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
       return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status, authorized.headers);
@@ -809,6 +1107,9 @@ export function openAdministration({
     const unmatchedDates = unmatched.map(({ occurrenceDate }) => occurrenceDate);
     const review = (error?: string) => seriesReviewPage(fields, current, unmatched, { error });
     if (unmatched.length > 0 && form.get(seriesFormFields.reviewed) !== unmatchedDates.join(",")) return wallHtml(review(), 428);
+    // Nothing would be stored, so the password is neither checked nor counted.
+    const paused = refusedChangeWhilePaused(opened, (error) => unmatched.length > 0 ? review(error) : editSeriesPage(fields, current, { error }));
+    if (paused) return paused;
 
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
@@ -822,6 +1123,8 @@ export function openAdministration({
   const deleteWallEvent = changingWallEvent((opened, current) => {
     const { display, id, month, form, sentByScript, respondWithReceipt } = opened;
     if (!form) return showDeletion(opened, current);
+    const paused = refusedChangeWhilePaused(opened, (error) => wallEventDeletionPage(current, { error }));
+    if (paused) return paused;
     const result = store.deleteWallEvent(display, id, form.get(wallFormFields.revision) ?? "");
     return refusedChange(result, current, (changed) => staleDeletion(opened, changed), sentByScript) ?? respondWithReceipt(month, "deleted");
   }, cancelWallOccurrence, deleteWallSeries);
@@ -845,6 +1148,8 @@ export function openAdministration({
       return sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
         : wallHtml(editEventPage(fields, current, { error: validated.error }), 400);
     }
+    const paused = refusedChangeWhilePaused(opened, (error) => editEventPage(fields, current, { error }));
+    if (paused) return paused;
     const result = store.updateWallEvent(display, validated.event, revision);
     return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
   }, editWallOccurrence, editWallSeries, { makesSeries: true });
@@ -947,6 +1252,8 @@ export function openAdministration({
         return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
       }
       if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
+      const paused = refusedWhilePaused({ wall: true, page: connectDisplayPage });
+      if (paused) return paused;
       const token = randomBytes(32).toString("base64url");
       store.displays.request(digest(token).toString("hex"));
       return redirect(wallPairingPath, cookie(displayCookie, token, displayCookieDuration));
@@ -958,11 +1265,11 @@ export function openAdministration({
     const household = store.household();
     if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
     const form = new URLSearchParams(await request.text());
+    const paused = refusedWhilePaused({ administration: household });
+    if (paused) return paused;
     if (path === "/admin/displays") {
       if (!store.displays.approve(form.get("code") ?? "")) {
-        return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
-          error: "That pairing code is invalid, expired, or already used.",
-        }), 400);
+        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used." }, 400);
       }
       return redirect("/admin?display=approved");
     }
@@ -979,12 +1286,29 @@ export function openAdministration({
     const visibility = form.get("visibility");
     const wallEditing = form.get("wallEditing");
     if (!isCalendarVisibility(visibility) || (wallEditing !== null && wallEditing !== "on")) {
-      return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
-        error: "Choose a valid calendar visibility and wall editing setting.",
-      }), 400);
+      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting." }, 400);
     }
+    const paused = refusedWhilePaused({ administration: household });
+    if (paused) return paused;
     store.nativeCalendar.saveSettings({ visibility, wallEditing: wallEditing === "on" });
     return redirect("/admin?calendar=saved");
+  }
+
+  /**
+   * Answers the health request, which needs no session and is answered before the household is claimed. The reply
+   * holds no household data, no path and no count, and it does not say why the database could not be read.
+   */
+  function health() {
+    const reply: HealthReply = { status: "failing", version, buildIdentity, writes: "accepted", backups: "not-set-up" };
+    try {
+      reply.writes = store.writesPaused() ? "paused" : "accepted";
+      reply.backups = !store.backups.publicKey() ? "not-set-up" : store.backups.latestRun()?.outcome === "failed" ? "failing" : "working";
+      reply.schemaVersion = store.checkedSchemaVersion();
+      reply.status = "working";
+    } catch {
+      // The reply says failing.
+    }
+    return Response.json(reply, { status: healthReplyStatus[reply.status], headers });
   }
 
   return {
@@ -998,12 +1322,17 @@ export function openAdministration({
         && request.headers.get("content-type")?.split(";")[0].trim() !== "application/x-www-form-urlencoded") {
         return html(adminPage("Form unavailable", "<p>Submit the form from OpenSkyframe.</p>"), 415);
       }
+      if (request.method === "GET" && url.pathname === healthPath) return health();
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
         return manageDisplay(request, url.pathname);
       }
+      if (request.method === "POST" && (Object.values(backupPaths) as string[]).includes(url.pathname)) {
+        return manageBackups(request, url.pathname);
+      }
+      if (request.method === "POST" && url.pathname === restoredPaths.dismiss) return dismissRestored(request);
       if (request.method === "GET" && url.pathname === "/") {
         if (!store.household()) return redirect("/setup");
         if (activeSession(request)) return redirect("/admin");
@@ -1019,23 +1348,48 @@ export function openAdministration({
         return store.household() ? html(signInPage()) : redirect("/setup");
       }
       if (request.method === "POST" && url.pathname === "/sign-in") return signIn(request);
+      if (request.method === "GET" && (url.pathname === diagnosticsPaths.page || url.pathname === diagnosticsPaths.report)) {
+        if (!store.household()) return redirect("/setup");
+        if (!activeSession(request)) return redirect("/sign-in");
+        const diagnostics = readDiagnostics({
+          directory, migrations, version, backupDestination: configuredDestination, buildIdentity, runningFor: now() - startedAt, sections: diagnosticsSections,
+        });
+        if (url.pathname === diagnosticsPaths.page) return html(diagnosticsPage(diagnostics));
+        return new Response(diagnosticsReport(diagnostics), {
+          headers: {
+            ...headers, "Content-Type": "text/plain; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="openskyframe-diagnostics.txt"',
+          },
+        });
+      }
       if (request.method === "GET" && url.pathname === "/admin") {
         const household = store.household();
         if (!household) return redirect("/setup");
+        const backupNotice = readBackupNotice(url.searchParams);
         return activeSession(request)
-          ? html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
+          ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
-          }))
+            backupNotice,
+          })
           : redirect("/sign-in");
       }
       if (request.method === "POST" && url.pathname === "/sign-out") {
         const id = credentialHash(request, sessionCookie);
-        if (id) sessions.delete(id);
+        if (id) {
+          sessions.delete(id);
+          shownRecoveryKeys.delete(id);
+        }
         return redirect("/sign-in", cookie(sessionCookie, "", 0));
       }
       return html(adminPage("Page unavailable", ""), 404);
     },
-    close: store.close,
+    close() {
+      closed = true;
+      scheduler?.stop();
+      store.close();
+      releaseDataDirectory();
+      log({ step: "stop", outcome: "stopped" });
+    },
   };
 }

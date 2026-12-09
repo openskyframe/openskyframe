@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 1;
+PRAGMA user_version = 6;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -62,5 +62,86 @@ CREATE TABLE native_calendar_recurrence_exceptions (
 
 CREATE INDEX native_calendar_changed_occurrences
       ON native_calendar_recurrence_exceptions (ends_at) WHERE cancelled = 0;
+
+CREATE TABLE backup_public_key (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      public_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      set_up_at INTEGER NOT NULL
+    ) STRICT;
+
+CREATE TABLE backup_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL CHECK (kind IN ('scheduled', 'on-demand', 'pre-update')),
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER CHECK (ended_at >= started_at),
+      outcome TEXT NOT NULL CHECK (outcome IN ('running', 'succeeded', 'failed')),
+      archive_name TEXT,
+      archive_size INTEGER,
+      key_fingerprint TEXT,
+      failure_reason TEXT CHECK (failure_reason IN (
+        'not-set-up', 'destination-unavailable', 'destination-not-confirmed', 'destination-not-writable',
+        'copy-failed-integrity-check', 'archive-not-verified', 'interrupted'
+      )),
+      CHECK ((outcome = 'running') = (ended_at IS NULL)),
+      CHECK (
+        (outcome = 'running' AND failure_reason IS NULL AND archive_name IS NULL AND archive_size IS NULL)
+        OR (outcome = 'succeeded' AND failure_reason IS NULL AND archive_name IS NOT NULL AND archive_size IS NOT NULL AND key_fingerprint IS NOT NULL)
+        OR (outcome = 'failed' AND failure_reason IS NOT NULL)
+      )
+    ) STRICT;
+
+CREATE TABLE backup_manifest (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      application_version TEXT NOT NULL,
+      schema_version INTEGER NOT NULL,
+      made_at INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('scheduled', 'on-demand', 'pre-update')),
+      key_fingerprint TEXT NOT NULL
+    ) STRICT;
+
+CREATE TABLE update_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      outcome TEXT NOT NULL CHECK (outcome IN ('not-started', 'completed', 'rolled-back')),
+      from_version TEXT NOT NULL,
+      from_schema_version INTEGER NOT NULL,
+      to_version TEXT,
+      to_schema_version INTEGER,
+      held_at INTEGER,
+      recorded_at INTEGER NOT NULL,
+      reason TEXT,
+      backup_failure_reason TEXT CHECK (backup_failure_reason IN (
+        'not-set-up', 'destination-unavailable', 'destination-not-confirmed', 'destination-not-writable',
+        'copy-failed-integrity-check', 'archive-not-verified', 'interrupted'
+      )),
+      CHECK ((outcome = 'completed') = (reason IS NULL)),
+      CHECK (outcome <> 'not-started' OR reason IN (
+        'not-enough-free-space', 'database-failed-integrity-check', 'pre-update-backup-failed', 'rollback-copy-not-written',
+        'hold-not-written'
+      )),
+      CHECK ((reason IS 'pre-update-backup-failed') = (backup_failure_reason IS NOT NULL))
+    ) STRICT;
+
+CREATE TABLE recovery_key_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      checked_at INTEGER NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN (
+        'opens-newest-archive', 'opens-only-older-archives', 'opens-no-archive-held', 'archive-damaged', 'no-archive-yet'
+      ))
+    ) STRICT;
+
+CREATE TABLE backup_destination_confirmations (
+      path TEXT PRIMARY KEY,
+      confirmed_at INTEGER NOT NULL
+    ) STRICT;
+
+CREATE TABLE restored_household (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      archive_name TEXT NOT NULL,
+      archive_made_at INTEGER NOT NULL,
+      restored_at INTEGER NOT NULL,
+      settings_put_back_at INTEGER,
+      dismissed_at INTEGER
+    ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);
