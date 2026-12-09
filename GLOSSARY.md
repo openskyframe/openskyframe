@@ -17,6 +17,9 @@ The shared household interface for viewing the calendar and carrying out permitt
 Whoever holds the **Household**'s one administrator password and may therefore carry out protected actions, such as changing settings or an entire **Series**. A household member using the **Wall display** acts as the administrator only by entering that password.
 _Avoid_: Admin, owner
 
+**Setup code**
+The one-time code that lets the first **Administrator** claim the **Household**. It is shown on demand to whoever can read the server's own files, and it disappears once used.
+
 **Display pairing**
 An **Administrator**'s grant of revocable access to a specific **Wall display**.
 
@@ -165,3 +168,54 @@ _Avoid_: Backup job, backup task
 **Set-aside household database**
 The household data that was in place when a **Restore** replaced it, kept on the server under a name dated with the time of that **Restore** until a later **Restore** sets other data aside.
 _Avoid_: Old database, previous backup (it is not a **Backup archive**)
+
+**Data directory**
+The **Household**'s own folder of stored data: its household database, its update records and its default **Backup destination**.
+_Avoid_: Data volume (the container's mount that holds it)
+
+**Data volume**
+What a container installation mounts to keep its data across container replacements. The **Data directory** lives inside it.
+_Avoid_: Data directory (the folder inside it)
+
+**Installation path**
+One of the supported ways to install the **Household**'s server and **Wall display**: a container installation, a **Packaged client** against a separate server, or a container-free installation.
+_Avoid_: Deployment mode, flavour
+
+**Packaged client**
+The installable Linux program that makes a machine a **Wall display** by opening the pages of a separate server full-screen.
+_Avoid_: Native app, wrapper (for the program itself), desktop app
+
+**Kiosk autostart**
+The **Packaged client**'s setup option, off until turned on, under which the client starts full-screen by itself when the machine boots. It belongs to the **Packaged client** alone: on a container installation the **Wall display** is any browser, full-screen.
+_Avoid_: Auto-launch, kiosk mode
+
+**Release tree**
+The one assembled copy of a release's application from which every **Installation path** is built, so that no two paths carry a different application.
+
+**Build identity**
+The commit a build was made from, reported beside the version so that two builds of one version can be told apart.
+
+**Update command**
+The one command that holds the order of an update's steps and decides, at each step, what happens next, including a **Rollback**.
+
+**Install step**
+The four parts an **Installation path** supplies to an update: stopping the server, installing a given version, starting it, and checking its health. The **Update command** asks for them one at a time.
+
+**Update script**
+The small script an **Installation path** ships and the **Administrator** runs, which asks the **Update command** for each next part of the **Install step** and performs it with that path's own tools.
+_Avoid_: Relay, thin script
+
+**Rollback**
+An update undone after a step failed, which leaves the previous version serving the **Household**'s data as it was. "Rolled back" is the state of such an update.
+
+**Install check**
+The one check of the core flows that is run from outside against any running installation, and whose passing is what makes every **Installation path** equivalent.
+_Avoid_: Smoke test, end-to-end test
+
+**Reference hardware**
+The specific machines and touchscreen on which the project verifies its support claims.
+_Avoid_: Test rig, target device
+
+**Support matrix**
+The published list of the Linux release, runtime, package format and browser that the project has verified, and on which **Reference hardware**.
+_Avoid_: Compatibility list
