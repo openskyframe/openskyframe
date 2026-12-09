@@ -9,7 +9,14 @@
 # Usage: test/server-package/check-in-systemd.sh <packages directory> <output directory>
 #
 # The server listens on port 8443, published on this machine's 127.0.0.1, unless OPENSKYFRAME_CHECK_PORT names another.
+#
+# It runs only on CI's throwaway runners: the container it starts is privileged and boots systemd as its init, and on
+# a desktop such a container can take over the machine's own consoles.
 set -euo pipefail
+if [ "${GITHUB_ACTIONS-}" != true ]; then
+  echo "This check boots systemd in a privileged container, and runs only on CI's runners (GITHUB_ACTIONS=true)." >&2
+  exit 2
+fi
 if [ $# -ne 2 ]; then
   echo "Usage: test/server-package/check-in-systemd.sh <packages directory> <output directory>" >&2
   exit 2
