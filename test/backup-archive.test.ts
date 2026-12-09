@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { gunzipSync, gzipSync, inflateSync } from "node:zlib";
+import {
+  ageDecryption, ageEncryption, backupPublicKey, DamagedBackupArchive, generateRecoveryKey, MalformedKey, openBackupArchive,
+  writeBackupArchive, WrongRecoveryKey,
+} from "../src/backup-archive.ts";
+import { privateDataDirectory } from "./recorded-household.ts";
+
+/**
+ * The age format's published test vectors (https://age-encryption.org/testkit), copied unchanged from the directory
+ * age/testdata of https://github.com/C2SP/CCTV at commit b88c4b206254ac543df240097e0f1fcc6a664821: every vector whose
+ * identities are X25519 recovery keys and which is not ASCII armored. Vectors for passphrases, for the hybrid
+ * recipient and for the armor test features a backup archive does not use.
+ */
+const vectors = new URL("./recorded/age-vectors/", import.meta.url);
+
+/** A published vector: what decrypting it is expected to do, the recovery key to try, and the age file itself. */
+function vector(name: string) {
+  const bytes = readFileSync(new URL(name, vectors));
+  const end = bytes.indexOf("\n\n");
+  const fields = bytes.toString("utf8", 0, end).split("\n").map((line) => line.split(": ") as [string, string]);
+  const field = (key: string) => fields.filter(([name]) => name === key).map(([, value]) => value);
+  const file = bytes.subarray(end + 2);
+  return {
+    expect: field("expect")[0], payloadHash: field("payload")[0], recoveryKeys: field("identity"),
+    file: field("compressed")[0] === "zlib" ? inflateSync(file) : file,
+  };
+}
+
+function decrypted(file: Uint8Array, recoveryKey: string) {
+  return buffer(Readable.from([file]).pipe(ageDecryption(recoveryKey)));
+}
+
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+const vectorNames = readdirSync(vectors).sort();
+
+test("the published X25519 vectors are all recorded", () => {
+  const counts: Record<string, number> = {};
+  for (const name of vectorNames) {
+    const expect = vector(name).expect ?? "";
+    counts[expect] = (counts[expect] ?? 0) + 1;
+  }
+  assert.deepEqual(counts, { "HMAC failure": 1, "header failure": 30, "no match": 3, "payload failure": 18, success: 14 });
+});
+
+for (const name of vectorNames) {
+  const { expect, payloadHash, recoveryKeys, file } = vector(name);
+  const [recoveryKey] = recoveryKeys;
+  assert.equal(recoveryKeys.length, 1, `${name} names one recovery key`);
+  assert.ok(recoveryKey);
+  if (expect === "success") {
+    test(`published vector ${name} decrypts to the expected bytes`, async () => {
+      assert.equal(sha256(await decrypted(file, recoveryKey)), payloadHash);
+    });
+  } else if (expect === "no match") {
+    test(`published vector ${name} is rejected: the recovery key is the wrong one`, async () => {
+      await assert.rejects(decrypted(file, recoveryKey), WrongRecoveryKey);
+    });
+  } else {
+    test(`published vector ${name} is rejected: ${expect}`, async () => {
+      await assert.rejects(decrypted(file, recoveryKey), DamagedBackupArchive);
+    });
+  }
+}
+
+// The text forms of the keys. The pair is the example the age specification gives for the X25519 recipient type.
+
+const specificationRecoveryKey = "AGE-SECRET-KEY-1GFPYYSJZGFPYYSJZGFPYYSJZGFPYYSJZGFPYYSJZGFPYYSJZGFPQ4EGAEX";
+const specificationPublicKey = "age1zvkyg2lqzraa2lnjvqej32nkuu0ues2s82hzrye869xeexvn73equnujwj";
+
+test("a recovery key's backup public key is the one the age format gives it", () => {
+  assert.equal(backupPublicKey(specificationRecoveryKey), specificationPublicKey);
+});
+
+test("a new recovery key is in the age format's text form and differs each time", () => {
+  const recoveryKey = generateRecoveryKey();
+  assert.match(recoveryKey, /^AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}$/);
+  assert.match(backupPublicKey(recoveryKey), /^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/);
+  assert.notEqual(generateRecoveryKey(), recoveryKey);
+});
+
+test("text that is not a recovery key or a backup public key is refused as malformed", () => {
+  const mistyped = specificationRecoveryKey.replace("GFPYYSJZ", "GFPYYSJY");
+  const mixedCase = specificationRecoveryKey.slice(0, 30) + specificationRecoveryKey.slice(30).toLowerCase();
+  for (const text of ["", "household", mistyped, mixedCase, specificationPublicKey]) {
+    assert.throws(() => backupPublicKey(text), MalformedKey, text);
+    assert.throws(() => ageDecryption(text), MalformedKey, text);
+  }
+  for (const text of ["", specificationRecoveryKey, specificationPublicKey.replace("zvkyg2", "zvkyg3")]) {
+    assert.throws(() => ageEncryption(text), MalformedKey, text);
+  }
+});
+
+// Writing and then reading.
+
+const chunk = 64 * 1024;
+
+/** Content that does not repeat, so that a chunk read in the wrong place cannot pass for the right one. */
+function content(bytes: number) {
+  const made = Buffer.alloc(bytes);
+  let state = 0x2f6e2b1;
+  for (let index = 0; index < bytes; index += 1) {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    made[index] = state >>> 24;
+  }
+  return made;
+}
+
+function encrypted(bytes: Uint8Array, publicKey: string) {
+  return buffer(Readable.from([bytes]).pipe(ageEncryption(publicKey)));
+}
+
+for (const [size, bytes] of [
+  ["empty", 0], ["one byte", 1], ["exactly one chunk", chunk], ["one chunk and one byte", chunk + 1],
+  ["exactly two chunks", 2 * chunk], ["several megabytes", 3 * 1024 * 1024 + 4321],
+] as const) {
+  test(`content that is ${size} is the same after it is encrypted and decrypted`, async () => {
+    const original = content(bytes);
+    const file = await encrypted(original, specificationPublicKey);
+    assert.ok((await decrypted(file, specificationRecoveryKey)).equals(original));
+    // The header, the payload's nonce, and a 16-byte tag for each chunk of up to 64 KiB: no chunk more than the content needs.
+    const header = file.indexOf("\n--- ") + "\n--- ".length + 43 + 1;
+    assert.equal(file.length - header, 16 + bytes + 16 * Math.max(1, Math.ceil(bytes / chunk)));
+    assert.equal(file.toString("latin1", 0, 32), "age-encryption.org/v1\n-> X25519 ");
+  });
+}
+
+test("the same content encrypted twice is two different files", async () => {
+  const [first, second] = [await encrypted(content(100), specificationPublicKey), await encrypted(content(100), specificationPublicKey)];
+  assert.ok(!first.equals(second));
+});
+
+// Backup archives as files.
+
+async function writtenArchive(t: TestContext, original: Uint8Array, recoveryKey = specificationRecoveryKey) {
+  const directory = privateDataDirectory(t);
+  const from = join(directory, "copy.sqlite3");
+  writeFileSync(from, original);
+  const archive = join(directory, "household.age");
+  await writeBackupArchive({ from, archive, publicKey: backupPublicKey(recoveryKey) });
+  return { archive, to: join(directory, "opened.sqlite3") };
+}
+
+const permissions = (path: string) => statSync(path).mode & 0o777;
+
+test("a backup archive written and opened again holds the same content, in files only their owner reads", async (t) => {
+  const original = content(200_000);
+  const { archive, to } = await writtenArchive(t, original);
+  await openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to });
+  assert.ok(readFileSync(to).equals(original));
+  assert.equal(permissions(archive), 0o600);
+  assert.equal(permissions(to), 0o600);
+});
+
+test("a backup archive's payload is a gzip stream inside the age format", async (t) => {
+  const original = content(1000);
+  const { archive } = await writtenArchive(t, original);
+  assert.ok(gunzipSync(await decrypted(readFileSync(archive), specificationRecoveryKey)).equals(original));
+});
+
+test("a backup archive read with a recovery key other than its own reports a wrong recovery key and leaves no file", async (t) => {
+  const { archive, to } = await writtenArchive(t, content(5000));
+  await assert.rejects(openBackupArchive({ archive, recoveryKey: generateRecoveryKey(), to }), WrongRecoveryKey);
+  assert.equal(existsSync(to), false);
+});
+
+test("a file that is already there is not written over by opening a backup archive", async (t) => {
+  const { archive, to } = await writtenArchive(t, content(5000));
+  writeFileSync(to, "kept");
+  await assert.rejects(openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to }), { code: "EEXIST" });
+  assert.equal(readFileSync(to, "utf8"), "kept");
+});
+
+/** Where the parts of a backup archive's header are, by the offsets of their first bytes. */
+function headerParts(file: Buffer) {
+  const stanza = file.indexOf("\n-> ") + 1;
+  const share = stanza + "-> X25519 ".length;
+  const wrappedKey = file.indexOf("\n", share) + 1;
+  const mark = file.indexOf("\n", wrappedKey) + 1;
+  const mac = mark + "--- ".length;
+  const payload = file.indexOf("\n", mac) + 1;
+  return { stanza, type: stanza + "-> ".length, share, wrappedKey, mark, mac, payload };
+}
+
+type Place = (parts: ReturnType<typeof headerParts>) => number;
+
+/** Opens a changed copy of an archive and gives the error, having checked that no file was left. */
+async function openingChanged(archive: string, to: string, change: (file: Buffer) => Buffer) {
+  writeFileSync(archive, change(Buffer.from(readFileSync(archive))));
+  let failure: unknown;
+  try {
+    await openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to });
+  } catch (error) {
+    failure = error;
+  }
+  assert.equal(existsSync(to), false, "no output file is left");
+  return failure;
+}
+
+/** One byte changed. A letter or digit becomes another letter, so that base64 stays base64. */
+function withByteChanged(file: Buffer, offset: number) {
+  const byte = file[offset] ?? 0;
+  file[offset] = byte === 0x41 ? 0x42 : /[0-9A-Za-z]/.test(String.fromCharCode(byte)) ? 0x41 : byte ^ 1;
+  return file;
+}
+
+const severalChunks = content(3 * chunk + 100);
+
+for (const [where, offset] of [
+  ["the version line", () => 5],
+  ["the stanza's opening mark", (parts) => parts.stanza],
+  ["the line break after the wrapped file key", (parts) => parts.mark - 1],
+  ["the header's closing mark", (parts) => parts.mark + 1],
+  ["the header's MAC", (parts) => parts.mac + 20],
+  ["the payload's nonce", (parts) => parts.payload + 3],
+  ["the first chunk", (parts) => parts.payload + 16 + 1000],
+  ["a middle chunk", (parts) => parts.payload + 16 + 2 * (chunk + 16) + 50],
+  ["the last byte", () => -1],
+] as [string, Place][]) {
+  test(`a backup archive with one byte changed in ${where} reports a damaged archive and leaves no file`, async (t) => {
+    const { archive, to } = await writtenArchive(t, severalChunks);
+    const failure = await openingChanged(archive, to, (file) => {
+      const at = offset(headerParts(file));
+      return withByteChanged(file, at < 0 ? file.length + at : at);
+    });
+    assert.ok(failure instanceof DamagedBackupArchive, String(failure));
+  });
+}
+
+// The age format authenticates its header with a key that only the stanza gives up. A change inside the stanza that
+// leaves it well formed therefore cannot be told from a recovery key that is not the archive's: both fail to unwrap.
+for (const [where, offset] of [
+  ["type name", (parts) => parts.type + 5],
+  ["ephemeral share", (parts) => parts.share + 20],
+  ["wrapped file key", (parts) => parts.wrappedKey + 20],
+] as [string, Place][]) {
+  test(`a backup archive with one byte changed in its stanza's ${where} reports a wrong recovery key and leaves no file`, async (t) => {
+    const { archive, to } = await writtenArchive(t, severalChunks);
+    const failure = await openingChanged(archive, to, (file) => withByteChanged(file, offset(headerParts(file))));
+    assert.ok(failure instanceof WrongRecoveryKey, String(failure));
+  });
+}
+
+test("a backup archive with any one byte of its header changed never opens and never leaves a file", async (t) => {
+  const { archive, to } = await writtenArchive(t, content(300));
+  const whole = readFileSync(archive);
+  for (let at = 0; at < headerParts(whole).payload; at += 1) {
+    const failure = await openingChanged(archive, to, () => withByteChanged(Buffer.from(whole), at));
+    assert.ok(failure instanceof DamagedBackupArchive || failure instanceof WrongRecoveryKey, `byte ${at}: ${String(failure)}`);
+  }
+});
+
+for (const [where, length] of [
+  ["to nothing", () => 0],
+  ["inside the version line", () => 10],
+  ["inside the stanza", (parts) => parts.wrappedKey + 10],
+  ["inside the header's MAC", (parts) => parts.mac + 10],
+  ["at the end of the header", (parts) => parts.payload],
+  ["inside the payload's nonce", (parts) => parts.payload + 8],
+  ["at the end of the first chunk", (parts) => parts.payload + 16 + chunk + 16],
+  ["inside a middle chunk", (parts) => parts.payload + 16 + chunk + 16 + 700],
+  ["by its last byte", () => -1],
+] as [string, Place][]) {
+  test(`a backup archive cut short ${where} reports a damaged archive and leaves no file`, async (t) => {
+    const { archive, to } = await writtenArchive(t, severalChunks);
+    const failure = await openingChanged(archive, to, (file) => {
+      const end = length(headerParts(file));
+      return file.subarray(0, end < 0 ? file.length + end : end);
+    });
+    assert.ok(failure instanceof DamagedBackupArchive, String(failure));
+  });
+}
+
+test("a backup archive whose gzip stream is cut short or absent inside intact encryption reports a damaged archive and leaves no file", async (t) => {
+  const directory = privateDataDirectory(t);
+  const zipped = gzipSync(content(50_000));
+  const archive = join(directory, "household.age");
+  const to = join(directory, "opened.sqlite3");
+  for (const payload of [zipped.subarray(0, zipped.length - 9), zipped.subarray(0, 5), Buffer.from("not a gzip stream"), Buffer.alloc(0)]) {
+    writeFileSync(archive, await encrypted(payload, specificationPublicKey));
+    await assert.rejects(openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to }), DamagedBackupArchive);
+    assert.equal(existsSync(to), false);
+  }
+});
+
+// The recorded archive: written once by this module and kept, so that a reader that no longer opens it fails here.
+// `npm run record` does not write it again, because no two archives of the same content are the same bytes.
+
+const recordedArchives = new URL("./recorded/archives/", import.meta.url);
+/** A recovery key for tests alone. It protects nothing. */
+const recordedRecoveryKey = "AGE-SECRET-KEY-1VPWNNFSW0MQMY4LCEWRHXU8K4FNNARG9RMTT89DK62PYX70NUARQ9SDJGS";
+
+test("the recorded backup archive, encrypted to the fixed test key, still opens to the recorded content", async (t) => {
+  const to = join(privateDataDirectory(t), "opened");
+  await openBackupArchive({ archive: fileURLToPath(new URL("fixed-test-key.age", recordedArchives)), recoveryKey: recordedRecoveryKey, to });
+  assert.ok(readFileSync(to).equals(readFileSync(new URL("fixed-test-key.content", recordedArchives))));
+});
