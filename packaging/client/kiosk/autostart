@@ -1,0 +1,2 @@
+# Run by labwc when the kiosk session starts: the on-screen keyboard, which shows itself when a text field is focused.
+squeekboard >/dev/null 2>&1 &

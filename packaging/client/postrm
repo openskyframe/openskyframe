@@ -1,0 +1,6 @@
+#!/bin/sh
+# Purging the client deletes what kiosk autostart kept. The kiosk account and its home, which holds the wall
+# display's profile, are kept, so that no later account takes the account's number.
+set -e
+if [ "$1" = purge ]; then rm -rf /var/lib/openskyframe-client; fi
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi

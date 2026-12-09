@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs the packaged client in the kiosk session, and starts it again a moment after it exits, however it exits. Each
+# client runs in a process group of its own, which is ended with it, so that a Firefox left behind by a client that
+# was killed does not hold the client's profile.
+#
+# Usage: /usr/lib/openskyframe-client/kiosk-client [Firefox option...]
+while :; do
+  setsid openskyframe-client "$@" &
+  client=$!
+  wait "$client" || true
+  kill -KILL -- "-$client" 2>/dev/null || true
+  sleep 2
+done
