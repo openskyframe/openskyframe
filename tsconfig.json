@@ -9,6 +9,6 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", ".agents/skills/**/*.ts"],
+  "include": ["src/**/*.ts", "test/**/*.ts", "packaging/**/*.ts", ".agents/skills/**/*.ts"],
   "exclude": ["src/browser/*.worker.ts"]
 }

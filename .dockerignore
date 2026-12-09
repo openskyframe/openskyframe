@@ -1,0 +1,6 @@
+# The build context is the checkout, from which the release tree is assembled. Its .git stays in the context, since
+# assembly reads the commit checked out there. A local household's data and the development tools never enter it.
+node_modules/
+.scratch/
+.openskyframe/
+.claude/
