@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { disconnectedMonthPage } from "../src/month-view.ts";
+import { updateHoldFile } from "../src/updates.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -239,6 +240,10 @@ export async function wallRenderings() {
     };
     await changes("not-permitted", 403);
     await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin);
+    // Each refused again while an update hold is in place, as one is between preparing and ending an update.
+    writeFileSync(join(directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+    await changes("paused", 503);
+    rmSync(join(directory, updateHoldFile));
     await changes("applied", 200);
     return { pages, replies, changeReplies };
   } finally {

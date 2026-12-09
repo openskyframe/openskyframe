@@ -10,7 +10,7 @@ import {
 } from "./series-fixture.ts";
 
 const noSuchEvent = "00000000-0000-4000-8000-000000000000";
-const statusOf = { applied: 200, invalid: 400, stale: 409, missing: 404, "not-permitted": 403 };
+const statusOf = { applied: 200, invalid: 400, stale: 409, missing: 404, "not-permitted": 403, paused: 503 };
 const titleNeeded = "Enter a title and keep the event details within the field limits.";
 const receipt = (month: string) => new RegExp(`^/wall/calendar\\?month=${month}&saved=[0-9a-f-]{36}$`);
 

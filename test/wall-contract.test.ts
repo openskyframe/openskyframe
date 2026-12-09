@@ -62,7 +62,7 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
   // The wire names: `outcome` first, then what that outcome carries. A deletion has nothing to validate.
   const keys = {
     applied: ["outcome", "location"], invalid: ["outcome", "message"], stale: ["outcome", "message", "currentEventHtml", "revision"],
-    missing: ["outcome"], "not-permitted": ["outcome"],
+    missing: ["outcome"], "not-permitted": ["outcome"], paused: ["outcome", "message"],
   };
   assert.deepEqual(Object.keys(keys).sort(), Object.keys(changeReplyStatus).sort());
   const outcomes = Object.keys(keys) as (keyof typeof keys)[];

@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -98,6 +98,28 @@ CREATE TABLE backup_manifest (
       made_at INTEGER NOT NULL,
       kind TEXT NOT NULL CHECK (kind IN ('scheduled', 'on-demand', 'pre-update')),
       key_fingerprint TEXT NOT NULL
+    ) STRICT;
+
+CREATE TABLE update_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      outcome TEXT NOT NULL CHECK (outcome IN ('not-started', 'completed', 'rolled-back')),
+      from_version TEXT NOT NULL,
+      from_schema_version INTEGER NOT NULL,
+      to_version TEXT,
+      to_schema_version INTEGER,
+      held_at INTEGER,
+      recorded_at INTEGER NOT NULL,
+      reason TEXT,
+      backup_failure_reason TEXT CHECK (backup_failure_reason IN (
+        'not-set-up', 'destination-unavailable', 'destination-not-confirmed', 'destination-not-writable',
+        'copy-failed-integrity-check', 'archive-not-verified', 'interrupted'
+      )),
+      CHECK ((outcome = 'completed') = (reason IS NULL)),
+      CHECK (outcome <> 'not-started' OR reason IN (
+        'not-enough-free-space', 'database-failed-integrity-check', 'pre-update-backup-failed', 'rollback-copy-not-written',
+        'hold-not-written'
+      )),
+      CHECK ((reason IS 'pre-update-backup-failed') = (backup_failure_reason IS NOT NULL))
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

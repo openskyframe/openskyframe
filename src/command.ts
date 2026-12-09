@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
 import { healthPath, type HealthReply } from "./health.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
+import { updateEndingCommands, updateNotStartedReasons } from "./updates.ts";
 
 export interface CommandOptions {
   /**
@@ -21,6 +22,8 @@ export interface CommandOptions {
   prompt?: Writable;
   /** The settings a command reads, as the server reads them: the environment when run from a shell. */
   environment?: Record<string, string | undefined>;
+  /** The free space at a path, in bytes, for preparing an update. A test brings its own to stand in for a full disk. */
+  freeSpace?: (path: string) => number;
 }
 
 export interface CommandResult {
@@ -35,7 +38,8 @@ type Command = (args: readonly string[], options: CommandOptions) => Promise<Com
 /** How each subcommand is used, in the one usage line every misuse is answered with. */
 const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "health [--expect-version <version>] [--expect-schema-version <number>] [--wait <seconds>]; "
-  + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input.";
+  + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
+  + "prepare-update, with the server stopped.";
 
 /** A failure the command reports as its one-line reason. Waiting longer would not change it. */
 class CommandFailure extends Error {}
@@ -242,9 +246,44 @@ const openArchive: Command = async (args, options) => {
   return { status: 0, output: `The backup archive was opened. The household database it holds is in ${to}.` };
 };
 
+/**
+ * Prepares an update with the server stopped, run with the version being left: the pre-update backup, the rollback
+ * copy and the update hold. On failure the reason the update was not started is recorded for administration too.
+ */
+const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const [{ prepareUpdate }, { backupFailureReasons }] = await Promise.all([import("./update-preparation.ts"), import("./backups.ts")]);
+  let prepared;
+  try {
+    prepared = await prepareUpdate({ directory, freeSpace });
+  } catch {
+    return { status: 1, output: "The update could not be prepared: the household database could not be opened. Nothing was changed." };
+  }
+  if (prepared.outcome === "refused") {
+    const why = {
+      "no-household": "There is no household database in the data directory.",
+      "server-running": "A server is using the data directory. Stop it before preparing an update.",
+      "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before preparing another.`,
+    }[prepared.why];
+    return { status: 1, output: `${why} Nothing was changed.` };
+  }
+  if (prepared.outcome === "not-started") {
+    const backupReason = prepared.backupFailureReason ? ` ${backupFailureReasons[prepared.backupFailureReason]}` : "";
+    return { status: 1, output: `The update was not started. ${updateNotStartedReasons[prepared.reason]}${backupReason}` };
+  }
+  return {
+    status: 0,
+    output: `The update is prepared: the pre-update backup ${prepared.archive} was written, the rollback copy kept and the update hold placed `
+      + `for version ${prepared.hold.version} at schema version ${prepared.hold.schemaVersion}.`,
+  };
+};
+
 const commands: Record<string, Command> = {
   health,
   "open-archive": openArchive,
+  "prepare-update": prepareUpdateCommand,
 };
 
 /** Runs one subcommand: its name first among the arguments, then its own arguments. */

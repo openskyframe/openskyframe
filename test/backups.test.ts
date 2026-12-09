@@ -438,9 +438,15 @@ const recordedRecoveryKey = "AGE-SECRET-KEY-1GFPYYSJZGFPYYSJZGFPYYSJZGFPYYSJZGFP
 /** The seeded household's archive, opened with the recovery key, as it was recorded before each table declared its credentials. */
 const recordedArchive = new URL("./recorded/archives/seeded-household.sql", import.meta.url);
 
-/** A row of an archive with the archive's own time and version, and the start of the run that made it, written as the recording writes them. */
+/** The schema version the seeded household's archive was recorded at, before later migrations raised it. */
+const recordedSchemaVersion = 2;
+
+/**
+ * A row of an archive with the archive's own time, application version and schema version, and the start of the run
+ * that made it, written as the recording writes them.
+ */
 function asRecorded(table: string, row: Record<string, unknown>) {
-  if (table === "backup_manifest") return { ...row, made_at: 0, application_version: "recorded" };
+  if (table === "backup_manifest") return { ...row, made_at: 0, application_version: "recorded", schema_version: recordedSchemaVersion };
   if (table === "backup_runs" && row.outcome === "running") return { ...row, started_at: 0 };
   return row;
 }
@@ -465,6 +471,7 @@ test("the archive of a household seeded with a paired wall display, a pending pa
     assert.deepEqual(archivedRows, rowsOf(recorded, table), table);
   }
 
+  assert.equal(archived.prepare("SELECT schema_version FROM backup_manifest").get()?.schema_version, householdMigrations.length);
   assert.deepEqual(rowsOf(archived, "wall_display"), []);
   withDatabase(household.directory, (live) => {
     const displays = live.prepare("SELECT credential_hash, pairing_code FROM wall_display ORDER BY id").all();

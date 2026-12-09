@@ -12,6 +12,8 @@
  * the form must carry next.
  * `missing`: there is no such event or occurrence.
  * `not-permitted`: the calendar is read-only, event details are restricted, or the wall display is not paired.
+ * `paused`: the household is being updated, and changes are paused. `message` says so; the draft is kept to be
+ * saved again shortly.
  * Nothing is stored unless the outcome is `applied`.
  */
 export type ChangeReply =
@@ -19,12 +21,13 @@ export type ChangeReply =
   | { outcome: "invalid"; message: string }
   | { outcome: "stale"; message: string; currentEventHtml: string; revision: string }
   | { outcome: "missing" }
-  | { outcome: "not-permitted" };
+  | { outcome: "not-permitted" }
+  | { outcome: "paused"; message: string };
 
 export type ChangeOutcome = ChangeReply["outcome"];
 
 /** The status each outcome is sent with: the one a page for the same case has. */
-export const changeReplyStatus = { applied: 200, invalid: 400, stale: 409, missing: 404, "not-permitted": 403 } as const;
+export const changeReplyStatus = { applied: 200, invalid: 400, stale: 409, missing: 404, "not-permitted": 403, paused: 503 } as const;
 
 /**
  * The keys each outcome carries beside `outcome`, every one of them a string. They are checked against the type:
@@ -36,6 +39,7 @@ const changeReplyKeys = {
   stale: { message: true, currentEventHtml: true, revision: true },
   missing: {},
   "not-permitted": {},
+  paused: { message: true },
 } satisfies { [Outcome in ChangeOutcome]: Record<Exclude<keyof Extract<ChangeReply, { outcome: Outcome }>, "outcome">, true> };
 
 /** Reads the body of a reply to a change. Undefined when it is not the declared shape. */
