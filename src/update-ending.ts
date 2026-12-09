@@ -22,6 +22,8 @@ export interface UpdateCompletionOptions {
   directory: string;
   /** The migrations of the installed version. A test brings its own to stand in for a later build. */
   migrations?: readonly Migration[];
+  /** The version installed. A test brings its own to stand in for a later build. */
+  version?: string;
   now?: () => number;
   /** Called after each step. A test throws from it to stand in for a power cut there. */
   interrupt?: (step: UpdateEndingStep) => void;
@@ -52,7 +54,9 @@ function schemaVersionOf(database: DatabaseSync) {
  * removed, the hold last, so that an interrupted completion is still an unfinished update, and running it again
  * finishes it without recording it twice.
  */
-export function completeUpdate({ directory, migrations = householdMigrations, now = Date.now, interrupt }: UpdateCompletionOptions): UpdateCompletion {
+export function completeUpdate({
+  directory, migrations = householdMigrations, version = applicationVersion, now = Date.now, interrupt,
+}: UpdateCompletionOptions): UpdateCompletion {
   const read = readUpdateHold(directory);
   if (!read) return { outcome: "refused", why: "no-update" };
   const hold = completeHold(read);
@@ -70,7 +74,7 @@ export function completeUpdate({ directory, migrations = householdMigrations, no
     const expected = migrations.at(-1)?.number ?? 0;
     if (schemaVersion !== expected) return { outcome: "refused", why: "schema-version-differs", schemaVersion, expected };
     const records = prepareUpdateRecords(database);
-    to = { version: applicationVersion, schemaVersion };
+    to = { version, schemaVersion };
     if (records.endingOf(hold) !== "completed") records.recordCompleted({ version: hold.version, schemaVersion: hold.schemaVersion }, to, hold.heldAt, now());
   } finally {
     database.close();

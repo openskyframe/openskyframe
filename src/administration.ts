@@ -239,6 +239,8 @@ interface AdministrationOptions {
    * whose migration fails.
    */
   migrations?: readonly Migration[];
+  /** The version this build reports. A test brings its own to stand in for another build. */
+  version?: string;
   /** The commit this build was made from, when the deployment supplied it. */
   buildIdentity?: string;
   /**
@@ -255,7 +257,7 @@ interface AdministrationOptions {
 
 export function openAdministration({
   directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
-  buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
+  version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   const releaseDataDirectory = lockDataDirectory(directory);
@@ -350,6 +352,7 @@ export function openAdministration({
   ) {
     return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
       ...options,
+      version,
       backups: backupsSection(backupsState(), household.timezone, backupNotice),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
     }), status);
@@ -1225,7 +1228,7 @@ export function openAdministration({
    * holds no household data, no path and no count, and it does not say why the database could not be read.
    */
   function health() {
-    const reply: HealthReply = { status: "failing", version: applicationVersion, buildIdentity, writes: "accepted", backups: "not-set-up" };
+    const reply: HealthReply = { status: "failing", version, buildIdentity, writes: "accepted", backups: "not-set-up" };
     try {
       reply.writes = store.writesPaused() ? "paused" : "accepted";
       reply.backups = !store.backups.publicKey() ? "not-set-up" : store.backups.latestRun()?.outcome === "failed" ? "failing" : "working";
