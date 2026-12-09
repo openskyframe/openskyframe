@@ -10,6 +10,7 @@
 set -euo pipefail
 client=$1 repo=$2 out=$3
 mkdir -p "$out"
+chmod 0777 "$out"
 log() { printf '\n=== %s: %s\n' "$(date -u +%T)" "$*"; }
 export DEBIAN_FRONTEND=noninteractive
 
@@ -82,9 +83,10 @@ JS
       client_proc=python3
       launch=(env GDK_BACKEND=wayland WRAPPER_DATA="$data" python3 "$home/webview.py" "$url")
     else
-      cog --help-all 2>&1 | sed -n '1,80p' || true
+      cog --help 2>&1 | sed -n '/Application Options/,$p' || true
+      cog --cookie-jar=help 2>&1 || true
       client_proc=cog
-      launch=(env XDG_DATA_HOME="$data/share" XDG_CACHE_HOME="$data/cache" COG_PLATFORM_WL_VIEW_FULLSCREEN=1 cog --platform=wl "$url")
+      launch=(env XDG_DATA_HOME="$data/share" XDG_CACHE_HOME="$data/cache" COG_PLATFORM_WL_VIEW_FULLSCREEN=1 cog --platform=wl --cookie-store=always --cookie-jar="sqlite:$data/cookies.sqlite" "$url")
     fi ;;
   electron)
     # Chromium on Linux reads locally added authorities from the user's NSS store.
