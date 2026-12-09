@@ -394,12 +394,12 @@ function headerParts(file: Buffer) {
 type Place = (parts: ReturnType<typeof headerParts>) => number;
 
 /** Opens a changed copy of an archive and gives the error, having checked that no file was left. */
-async function openingChanged(archive: string, to: string, change: (file: Buffer) => Buffer) {
+async function openingChanged(archive: string, to: string, change: (file: Buffer) => Buffer, recoveryKey = specificationRecoveryKey) {
   writeFileSync(archive, change(Buffer.from(readFileSync(archive))));
   const before = readdirSync(dirname(to)).sort();
   let failure: unknown;
   try {
-    await openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to });
+    await openBackupArchive({ archive, recoveryKey, to });
   } catch (error) {
     failure = error;
   }
@@ -408,10 +408,13 @@ async function openingChanged(archive: string, to: string, change: (file: Buffer
   return failure;
 }
 
-/** One byte changed. A letter or digit becomes another letter, so that base64 stays base64. */
+/**
+ * One byte changed. A base64 character, "+" and "/" among them, becomes another letter, so that base64 stays base64;
+ * any other byte has its lowest bit flipped.
+ */
 function withByteChanged(file: Buffer, offset: number) {
   const byte = file[offset] ?? 0;
-  file[offset] = byte === 0x41 ? 0x42 : /[0-9A-Za-z]/.test(String.fromCharCode(byte)) ? 0x41 : byte ^ 1;
+  file[offset] = byte === 0x41 ? 0x42 : /[0-9A-Za-z+/]/.test(String.fromCharCode(byte)) ? 0x41 : byte ^ 1;
   return file;
 }
 
@@ -506,6 +509,26 @@ test("the recorded backup archive, encrypted to the fixed test key, still opens 
   await openBackupArchive({ archive: fileURLToPath(new URL("fixed-test-key.age", recordedArchives)), recoveryKey: recordedRecoveryKey, to });
   assert.ok(readFileSync(to).equals(readFileSync(new URL("fixed-test-key.content", recordedArchives))));
 });
+
+// A fresh archive's stanza holds random base64, so only some runs meet a "+" or "/" there. The recorded archive's
+// ephemeral share holds a "/" and its wrapped file key a "+", so a change to each is tried on every run.
+for (const [where, character, offset] of [
+  ["ephemeral share", "/", (parts) => parts.share],
+  ["wrapped file key", "+", (parts) => parts.wrappedKey],
+] as [string, string, Place][]) {
+  test(`the recorded backup archive with the "${character}" in its stanza's ${where} changed reports a wrong recovery key and leaves no file`, async (t) => {
+    const directory = privateDataDirectory(t);
+    const archive = join(directory, "household.age");
+    writeFileSync(archive, readFileSync(new URL("fixed-test-key.age", recordedArchives)));
+    const failure = await openingChanged(archive, join(directory, "opened.sqlite3"), (file) => {
+      const start = offset(headerParts(file));
+      const at = file.indexOf(character, start);
+      assert.ok(at >= 0 && at < file.indexOf("\n", start), `a "${character}" in the ${where}`);
+      return withByteChanged(file, at);
+    }, recordedRecoveryKey);
+    assert.ok(failure instanceof WrongRecoveryKey, String(failure));
+  });
+}
 
 /**
  * What a backup archive's header gives up to the recovery key that opens it, found here apart from the module: the
