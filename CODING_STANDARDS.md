@@ -26,6 +26,10 @@ A refactor keeps every name the browser or stored data sees: query parameters, J
 
 Every acceptance criterion in the ticket has a test asserting the observable the criterion names, at the moment it names. A criterion covered only by an indirect or later assertion is partial. Example: the criterion says the draft stays in the open editor when LAN access is lost; a test that only reads the field value after reconnect passes with the draft hidden, so it covers the criterion partially.
 
+## Random test input
+
+A test that builds random input also pins its boundary cases deterministically, such as every character class the input can contain, or names the generated input in its failure message. Example breach: a random password that only sometimes contains a space, with a failure that does not show the password.
+
 ## Adapter fidelity
 
 When a change handles something the browser can do to the wall display's connection module (a failure, an event, an ordering), an in-memory adapter (`src/browser/wall-connection-memory.ts`) can produce it and a fast test uses it. A branch in `src/browser/wall-connection*.ts` that no in-memory adapter can reach is a finding. Example breach: handling for a storage event with a null key, shown only by a Firefox test.
@@ -42,3 +46,4 @@ A behaviour is tested at its seam:
 - The backup archive format: `src/backup-archive.ts` against the age format's published test vectors (`test/recorded/age-vectors/`), one recorded archive (`test/recorded/archives/fixed-test-key.age`) and by writing and reading back, in `test/backup-archive.test.ts`. It is the one module tested below the handler, because a stock tool opening an archive is a property of the bytes. The same folder also holds `seeded-household.sql`, the decrypted contents of a seeded household's archive recorded once before credentials were declared table by table; `test/backups.test.ts` compares a new backup's tables and columns with it, and it is never re-recorded. It also holds `schema-version-2.sqlite3.gz.age`, an archive of the recorded household as a server at schema version 2 wrote it, which `test/restore.test.ts` restores; it is never re-recorded either.
 - The command-line entry point: `runCommand` (`src/command.ts`) with arguments, the settings read from the environment and an input stream, in `test/command.test.ts` or in the test file of the feature the command belongs to, such as `test/restore.test.ts` for `restore`. A test-only hook a command needs, such as the interruption of ending an update, is a `CommandOptions` field, so that the test still drives the command through `runCommand`.
 - What a browser alone proves: Firefox, in `test/browser/`.
+- How the source is written (errors recognised by their message text, the system clock read outside its allowlist, the data directory's file names spelled outside their declarations, terms the glossary avoids): `test/source-contract.test.ts`, which reads `src/`. A new allowlist entry there gives a reason worth accepting.

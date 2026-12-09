@@ -1,0 +1,260 @@
+// Rules about how the source is written that a reviewer would otherwise have to catch by eye: how an error is
+// recognised, where the system clock is read, where the data directory's file names are spelled, and which words
+// the glossary says to avoid. Each test reads src/ and names the file and line of each breach.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const source = new URL("../src/", import.meta.url);
+
+function sourceFiles() {
+  return (readdirSync(source, { recursive: true }) as string[])
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts"))
+    .sort();
+}
+
+function read(file: string) {
+  return readFileSync(new URL(file, source), "utf8");
+}
+
+/** A comment, or the text of a string or of a template literal outside its `${}` expressions. */
+interface Segment { kind: "comment" | "string"; start: number; text: string }
+
+// Words after which a slash starts a regular expression rather than a division.
+const beforeExpression = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+
+/**
+ * The comments and string texts of TypeScript source. Enough of a lexer for this source: it knows comments,
+ * quoted strings, template literals with nested expressions, and regular expression literals.
+ */
+function segments(text: string): Segment[] {
+  const found: Segment[] = [];
+  // For each open brace, whether it opened a template literal's expression.
+  const braces: boolean[] = [];
+  let previous = ""; // the last token of code: a punctuation character or a word
+  let i = 0;
+
+  function templateText(from: number) {
+    let j = from;
+    while (j < text.length && text[j] !== "`" && !(text[j] === "$" && text[j + 1] === "{")) j += text[j] === "\\" ? 2 : 1;
+    found.push({ kind: "string", start: from, text: text.slice(from, j) });
+    if (text[j] === "`") {
+      previous = "`";
+      return j + 1;
+    }
+    braces.push(true);
+    previous = "{";
+    return j + 2;
+  }
+
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i) === -1 ? text.length : text.indexOf("\n", i);
+      found.push({ kind: "comment", start: i, text: text.slice(i, end) });
+      i = end;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2) + 2;
+      found.push({ kind: "comment", start: i, text: text.slice(i, end) });
+      i = end;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (text[j] !== c) j += text[j] === "\\" ? 2 : 1;
+      found.push({ kind: "string", start: i + 1, text: text.slice(i + 1, j) });
+      previous = c;
+      i = j + 1;
+    } else if (c === "`") {
+      i = templateText(i + 1);
+    } else if (c === "}" && braces.at(-1)) {
+      braces.pop();
+      i = templateText(i + 1);
+    } else if (c === "/" && (/^[^\w$)\]}`'"]?$/.test(previous) || beforeExpression.has(previous))) {
+      let j = i + 1;
+      let inClass = false;
+      while (inClass || text[j] !== "/") {
+        if (text[j] === "\\") j++;
+        else if (text[j] === "[") inClass = true;
+        else if (text[j] === "]") inClass = false;
+        j++;
+      }
+      i = j + 1;
+      while (/[a-z]/.test(text[i] ?? "")) i++;
+      previous = "/";
+    } else if (/[\w$]/.test(c)) {
+      const word = /^[\w$]+/.exec(text.slice(i))![0];
+      previous = word;
+      i += word.length;
+    } else {
+      if (c === "{") braces.push(false);
+      if (c === "}") braces.pop();
+      if (!/\s/.test(c)) previous = c;
+      i++;
+    }
+  }
+  return found;
+}
+
+/** The source with the segments of the kinds given blanked out, so that offsets and lines stay where they were. */
+function without(text: string, kinds: readonly Segment["kind"][]) {
+  let blanked = text;
+  for (const segment of segments(text).filter(({ kind }) => kinds.includes(kind))) {
+    blanked = blanked.slice(0, segment.start) + segment.text.replace(/[^\n]/g, " ") + blanked.slice(segment.start + segment.text.length);
+  }
+  return blanked;
+}
+
+function lineAt(text: string, offset: number) {
+  return text.slice(0, offset).split("\n").length;
+}
+
+/**
+ * Each match of a pattern in a file with the segments of the kinds given blanked out, as "file:line: match", the
+ * match quoted from the file as written.
+ */
+function matches(file: string, blanking: readonly Segment["kind"][], pattern: RegExp) {
+  const text = read(file);
+  return [...without(text, blanking).matchAll(pattern)]
+    .map((match) => `${file}:${lineAt(text, match.index)}: ${text.slice(match.index, match.index + match[0].length).trim()}`);
+}
+
+test("the source lexer finds comments, strings and template text, and steps over regular expressions", () => {
+  const sample = [
+    "const a = /[\"/]+\\//g.test(x) ? 'one' : \"two\"; // a comment",
+    "const b = `three ${c ? `four ${d}` : { e: \"five\" }.e} six`;",
+    "/* seven */ const f = g / h / i;",
+  ].join("\n");
+
+  assert.deepEqual(segments(sample).map(({ kind, text }) => `${kind}: ${text}`), [
+    "string: one", "string: two", "comment: // a comment",
+    "string: three ", "string: four ", "string: ", "string: five", "string:  six",
+    "comment: /* seven */",
+  ]);
+  assert.equal(without(sample, ["comment", "string"]).split("\n").length, 3);
+});
+
+// Recognising an error by its message text breaks when the wording changes: an error is recognised by its class
+// or its code. Any test of a message's text counts, not only equality: includes, startsWith, endsWith, a match
+// against a pattern, and a pattern's test of it.
+const messageText = new RegExp([
+  String.raw`\.message\s*[!=]==?\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s;,)&|]*)`,
+  String.raw`[!=]==?\s*[\w$.?]+\.message\b`,
+  String.raw`\.message\??\.(?:includes|startsWith|endsWith|match|matchAll|search|indexOf|localeCompare)\(`,
+  String.raw`\.test\([\w$.?]+\.message\)`,
+].join("|"), "g");
+// A comparison of a message that is not an error's, with why it is not.
+const notAnErrorsMessage: Record<string, string[]> = {
+  // The wall display's status line: hidden when there is no text to show.
+  "browser/wall-connection-browser.ts": ['.message === ""'],
+};
+
+test("no error is recognised by its message text", () => {
+  const files = sourceFiles();
+  assert.ok(files.includes("command.ts"), "The source was not found");
+
+  const found = files.flatMap((file) => matches(file, ["comment", "string"], messageText)
+    .filter((breach) => !notAnErrorsMessage[file]?.some((allowed) => breach.endsWith(`: ${allowed}`))));
+
+  assert.deepEqual(found, []);
+});
+
+// Reading the system clock: Date.now() or a Date made with no arguments.
+const systemClock = /\bDate\.now\(\s*\)|\bnew\s+Date\b(?:\(\s*\)|(?!\s*\())/g;
+// The only source that reads the system clock itself, each with why. Everything else is given `now`, which a test
+// can set; where `now` defaults to the system clock it is written `now = systemClock` or `now = Date.now`, which
+// do not call it.
+const readsSystemClock: Record<string, string> = {
+  "system-clock.ts": "the system clock itself, the server's `now` when nothing brings its own",
+  "part-written-file.ts": "compares the system clock with a file's modification time, which the system clock gave it",
+  "command.ts": "the health command's deadline, kept by the real timer it waits on",
+  "browser/wall-connection-browser.ts": "the wall display's browser adapter: the clock it hands the connection module",
+};
+
+test("the system clock is read only where a clock is brought in or the wall clock itself is meant", () => {
+  const uses = (file: string) => matches(file, ["comment", "string"], systemClock);
+  for (const file of Object.keys(readsSystemClock)) assert.notDeepEqual(uses(file), [], `${file} was expected to read the system clock`);
+
+  const found = sourceFiles().filter((file) => !(file in readsSystemClock)).flatMap(uses);
+
+  assert.deepEqual(found, []);
+});
+
+// The data directory's file names, each spelled once, in the module that declares it.
+const declaredFileNames: Record<string, string> = { "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts" };
+
+test("the household database's and the server lock's file names are spelled only where they are declared", () => {
+  const files = sourceFiles();
+  const found = Object.entries(declaredFileNames).flatMap(([name, declaration]) => {
+    const pattern = new RegExp(name.replaceAll(".", String.raw`\.`), "g");
+    const spelled = (file: string) => matches(file, ["comment"], pattern);
+    assert.equal(spelled(declaration).length, 1, `${declaration} was expected to declare ${name}`);
+    return files.filter((file) => file !== declaration).flatMap(spelled);
+  });
+
+  assert.deepEqual(found, []);
+});
+
+/**
+ * The terms GLOSSARY.md lists after _Avoid_. A term that any entry qualifies, with a parenthesis, a following
+ * "which" or "on its own", is avoided only in one sense and right in another (a snapshot, a backup, a schedule),
+ * so it is left to review; a following "because" gives a reason and names no term.
+ */
+function avoidedTerms() {
+  const glossary = readFileSync(new URL("../GLOSSARY.md", import.meta.url), "utf8");
+  const terms = new Set<string>();
+  const qualified = new Set<string>();
+  for (const [, list] of glossary.matchAll(/^_Avoid_:\s*(.+)$/gm)) {
+    const pieces = list.replace(/\([^)]*\)/g, "(…)").split(/[,;]/).map((piece) => piece.trim());
+    pieces.forEach((piece, index) => {
+      if (/^(?:which|because)\b/.test(piece)) return;
+      const term = piece.replace(/\(…\)| on its own$/g, "").trim().toLowerCase();
+      const inOneSense = piece.includes("(…)") || piece.endsWith(" on its own") || /^which\b/.test(pieces[index + 1] ?? "");
+      (inOneSense ? qualified : terms).add(term);
+    });
+  }
+  return [...terms].filter((term) => !qualified.has(term));
+}
+
+// A word that the glossary avoids, used in another sense, with that sense. The phrase is matched case-insensitively
+// within the comment or string that holds the word.
+const otherSenses: { phrase: string; sense: string }[] = [
+  { phrase: "only its owner", sense: "a file's owner, in its permissions" },
+  { phrase: 'target="_blank"', sense: "an HTML attribute" },
+  { phrase: "a passphrase's scrypt stanza", sense: "the age format's own term for what OpenSkyframe never uses" },
+  { phrase: "Node tests import it", sense: "a JavaScript import" },
+  { phrase: "Node code does not import it", sense: "a JavaScript import" },
+  { phrase: "write it as import type", sense: "a JavaScript import, in the browser script linker's refusals" },
+  { phrase: "an import cannot be renamed", sense: "a JavaScript import, in the browser script linker's refusals" },
+  { phrase: "does not export a value", sense: "a JavaScript export, in the browser script linker's refusals" },
+  { phrase: "Write import { a, b }", sense: "a JavaScript import, in the browser script linker's refusals" },
+  { phrase: "or export before", sense: "a JavaScript export, in the browser script linker's refusals" },
+];
+
+test("no comment or user-visible string in the source uses a term the glossary says to avoid", () => {
+  const terms = avoidedTerms();
+  assert.ok(terms.includes("admin") && terms.includes("maintenance mode") && terms.includes("lockout"), "The glossary's avoided terms were not found");
+  assert.ok(!terms.includes("snapshot") && !terms.includes("backup") && !terms.includes("schedule"), "A term avoided only in one sense was taken");
+
+  // Whole words, case-insensitively. A word joined to a path, a file name, an identifier, a hyphenated name or a
+  // backquoted code name is part of a name, not prose: "/admin", "__Host-openskyframe-admin", "owner-only", `import`.
+  const notProse = String.raw`[\w$\-/.\x60]`;
+  const avoided = new RegExp(String.raw`(?<!${notProse})(?:${terms.map((term) => term.replace(/[-.]/g, "\\$&").replace(/ /g, String.raw`(?:\s|\*|//)+`)).join("|")})(?!${notProse})`, "gi");
+  const usedSenses = new Set<string>();
+
+  const found = sourceFiles().flatMap((file) => {
+    const text = read(file);
+    return segments(text).flatMap((segment) => [...segment.text.matchAll(avoided)].flatMap((match) => {
+      const at = match.index;
+      const sense = otherSenses.find(({ phrase }) => [...segment.text.matchAll(new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"))]
+        .some((use) => use.index <= at && at < use.index + use[0].length));
+      if (sense) {
+        usedSenses.add(sense.phrase);
+        return [];
+      }
+      return [`${file}:${lineAt(text, segment.start + at)}: ${match[0]}`];
+    }));
+  });
+
+  assert.deepEqual(found, []);
+  assert.deepEqual(otherSenses.map(({ phrase }) => phrase).filter((phrase) => !usedSenses.has(phrase)), [], "An allowed sense no longer occurs");
+});
