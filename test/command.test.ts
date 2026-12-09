@@ -14,8 +14,10 @@ import { backupPublicKey, generateRecoveryKey, writeBackupArchive } from "../src
 import { runCommand } from "../src/command.ts";
 import { householdMigrations } from "../src/household-migrations.ts";
 import { startAdministrationServer } from "../src/server.ts";
+import { operationalLog } from "../src/operational-log.ts";
 import { databaseFile, privateDataDirectory } from "./recorded-household.ts";
 import { testCertificates } from "./test-certificates.ts";
+import { destination, destinationFiles, opened, prepare, stoppedHousehold } from "./update-household.ts";
 
 const manifest: { version: string } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const host = "127.0.0.1";
@@ -297,4 +299,81 @@ test("the command run as a program opens an archive from standard input and exit
   assert.ok(readFileSync(to).equals(database));
   assert.ok(!(opened.stdout + opened.stderr + refused.stderr).includes(recoveryKey));
   assert.ok(!(refused.stdout + refused.stderr).includes(another));
+});
+
+/** Runs back-up-now on a data directory, and keeps the lines of the operational log it writes, without their times. */
+async function backUpNow(directory: string, args: string[] = []) {
+  const lines: string[] = [];
+  const result = await runCommand(["back-up-now", ...args], {
+    environment: { OPENSKYFRAME_DATA_DIR: directory }, log: operationalLog((line) => lines.push(line.replace(/^\S+ /, ""))),
+  });
+  return { ...result, backupLines: lines.filter((line) => line.startsWith("step=backup ")) };
+}
+
+/** The administration page of the household in a data directory, read from the application opened on it. */
+async function administrationOf(t: TestContext, directory: string) {
+  const household = opened(t, directory);
+  const page = await (await household.send("/admin", await household.signIn())).text();
+  household.close();
+  return page;
+}
+
+test("back-up-now with no server holding the data directory writes an owner-only on-demand archive to the backup destination, records the run and writes the log line as Back up now in administration does, and exits zero naming the archive", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+
+  const result = await backUpNow(directory);
+
+  assert.equal(result.status, 0, result.output);
+  const name = result.output.match(/^The backup archive (openskyframe-on-demand-\S+\.sqlite3\.gz\.age) was written to the backup destination\.$/)?.[1];
+  assert.ok(name, result.output);
+  assert.deepEqual(destinationFiles(directory), [name]);
+  assert.equal(statSync(join(destination(directory), name)).mode & 0o777, 0o600);
+  assert.deepEqual(result.backupLines, ["step=backup outcome=succeeded kind=on-demand"]);
+  const page = await administrationOf(t, directory);
+  assert.ok(page.includes(`<span class="archive-name">${name}</span>`), "Expected administration to list the archive");
+  assert.match(page, /The last successful backup was written at/);
+});
+
+test("back-up-now while a server holds the data directory refuses with one line pointing to Back up now in administration, exits 1, and writes nothing", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const running = opened(t, directory);
+
+  const result = await backUpNow(directory);
+
+  assert.equal(result.status, 1);
+  assert.equal(result.output, "A server is using the data directory. Use Back up now in the Backups section of administration instead. Nothing was written.");
+  assert.deepEqual(destinationFiles(directory), []);
+  assert.deepEqual(result.backupLines, []);
+  running.close();
+});
+
+test("back-up-now before backups are set up refuses with the not set up reason, exits 1, writes no file, and records and logs the failed run as Back up now in administration does", async (t) => {
+  const { directory } = await stoppedHousehold(t, { backups: false });
+
+  const result = await backUpNow(directory);
+
+  assert.equal(result.status, 1);
+  assert.equal(result.output, "The backup was not written. Backups are not set up.");
+  assert.deepEqual(destinationFiles(directory), []);
+  assert.deepEqual(result.backupLines, ["step=backup outcome=failed kind=on-demand reason=not-set-up"]);
+  assert.match(await administrationOf(t, directory), /failed\. Backups are not set up\./);
+});
+
+test("back-up-now refuses, changing nothing, with no household database in the data directory and while an update is unfinished, and says how it is used when given arguments", async (t) => {
+  const empty = privateDataDirectory(t);
+  const { directory } = await stoppedHousehold(t);
+  assert.equal((await prepare(directory)).status, 0);
+  const before = destinationFiles(directory);
+
+  const noHousehold = await backUpNow(empty);
+  const unfinished = await backUpNow(directory);
+  const misused = await backUpNow(directory, ["--now"]);
+
+  assert.deepEqual([noHousehold.status, noHousehold.output], [1, "There is no household database in the data directory. Nothing was written."]);
+  assert.deepEqual(readdirSync(empty), []);
+  assert.deepEqual([unfinished.status, unfinished.output],
+    [1, "An update is unfinished. End it with complete-update or roll-back-update before backing up. Nothing was written."]);
+  assert.deepEqual(destinationFiles(directory), before);
+  assert.equal(misused.status, 2);
+  assert.match(misused.output, /back-up-now/);
 });

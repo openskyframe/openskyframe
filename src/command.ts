@@ -78,6 +78,7 @@ const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "diagnostics, which prints the diagnostics report without a running server; "
   + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
   + `restore <backup archive> [${replaceHouseholdFlag}], with the server stopped and the recovery key asked for at the prompt or read from standard input; `
+  + "back-up-now, which writes an on-demand backup archive to the backup destination with the server stopped; "
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
   + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped; `
@@ -407,6 +408,31 @@ const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace
   };
 };
 
+/**
+ * Writes an on-demand backup archive to the backup destination with no server running, as "Back up now" in
+ * administration does: the same checks, the same record of the run and the same log line.
+ */
+const backUpNowCommand: Command = async (args, { environment = {}, migrations, credentials = [], log = noOperationalLog }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory, backupDestination } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const [{ backUpOnDemand }, { backupFailureReasons }] = await Promise.all([import("./on-demand-backup.ts"), import("./backups.ts")]);
+  let run;
+  try {
+    run = await backUpOnDemand({ directory, backupDestination, migrations, credentials, log });
+  } catch {
+    return { status: 1, output: "The backup was not written: the household database could not be opened." };
+  }
+  if (run.outcome === "succeeded") return { status: 0, output: `The backup archive ${run.name} was written to the backup destination.` };
+  if (run.outcome === "failed") return { status: 1, output: `The backup was not written. ${backupFailureReasons[run.reason]}` };
+  const why = {
+    "no-household": "There is no household database in the data directory.",
+    "server-running": "A server is using the data directory. Use Back up now in the Backups section of administration instead.",
+    "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before backing up.`,
+  }[run.why];
+  return { status: 1, output: `${why} Nothing was written.` };
+};
+
 const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at schema version ${schemaVersion}`;
 
 /**
@@ -566,6 +592,7 @@ const commands: Record<string, Command> = {
   update: updateCommand,
   "open-archive": openArchive,
   restore: restoreCommand,
+  "back-up-now": backUpNowCommand,
   "prepare-update": prepareUpdateCommand,
   [updateEndingCommands.complete]: completeUpdateCommand,
   [updateEndingCommands.rollBack]: rollBackUpdateCommand,

@@ -36,7 +36,7 @@ OPENSKYFRAME_TLS_KEY=.openskyframe/tls/server.key \
 npm start
 ```
 
-On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Enter the one-time setup code from the server console, choose an administrator password and household timezone, and sign in. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
+On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Enter the one-time setup code from the server console, choose an administrator password and household timezone, and sign in. The server writes the setup code to standard error, never to standard output, which carries the operational log: a service manager or container runtime that collects the log does not keep the code. Under Docker Compose, `docker compose logs` shows both streams. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 
@@ -53,6 +53,17 @@ node src/command.ts health
 It needs no browser and no certificate setup: it accepts exactly the certificate in `OPENSKYFRAME_TLS_CERT`. It waits up to 10 seconds for the server to answer (`--wait <seconds>` changes that), and exits with status 0 when the server is working and a non-zero status with a one-line reason otherwise. `--expect-version <version>` and `--expect-schema-version <number>` also require the server to report that version. The signed-in **Household administration** page shows the running version.
 
 A running server holds its data directory. A second server started on the same directory stops with "A server is already using this data directory."
+
+### Commands
+
+Run each command from the server's shell as `node src/command.ts <command>`, with the same environment variables as the server. Each exits with status 0 when it did what was asked, 2 when it was not asked properly, and 1 with a one-line reason otherwise. Run with no command, it lists them all.
+
+- `health`: asks the running server whether it is working, as described above.
+- `diagnostics`: prints the diagnostics report without a running server.
+- `back-up-now`: with the server stopped, writes an on-demand backup archive to the backup destination, as **Back up now** in administration does, and prints the archive's name. While the server is running it refuses: use **Back up now** in administration instead. It refuses until backups are set up.
+- `open-archive <backup archive> <output file>`: opens a backup archive with the recovery key, asked for at the prompt or read from standard input, and writes the household database it holds.
+- `restore <backup archive> [--replace-household]`: with the server stopped, restores a backup archive onto the data directory.
+- `update --to <version>`, `prepare-update`, `complete-update` and `roll-back-update --reason <reason>`: update the installation, or end an update that did not finish.
 
 ## Deploy a hosted preview with Coolify
 

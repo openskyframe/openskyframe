@@ -1,7 +1,7 @@
 // Backups of the household database: the backup public key the server keeps in place of the recovery key, the record
 // of each backup run, and the run itself, which writes a backup archive to the backup destination.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, readdirSync, rmSync, statSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -198,12 +198,46 @@ function archiveName(kind: BackupKind, at: number) {
   return `openskyframe-${kind}-${new Date(at).toISOString().replaceAll(":", "-")}.sqlite3.gz.age`;
 }
 
+/** The temporary copy a run makes in the data directory, and the files SQLite keeps beside it. */
+const temporaryCopy = /^backup-copy-[0-9a-f]{16}\.sqlite3(-journal|-wal|-shm)?$/;
+
+/**
+ * Removes from the data directory the temporary copies of the household database that runs left when the server
+ * stopped mid-run: such a copy may still hold live credentials. Called when the server starts and as each run
+ * begins, by what holds the data directory's lock and runs one backup at a time, so none of them is in use.
+ */
+export function removeTemporaryCopies(directory: string) {
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch {
+    return;
+  }
+  for (const name of names) if (temporaryCopy.test(name)) rmSync(join(directory, name), { force: true });
+}
+
 /** The part-written file of an archive that a run left when it was interrupted: never a backup archive. */
 const partWrittenArchive = /^openskyframe-(scheduled|on-demand|pre-update)-[0-9TZ.-]+\.sqlite3\.gz\.age\.[0-9a-f]{16}\.partial$/;
 
+/** How long ago a part-written file was last written before it is taken for one an interrupted run left: an hour. */
+const partWrittenAbandonedAfter = 60 * 60 * 1000;
+
 /**
- * Removes from the destination the part-written archives that interrupted runs left, as the next run begins. One
- * installation writes one archive at a time, so none of them is being written now.
+ * Whether a part-written file was last written more than an hour ago, so that nothing is writing it now. Another
+ * installation may share a backup destination, and its file in progress is written to all the time. Compared with
+ * the system clock, which gave the file its time.
+ */
+export function abandonedPartWrittenFile(path: string) {
+  try {
+    return Date.now() - statSync(path).mtimeMs > partWrittenAbandonedAfter;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Removes from the destination the part-written archives that interrupted runs left, as the next run begins: those
+ * last written more than an hour ago, since another installation sharing the destination may be writing the others.
  */
 async function removePartWrittenArchives(destination: string) {
   let names: string[];
@@ -212,7 +246,10 @@ async function removePartWrittenArchives(destination: string) {
   } catch {
     return;
   }
-  for (const name of names) if (partWrittenArchive.test(name)) await rm(join(destination, name), { force: true });
+  for (const name of names) {
+    const path = join(destination, name);
+    if (partWrittenArchive.test(name) && abandonedPartWrittenFile(path)) await rm(path, { force: true });
+  }
 }
 
 class RunFailure extends Error {
@@ -275,6 +312,7 @@ export async function backUp(options: {
   const end = (outcome: Parameters<typeof source.backups.finishRun>[2]) => source.backups.finishRun(run, Math.max(now(), startedAt), outcome);
   const copy = join(directory, `backup-copy-${randomBytes(8).toString("hex")}.sqlite3`);
   try {
+    removeTemporaryCopies(directory);
     if (!key) throw new RunFailure("not-set-up");
     const availability = destinationAvailability(source.backupDestinations, destination);
     if (availability === "not-confirmed") throw new RunFailure("destination-not-confirmed");

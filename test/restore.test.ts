@@ -3,7 +3,7 @@
 // administrator and a wall display.
 import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
@@ -101,6 +101,12 @@ function filesIn(directory: string) {
 function everythingWrittenIn(...directories: string[]) {
   return directories.flatMap((directory) => (readdirSync(directory, { recursive: true }) as string[])
     .map((name) => join(directory, name)).filter((path) => statSync(path).isFile()).map((path) => readFileSync(path).toString("latin1"))).join("\n");
+}
+
+/** Gives a file the modification time it would have had it been last written an hour and a minute ago. */
+function olderThanAnHour(path: string) {
+  const then = new Date(Date.now() - 61 * 60 * 1000);
+  utimesSync(path, then, then);
 }
 
 /** A data directory that holds the recorded household, as a stopped server left it. */
@@ -441,6 +447,82 @@ test("while an application holds the data directory, the command refuses and cha
   running.close();
 });
 
+test("with the flag, the files SQLite keeps beside the household database that is set aside are set aside with it, owner-only", async (t) => {
+  const original = await backedUpHousehold(t);
+  const directory = householdDirectory(t);
+  for (const beside of ["-journal", "-wal", "-shm"]) writeFileSync(databaseFile(directory) + beside, `left beside the database${beside}`, { mode: 0o644 });
+
+  const restored = await restore(directory, original.archive, original.recoveryKey, { flags: ["--replace-household"] });
+
+  assert.equal(restored.status, 0, restored.output);
+  const setAside = readdirSync(directory).filter((name) => name.startsWith("household-set-aside-")).sort();
+  assert.equal(setAside.length, 4);
+  for (const name of setAside) assert.equal(statSync(join(directory, name)).mode & 0o777, 0o600, `${name} is not owner-only`);
+});
+
+test("with a wrong recovery key, a damaged archive or an archive at a newer schema version, the data directory is unchanged byte for byte, leftovers of an interrupted opening of an archive included", async (t) => {
+  const original = await backedUpHousehold(t);
+  const damaged = join(privateDataDirectory(t), "damaged.sqlite3.gz.age");
+  const bytes = readFileSync(original.archive);
+  bytes[bytes.length - 40] ^= 0x01;
+  writeFileSync(damaged, bytes);
+  const newer = await changedArchive(t, original.archive, original.recoveryKey, (database) => database.exec(`PRAGMA user_version = ${currentSchemaVersion + 1}`));
+  for (const [archive, recoveryKey, says] of [
+    [original.archive, generateRecoveryKey(), /does not open this backup archive/],
+    [damaged, original.recoveryKey, /damaged or incomplete/],
+    [newer, original.recoveryKey, /newer|schema version/],
+  ] as const) {
+    const directory = householdDirectory(t);
+    for (const leftover of ["restore-0123456789abcdef.sqlite3", "restore-0123456789abcdef.sqlite3.fedcba9876543210.partial"]) {
+      writeFileSync(join(directory, leftover), "left by an interrupted restore", { mode: 0o600 });
+      olderThanAnHour(join(directory, leftover));
+    }
+    const before = filesIn(directory);
+
+    const refused = await restore(directory, archive, recoveryKey, { flags: ["--replace-household"] });
+
+    assert.equal(refused.status, 1);
+    assert.match(refused.output, says);
+    assert.deepEqual(filesIn(directory), before);
+  }
+});
+
+test("with a wrong recovery key, a data directory that is not there, nor the directory it would be in, is not made; with the right one both are, the data directory owner-only", async (t) => {
+  const original = await backedUpHousehold(t);
+  const parent = join(privateDataDirectory(t), "not-there-yet");
+  const directory = join(parent, "data");
+
+  const refused = await restore(directory, original.archive, generateRecoveryKey());
+
+  assert.equal(refused.status, 1);
+  assert.equal(existsSync(parent), false, "The restore made the directory the data directory would be in");
+
+  const restored = await restore(directory, original.archive, original.recoveryKey);
+
+  assert.equal(restored.status, 0, restored.output);
+  assert.equal(statSync(directory).mode & 0o777, 0o700);
+  assert.equal(statSync(databaseFile(directory)).mode & 0o777, 0o600);
+});
+
+test("a household database that a server made in the data directory while the restore was opening the archive, the server stopped again, is refused without the flag and left as it was", async (t) => {
+  const original = await backedUpHousehold(t);
+  const directory = privateDataDirectory(t);
+  let made: Buffer | undefined;
+  // The recovery key is read before the archive is opened: a server starts and stops while it is being typed.
+  const input = Readable.from((async function* () {
+    opened(t, directory).close();
+    made = readFileSync(databaseFile(directory));
+    yield original.recoveryKey + "\n";
+  })());
+
+  const refused = await restore(directory, original.archive, original.recoveryKey, { input });
+
+  assert.equal(refused.status, 1, refused.output);
+  assert.match(refused.output, /There is a household database in the data directory\. .*--replace-household/);
+  assert.ok(made && readFileSync(databaseFile(directory)).equals(made), "The household database the server made was changed");
+  assert.deepEqual(readdirSync(directory).filter((name) => name.startsWith("household-set-aside-")), []);
+});
+
 test("the recovery key given as an argument is refused, and the key appears in no output, no log line and no file", async (t) => {
   const original = await backedUpHousehold(t);
   const directory = privateDataDirectory(t);
@@ -464,7 +546,7 @@ test("the recovery key given as an argument is refused, and the key appears in n
   }
 });
 
-test("leftover part-written files of an interrupted opening of an archive are removed at the next restore and are never taken for the restored database, and a part-written archive is refused", async (t) => {
+test("leftover part-written files of an interrupted opening of an archive, more than an hour old, are removed at the next restore and are never taken for the restored database, one less than an hour old is left where it is, and a part-written archive is refused", async (t) => {
   const original = await backedUpHousehold(t);
   const other = await backedUpHousehold(t, {}, async (household) => {
     assert.equal((await household.post("/admin/calendar", { visibility: "hidden" }, await household.signIn())).status, 303);
@@ -474,7 +556,12 @@ test("leftover part-written files of an interrupted opening of an archive are re
     "restore-0123456789abcdef.sqlite3.fedcba9876543210.partial", "restore-0123456789abcdef.sqlite3",
     "recovery-key-check-0123456789abcdef.sqlite3.fedcba9876543210.partial",
   ];
-  for (const leftover of leftovers) copyFileSync(databaseFile(other.directory), join(directory, leftover));
+  for (const leftover of leftovers) {
+    copyFileSync(databaseFile(other.directory), join(directory, leftover));
+    olderThanAnHour(join(directory, leftover));
+  }
+  const recent = "recovery-key-check-fedcba9876543210.sqlite3.0123456789abcdef.partial";
+  copyFileSync(databaseFile(other.directory), join(directory, recent));
   const partWritten = join(privateDataDirectory(t), original.archive.split("/").at(-1) + ".0123456789abcdef.partial");
   copyFileSync(original.archive, partWritten);
   const before = filesIn(directory);
@@ -488,15 +575,19 @@ test("leftover part-written files of an interrupted opening of an archive are re
 
   assert.equal(restored.status, 0, restored.output);
   assert.deepEqual(readdirSync(directory).filter((name) => leftovers.includes(name)), []);
+  assert.ok(existsSync(join(directory, recent)), "The part-written file less than an hour old was removed");
   const household = opened(t, directory);
   assert.deepEqual(await monthsOfANewlyPairedDisplay(household), original.months);
 });
 
-test("a part-written archive an interrupted backup left in the destination is removed by the next backup run and is never listed as a backup archive", async (t) => {
+test("a part-written archive an interrupted backup left in the destination more than an hour ago is removed by the next backup run and is never listed as a backup archive, and one less than an hour old, as another installation sharing the destination may be writing, is left where it is", async (t) => {
   const original = await backedUpHousehold(t);
   const name = original.archive.split("/").at(-1)!;
   const leftover = "openskyframe-on-demand-2030-01-01T00-00-00.000Z.sqlite3.gz.age.0123456789abcdef.partial";
   copyFileSync(original.archive, join(destination(original.directory), leftover));
+  olderThanAnHour(join(destination(original.directory), leftover));
+  const beingWritten = "openskyframe-scheduled-2030-01-02T00-00-00.000Z.sqlite3.gz.age.fedcba9876543210.partial";
+  copyFileSync(original.archive, join(destination(original.directory), beingWritten));
   const household = opened(t, original.directory);
   const admin = await household.signIn();
   assert.doesNotMatch(await (await household.send("/admin", admin)).text(), /2030/);
@@ -505,8 +596,10 @@ test("a part-written archive an interrupted backup left in the destination is re
 
   const files = readdirSync(destination(original.directory));
   assert.equal(files.includes(leftover), false);
-  assert.equal(files.length, 2);
+  assert.ok(files.includes(beingWritten), "The part-written archive less than an hour old was removed");
+  assert.equal(files.length, 3);
   assert.ok(files.includes(name));
+  assert.doesNotMatch(await (await household.send("/admin", admin)).text(), /2030/);
 });
 
 test("an archive that a server stopped mid-backup left in the destination without recording it is never treated as a backup result", async (t) => {

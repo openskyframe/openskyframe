@@ -19,12 +19,12 @@ import {
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
-import { backupPaths, backupsSection, type BackupNotice, recoveryKeyCheckPage, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
+import { backupFailureNotice, backupPaths, backupsSection, type BackupNotice, recoveryKeyCheckPage, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
 import { backupPublicKey, generateRecoveryKey, MalformedKey } from "./backup-archive.ts";
 import { backupDestinationOf, confirmDestination, destinationAvailability } from "./backup-destination.ts";
 import { startBackupScheduler, type BackupScheduleTimer } from "./backup-schedule.ts";
 import {
-  backUp, keyFingerprint, removeArchivesBeyondKept, runRecordsKeptFor, type BackupKind,
+  backUp, keyFingerprint, removeArchivesBeyondKept, removeTemporaryCopies, runRecordsKeptFor, type BackupKind,
 } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
@@ -288,8 +288,10 @@ export function openAdministration({
     throw error;
   }
   try {
-    // A backup still recorded as running was cut short when an earlier server stopped.
+    // A backup still recorded as running was cut short when an earlier server stopped, and may have left its
+    // temporary copy, which can still hold live credentials.
     store.backups.recordInterruptedRuns();
+    removeTemporaryCopies(directory);
     log({ step: "start", outcome: "started", version, schemaVersion: store.checkedSchemaVersion() });
   } catch (error) {
     store.close();
@@ -373,10 +375,12 @@ export function openAdministration({
     { backupNotice, ...options }: { error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice } = {},
     status = 200,
   ) {
+    const backups = backupsState();
     return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
       ...options,
       version,
-      backups: backupsSection(backupsState(), household.timezone, backupNotice),
+      backups: backupsSection(backups, household.timezone, backupNotice),
+      backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
       restored: restoredSection(store.restored.latest(), household.timezone),
     }), status);
