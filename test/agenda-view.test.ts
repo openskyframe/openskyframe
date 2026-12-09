@@ -244,3 +244,16 @@ test("a snapshot request for an agenda is answered with its calendar and the pag
   const nextDay = await (await send("/wall/snapshot?view=agenda&date=2027-06-01", wall)).json();
   assert.notEqual(nextDay.revision, reply.revision);
 });
+
+test("a receipt is shown once on the agenda when the agenda is the page its address lands on", async (t) => {
+  const household = await seriesHousehold(t);
+  const saved = await household.post("/wall/events", {
+    requestId: crypto.randomUUID(), title: "Bin day", kind: "all-day", date: "2027-03-10", location: "", notes: "", month: "2027-03",
+  }, household.wall);
+  const token = new URLSearchParams((saved.headers.get("location") ?? "").split("?")[1]).get("saved");
+  assert.ok(token);
+  const agenda = `/wall/calendar?view=agenda&date=2027-03-01&saved=${token}`;
+
+  assert.match(await (await household.send(agenda, household.wall)).text(), /<p class="receipt" role="status">Event saved\.<\/p>/);
+  assert.doesNotMatch(await (await household.send(agenda, household.wall)).text(), /class="receipt"/);
+});
