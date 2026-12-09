@@ -1,6 +1,7 @@
 // The administrator's pages about backups: the Backups section of the administration page and the two pages of
 // setting up the recovery key.
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
+import type { BackupDestination, DestinationAvailability } from "./backup-destination.ts";
 import { backupFailureReasons, type BackupArchiveRecord, type BackupRunRecord } from "./backups.ts";
 import type { RecoveryKeyCheck } from "./recovery-key-check.ts";
 
@@ -12,7 +13,11 @@ export const backupPaths = {
   backUpNow: "/admin/backups",
   /** Checks a recovery key typed in against the backup archives held. */
   checkRecoveryKey: "/admin/backups/recovery-key/check",
+  /** Confirms the configured backup destination: "Use this destination". */
+  useDestination: "/admin/backups/destination",
 } as const;
+
+export type BackupNotice = "set-up" | "made" | "destination-confirmed";
 
 export interface BackupsState {
   /** The fingerprint of the backup public key, or nothing when backups are not set up. */
@@ -21,6 +26,7 @@ export interface BackupsState {
   /** When the last successful backup was written, of any kind, if one has been. */
   lastSucceededAt?: number;
   latestRun?: BackupRunRecord;
+  destination: BackupDestination & { availability: DestinationAvailability };
 }
 
 function size(bytes: number) {
@@ -41,21 +47,44 @@ export function time(at: number, timezone: string) {
   return `<time datetime="${new Date(at).toISOString()}">${escapeHtml(shown)}</time>`;
 }
 
+/** Where backups go and whether that place is available now, with "Use this destination" while it is not confirmed. */
+function destinationState({ path, configured, availability }: BackupsState["destination"]) {
+  const shown = `<code>${escapeHtml(path)}</code>`;
+  if (!configured) {
+    return `<p class="destination">Backups are written to ${shown}, the default backup destination inside the data directory.
+      The backup archives are on the same disk as the household data, so they do not survive the loss of that disk.
+      To keep them elsewhere, configure a backup destination on a mounted drive or share.</p>`;
+  }
+  if (availability === "available") return `<p class="destination">Backups are written to ${shown}, which is available.</p>`;
+  if (availability === "unavailable") {
+    return `<p class="destination error" role="alert">The backup destination ${shown} is not available: its marker is missing, as it is
+      while the drive or share is not mounted. Nothing is written until it returns, and backups are tried again every 15 minutes.</p>`;
+  }
+  return `<p class="destination">The backup destination is configured as ${shown}, and has not been confirmed. While the drive or
+      share is mounted, use this destination: a marker is written there, and backups run only while it is present.</p>
+    <form method="post" action="${backupPaths.useDestination}">
+      <button type="submit">Use this destination</button>
+    </form>`;
+}
+
 /** The Backups section of the administration page. */
-export function backupsSection(state: BackupsState, timezone: string, notice?: "set-up" | "made") {
+export function backupsSection(state: BackupsState, timezone: string, notice?: BackupNotice) {
   const failure = state.latestRun?.outcome === "failed" && state.latestRun.failureReason
     ? `<p class="error" role="alert">The last backup, at ${time(state.latestRun.endedAt, timezone)}, failed. ${escapeHtml(backupFailureReasons[state.latestRun.failureReason])}</p>`
     : "";
   const shownNotice = notice === "set-up" ? '<p role="status">Backups are set up. New backup archives are encrypted to your recovery key.</p>'
-    : notice === "made" ? '<p role="status">The backup archive was written.</p>' : "";
+    : notice === "made" ? '<p role="status">The backup archive was written.</p>'
+    : notice === "destination-confirmed" ? '<p role="status">The backup destination is confirmed. Backups are written there from now on.</p>' : "";
   const setUp = (label: string) => `<form method="post" action="${backupPaths.recoveryKey}">
       <button type="submit">${label}</button>
     </form>`;
   if (!state.keyFingerprint) {
     return `
     <h2>Backups</h2>
+    ${shownNotice}
     ${failure}
     <p>Backups are not set up. Set up a recovery key so that the household's data is written to encrypted backup archives.</p>
+    ${destinationState(state.destination)}
     ${setUp("Set up backups")}`;
   }
   const archives = state.archives.length === 0 ? "<p>No backup archive has been written yet.</p>"
@@ -67,6 +96,7 @@ export function backupsSection(state: BackupsState, timezone: string, notice?: "
     ${shownNotice}
     ${failure}
     <p>Backups are set up. Recovery key fingerprint: <code>${escapeHtml(state.keyFingerprint)}</code></p>
+    ${destinationState(state.destination)}
     ${state.lastSucceededAt === undefined ? "" : `<p class="last-backup">The last successful backup was written at ${time(state.lastSucceededAt, timezone)}.</p>`}
     <form method="post" action="${backupPaths.backUpNow}">
       <button type="submit">Back up now</button>

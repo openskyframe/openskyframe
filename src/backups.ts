@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applicationVersion } from "./application-version.ts";
 import { UnverifiedBackupArchive, writeBackupArchive } from "./backup-archive.ts";
+import { destinationAvailability, type BackupDestination, type prepareBackupDestinations } from "./backup-destination.ts";
 import { removeCredentials, type TableDeclaration } from "./credential-registry.ts";
 
 export type BackupKind = "scheduled" | "on-demand" | "pre-update";
@@ -46,11 +47,6 @@ export const archivesKept = { scheduled: 7, others: 3 } as const;
 
 /** How long the record of a backup run is kept, in milliseconds: ninety days. */
 export const runRecordsKeptFor = 90 * 24 * 60 * 60 * 1000;
-
-/** The default backup destination: a directory inside the data directory. */
-export function defaultBackupDestination(directory: string) {
-  return join(directory, "backups");
-}
 
 /** A short fingerprint of a backup public key, which tells the recovery key that opens an archive from another. */
 export function keyFingerprint(publicKey: string) {
@@ -190,6 +186,8 @@ export async function removeArchivesBeyondKept(backups: ReturnType<typeof prepar
 /** What a backup run needs of the household store. */
 export interface BackupSource {
   backups: ReturnType<typeof prepareBackups>;
+  /** The configured backup destinations the administrator confirmed. */
+  backupDestinations: ReturnType<typeof prepareBackupDestinations>;
   /** Copies the household database with its online backup facility, through the server's own connection. */
   copyDatabase(to: string): Promise<unknown>;
 }
@@ -245,7 +243,7 @@ export async function backUp(options: {
   source: BackupSource;
   /** The data directory, where the copy is made before it is encrypted. */
   directory: string;
-  destination: string;
+  destination: BackupDestination;
   kind: BackupKind;
   credentials: readonly TableDeclaration[];
   now?: () => number;
@@ -258,8 +256,12 @@ export async function backUp(options: {
   const copy = join(directory, `backup-copy-${randomBytes(8).toString("hex")}.sqlite3`);
   try {
     if (!key) throw new RunFailure("not-set-up");
+    const availability = destinationAvailability(source.backupDestinations, destination);
+    if (availability === "not-confirmed") throw new RunFailure("destination-not-confirmed");
+    if (availability === "unavailable") throw new RunFailure("destination-unavailable");
+    // Only the default destination is made: a configured one exists while it is mounted, and is never made beneath it.
     try {
-      await mkdir(destination, { recursive: true, mode: 0o700 });
+      if (!destination.configured) await mkdir(destination.path, { recursive: true, mode: 0o700 });
     } catch {
       throw new RunFailure("destination-not-writable");
     }
@@ -267,7 +269,7 @@ export async function backUp(options: {
     const name = archiveName(kind, startedAt);
     let size;
     try {
-      ({ size } = await writeBackupArchive({ from: copy, archive: join(destination, name), publicKey: key.publicKey }));
+      ({ size } = await writeBackupArchive({ from: copy, archive: join(destination.path, name), publicKey: key.publicKey }));
     } catch (error) {
       throw new RunFailure(error instanceof UnverifiedBackupArchive ? "archive-not-verified" : "destination-not-writable");
     }

@@ -276,12 +276,12 @@ const openArchive: Command = async (args, options) => {
  */
 const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace }) => {
   if (args.length !== 0) return { status: 2, output: usage };
-  const { directory } = readServerSettings(environment);
+  const { directory, backupDestination } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const [{ prepareUpdate }, { backupFailureReasons }] = await Promise.all([import("./update-preparation.ts"), import("./backups.ts")]);
   let prepared;
   try {
-    prepared = await prepareUpdate({ directory, freeSpace });
+    prepared = await prepareUpdate({ directory, backupDestination, freeSpace });
   } catch {
     return { status: 1, output: "The update could not be prepared: the household database could not be opened. Nothing was changed." };
   }

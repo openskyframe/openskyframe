@@ -229,6 +229,19 @@ function recoveryKeyChecks(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 5: the configured backup destinations the administrator confirmed. Each holds the destination's path
+ * and when it was confirmed. A configured destination without a row here has not been confirmed.
+ */
+function backupDestinationConfirmations(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE backup_destination_confirmations (
+      path TEXT PRIMARY KEY,
+      confirmed_at INTEGER NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -238,6 +251,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 2, name: "backups", change: backups },
   { number: 3, name: "updates", change: updates },
   { number: 4, name: "recovery key checks", change: recoveryKeyChecks },
+  { number: 5, name: "backup destination confirmations", change: backupDestinationConfirmations },
 ];
 
 function headerField(database: DatabaseSync, field: "application_id" | "user_version" | "foreign_keys") {

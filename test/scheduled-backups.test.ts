@@ -2,121 +2,11 @@
 // with the scheduler driven through the handler's options by an injected clock and timer. What an administrator can
 // observe: the files in the backup destination, the Backups section of the administration page and the health reply.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
-import { openAdministration } from "../src/administration.ts";
-import { recordedDatabase } from "./database-recording.ts";
-import { privateDataDirectory, recordedPasswordCost, withDatabase, writeDatabase } from "./recorded-household.ts";
-import { origin, password } from "./series-fixture.ts";
-
-const minute = 60_000;
-const day = 24 * 60 * minute;
-
-/**
- * The timer the scheduler runs on, which a test fires: each firing is the check the scheduler asked to run next,
- * awaited to its end.
- */
-function scheduleTimer() {
-  let pending: { check: () => Promise<void>; milliseconds: number } | undefined;
-  let lastAsked: (() => Promise<void>) | undefined;
-  return {
-    timer(check: () => Promise<void>, milliseconds: number) {
-      const asked = { check, milliseconds };
-      pending = asked;
-      lastAsked = check;
-      return () => { if (pending === asked) pending = undefined; };
-    },
-    /** Whether the scheduler has a check waiting, and after how long. */
-    get waiting() { return pending?.milliseconds; },
-    /** The check the scheduler last asked to run, even when it has since stopped the timer. */
-    get lastAsked() { return lastAsked; },
-    /** Runs the check the scheduler is waiting to run, if any. */
-    async fire() {
-      const asked = pending;
-      pending = undefined;
-      if (asked) await asked.check();
-    },
-  };
-}
-
-/**
- * A data directory holding the recorded household, whose household timezone is America/Chicago, with the application
- * open on it, running on a clock and a schedule timer the test drives.
- */
-async function scheduledHousehold(t: TestContext, startsAt: number, { timezone }: { timezone?: string } = {}) {
-  const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-1"));
-  if (timezone) withDatabase(directory, (database) => database.prepare("UPDATE household SET timezone = ?").run(timezone));
-  const clock = { at: startsAt };
-  let schedule = scheduleTimer();
-  const open = () => openAdministration({
-    directory, origin, passwordCost: recordedPasswordCost, now: () => clock.at, backupScheduleTimer: schedule.timer,
-  });
-  let app = open();
-  let closed = false;
-  const close = () => {
-    if (!closed) app.close();
-    closed = true;
-  };
-  t.after(close);
-  const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
-  const post = (path: string, fields: Record<string, string>, cookie = "") => app.handle(new Request(origin + path, {
-    method: "POST", headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams(fields),
-  }));
-  const signIn = async () => {
-    const cookie = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
-    assert.ok(cookie, "Expected the recorded administrator to sign in");
-    return cookie;
-  };
-  const destination = join(directory, "backups");
-  return {
-    directory, destination, clock, send, post, signIn,
-    get schedule() { return schedule; },
-    /** Sets up backups as the administrator does: asks for a recovery key and types it back. */
-    async setUpBackups() {
-      const admin = await signIn();
-      const shown = await (await post("/admin/backups/recovery-key", {}, admin)).text();
-      const recoveryKey = shown.match(/<code class="recovery-key">([^<]+)<\/code>/)?.[1];
-      assert.ok(recoveryKey);
-      assert.equal((await post("/admin/backups/recovery-key/confirm", { recoveryKey }, admin)).status, 303);
-    },
-    /** Asks for a backup now, as the administrator does from the Backups section. */
-    async backUpNow() {
-      assert.equal((await post("/admin/backups", {}, await signIn())).status, 303);
-    },
-    /** Moves the clock to a moment and lets the scheduler run the check it is waiting to run. */
-    async at(moment: number) {
-      clock.at = moment;
-      await schedule.fire();
-    },
-    /** The files in the backup destination of the kind given, oldest first. */
-    archives(kind: "scheduled" | "on-demand" = "scheduled") {
-      return existsSync(destination) ? readdirSync(destination).filter((file) => file.startsWith(`openskyframe-${kind}-`)).sort() : [];
-    },
-    /** The Backups section of the administration page. */
-    async backupsSection() {
-      const page = await (await send("/admin", await signIn())).text();
-      const section = page.match(/<h2>Backups<\/h2>([\s\S]*?)(?:<h2>|<p>OpenSkyframe version)/)?.[1];
-      assert.ok(section, "Expected a Backups section on the administration page");
-      return section;
-    },
-    async health() {
-      return await (await send("/health")).json() as { status: string; backups: string };
-    },
-    /** Stops the application, which is opened again, on a fresh schedule timer, by `restart`. */
-    close,
-    restart() {
-      close();
-      schedule = scheduleTimer();
-      app = open();
-      closed = false;
-    },
-  };
-}
-
-/** A moment by the clock of America/Chicago in winter, UTC-6. */
-const chicago = (date: string, time: string) => Date.parse(`${date}T${time}-06:00`);
+import { test } from "node:test";
+import { withDatabase } from "./recorded-household.ts";
+import { backedUpHousehold, chicago, day, failedRunAt, february, minute, scheduledHousehold } from "./scheduled-household.ts";
 
 test("when the clock passes 03:00 household time, one scheduled archive is written, and none again that household date", async (t) => {
   const household = await scheduledHousehold(t, chicago("2027-02-01", "12:00"));
@@ -153,28 +43,6 @@ test("in a household timezone whose clock skips 03:00 on a date, one scheduled a
 
   assert.deepEqual(household.archives().slice(1), ["openskyframe-scheduled-2027-03-28T01-00-00.000Z.sqlite3.gz.age"]);
 });
-
-/** The calendar date the given number of days after February 1, 2027. */
-const february = (days: number) => new Date(Date.UTC(2027, 1, 1) + days * day).toISOString().slice(0, 10);
-
-/** Sets up backups on February 1, 2027 at noon, and lets the first check write that date's scheduled archive. */
-async function backedUpHousehold(t: TestContext) {
-  const household = await scheduledHousehold(t, chicago(february(0), "12:00"));
-  await household.setUpBackups();
-  await household.at(chicago(february(0), "12:01"));
-  assert.equal(household.archives().length, 1);
-  return household;
-}
-
-/** Lets the scheduler check at a moment while the backup destination cannot be written to, which fails its run. */
-async function failedRunAt(household: Awaited<ReturnType<typeof scheduledHousehold>>, moment: number) {
-  chmodSync(household.destination, 0o500);
-  try {
-    await household.at(moment);
-  } finally {
-    chmodSync(household.destination, 0o700);
-  }
-}
 
 test("after eight scheduled backups on eight dates the destination holds the seven most recent, and the oldest was removed only after the eighth succeeded", async (t) => {
   const household = await backedUpHousehold(t);
