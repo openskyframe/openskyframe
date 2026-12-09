@@ -1,0 +1,36 @@
+{
+  "kind": "calendar#calendarList",
+  "etag": "\"sample-list-etag\"",
+  "nextSyncToken": "sample-sync-token",
+  "items": [
+    {
+      "kind": "calendar#calendarListEntry",
+      "etag": "\"sample-entry-etag\"",
+      "id": "household@example.com",
+      "summary": "household@example.com",
+      "timeZone": "America/Chicago",
+      "colorId": "14",
+      "backgroundColor": "#9fe1e7",
+      "foregroundColor": "#000000",
+      "selected": true,
+      "accessRole": "owner",
+      "defaultReminders": [{ "method": "popup", "minutes": 10 }],
+      "notificationSettings": { "notifications": [{ "type": "eventCreation", "method": "email" }] },
+      "primary": true,
+      "conferenceProperties": { "allowedConferenceSolutionTypes": ["hangoutsMeet"] }
+    },
+    {
+      "kind": "calendar#calendarListEntry",
+      "etag": "\"sample-entry-etag\"",
+      "id": "sample-shared-calendar@group.calendar.google.com",
+      "summary": "Sample shared calendar",
+      "timeZone": "America/Chicago",
+      "colorId": "7",
+      "backgroundColor": "#42d692",
+      "foregroundColor": "#000000",
+      "accessRole": "reader",
+      "defaultReminders": [],
+      "conferenceProperties": { "allowedConferenceSolutionTypes": ["hangoutsMeet"] }
+    }
+  ]
+}

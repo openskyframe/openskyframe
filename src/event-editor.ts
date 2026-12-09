@@ -11,7 +11,7 @@ import {
 } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { revealedWithoutScripts } from "./page-shell.ts";
-import type { NativeEvent, NativeRecurrenceException, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
+import { nativeCalendarName, type NativeEvent, type NativeRecurrenceException, type OccurrenceReplacement, type SavedNativeEvent } from "./native-calendar.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;
@@ -141,6 +141,8 @@ export function validateEvent(
 // A saved event as a wall display sees it: in the household timezone, reached from one calendar month.
 export interface EventView {
   event: SavedNativeEvent;
+  /** The name of the calendar the event belongs to. */
+  calendarName: string;
   householdTimezone: string;
   month: string;
   /**
@@ -166,12 +168,12 @@ function shownDetails({ event, occurrence }: EventView) {
 }
 
 function eventDetails(view: EventView) {
-  const { event, householdTimezone, occurrence } = view;
+  const { event, calendarName, householdTimezone, occurrence } = view;
   // An occurrence is shown with its own date and time, and with the recurrence rule of its series in words.
   const { startsAt, endsAt } = occurrence ?? event;
   const rule = occurrence ? recurrenceRuleText(event, householdTimezone) : undefined;
   const { location, notes } = shownDetails(view);
-  return `<p>Native calendar</p>
+  return `<p>${escapeHtml(calendarName)}</p>
     <p>${escapeHtml(eventTimingText({ kind: event.kind, startsAt, endsAt }, householdTimezone))}</p>${rule ? `
     <p>${escapeHtml(rule)}</p>` : ""}${occurrence?.replacement ? `
     <p>This occurrence was changed and differs from the series.</p>` : ""}
@@ -331,10 +333,10 @@ export function editSeriesPage(fields: EventFields, editing: SeriesView, options
 }
 
 /** A series as its own pages show it: its first occurrence, its recurrence rule in words, and its details. */
-function seriesDetails({ event, householdTimezone }: SeriesView) {
+function seriesDetails({ event, calendarName, householdTimezone }: SeriesView) {
   const rule = recurrenceRuleText(event, householdTimezone);
   const timing = escapeHtml(eventTimingText(event, householdTimezone));
-  return `<p>Native calendar</p>
+  return `<p>${escapeHtml(calendarName)}</p>
     <p>${rule ? `First occurrence: ${timing}` : timing}</p>${rule ? `
     <p>${escapeHtml(rule)}</p>` : ""}
     ${event.kind === "timed" ? `<p>Event timezone: ${escapeHtml(event.timezone ?? householdTimezone)}</p>` : ""}
@@ -427,7 +429,7 @@ export function seriesReviewPage(
     carried(wallFormFields.count, recurrence.count),
   ];
   return adminPage("Review occurrences this edit removes", `
-    <p>Native calendar</p>
+    <p>${escapeHtml(editing.calendarName)}</p>
     ${mutationError(error)}
     ${mutationStatus(month)}
     <form method="post" action="${seriesUrl(wallEventEditPath, editing)}" ${wallHooks.eventMutation}="Saving" hidden>
@@ -498,7 +500,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
         <div class="help">Times are in the series' event timezone, ${escapeHtml(fields.timezone)}.</div>
       </fieldset>`;
   return adminPage("Edit this occurrence", `
-    <p>Native calendar</p>
+    <p>${escapeHtml(editing.calendarName)}</p>
     <p>Only this occurrence changes. The rest of the series stays as it is.</p>
     ${mutationError(error)}
     <div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
@@ -606,8 +608,9 @@ function eventEditorPage(
   const reach = isSeries
     ? "This changes every occurrence of the series, including past ones. An occurrence that was changed or cancelled on its own stays as it is. To change only later occurrences, end this series on a date and create a new one."
     : "Choose how often this event repeats: saving then makes it a series that starts on the event's own date.";
+  // A new event is added to the native calendar; an event is changed on the calendar it belongs to.
   return adminPage(heading, `
-    <p>Native calendar</p>${entireSeries ? `
+    <p>${escapeHtml(editing?.calendarName ?? nativeCalendarName)}</p>${entireSeries ? `
     <p>${reach}</p>` : ""}
     ${editing ? mutationError(error) : errorMessage(error)}
     ${current}

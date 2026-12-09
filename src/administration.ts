@@ -51,6 +51,8 @@ import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
 import { restoredPaths, restoredSection } from "./restore-view.ts";
 import { systemClock } from "./system-clock.ts";
+import { noGoogleTransport, type GoogleSyncTimer, type GoogleTransport } from "./google-transport.ts";
+import type { CalendarSource } from "./wall-calendar.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -270,12 +272,27 @@ interface AdministrationOptions {
   log?: OperationalLog;
   /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
   diagnosticsSections?: readonly DiagnosticsSectionSource[];
+  /**
+   * The function through which every request to Google goes. The server brings the built-in HTTP client; a test
+   * brings a fake Google. Without one no request reaches Google, and each is answered as if Google were unreachable.
+   */
+  googleTransport?: GoogleTransport;
+  /**
+   * Starts Google calendar sync cycles. The server brings the system timer; a test that drives the cycles brings its
+   * own. Without one no sync cycle runs on a timer.
+   */
+  googleSyncTimer?: GoogleSyncTimer;
+  /**
+   * Calendars the wall's calendar is read from beside the native calendar. A test brings its own to stand in for a
+   * calendar of another kind, such as a Google calendar.
+   */
+  calendars?: readonly CalendarSource[];
 }
 
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [],
+  log = noOperationalLog, diagnosticsSections = [], googleTransport = noGoogleTransport, googleSyncTimer, calendars,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -288,7 +305,7 @@ export function openAdministration({
   }
   let store: ReturnType<typeof openHouseholdStore>;
   try {
-    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now });
+    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now, calendars });
   } catch (error) {
     releaseDataDirectory();
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
@@ -361,6 +378,10 @@ export function openAdministration({
     if (run.outcome === "succeeded") await removeArchivesBeyondKept(store.backups, backupDestination.path);
     store.backups.pruneRuns(now() - runRecordsKeptFor);
   }
+
+  // What Google calendar sync reaches Google through and starts its cycles with. Opening the application sends no
+  // request to Google and starts no cycle.
+  const google = { transport: googleTransport, syncTimer: googleSyncTimer };
 
   const scheduler = backupScheduleTimer && startBackupScheduler({ source: store, now, timer: backupScheduleTimer, runScheduledBackup, log });
 
@@ -888,7 +909,8 @@ export function openAdministration({
       const occurrence = occurrenceOn(access.event, date);
       if (!access.event.recurrence || occurrence) {
         return wallHtml(wallEventDetailsPage({
-          event: access.event, householdTimezone: timezone, month, occurrence: occurrence && { date, ...occurrence },
+          event: access.event, calendarName: access.calendarName, householdTimezone: timezone, month,
+          occurrence: occurrence && { date, ...occurrence },
         }, access.canEdit));
       }
     }
@@ -920,7 +942,7 @@ export function openAdministration({
       if (!access.canEdit) return readOnlyCalendar(month, sentByScript);
       if (access.status === "missing") return missingEvent(month, opened);
       const { event } = access;
-      const current = { event, householdTimezone: timezone, month };
+      const current = { event, calendarName: access.calendarName, householdTimezone: timezone, month };
       if (!event.recurrence) {
         return makesSeries && scope === changeScopes.series ? respondForSeries(opened, current) : respond(opened, current);
       }
@@ -968,7 +990,9 @@ export function openAdministration({
     const date = occurrenceDate ?? "";
     const occurrence = access.status === "visible" ? occurrenceOn(access.event, date) : undefined;
     if (access.status === "missing" || !occurrence) return missingEvent(month, opened);
-    return staleRevision({ event: access.event, householdTimezone: timezone, month, occurrence: { date, ...occurrence } });
+    return staleRevision({
+      event: access.event, calendarName: access.calendarName, householdTimezone: timezone, month, occurrence: { date, ...occurrence },
+    });
   }
 
   /** What a deletion or a cancellation shows of its event, or its occurrence's series, as it is now. */
