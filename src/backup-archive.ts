@@ -5,7 +5,8 @@ import {
   createCipheriv, createDecipheriv, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
   hkdfSync, randomBytes, timingSafeEqual, type KeyObject,
 } from "node:crypto";
-import { createReadStream, createWriteStream, rmSync } from "node:fs";
+import { createReadStream, type WriteStream } from "node:fs";
+import { link, lstat, open, rm } from "node:fs/promises";
 import { Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
@@ -197,6 +198,17 @@ function writeHeader(recipient: Uint8Array) {
   return { fileKey, header: Buffer.concat([upToMark, Buffer.from(` ${base64(headerMac(fileKey, upToMark))}\n`)]) };
 }
 
+/** Whether a shared secret can be agreed with a public key: not so for a key of low order, which Node refuses. */
+function agreesASecret(recipient: Uint8Array) {
+  try {
+    const ephemeral = generateKeyPairSync("x25519");
+    const sharedSecret = diffieHellman({ privateKey: ephemeral.privateKey, publicKey: publicKeyFromBytes(recipient) });
+    return !sharedSecret.every((byte) => byte === 0);
+  } catch {
+    return false;
+  }
+}
+
 interface Stanza {
   arguments: string[];
   body: Buffer;
@@ -232,6 +244,8 @@ function readHeader(held: Buffer) {
       const mac = /^--- ([A-Za-z0-9+/]{43})$/.exec(first)?.[1];
       const macBytes = mac === undefined ? undefined : fromBase64(mac);
       if (macBytes === undefined || stanzas.length === 0) throw new DamagedBackupArchive();
+      // The format allows a passphrase's scrypt stanza only as the one stanza of its header.
+      if (stanzas.length > 1 && stanzas.some((stanza) => stanza.arguments[0] === "scrypt")) throw new DamagedBackupArchive();
       return { stanzas, mac: macBytes, upToMark: held.subarray(0, position - first.length - 1 + 3), payloadStart: position };
     }
     if (!/^-> [\x21-\x7e]+( [\x21-\x7e]+)*$/.test(first)) throw new DamagedBackupArchive();
@@ -284,6 +298,7 @@ function unwrapFileKey(stanzas: readonly Stanza[], privateKey: KeyObject) {
 export function ageEncryption(publicKey: string): Transform {
   const recipient = bech32Decode(publicKeyPrefix, publicKey.trim());
   if (recipient?.length !== 32) throw new MalformedKey("That is not a backup public key. A backup public key begins with age1.");
+  if (!agreesASecret(recipient)) throw new MalformedKey("That backup public key cannot be encrypted to. Make a new recovery key.");
   let payloadKey: Buffer | undefined;
   let held: Buffer = Buffer.alloc(0);
   let number = 0;
@@ -300,19 +315,27 @@ export function ageEncryption(publicKey: string): Transform {
 
   return new Transform({
     transform(bytes: Buffer, _encoding, done: TransformCallback) {
-      const key = begin(this);
-      held = held.length === 0 ? bytes : Buffer.concat([held, bytes]);
-      // A full chunk is written only once a byte follows it, because the last chunk of a payload may be a full one.
-      while (held.length > chunkBytes) {
-        this.push(seal(key, chunkNonce(number, false), held.subarray(0, chunkBytes)));
-        held = held.subarray(chunkBytes);
-        number += 1;
+      try {
+        const key = begin(this);
+        held = held.length === 0 ? bytes : Buffer.concat([held, bytes]);
+        // A full chunk is written only once a byte follows it, because the last chunk of a payload may be a full one.
+        while (held.length > chunkBytes) {
+          this.push(seal(key, chunkNonce(number, false), held.subarray(0, chunkBytes)));
+          held = held.subarray(chunkBytes);
+          number += 1;
+        }
+        done();
+      } catch (error) {
+        done(error as Error);
       }
-      done();
     },
     flush(done: TransformCallback) {
-      this.push(seal(begin(this), chunkNonce(number, true), held));
-      done();
+      try {
+        this.push(seal(begin(this), chunkNonce(number, true), held));
+        done();
+      } catch (error) {
+        done(error as Error);
+      }
     },
   });
 }
@@ -387,21 +410,34 @@ function isMissingFile(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-/** A new file that only its owner reads and writes. It refuses a name that is taken. */
-function ownerOnlyFile(path: string) {
-  return createWriteStream(path, { flags: "wx", mode: 0o600 });
+/** Refuses a name that is taken, by a file, a directory or a link, as creating a file there would. */
+async function refuseTaken(path: string) {
+  try {
+    await lstat(path);
+  } catch (error) {
+    if (isMissingFile(error)) return;
+    throw error;
+  }
+  throw Object.assign(new Error(`${path} is already there.`), { code: "EEXIST" });
 }
 
-/** Runs the writing of a new file, and removes the file when the writing fails after the file was created. */
-async function writingNewFile(path: string, write: (file: ReturnType<typeof ownerOnlyFile>) => Promise<void>) {
-  const file = ownerOnlyFile(path);
-  let created = false;
-  file.once("open", () => { created = true; });
+/**
+ * Runs the writing of a new file that only its owner reads and writes. The file is written under a part-written
+ * name beside the one asked for, made new for this run and owner-only from its creation, and is given the name asked
+ * for only once all of it is written and on disk. A link to that name refuses a name taken by then, so nothing is
+ * written over. The part-written name is removed whether the writing succeeds or fails.
+ */
+async function writingNewFile(path: string, write: (file: WriteStream) => Promise<void>) {
+  await refuseTaken(path);
+  const partWritten = `${path}.${randomBytes(8).toString("hex")}.partial`;
+  const handle = await open(partWritten, "wx", 0o600);
   try {
-    await write(file);
-  } catch (error) {
-    if (created) rmSync(path, { force: true });
-    throw error;
+    // The stream puts what it wrote on disk, and closes the file, before it finishes.
+    await write(handle.createWriteStream({ flush: true }));
+    await link(partWritten, path);
+  } finally {
+    await handle.close().catch(() => {});
+    await rm(partWritten, { force: true });
   }
 }
 
