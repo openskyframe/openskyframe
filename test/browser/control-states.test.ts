@@ -131,81 +131,83 @@ function assertStates(kind: string, looks: Partial<Record<State, Look>>, { check
 
 const pressable: State[] = ["hover", "pressed", "focused"];
 
-test("every kind of control on the existing pages shows that it is hovered, pressed, focused and, where it can be, disabled or read-only, without changing size", { timeout: 180_000 }, async (t) => {
-  const { admin, wall: paired, origin, display } = await pairedEditingWall(t);
-  const wall = await replaceWithNewPage(paired);
-  for (const page of [wall, admin]) {
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    // The looks are read once a state is reached, not part way through the short transition to it.
-    await page.emulateMedia({ reducedMotion: "reduce" });
-  }
-  await wall.goto(origin + "/wall/calendar?month=2027-06");
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`every kind of control on the existing pages shows that it is hovered, pressed, focused and, where it can be, disabled or read-only, without changing size, in a browser that prefers a ${colorScheme} colour scheme`, { timeout: 180_000 }, async (t) => {
+    const { admin, wall: paired, origin, display } = await pairedEditingWall(t, { colorScheme });
+    const wall = await replaceWithNewPage(paired);
+    for (const page of [wall, admin]) {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      // The looks are read once a state is reached, not part way through the short transition to it.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+    }
+    await wall.goto(origin + "/wall/calendar?month=2027-06");
 
-  // The add form: fields, a select, a text area, the weekday checkboxes, a filled button and an outlined link.
-  await wall.getByRole("link", { name: "Add event" }).click();
-  const title = wall.getByLabel("Title");
-  await title.waitFor();
-  assertStates("text field", await looksOf(wall, title, ["hover", "focused", "disabled", "read-only"]));
-  const repeats = wall.getByRole("combobox", { name: "Repeats", exact: true });
-  assertStates("select", await looksOf(wall, repeats, ["hover", "focused", "disabled", "read-only"]));
-  const notes = wall.getByLabel("Notes");
-  assertStates("text area", await looksOf(wall, notes, ["hover", "focused", "disabled", "read-only"]));
-  assertStates("filled button", await looksOf(wall, wall.getByRole("button", { name: "Save event" }), [...pressable, "disabled"]));
-  assertStates("outlined link", await looksOf(wall, wall.getByRole("link", { name: "Cancel" }), pressable));
+    // The add form: fields, a select, a text area, the weekday checkboxes, a filled button and an outlined link.
+    await wall.getByRole("link", { name: "Add event" }).click();
+    const title = wall.getByLabel("Title");
+    await title.waitFor();
+    assertStates("text field", await looksOf(wall, title, ["hover", "focused", "disabled", "read-only"]));
+    const repeats = wall.getByRole("combobox", { name: "Repeats", exact: true });
+    assertStates("select", await looksOf(wall, repeats, ["hover", "focused", "disabled", "read-only"]));
+    const notes = wall.getByLabel("Notes");
+    assertStates("text area", await looksOf(wall, notes, ["hover", "focused", "disabled", "read-only"]));
+    assertStates("filled button", await looksOf(wall, wall.getByRole("button", { name: "Save event" }), [...pressable, "disabled"]));
+    assertStates("outlined link", await looksOf(wall, wall.getByRole("link", { name: "Cancel" }), pressable));
 
-  // A weekly series starting on Thursday, June 10, 2027: Thursday is ticked and cannot be unticked.
-  await wall.getByLabel("Start", { exact: true }).fill("2027-06-10T16:00");
-  await wall.getByLabel("End", { exact: true }).fill("2027-06-10T17:00");
-  await repeats.selectOption({ label: "Weekly" });
-  const monday = wall.getByRole("checkbox", { name: "Monday" });
-  const thursday = wall.getByRole("checkbox", { name: "Thursday" });
-  await thursday.waitFor();
-  assert.equal(await thursday.isDisabled(), true);
-  assertStates("checkbox", await looksOf(wall, monday, [...pressable, "disabled"]), { checkText: false });
-  await monday.check();
-  assertStates("ticked checkbox", await looksOf(wall, monday, pressable), { checkText: false });
-  await rest(wall);
-  const [ticked, tickedAndFixed] = [await look(monday), await look(thursday)];
-  assert.equal(tickedAndFixed.size, ticked.size);
-  assert.notEqual(tickedAndFixed.shape, ticked.shape, "Expected the start date's weekday to look fixed by more than its colour");
-  assert.notEqual(tickedAndFixed.colours, ticked.colours, "Expected the start date's weekday to look fixed");
+    // A weekly series starting on Thursday, June 10, 2027: Thursday is ticked and cannot be unticked.
+    await wall.getByLabel("Start", { exact: true }).fill("2027-06-10T16:00");
+    await wall.getByLabel("End", { exact: true }).fill("2027-06-10T17:00");
+    await repeats.selectOption({ label: "Weekly" });
+    const monday = wall.getByRole("checkbox", { name: "Monday" });
+    const thursday = wall.getByRole("checkbox", { name: "Thursday" });
+    await thursday.waitFor();
+    assert.equal(await thursday.isDisabled(), true);
+    assertStates("checkbox", await looksOf(wall, monday, [...pressable, "disabled"]), { checkText: false });
+    await monday.check();
+    assertStates("ticked checkbox", await looksOf(wall, monday, pressable), { checkText: false });
+    await rest(wall);
+    const [ticked, tickedAndFixed] = [await look(monday), await look(thursday)];
+    assert.equal(tickedAndFixed.size, ticked.size);
+    assert.notEqual(tickedAndFixed.shape, ticked.shape, "Expected the start date's weekday to look fixed by more than its colour");
+    assert.notEqual(tickedAndFixed.colours, ticked.colours, "Expected the start date's weekday to look fixed");
 
-  // A timed event with notes, so that its entry has a title link and a disclosure.
-  await repeats.selectOption({ label: "Does not repeat" });
-  await title.fill("Chess club");
-  await notes.fill("Bring the clock");
-  await wall.getByRole("button", { name: "Save event" }).click();
-  await wall.getByText("Event saved.", { exact: true }).waitFor();
+    // A timed event with notes, so that its entry has a title link and a disclosure.
+    await repeats.selectOption({ label: "Does not repeat" });
+    await title.fill("Chess club");
+    await notes.fill("Bring the clock");
+    await wall.getByRole("button", { name: "Save event" }).click();
+    await wall.getByText("Event saved.", { exact: true }).waitFor();
 
-  // The month view: the month steps, the Add event link, an event's title link and its disclosure.
-  assertStates("month step", await looksOf(wall, wall.getByRole("link", { name: "Next month" }), pressable));
-  assertStates("Add event link", await looksOf(wall, wall.getByRole("link", { name: "Add event" }), pressable));
-  const eventLink = wall.getByRole("link", { name: "Chess club" });
-  assertStates("event title link", await looksOf(wall, eventLink, pressable));
-  assertStates("disclosure", await looksOf(wall, wall.locator("summary", { hasText: "Details" }), pressable));
+    // The month view: the month steps, the Add event link, an event's title link and its disclosure.
+    assertStates("month step", await looksOf(wall, wall.getByRole("link", { name: "Next month" }), pressable));
+    assertStates("Add event link", await looksOf(wall, wall.getByRole("link", { name: "Add event" }), pressable));
+    const eventLink = wall.getByRole("link", { name: "Chess club" });
+    assertStates("event title link", await looksOf(wall, eventLink, pressable));
+    assertStates("disclosure", await looksOf(wall, wall.locator("summary", { hasText: "Details" }), pressable));
 
-  // An event's details: an outlined link and the outlined destructive link; then its deletion: a destructive button.
-  await eventLink.click();
-  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
-  assertStates("button-like link", await looksOf(wall, wall.getByRole("link", { name: "Edit", exact: true }), pressable));
-  const deletion = wall.getByRole("link", { name: "Delete", exact: true });
-  assertStates("outlined destructive link", await looksOf(wall, deletion, pressable));
-  await deletion.click();
-  assertStates("destructive button", await looksOf(wall, wall.getByRole("button", { name: "Delete event" }), [...pressable, "disabled"]));
-  await wall.getByRole("link", { name: "Cancel" }).click();
-  await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+    // An event's details: an outlined link and the outlined destructive link; then its deletion: a destructive button.
+    await eventLink.click();
+    await wall.getByRole("heading", { name: "Chess club" }).waitFor();
+    assertStates("button-like link", await looksOf(wall, wall.getByRole("link", { name: "Edit", exact: true }), pressable));
+    const deletion = wall.getByRole("link", { name: "Delete", exact: true });
+    assertStates("outlined destructive link", await looksOf(wall, deletion, pressable));
+    await deletion.click();
+    assertStates("destructive button", await looksOf(wall, wall.getByRole("button", { name: "Delete event" }), [...pressable, "disabled"]));
+    await wall.getByRole("link", { name: "Cancel" }).click();
+    await wall.getByRole("heading", { name: "Chess club" }).waitFor();
 
-  // Household administration: a link in a sentence, a checkbox, an outlined button and the outlined button of a list row.
-  await admin.goto(origin + "/admin");
-  assertStates("link in a sentence", await looksOf(admin, admin.getByRole("link", { name: "the wall display page" }), pressable));
-  assertStates("outlined button", await looksOf(admin, admin.getByRole("button", { name: "Sign out" }), [...pressable, "disabled"]));
-  assertStates("list row button", await looksOf(admin, admin.getByRole("button", { name: /^Revoke wall display/ }), [...pressable, "disabled"]));
+    // Household administration: a link in a sentence, a checkbox, an outlined button and the outlined button of a list row.
+    await admin.goto(origin + "/admin");
+    assertStates("link in a sentence", await looksOf(admin, admin.getByRole("link", { name: "the wall display page" }), pressable));
+    assertStates("outlined button", await looksOf(admin, admin.getByRole("button", { name: "Sign out" }), [...pressable, "disabled"]));
+    assertStates("list row button", await looksOf(admin, admin.getByRole("button", { name: /^Revoke wall display/ }), [...pressable, "disabled"]));
 
-  // The disconnected calendar page: the Retry control, which the page disables while it is already trying.
-  await wall.getByRole("link", { name: "Return to calendar" }).click();
-  await wall.getByRole("link", { name: "Chess club" }).waitFor();
-  await display.setOffline(true);
-  const retry = wall.getByRole("link", { name: "Try again" });
-  await retry.waitFor({ timeout: 25_000 });
-  assertStates("Retry", await looksOf(wall, retry, [...pressable, "disabled"]));
-});
+    // The disconnected calendar page: the Retry control, which the page disables while it is already trying.
+    await wall.getByRole("link", { name: "Return to calendar" }).click();
+    await wall.getByRole("link", { name: "Chess club" }).waitFor();
+    await display.setOffline(true);
+    const retry = wall.getByRole("link", { name: "Try again" });
+    await retry.waitFor({ timeout: 25_000 });
+    assertStates("Retry", await looksOf(wall, retry, [...pressable, "disabled"]));
+  });
+}

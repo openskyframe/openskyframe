@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { colourRoles, contrast, materialExtremes } from "../../src/design-tokens.ts";
+import { contrast, materialExtremes, themes, type Theme } from "../../src/design-tokens.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import {
@@ -124,6 +124,28 @@ async function assertRenderedContrast(page: Page, screen: string) {
   const { measured, short } = await measureContrast(page);
   assert.ok(measured > 0, `Expected text on ${screen}`);
   assert.deepEqual(describeShortContrast(screen, short), [], `${screen}: expected WCAG 2.2 AA contrast as the browser drew it`);
+}
+
+// The theme a page is drawn in: the page's background and text in the theme's roles, and the fields drawn by the
+// browser in the theme's colour scheme. A browser that prefers light, or states nothing, is drawn in the light theme.
+async function assertTheme(page: Page, screen: string, preferences: BrowserPreferences) {
+  const drawn = () => page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    const fields = [...document.querySelectorAll("input:not([type=hidden]), select, textarea")].filter((field) => field.checkVisibility());
+    return { background: style.backgroundColor, text: style.color, fields: [...new Set(fields.map((field) => getComputedStyle(field).colorScheme))] };
+  });
+  const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
+  const expected = (theme: Theme) => ({ background: rgb(themes[theme]["color.background"]), text: rgb(themes[theme]["color.text.primary"]) });
+  const seen = await drawn();
+  if (preferences.colorScheme === "dark") {
+    assert.deepEqual({ background: seen.background, text: seen.text }, expected("dark"), `${screen}: expected the dark theme`);
+    assert.ok(seen.fields.every((scheme) => scheme === "dark"), `${screen}: expected fields drawn dark, got ${seen.fields.join(", ")}`);
+    return;
+  }
+  assert.deepEqual(seen, { ...expected("light"), fields: seen.fields.length ? ["normal"] : [] }, `${screen}: expected the light theme`);
+  await page.emulateMedia({ colorScheme: "no-preference" });
+  assert.deepEqual(await drawn(), seen, `${screen}: expected the light theme when the browser states no colour scheme`);
+  await page.emulateMedia({ colorScheme: preferences.colorScheme ?? "light" });
 }
 
 /** The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes. */
@@ -453,12 +475,14 @@ const entries: Entry[] = [
 /**
  * Opens every entry in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the browser
  * drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving under
- * reduced motion, and text and boundary contrast. Another colour-scheme preference is one more call.
+ * reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for. Another
+ * colour-scheme preference is one more call.
  */
 async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences });
   for (const entry of entries) {
     const page = await entry.arrive(walk);
+    await assertTheme(page, entry.screen, preferences);
     await assertEveryControlIsTouchSized(page, entry.screen);
     await assertReadableAndStill(page, entry.screen, entry.sizes ?? {}, preferences);
     await assertRenderedContrast(page, entry.screen);
@@ -468,6 +492,10 @@ async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
 
 test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, and the contrast WCAG 2.2 AA asks of what the browser drew", { timeout: 180_000 }, async (t) => {
   await walkEveryEntry(t, {});
+});
+
+test("in a browser that asks for a dark colour scheme, every page and state the walk opens is drawn in the dark theme, with touch-sized controls, text at its role's size, no sideways scrolling, and the contrast WCAG 2.2 AA asks of what the browser drew", { timeout: 180_000 }, async (t) => {
+  await walkEveryEntry(t, { colorScheme: "dark" });
 });
 
 test("the measurement of rendered contrast fails a text or a boundary drawn below its ratio, with text on glass measured over the darkest backdrop the material declares", { timeout: 60_000 }, async (t) => {
@@ -502,7 +530,7 @@ test("the measurement of rendered contrast fails a text or a boundary drawn belo
     { element: 'input "Setup code"', what: "boundary", needs: 3 },
   ]);
   // Over the darkest backdrop, as the declaration computes it; over what lies under the mark here it would pass.
-  const overDarkest = contrast(colourRoles["color.accent"], materialExtremes("glass")[1]);
+  const overDarkest = contrast(themes.light["color.accent"], materialExtremes("glass", "light")[1]);
   assert.ok(Math.abs(short[0].ratio - overDarkest) < 0.05, `Expected ${overDarkest.toFixed(2)}:1, got ${short[0].ratio}:1`);
   assert.ok(short[1].ratio < 1.5, `Expected the divider colour far below 4.5:1, got ${short[1].ratio}`);
   assert.ok(short[2].ratio < 1.5, `Expected the divider colour far below 3:1, got ${short[2].ratio}`);
