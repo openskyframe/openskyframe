@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { link, lstat, open, readdir, rename, rm, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { besideDatabase } from "./household-database.ts";
 
 /** The part-written name of a file: its own name, a suffix made new for each writing, and `.partial`. */
 const partWrittenSuffix = /\.[0-9a-f]{16}\.partial$/;
@@ -54,11 +55,11 @@ async function refuseTaken(path: string) {
   throw Object.assign(new Error(`${path} is already there.`), { code: "EEXIST" });
 }
 
-/** Removes the part-written files an interrupted writing of a replaced file left, with the journal SQLite may keep beside one. */
+/** Removes the part-written files an interrupted writing of a replaced file left, with the files SQLite may keep beside one. */
 async function removeLeftoversOf(path: string) {
   const name = basename(path);
   for (const leftover of await readdir(dirname(path))) {
-    const written = partWrittenFor(leftover.replace(/-journal$/, ""));
+    const written = partWrittenFor(besideDatabase.reduce((name, beside) => name.endsWith(beside) ? name.slice(0, -beside.length) : name, leftover));
     if (written === name) await rm(join(dirname(path), leftover), { force: true });
   }
 }
@@ -94,6 +95,6 @@ export async function writeWhole(
     else await link(partWritten, path);
   } finally {
     await rm(partWritten, { force: true });
-    await rm(partWritten + "-journal", { force: true });
+    for (const beside of besideDatabase) await rm(partWritten + beside, { force: true });
   }
 }

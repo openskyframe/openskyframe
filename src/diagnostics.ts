@@ -11,11 +11,12 @@ import { adminPage, escapeHtml } from "./admin-view.ts";
 import { applicationVersion } from "./application-version.ts";
 import { backupDestinationOf, destinationAvailability, prepareBackupDestinations } from "./backup-destination.ts";
 import { prepareBackups } from "./backups.ts";
-import { householdMigrations, type Migration } from "./household-migrations.ts";
+import { householdDatabaseFile, schemaVersionOf } from "./household-database.ts";
+import { householdMigrations, supportedSchemaVersion, type Migration } from "./household-migrations.ts";
 import { prepareRecoveryKeyChecks } from "./recovery-key-check.ts";
 import { prepareRestoredRecord } from "./restore.ts";
 import { prepareUpdateRecords, readUpdateHold } from "./updates.ts";
-import { updateInProgress } from "./update-sequence.ts";
+import { updateInProgress, versionPattern } from "./update-sequence.ts";
 
 export const diagnosticsPaths = { page: "/admin/diagnostics", report: "/admin/diagnostics/report" } as const;
 
@@ -116,7 +117,7 @@ function householdSections(database: DatabaseSync, directory: string, configured
   if (progress !== undefined && progress !== "unreadable") {
     updateFields.push(
       { name: "Update in progress stage", value: progress.stage },
-      { name: "Update in progress to version", value: /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/.test(progress.to) ? progress.to : "not a version" },
+      { name: "Update in progress to version", value: versionPattern.test(progress.to) ? progress.to : "not a version" },
     );
   }
   const last = has("update_records") ? prepareUpdateRecords(database).latest() : undefined;
@@ -184,12 +185,12 @@ export interface DiagnosticsReading {
 export function readDiagnostics({
   directory, migrations = householdMigrations, backupDestination, version = applicationVersion, buildIdentity, runningFor, sections = [],
 }: DiagnosticsReading): Diagnostics & { newerThanSupported: boolean } {
-  const path = join(directory, "household.sqlite3");
+  const path = join(directory, householdDatabaseFile);
   if (!existsSync(path)) throw new NoHouseholdDatabase();
   const database = new DatabaseSync(path, { readOnly: true });
   try {
-    const schemaVersion = Number(database.prepare("PRAGMA user_version").get()?.user_version);
-    const supported = migrations.length;
+    const schemaVersion = schemaVersionOf(database);
+    const supported = supportedSchemaVersion(migrations);
     const newerThanSupported = schemaVersion > supported;
     const installation: DiagnosticsSection = {
       title: "Installation",

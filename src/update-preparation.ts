@@ -10,6 +10,7 @@ import { backupDestinationOf } from "./backup-destination.ts";
 import { backUp, type BackupFailureReason } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
+import { householdDatabaseFile, passesIntegrityCheck } from "./household-database.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import type { Migration } from "./household-migrations.ts";
 import type { OperationalLog } from "./operational-log.ts";
@@ -49,7 +50,7 @@ export type UpdatePreparation =
  * archive and then the rollback copy. Each is at most the household database's size.
  */
 function enoughFreeSpace(directory: string, destination: string, freeSpace: (path: string) => number) {
-  const size = statSync(join(directory, "household.sqlite3")).size;
+  const size = statSync(join(directory, householdDatabaseFile)).size;
   const destinationPath = existsSync(destination) ? destination : directory;
   const needs = new Map<number, { path: string; bytes: number }>();
   for (const path of [directory, destinationPath]) {
@@ -67,7 +68,7 @@ async function writeRollbackCopy(store: ReturnType<typeof openHouseholdStore>, d
     await store.copyDatabase(partWritten);
     const copy = new DatabaseSync(partWritten, { readOnly: true });
     try {
-      if (copy.prepare("PRAGMA integrity_check(1)").get()?.integrity_check !== "ok") throw new Error("The rollback copy failed its integrity check.");
+      if (!passesIntegrityCheck(copy)) throw new Error("The rollback copy failed its integrity check.");
     } finally {
       copy.close();
     }
@@ -83,7 +84,7 @@ async function writeHold(directory: string, hold: UpdateHold) {
  * there is no household database, when a server holds the directory, and when an update is unfinished.
  */
 export async function prepareUpdate({ directory, backupDestination, freeSpace = freeSpaceAt, now = Date.now, credentials = [], log, migrations }: UpdatePreparationOptions): Promise<UpdatePreparation> {
-  if (!existsSync(join(directory, "household.sqlite3"))) return { outcome: "refused", why: "no-household" };
+  if (!existsSync(join(directory, householdDatabaseFile))) return { outcome: "refused", why: "no-household" };
   const release = lockDataDirectoryUnlessInUse(directory);
   if (!release) return { outcome: "refused", why: "server-running" };
   try {

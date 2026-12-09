@@ -15,7 +15,7 @@ import type { Migration } from "./household-migrations.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import type { DiagnosticsSectionSource } from "./diagnostics.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
-import type { InstallStep, InstallStepPartName, InstallStepPartResult } from "./update-sequence.ts";
+import { installStepParts, versionPattern, type InstallStep, type InstallStepPartName, type InstallStepPartResult } from "./update-sequence.ts";
 import {
   isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
 } from "./updates.ts";
@@ -82,7 +82,7 @@ const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
   + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped; `
-  + "update --to <version> [--part <stop | install | start | check-health> --result <succeeded | failed>], with the installed version, "
+  + `update --to <version> [--part <${installStepParts.join(" | ")}> --result <succeeded | failed>], with the installed version, `
   + "which prints the next part as its last line (next-part: stop | install <version> | start | check-health <version> <schema version>), "
   + "or the outcome after \"finished: \" once the update is finished.";
 
@@ -540,16 +540,13 @@ const diagnosticsCommand: Command = async (args, { environment = {}, migrations,
   return { status: diagnostics.newerThanSupported ? 1 : 0, output: diagnosticsReport(diagnostics) };
 };
 
-/** A version as the update command is told it: one word, so that it stays one word in every line printed. */
-const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
-
 function readUpdateArguments(args: readonly string[]) {
   const asked: { to?: string; part?: InstallStepPartName; result?: InstallStepPartResult } = {};
   for (let index = 0; index < args.length; index += 2) {
     const [flag, value] = [args[index], args[index + 1]];
     if (value === undefined) return undefined;
     if (flag === "--to" && asked.to === undefined && versionPattern.test(value)) asked.to = value;
-    else if (flag === "--part" && asked.part === undefined && ["stop", "install", "start", "check-health"].includes(value)) asked.part = value as InstallStepPartName;
+    else if (flag === "--part" && asked.part === undefined && (installStepParts as readonly string[]).includes(value)) asked.part = value as InstallStepPartName;
     else if (flag === "--result" && asked.result === undefined && (value === "succeeded" || value === "failed")) asked.result = value;
     else return undefined;
   }
@@ -571,10 +568,10 @@ const updateCommand: Command = async (args, options) => {
   if (options.installStep) return updateThrough(options.installStep, asked.to);
   const { environment = {}, freeSpace, migrations, version = applicationVersion, log = noOperationalLog } = options;
   const { directory } = readServerSettings(environment);
-  const { householdMigrations } = await import("./household-migrations.ts");
+  const { supportedSchemaVersion } = await import("./household-migrations.ts");
   if (asked.told) log({ step: "update-part", outcome: asked.told.result, part: asked.told.part });
   const answer = await askUpdate({
-    directory, to: asked.to, told: asked.told, version, schemaVersion: (migrations ?? householdMigrations).at(-1)?.number ?? 0,
+    directory, to: asked.to, told: asked.told, version, schemaVersion: supportedSchemaVersion(migrations),
     run: (steps) => runCommand(steps, { environment, freeSpace, migrations, version, log }),
   });
   if ("next" in answer) return { status: 0, output: [...answer.lines, nextPartLine(answer.next)].join("\n") };

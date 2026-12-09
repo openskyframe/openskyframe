@@ -21,7 +21,12 @@ import { updateEndingCommands, updateHeld, updateRolledBackReasons, type UpdateR
 export const updateProgressFile = "update-progress.json";
 
 /** The parts of an installation path's install step, which the sequence names one at a time. */
-export type InstallStepPartName = "stop" | "install" | "start" | "check-health";
+export const installStepParts = ["stop", "install", "start", "check-health"] as const;
+
+export type InstallStepPartName = typeof installStepParts[number];
+
+/** A version as the update command is told it: one word, so that it stays one word in every line printed. */
+export const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 
 export type InstallStepPart =
   | { part: "stop" }
@@ -50,9 +55,11 @@ export interface InstallStep {
  * known, the reason the update is rolled back, the line preparing ended with when the update was not started, and
  * the schema version the new version expects of itself, once named.
  */
-type Stage =
-  | "stopping" | "preparing" | "installing" | "starting" | "checking" | "completing"
-  | "stopping-new" | "reinstalling" | "rolling-back" | "restarting";
+const stages = [
+  "stopping", "preparing", "installing", "starting", "checking", "completing", "stopping-new", "reinstalling", "rolling-back", "restarting",
+] as const;
+
+type Stage = typeof stages[number];
 
 interface Progress {
   to: string;
@@ -68,10 +75,6 @@ const waitsFor: Partial<Record<Stage, InstallStepPartName>> = {
   stopping: "stop", installing: "install", starting: "start", checking: "check-health",
   "stopping-new": "stop", reinstalling: "install", restarting: "start",
 };
-
-const stages: readonly Stage[] = [
-  "stopping", "preparing", "installing", "starting", "checking", "completing", "stopping-new", "reinstalling", "rolling-back", "restarting",
-];
 
 function readProgress(directory: string): Progress | undefined | "unreadable" {
   let text;

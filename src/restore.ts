@@ -14,8 +14,9 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
 import { putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
-import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
-import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { lockDataDirectoryUnlessInUse, serverLockFile } from "./directory-lock.ts";
+import { besideDatabase, besideDatabasePattern, householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
+import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, supportedSchemaVersion, type Migration } from "./household-migrations.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 import { abandonedPartWrittenFile, partWrittenFor } from "./part-written-file.ts";
 import { updateHeld } from "./updates.ts";
@@ -116,10 +117,8 @@ export interface RestoreOptions {
   log?: OperationalLog;
 }
 
-const householdFile = "household.sqlite3";
-const besideDatabase = ["-journal", "-wal", "-shm"];
 /** A household database a restore set aside, with the files SQLite keeps beside it. */
-const setAsidePattern = /^household-set-aside-[0-9TZ.-]+\.sqlite3(-journal|-wal|-shm)?$/;
+const setAsidePattern = new RegExp(`^household-set-aside-[0-9TZ.-]+\\.sqlite3${besideDatabasePattern}$`);
 /** The database a restore opens an archive into, under a temporary name, and that a recovery key check opens one into. */
 const openedRestore = /^restore-[0-9a-f]{16}\.sqlite3$/;
 const openedForCheck = /^recovery-key-check-[0-9a-f]{16}\.sqlite3$/;
@@ -157,7 +156,7 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
   try {
     let intact = false;
     try {
-      intact = database.prepare("PRAGMA integrity_check(1)").get()?.integrity_check === "ok";
+      intact = passesIntegrityCheck(database);
     } catch {
       // What the archive holds is not a database.
     }
@@ -172,9 +171,10 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
       manifest = undefined;
     }
     if (!manifest) return { outcome: "refused", why: "not-a-household-archive" } as const;
-    const archiveSchemaVersion = Number(database.prepare("PRAGMA user_version").get()?.user_version);
-    if (archiveSchemaVersion > migrations.length) {
-      return { outcome: "refused", why: "schema-version-newer", archiveSchemaVersion, supported: migrations.length } as const;
+    const archiveSchemaVersion = schemaVersionOf(database);
+    const supported = supportedSchemaVersion(migrations);
+    if (archiveSchemaVersion > supported) {
+      return { outcome: "refused", why: "schema-version-newer", archiveSchemaVersion, supported } as const;
     }
     try {
       migrateHouseholdDatabase(database, migrations, log);
@@ -197,7 +197,7 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
       database.exec("ROLLBACK");
       throw error;
     }
-    return { outcome: "ready", archiveMadeAt, archiveSchemaVersion, schemaVersion: migrations.length } as const;
+    return { outcome: "ready", archiveMadeAt, archiveSchemaVersion, schemaVersion: supported } as const;
   } finally {
     database.close();
   }
@@ -226,10 +226,10 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
   }
   // A directory where no server has taken the lock has had no server: the lock is taken, making its file, only
   // when something is about to change.
-  const lockedBefore = existed && existsSync(join(directory, "server.lock"));
+  const lockedBefore = existed && existsSync(join(directory, serverLockFile));
   let release = lockedBefore ? lockDataDirectoryUnlessInUse(directory) : undefined;
   if (lockedBefore && !release) return { outcome: "refused", why: "server-running" };
-  const path = join(directory, householdFile);
+  const path = join(directory, householdDatabaseFile);
   let opened: string | undefined;
   let temporaryDirectory: string | undefined;
   let restored = false;
@@ -301,7 +301,7 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
   } finally {
     if (opened && !restored) {
       rmSync(opened, { force: true });
-      rmSync(opened + "-journal", { force: true });
+      for (const beside of besideDatabase) rmSync(opened + beside, { force: true });
     }
     if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true });
     release?.();

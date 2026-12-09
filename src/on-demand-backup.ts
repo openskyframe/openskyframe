@@ -7,6 +7,7 @@ import { backupDestinationOf } from "./backup-destination.ts";
 import { backUp, type BackupFailureReason } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
+import { householdDatabaseFile } from "./household-database.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import type { Migration } from "./household-migrations.ts";
 import type { OperationalLog } from "./operational-log.ts";
@@ -37,7 +38,7 @@ export type OnDemandBackup =
  * changes to the household are paused.
  */
 export async function backUpOnDemand({ directory, backupDestination, migrations, credentials = [], log }: OnDemandBackupOptions): Promise<OnDemandBackup> {
-  if (!existsSync(join(directory, "household.sqlite3"))) return { outcome: "refused", why: "no-household" };
+  if (!existsSync(join(directory, householdDatabaseFile))) return { outcome: "refused", why: "no-household" };
   const release = lockDataDirectoryUnlessInUse(directory);
   if (!release) return { outcome: "refused", why: "server-running" };
   try {

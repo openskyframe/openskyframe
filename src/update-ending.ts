@@ -8,12 +8,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applicationVersion } from "./application-version.ts";
 import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
-import { householdMigrations, type Migration } from "./household-migrations.ts";
+import { besideDatabase, householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
+import { householdMigrations, supportedSchemaVersion, type Migration } from "./household-migrations.ts";
 import {
   prepareUpdateRecords, readUpdateHold, rollbackCopyFile, updateHoldFile, type LeftVersion, type UpdateHold, type UpdateRolledBackReason,
 } from "./updates.ts";
 
-const householdFile = "household.sqlite3";
 
 /** The steps of ending an update after which it can be interrupted, by a power cut or, in a test, on purpose. */
 export type UpdateEndingStep = "recorded" | "rollback-copy-removed" | "put-back";
@@ -41,11 +41,6 @@ function completeHold(hold: Partial<UpdateHold>): UpdateHold | undefined {
   return version === undefined || schemaVersion === undefined || heldAt === undefined ? undefined : { version, schemaVersion, heldAt };
 }
 
-/** Reads the schema version of a database file without migrating it. */
-function schemaVersionOf(database: DatabaseSync) {
-  return Number(database.prepare("PRAGMA user_version").get()?.user_version);
-}
-
 /**
  * Completes the update held in a data directory, run with the new version, which may be serving the household
  * meanwhile. It refuses, changing nothing, when no update is held, when the household database records the held
@@ -61,7 +56,7 @@ export function completeUpdate({
   if (!read) return { outcome: "refused", why: "no-update" };
   const hold = completeHold(read);
   if (!hold) return { outcome: "refused", why: "hold-unreadable" };
-  const path = join(directory, householdFile);
+  const path = join(directory, householdDatabaseFile);
   if (!existsSync(path)) return { outcome: "refused", why: "no-household" };
   // Opened beside the running server's own connection, and not through the household store, which would migrate it.
   const database = new DatabaseSync(path);
@@ -71,7 +66,7 @@ export function completeUpdate({
     const schemaVersion = schemaVersionOf(database);
     // Checked before the schema version: the version the update left expects the schema version it left.
     if (prepareUpdateRecords(database).endingOf(hold) === "rolled-back") return { outcome: "refused", why: "rolled-back" };
-    const expected = migrations.at(-1)?.number ?? 0;
+    const expected = supportedSchemaVersion(migrations);
     if (schemaVersion !== expected) return { outcome: "refused", why: "schema-version-differs", schemaVersion, expected };
     const records = prepareUpdateRecords(database);
     to = { version, schemaVersion };
@@ -127,7 +122,7 @@ export function rollBackUpdate({ directory, reason, now = Date.now, interrupt }:
     const hold = readUpdateHold(directory);
     if (!hold) return { outcome: "refused", why: "no-update" };
     const copyPath = join(directory, rollbackCopyFile);
-    const path = join(directory, householdFile);
+    const path = join(directory, householdDatabaseFile);
     const known = completeHold(hold);
     if (!existsSync(copyPath)) {
       if (!known || !existsSync(path) || endingIn(path, known) !== "rolled-back") return { outcome: "refused", why: "no-rollback-copy" };
@@ -139,7 +134,7 @@ export function rollBackUpdate({ directory, reason, now = Date.now, interrupt }:
     try {
       let intact = false;
       try {
-        intact = copy.prepare("PRAGMA integrity_check(1)").get()?.integrity_check === "ok";
+        intact = passesIntegrityCheck(copy);
       } catch {
         // A file that is not a database is no rollback copy.
       }
@@ -152,7 +147,7 @@ export function rollBackUpdate({ directory, reason, now = Date.now, interrupt }:
       copy.close();
     }
     interrupt?.("recorded");
-    for (const beside of ["-journal", "-wal", "-shm"]) rmSync(path + beside, { force: true });
+    for (const beside of besideDatabase) rmSync(path + beside, { force: true });
     renameSync(copyPath, path);
     interrupt?.("put-back");
     rmSync(join(directory, updateHoldFile), { force: true });

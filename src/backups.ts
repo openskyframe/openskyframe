@@ -9,6 +9,7 @@ import { applicationVersion } from "./application-version.ts";
 import { UnverifiedBackupArchive, writeBackupArchive } from "./backup-archive.ts";
 import { destinationAvailability, type BackupDestination, type prepareBackupDestinations } from "./backup-destination.ts";
 import { removeCredentials, type TableDeclaration } from "./credential-registry.ts";
+import { besideDatabase, besideDatabasePattern, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 import { abandonedPartWrittenFile, partWrittenFor } from "./part-written-file.ts";
 
@@ -200,7 +201,7 @@ function archiveName(kind: BackupKind, at: number) {
 }
 
 /** The temporary copy a run makes in the data directory, and the files SQLite keeps beside it. */
-const temporaryCopy = /^backup-copy-[0-9a-f]{16}\.sqlite3(-journal|-wal|-shm)?$/;
+const temporaryCopy = new RegExp(`^backup-copy-[0-9a-f]{16}\\.sqlite3${besideDatabasePattern}$`);
 
 /**
  * Removes from the data directory the temporary copies of the household database that runs left when the server
@@ -263,11 +264,10 @@ async function preparedCopy(source: BackupSource, copy: string, run: { kind: Bac
   await source.copyDatabase(copy);
   const database = new DatabaseSync(copy);
   try {
-    const { integrity_check: found } = database.prepare("PRAGMA integrity_check(1)").get() ?? {};
-    if (found !== "ok") throw new RunFailure("copy-failed-integrity-check");
+    if (!passesIntegrityCheck(database)) throw new RunFailure("copy-failed-integrity-check");
     database.exec("PRAGMA secure_delete = ON; BEGIN IMMEDIATE");
     removeCredentials(database, credentials);
-    const schemaVersion = Number(database.prepare("PRAGMA user_version").get()?.user_version);
+    const schemaVersion = schemaVersionOf(database);
     database.prepare(`
       INSERT INTO backup_manifest (singleton, application_version, schema_version, made_at, kind, key_fingerprint) VALUES (1, ?, ?, ?, ?, ?)
     `).run(applicationVersion, schemaVersion, run.at, run.kind, run.fingerprint);
@@ -333,6 +333,6 @@ export async function backUp(options: {
     return { outcome: "failed", reason } as const;
   } finally {
     await rm(copy, { force: true });
-    await rm(copy + "-journal", { force: true });
+    for (const beside of besideDatabase) await rm(copy + beside, { force: true });
   }
 }

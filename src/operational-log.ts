@@ -7,6 +7,7 @@ import type { BackupFailureReason, BackupKind } from "./backups.ts";
 import type { RecoveryKeyCheckOutcome } from "./recovery-key-check.ts";
 import type { RestoreRefusalReason } from "./restore.ts";
 import type { UpdateNotStartedReason, UpdateRolledBackReason } from "./updates.ts";
+import type { InstallStepPartName } from "./update-sequence.ts";
 
 /** Why a server could not start: one reason from this fixed list. */
 export type StartFailureReason = "another-server-running" | "household-database-not-opened";
@@ -49,7 +50,7 @@ export type LogEntry =
   | { step: "prepare-update" | "complete-update" | "roll-back-update"; outcome: "refused"; reason: UpdateRefusalReason }
   | { step: "complete-update"; outcome: "completed"; version: string; schemaVersion: number }
   /** A part of the update the caller of the update command performed, as it told the command. */
-  | { step: "update-part"; outcome: "succeeded" | "failed"; part: "stop" | "install" | "start" | "check-health" }
+  | { step: "update-part"; outcome: "succeeded" | "failed"; part: InstallStepPartName }
   /** The update command finished the update, completed or not, or stopped with it unfinished, to be run again. */
   | { step: "update"; outcome: "completed" | "not-completed" | "stopped-unfinished" }
   | { step: "roll-back-update"; outcome: "rolled-back"; reason: UpdateRolledBackReason; version: string; schemaVersion: number }
