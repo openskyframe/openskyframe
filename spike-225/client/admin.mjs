@@ -24,7 +24,13 @@ function waitFor(read, what, seconds = 90) {
   const deadline = Date.now() + seconds * 1000;
   return new Promise((resolve, reject) => {
     const tick = () => {
-      const value = read();
+      let value;
+      try {
+        value = read();
+      } catch (error) {
+        // The server may hold the write lock at that moment ("database is locked"): read again on the next tick.
+        if (error.code !== "ERR_SQLITE_ERROR") return reject(error);
+      }
       if (value) return resolve(value);
       if (Date.now() > deadline) return reject(new Error("Timed out waiting for " + what));
       setTimeout(tick, 500);
