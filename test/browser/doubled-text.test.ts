@@ -13,7 +13,7 @@ import { allowWallEditing, claimAndPairWall, replaceWithNewPage, unclaimedHouseh
  * looked at for that. The page is measured scrolled to its top and then scrolled back, as a toolbar that stays in
  * sight lies over what is scrolled under it by design, whatever the text size. What the page scrolls is the window, or,
  * when the wall frame holds regions, the centre (see scrollerOf); what lies beyond a box that scrolls is scrolled to,
- * not cut off.
+ * not cut off, and is out of sight until then, so only the part a box that scrolls shows can cross anything.
  */
 // What scrolls the page: the wall frame's centre when the frame holds regions and so the viewport (wall-frame.ts), and
 // the window otherwise. Run in the page.
@@ -43,6 +43,22 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
       }
       return null;
     };
+    // The part of a box that its scrolling ancestors show: what lies beyond a box that scrolls is out of sight until it
+    // is scrolled to, so it draws over nothing there. Null when none of it shows.
+    const shownPart = (element: Element, box: Box): Box | null => {
+      let shown: Box = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+      for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        const style = getComputedStyle(ancestor);
+        if (!(/auto|scroll/.test(style.overflowY) && /auto|scroll/.test(style.overflowX))) continue;
+        const outer = ancestor.getBoundingClientRect();
+        const left = outer.left + ancestor.clientLeft, top = outer.top + ancestor.clientTop;
+        shown = {
+          left: Math.max(shown.left, left), top: Math.max(shown.top, top),
+          right: Math.min(shown.right, left + ancestor.clientWidth), bottom: Math.min(shown.bottom, top + ancestor.clientHeight),
+        };
+      }
+      return shown.right > shown.left && shown.bottom > shown.top ? shown : null;
+    };
     const found: string[] = [];
 
     const lines: { node: Text; owner: Element; box: Box }[] = [];
@@ -54,14 +70,19 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
       range.selectNodeContents(node);
       for (const box of range.getClientRects()) {
         if (box.width === 0 || box.height === 0) continue;
-        lines.push({ node, owner, box });
         const clip = clippedBy(owner, box);
         if (clip) found.push(`the text ${describe(owner)} is cut off by ${describe(clip)}`);
+        const shown = shownPart(owner, box);
+        if (shown) lines.push({ node, owner, box: shown });
       }
     }
 
     const controls = [...document.querySelectorAll<HTMLElement>("a[href], button, summary, input:not([type=hidden]), select, textarea")]
       .filter((control) => control.checkVisibility());
+    const shownControls = controls.flatMap((control) => {
+      const shown = shownPart(control, control.getBoundingClientRect());
+      return shown ? [{ control, shown }] : [];
+    });
     const measure = document.createElement("span");
     measure.style.position = "absolute";
     measure.style.whiteSpace = "pre";
@@ -98,14 +119,14 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
         if (other.node !== line.node && crosses(line.box, other.box)) found.push(`the text ${describe(line.owner)} crosses the text ${describe(other.owner)}`);
       }
       if (getComputedStyle(line.owner).pointerEvents === "none") continue;
-      for (const control of controls) {
-        if (!control.contains(line.node) && crosses(line.box, control.getBoundingClientRect())) found.push(`the text ${describe(line.owner)} crosses the control ${describe(control)}`);
+      for (const { control, shown } of shownControls) {
+        if (!control.contains(line.node) && crosses(line.box, shown)) found.push(`the text ${describe(line.owner)} crosses the control ${describe(control)}`);
       }
     }
-    for (const [index, control] of controls.entries()) {
-      for (const other of controls.slice(index + 1)) {
-        if (!control.contains(other) && !other.contains(control) && crosses(control.getBoundingClientRect(), other.getBoundingClientRect())) {
-          found.push(`the control ${describe(control)} crosses the control ${describe(other)}`);
+    for (const [index, { control, shown }] of shownControls.entries()) {
+      for (const other of shownControls.slice(index + 1)) {
+        if (!control.contains(other.control) && !other.control.contains(control) && crosses(shown, other.shown)) {
+          found.push(`the control ${describe(control)} crosses the control ${describe(other.control)}`);
         }
       }
     }

@@ -128,12 +128,13 @@ ${regionsHiddenBelow("height", ["top", "bottom"], frame.endRegion, frame.calenda
   padding: var(--space-12) var(--space-16); box-shadow: var(--shadow-low); }
 .widget-title { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; line-height: 1.2; }
 .widget-error { color: var(--color-error); font-weight: 600; }
-/* The clock: the time large, the date beneath it, and the whole of it a link back to today. */
+/* The clock: the time large, the date beneath it, and the whole of it a link back to today. The time's line is the
+   font's own height, so that however tall a font draws its figures, they stay clear of the date. */
 .widget > .clock { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; flex: 1; min-height: var(--touch);
   padding: 0; border: 0; border-radius: var(--radius-compact); background: none; color: inherit; text-align: left; text-decoration: none; }
 .widget > a.clock:hover { background: var(--fill-accent); }
 .widget > a.clock:active { background: var(--fill-accent-pressed); }
-.clock-time { font-size: var(--type-display); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.clock-time { font-size: var(--type-display); font-weight: 700; line-height: normal; font-variant-numeric: tabular-nums; }
 .clock-date { font-size: var(--type-body); font-weight: 600; }
 ${units(1)} .clock-time { font-size: var(--type-heading); }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
