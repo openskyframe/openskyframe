@@ -3,7 +3,7 @@
 // and the account tools, which keep the machine's accounts. What a boot then starts is read from that service manager.
 // The kiosk session itself, booted in Debian 13 under systemd, is checked in CI by test/client-package/check-kiosk-in-systemd.sh.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -120,4 +120,50 @@ test("kiosk autostart is changed only by root, and only when asked on or off", (
     assert.equal(usage.status, 2, asked.join(" "));
     assert.match(usage.output, /^Usage: openskyframe-client-kiosk-autostart on\|off\|status/);
   }
+});
+
+// The kiosk session's restart loop (packaging/client/kiosk-client), run by `sh` as labwc runs it: dash on Debian and on
+// CI's runners. A stand-in client starts a stand-in Firefox and waits for it, as the launcher does.
+const restartLoop = join(dirname(command), "kiosk-client");
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function until<T>(what: string, read: () => T | undefined) {
+  for (let tries = 0; tries < 200; tries++) {
+    const value = read();
+    if (value !== undefined) return value;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail(`${what} did not happen within 10 seconds`);
+}
+
+test("in the kiosk session, a client that is killed has its Firefox ended with it before the next client starts", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-client-"));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  standIn(bin, "openskyframe-client", `sleep 1000 &
+echo "$$ $!" >>"$MACHINE/clients"
+wait`);
+  const clients = () => existsSync(join(directory, "clients"))
+    ? readFileSync(join(directory, "clients"), "utf8").trim().split("\n").map((line) => line.split(" ").map(Number) as [number, number])
+    : [];
+  const loop = spawn("sh", [restartLoop], { env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory }, detached: true, stdio: "ignore" });
+  t.after(() => {
+    for (const [client] of clients()) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
+    try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const [client, firefox] = await until("the first client starting", () => clients()[0]);
+  process.kill(client, "SIGKILL");
+  const [nextClient] = await until("the next client starting", () => clients()[1]);
+  assert.notEqual(nextClient, client);
+  assert.equal(alive(firefox), false, "the Firefox of the killed client still runs beside the next client");
 });
