@@ -153,6 +153,21 @@ test("when the update command fails without naming a part, the update script sto
   assert.match(result.output, new RegExp(`Run openskyframe-update ${path.newPackage} again to go on with the update\\.`));
 });
 
+test("when the update command answers nothing at all, the update script says so with its exit status, stops at once and exits non-zero", async (t) => {
+  // As when the program run as the update command is an empty file: it exits zero and prints nothing.
+  const path = machine(t, [
+    { lines: ["next-part: stop"] },
+    { status: 0, lines: [] },
+  ]);
+
+  const result = path.first();
+
+  assert.equal(result.status, 1);
+  assert.deepEqual(path.asked(), [updateTo, "systemctl stop openskyframe.service", `${updateTo} --part stop --result succeeded`]);
+  assert.match(result.output, /The update command answered nothing, with exit status 0\.\n/);
+  assert.match(result.output, /The update command failed without naming a part\. The last thing done was the part "stop", which succeeded\./);
+});
+
 test("in an update the update command completes, the installed version's package is in the root-only cache whenever a part is performed or the command asked, until the last line is finished:, and the cache then holds the new version's package alone", async (t) => {
   const path = machine(t, [
     { lines: ["next-part: stop"] },

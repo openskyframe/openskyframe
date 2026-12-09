@@ -94,7 +94,7 @@ for _ in $(seq 32); do
   case "$status ${1-} $#" in
     "0 stop 1" | "0 install 2" | "0 start 1" | "0 check-health 3") performed=$part ;;
     *)
-      echo "$last"
+      if [ -z "$output" ]; then echo "The update command answered nothing, with exit status $status."; else echo "$last"; fi
       echo "The update command failed without naming a part. The last thing done was $last_done. Nothing further was done." \
         "Run openskyframe-update $package again to go on with the update." >&2
       exit 1 ;;

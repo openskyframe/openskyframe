@@ -43,6 +43,9 @@ log() { printf '\n=== %s: %s\n' "$(date -u +%T)" "$*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
 # Each command in the container is given a limit, so that nothing waits for ever.
 inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@"; }
+# A command in the container that reads its standard input: docker exec passes the input on only with --interactive,
+# and without it the command reads nothing.
+inside_reading() { timeout --signal=TERM --kill-after=10s 600s docker exec --interactive "$name" "$@"; }
 installed_package() { echo "/packages/$(basename "$(ls "$packages"/openskyframe_"${1//-/\~}"_*.deb)")"; }
 administration() { node test/server-package/administration.ts "$origin" "$ca" "$@"; }
 
@@ -224,7 +227,7 @@ test "$(events)" = "$installed_events"
 # The update command, as the update script runs it, recorded with whether the cache held the package of the version
 # installed when the update started, at the moment of each question.
 record_cache_at_each_question() {
-  inside sh -c "cat >/usr/local/bin/openskyframe" <<SH
+  inside_reading sh -c "cat >/usr/local/bin/openskyframe" <<SH
 #!/bin/sh
 if [ "\$1" = update ]; then
   if [ -f "$cache/openskyframe_$1.deb" ]; then echo kept; else echo missing; fi >>/run/cache-at-each-question
@@ -232,6 +235,7 @@ fi
 exec /usr/bin/openskyframe "\$@"
 SH
   inside chmod 0755 /usr/local/bin/openskyframe
+  inside grep -qF 'exec /usr/bin/openskyframe' /usr/local/bin/openskyframe || fail "the recording update command was not written"
   inside rm -f /run/cache-at-each-question
 }
 cache_kept_at_each_question() {
