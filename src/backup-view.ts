@@ -2,6 +2,7 @@
 // setting up the recovery key.
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
 import { backupFailureReasons, type BackupArchiveRecord, type BackupRunRecord } from "./backups.ts";
+import type { RecoveryKeyCheck } from "./recovery-key-check.ts";
 
 export const backupPaths = {
   /** Shows a new recovery key, once. */
@@ -9,6 +10,8 @@ export const backupPaths = {
   /** Keeps the backup public key of the recovery key typed back, when it is the one shown. */
   confirmRecoveryKey: "/admin/backups/recovery-key/confirm",
   backUpNow: "/admin/backups",
+  /** Checks a recovery key typed in against the backup archives held. */
+  checkRecoveryKey: "/admin/backups/recovery-key/check",
 } as const;
 
 export interface BackupsState {
@@ -70,6 +73,7 @@ export function backupsSection(state: BackupsState, timezone: string, notice?: "
     </form>
     <h3>Backup archives</h3>
     ${archives}
+    ${checkForm()}
     ${setUp("Replace recovery key")}`;
 }
 
@@ -99,4 +103,45 @@ export function recoveryKeyPage(recoveryKey: string, fingerprint: string) {
 /** The confirmation of a recovery key typed back that is not the one shown. The key shown is not shown again. */
 export function recoveryKeyNotConfirmedPage(error: string) {
   return adminPage("Confirm your recovery key", confirmationForm(error));
+}
+
+/** The form that checks a recovery key typed in against the backup archives held. */
+function checkForm() {
+  return `<form method="post" action="${backupPaths.checkRecoveryKey}">
+      <label>Check your recovery key<input name="recoveryKey" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="check-recovery-key-help"></label>
+      <div id="check-recovery-key-help" class="help">Type it from where you saved it. It is checked against the newest backup archive and is not kept.</div>
+      <button type="submit">Check recovery key</button>
+    </form>`;
+}
+
+function archiveNamed(archive: BackupArchiveRecord, timezone: string) {
+  return `<span class="archive-name">${escapeHtml(archive.name)}</span>, written ${time(archive.madeAt, timezone)}`;
+}
+
+/** What a check of the recovery key found, in the words administration shows. */
+function checkResult(check: RecoveryKeyCheck, timezone: string) {
+  switch (check.outcome) {
+    case "opens-newest-archive":
+      return `<p role="status">The recovery key opens the newest backup archive, ${archiveNamed(check.newest, timezone)}. A restore from it would work.</p>`;
+    case "opens-only-older-archives":
+      return `<p class="error" role="alert">The recovery key opens only older backup archives. The newest it opens is ${archiveNamed(check.opened, timezone)}.
+        The newest backup archive, ${archiveNamed(check.newest, timezone)}, is opened by the recovery key with fingerprint
+        <code>${escapeHtml(check.newest.keyFingerprint)}</code>. Keep this key for as long as the older archives are held.</p>`;
+    case "opens-no-archive-held":
+      return `<p class="error" role="alert">That is the wrong recovery key: it opens no backup archive held. The newest backup archive,
+        ${archiveNamed(check.newest, timezone)}, is opened by the recovery key with fingerprint <code>${escapeHtml(check.newest.keyFingerprint)}</code>.</p>`;
+    case "archive-damaged":
+      return `<p class="error" role="alert">The recovery key is the right one, but the newest backup archive, ${archiveNamed(check.newest, timezone)},
+        is damaged: it does not open into an intact database. Back up now to write a new one.</p>`;
+    case "no-archive-yet":
+      return '<p role="status">There is nothing to check yet: no backup archive is held. Back up now, then check the recovery key.</p>';
+  }
+}
+
+/** The outcome of a check of the recovery key, or the reason a key typed in could not be checked. Never the key. */
+export function recoveryKeyCheckPage(timezone: string, result: { check: RecoveryKeyCheck } | { error: string }) {
+  return adminPage("Check your recovery key", `
+    ${"check" in result ? checkResult(result.check, timezone) : errorMessage(result.error)}
+    ${checkForm()}
+    <p class="actions"><a href="/admin">Return to administration</a></p>`);
 }

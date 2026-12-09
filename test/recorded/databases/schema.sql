@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -120,6 +120,14 @@ CREATE TABLE update_records (
         'hold-not-written'
       )),
       CHECK ((reason IS 'pre-update-backup-failed') = (backup_failure_reason IS NOT NULL))
+    ) STRICT;
+
+CREATE TABLE recovery_key_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      checked_at INTEGER NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN (
+        'opens-newest-archive', 'opens-only-older-archives', 'opens-no-archive-held', 'archive-damaged', 'no-archive-yet'
+      ))
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);
