@@ -14,6 +14,7 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
 import { clearInstallationRecords, putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
+import { diagnosticsTime, holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.ts";
 import { lockDataDirectoryUnlessInUse, serverLockFile } from "./directory-lock.ts";
 import { besideDatabase, besideDatabasePattern, householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, supportedSchemaVersion, type Migration } from "./household-migrations.ts";
@@ -79,6 +80,21 @@ export function prepareRestoredRecord(database: DatabaseSync) {
     },
   };
 }
+
+/** The restore's section of diagnostics. The archive's name is the administrator's own file name, so only the times are shown. */
+export const restoreDiagnostics: DiagnosticsSectionSource = {
+  title: "Last restore",
+  read(database) {
+    const restored = holdsTable(database, "restored_household") ? prepareRestoredRecord(database).latest() : undefined;
+    return restored
+      ? [
+        { name: "Outcome", value: "restored" },
+        { name: "Restored at", value: diagnosticsTime(restored.restoredAt) },
+        { name: "Archive made at", value: diagnosticsTime(restored.archiveMadeAt) },
+      ]
+      : [{ name: "Outcome", value: "none recorded" }];
+  },
+};
 
 /** Why a restore was refused: one reason from this fixed list. Nothing in the data directory changed. */
 export type RestoreRefusalReason =

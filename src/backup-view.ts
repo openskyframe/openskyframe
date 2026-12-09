@@ -1,6 +1,6 @@
 // The administrator's pages about backups: the Backups section of the administration page and the two pages of
 // setting up the recovery key.
-import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
+import { adminPage, errorMessage, escapeHtml, time } from "./admin-view.ts";
 import type { BackupDestination, DestinationAvailability } from "./backup-destination.ts";
 import { backupFailureReasons, type BackupArchiveRecord, type BackupRunRecord } from "./backups.ts";
 import { recoveryKeyCheckOutcomes, type RecoveryKeyCheck, type RecoveryKeyCheckRecord } from "./recovery-key-check.ts";
@@ -41,12 +41,6 @@ function size(bytes: number) {
     unit += 1;
   }
   return `${value.toFixed(1)} ${units[unit]}`;
-}
-
-/** A moment as administration shows it, in the household timezone. */
-export function time(at: number, timezone: string) {
-  const shown = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(at);
-  return `<time datetime="${new Date(at).toISOString()}">${escapeHtml(shown)}</time>`;
 }
 
 /** Where backups go and whether that place is available now, with "Use this destination" while it is not confirmed. */

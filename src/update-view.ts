@@ -1,7 +1,6 @@
 // What the administration page says about updates: that one is unfinished while the update hold is in place, and
 // otherwise how the last one ended: completed, rolled back, or not started, and why.
-import { escapeHtml } from "./admin-view.ts";
-import { time } from "./backup-view.ts";
+import { escapeHtml, time } from "./admin-view.ts";
 import { backupFailureReasons } from "./backups.ts";
 import {
   updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type UpdateHold, type UpdateRecord,

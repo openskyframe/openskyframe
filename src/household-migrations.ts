@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { DiagnosticsSectionSource } from "./diagnostics-fields.ts";
 import { householdDatabaseFile, schemaVersionOf } from "./household-database.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 
@@ -283,6 +284,18 @@ export const householdMigrations: readonly Migration[] = [
 export function supportedSchemaVersion(migrations: readonly Migration[] = householdMigrations) {
   return migrations.length;
 }
+
+/** The migrations a household database has received, for diagnostics, each named as this version names it. */
+export const migrationsDiagnostics: DiagnosticsSectionSource = {
+  title: "Migrations applied",
+  read(_database, { migrations, schemaVersion }) {
+    return {
+      items: Array.from({ length: Math.max(0, schemaVersion) }, (_, index) => [{
+        name: "Migration", value: `${index + 1} ${migrations[index]?.name ?? "unknown to this version"}`,
+      }]),
+    };
+  },
+};
 
 function headerField(database: DatabaseSync, field: "application_id" | "foreign_keys") {
   return Number(database.prepare(`PRAGMA ${field}`).get()?.[field]);

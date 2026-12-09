@@ -14,8 +14,9 @@
 // version to expect of itself.
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { diagnosticsTime, holdsTable, type DiagnosticsField, type DiagnosticsSectionSource } from "./diagnostics-fields.ts";
 import { writeWhole } from "./part-written-file.ts";
-import { updateEndingCommands, updateHeld, updateRolledBackReasons, type UpdateRolledBackReason } from "./updates.ts";
+import { prepareUpdateRecords, readUpdateHold, updateEndingCommands, updateHeld, updateRolledBackReasons, type UpdateRolledBackReason } from "./updates.ts";
 
 /** The record of where an update under the update command stands, kept in the data directory until it is finished. */
 export const updateProgressFile = "update-progress.json";
@@ -108,6 +109,37 @@ export function updateInProgress(directory: string): { stage: string; to: string
   if (progress === undefined || progress === "unreadable") return progress;
   return { stage: progress.stage, to: progress.to };
 }
+
+/**
+ * The update's section of diagnostics: whether an update is unfinished or under the update command now, its stage
+ * and the version it installs, fixed fields only, and how the last update ended.
+ */
+export const updateDiagnostics: DiagnosticsSectionSource = {
+  title: "Last update",
+  read(database, { directory }) {
+    const fields: DiagnosticsField[] = [{ name: "Unfinished update", value: readUpdateHold(directory) ? "yes" : "no" }];
+    const progress = updateInProgress(directory);
+    fields.push({ name: "Update in progress", value: progress === undefined ? "no" : progress === "unreadable" ? "yes, unreadable" : "yes" });
+    if (progress !== undefined && progress !== "unreadable") {
+      fields.push(
+        { name: "Update in progress stage", value: progress.stage },
+        { name: "Update in progress to version", value: versionPattern.test(progress.to) ? progress.to : "not a version" },
+      );
+    }
+    const last = holdsTable(database, "update_records") ? prepareUpdateRecords(database).latest() : undefined;
+    if (!last) return [...fields, { name: "Outcome", value: "none recorded" }];
+    return [
+      ...fields,
+      { name: "Outcome", value: last.outcome },
+      { name: "From version", value: last.from.version },
+      { name: "From schema version", value: last.from.schemaVersion },
+      ...(last.outcome === "completed" ? [{ name: "To version", value: last.to.version }, { name: "To schema version", value: last.to.schemaVersion }] : []),
+      { name: "Recorded at", value: diagnosticsTime(last.recordedAt) },
+      ...(last.outcome === "completed" ? [] : [{ name: "Reason", value: last.reason }]),
+      ...(last.outcome === "not-started" && last.backupFailureReason ? [{ name: "Backup failure reason", value: last.backupFailureReason }] : []),
+    ];
+  },
+};
 
 /** Writes where the update stands, owner-only and whole, so that it is never half there. */
 async function writeProgress(directory: string, progress: Progress) {
