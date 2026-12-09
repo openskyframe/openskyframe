@@ -34,6 +34,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   let error = view.renderedError;
   // Whether that refusal arrived while the form could not be saved, as one does after the offline signal.
   let refusedWhileUnavailable = false;
+  // Whether the button asks for the current event, which another wall display changed, in place of sending the change.
+  let asksForCurrentEvent = false;
   // Shows the form as it was last shown, with the error line as it is now.
   let showAgain = (): void => undefined;
 
@@ -48,6 +50,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     };
     canSubmit = state.canSubmit;
     showsDraft = state.showsDraft;
+    asksForCurrentEvent = state.buttonReads !== undefined;
     showAgain = () => view.show({ ...state, error });
     showAgain();
   }
@@ -107,11 +110,24 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     showForm();
   }
 
-  /** Sends the change once. Whatever becomes of it, the display never sends it again on its own. */
-  async function sendChange() {
-    const requestFailed = live.sendingRequest();
+  /** Sends the change once. */
+  function sendChange() {
+    return requestChangeReply({ form: view.read() });
+  }
+
+  /** Asks the form's own address for the event as it is now, and sends no change: the form is not read. */
+  function askForCurrentEvent() {
+    return requestChangeReply({ asksForJson: true });
+  }
+
+  /**
+   * Sends one request to the form's own address, which is answered with a change reply, and shows what that reply
+   * says. Whatever becomes of the request, the display never sends it again on its own.
+   */
+  async function requestChangeReply(request: { form: string } | { asksForJson: true }) {
+    const { requestFailed } = live.sendingRequest();
     try {
-      const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read() });
+      const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, ...request });
       const change = readChangeReply(await reply.text());
       // Acted on even after the offline signal, unlike a snapshot reply: the server has answered about this very change.
       if (change === undefined) {
@@ -131,12 +147,18 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         showRefusal(change.message);
       }
     } catch {
-      // The change may or may not have reached the server. The next snapshot reply tells the household.
+      // The change may or may not have reached the server, or the current event was not told. The next snapshot
+      // reply tells the household.
       requestFailed();
     }
   }
 
-  /** The household pressed the button: the change is sent only if the server says, now, that the display may make it. */
+  /**
+   * The household pressed the button: the change is sent only if the server says, now, that the display may make it.
+   * A press of "Review current event" sends no change. It makes one request, which asks for the current event, and
+   * asks for no snapshot first: the change reply to it says whether the event is there and may be changed. A form
+   * the browser sends is posted by the browser, as before, and the page that answers it shows the current event.
+   */
   async function save() {
     if (!canSubmit || saving || live.isLeaving()) return;
     saving = true;
@@ -146,6 +168,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       showAgain();
     }
     try {
+      if (asksForCurrentEvent && !sentByBrowser) {
+        await askForCurrentEvent();
+        return;
+      }
       const reply = await live.askServer();
       if (reply?.canEdit !== true || !canSubmit || live.isLeaving()) return;
       if (sentByBrowser) view.submitNatively();

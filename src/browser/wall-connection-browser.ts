@@ -108,17 +108,12 @@ export function installDisconnectedCalendarPage(browser: BrowserWindow) {
 function browserNetwork(browser: BrowserWindow): WallNetwork {
   return {
     whenDisconnectedPageReady: () => installDisconnectedCalendarPage(browser),
-    request({ url, timeout, form }) {
+    request({ url, timeout, form, asksForJson }) {
       const signal = browser.AbortSignal.timeout(timeout);
-      if (form === undefined) return browser.fetch(url, { cache: "no-store", signal });
+      const headers = { Accept: "application/json" };
+      if (form === undefined) return browser.fetch(url, { cache: "no-store", signal, ...(asksForJson ? { headers } : {}) });
       // The change a form makes, sent in the encoding the browser itself would post it in.
-      return browser.fetch(url, {
-        method: "POST",
-        headers: { Accept: "application/json" },
-        body: new browser.URLSearchParams(form),
-        cache: "no-store",
-        signal,
-      });
+      return browser.fetch(url, { method: "POST", headers, body: new browser.URLSearchParams(form), cache: "no-store", signal });
     },
     onConnectivity(listener) {
       browser.addEventListener("offline", () => listener(false));

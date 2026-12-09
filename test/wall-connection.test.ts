@@ -505,6 +505,59 @@ test("a month view the browser did not leave after all asks again 3 seconds afte
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
 });
 
+// #59: a request in flight can also be answered between the browser saying the page is about to leave and its leaving.
+test("a snapshot reply with a changed calendar revision that arrives as the month view is about to leave neither reloads the page nor takes it anywhere", async () => {
+  const { display, network, page, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+
+  page.startLeaving();
+  network.requests[1].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
+  await settled();
+
+  // The navigation the household started is left alone.
+  assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
+  assert.equal(page.revealed(), true);
+});
+
+test("a snapshot reply that arrives as the month view is about to leave is kept, and the page asks again 3 seconds later and follows that reply", async () => {
+  const { display, network, page, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+  page.startLeaving();
+  network.requests[1].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
+  await settled();
+
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, juneWithSwimming);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  // The browser did not leave after all: the page catches up.
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  network.requests[2].reply(200, snapshotReply(juneWithSwimming, display.clock.now(), "revision-2"));
+  await settled();
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+});
+
+test("a reply saying the pairing is revoked that arrives as the month view is about to leave clears the kept snapshot and sends the display to pairing at once", async () => {
+  const { display, network, page, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+  assert.notEqual(display.snapshots.lastKept(), undefined);
+
+  page.startLeaving();
+  network.requests[1].reply(403, "<h1>Display access required</h1>");
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "go to /wall"]);
+  assert.equal(moments[2].kept, undefined);
+  assert.equal(display.storage.entries.has(snapshotKey), false);
+});
+
 test("a month view about to leave for a page the server never answers with drops to the disconnected calendar when its next request fails", async () => {
   for (const serverIs of ["unreachable", "silent"] as const) {
     const { display, network, page, moments } = await refreshedMonthView();

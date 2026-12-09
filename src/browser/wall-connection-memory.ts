@@ -89,8 +89,12 @@ export function inMemoryClock(startingAt: number) {
 export type InMemoryRequest = {
   url: string;
   timeout: number;
-  /** The fields a change request posted. Undefined for a snapshot request. */
+  /** "POST" for a change request, which posts a form. Every other request is a "GET". */
+  method: "GET" | "POST";
+  /** The fields a change request posted. Undefined for a snapshot request and for a request for the current event. */
   form: string | undefined;
+  /** Whether the request asks for the reply as JSON: a change request does, and so does a request for the current event. */
+  asksForJson: boolean;
   /** The display's clock when the request was sent. */
   sentAt: number;
   /** The server answers. A body that is not a string is sent as JSON. */
@@ -126,7 +130,7 @@ export function inMemoryNetwork(
   });
   const network: WallNetwork = {
     whenDisconnectedPageReady: () => ready,
-    request({ url, timeout, form }) {
+    request({ url, timeout, form, asksForJson = false }) {
       return new Promise<WallReply>((resolve, reject) => {
         // Ends the request without a full reply: before any of it has arrived, or while its body is being read.
         let end = reject;
@@ -134,7 +138,9 @@ export function inMemoryNetwork(
         requests.push({
           url,
           timeout,
+          method: form === undefined ? "GET" : "POST",
           form,
+          asksForJson: asksForJson || form !== undefined,
           sentAt: clock.now(),
           reply(status, body = "") {
             stopWaiting();

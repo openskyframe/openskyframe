@@ -2,6 +2,7 @@
 // connection module is started on it. The disconnected calendar page runs the connection module alone.
 // Browser source (ADR-0013). With the browser adapters (wall-connection-browser.ts) this is the only place a wall
 // page's script touches the browser itself. The Firefox suite is what proves it.
+import { keepAllDayLength } from "./all-day-length.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
@@ -54,8 +55,16 @@ export function startWallPage(browser: WallPageWindow) {
     });
   }
 
-  // Only the add form and the series form have recurrence controls.
   const fieldNamed = (name: string) => eventEditor?.querySelector('[name="' + name + '"]') as ChangingField | null | undefined;
+
+  // Every event editor whose all-day fields have a last day beside the first day.
+  const firstDay = fieldNamed(wallFormFields.date);
+  const lastDay = fieldNamed(wallFormFields.lastDate);
+  if (firstDay && lastDay) {
+    keepAllDayLength({ firstDay, lastDay, whenPageShown: (listener) => browser.addEventListener("pageshow", listener) });
+  }
+
+  // Only the add form and the series form have recurrence controls.
   const repeats = fieldNamed(wallFormFields.repeats);
   const ends = fieldNamed(wallFormFields.ends);
   const weekdays = eventEditor?.querySelector(hookSelector(wallHooks.recurrenceWeekdays));
