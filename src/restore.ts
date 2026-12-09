@@ -13,17 +13,19 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
-import { abandonedPartWrittenFile } from "./backups.ts";
-import { putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
-import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
-import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { clearInstallationRecords, putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
+import { diagnosticsTime, holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.ts";
+import { lockDataDirectoryUnlessInUse, serverLockFile } from "./directory-lock.ts";
+import { besideDatabase, besideDatabasePattern, householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
+import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, supportedSchemaVersion, type Migration } from "./household-migrations.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
+import { abandonedPartWrittenFile, partWrittenFor } from "./part-written-file.ts";
 import { updateHeld } from "./updates.ts";
 import { updateInProgress } from "./update-sequence.ts";
 
 /** The restored record holds the archive's name and times, and no secret. */
 export const restoredHouseholdTables: readonly TableDeclaration[] = [
-  { table: "restored_household", holds: "no-secret" },
+  { table: "restored_household", holds: "no-secret", onRestore: "cleared" },
 ];
 
 /** That this household was restored: from which archive, made when, and when it was restored. */
@@ -79,6 +81,21 @@ export function prepareRestoredRecord(database: DatabaseSync) {
   };
 }
 
+/** The restore's section of diagnostics. The archive's name is the administrator's own file name, so only the times are shown. */
+export const restoreDiagnostics: DiagnosticsSectionSource = {
+  title: "Last restore",
+  read(database) {
+    const restored = holdsTable(database, "restored_household") ? prepareRestoredRecord(database).latest() : undefined;
+    return restored
+      ? [
+        { name: "Outcome", value: "restored" },
+        { name: "Restored at", value: diagnosticsTime(restored.restoredAt) },
+        { name: "Archive made at", value: diagnosticsTime(restored.archiveMadeAt) },
+      ]
+      : [{ name: "Outcome", value: "none recorded" }];
+  },
+};
+
 /** Why a restore was refused: one reason from this fixed list. Nothing in the data directory changed. */
 export type RestoreRefusalReason =
   | "archive-part-written" | "archive-missing" | "update-unfinished" | "update-in-progress" | "directory-not-private"
@@ -86,10 +103,10 @@ export type RestoreRefusalReason =
   | "not-a-household-archive" | "schema-version-newer" | "migration-failed";
 
 export type Restore =
-  | { outcome: "refused"; why: Exclude<RestoreRefusalReason, "update-in-progress" | "schema-version-newer"> }
+  | { outcome: "refused"; reason: Exclude<RestoreRefusalReason, "update-in-progress" | "schema-version-newer"> }
   /** An update command run is under way, to the version given. */
-  | { outcome: "refused"; why: "update-in-progress"; to?: string }
-  | { outcome: "refused"; why: "schema-version-newer"; archiveSchemaVersion: number; supported: number }
+  | { outcome: "refused"; reason: "update-in-progress"; to?: string }
+  | { outcome: "refused"; reason: "schema-version-newer"; archiveSchemaVersion: number; supported: number }
   | {
     outcome: "restored"; archiveName: string; archiveMadeAt: number; archiveSchemaVersion: number; schemaVersion: number;
     /** The name the household database that was there is set aside under, if one was. */
@@ -114,20 +131,62 @@ export interface RestoreOptions {
   now?: () => number;
   /** Where each migration the archive's database receives writes its line. */
   log?: OperationalLog;
+  /**
+   * The system's temporary directory, where the archive is opened when there is no data directory yet. A test
+   * brings its own.
+   */
+  temporaryDirectory?: string;
 }
 
-const householdFile = "household.sqlite3";
-const besideDatabase = ["-journal", "-wal", "-shm"];
-/** A household database a restore set aside, with the files SQLite keeps beside it. */
-const setAsidePattern = /^household-set-aside-[0-9TZ.-]+\.sqlite3(-journal|-wal|-shm)?$/;
-/**
- * What an interrupted opening of a backup archive into the data directory leaves: the part-written file of a
- * restore or a recovery key check, and a restore's opened database.
- */
-const leftoverPattern = /^(restore-[0-9a-f]{16}\.sqlite3(\.[0-9a-f]{16}\.partial)?|recovery-key-check-[0-9a-f]{16}\.sqlite3\.[0-9a-f]{16}\.partial)$/;
+/** The private temporary directory a restore opens an archive into when there is no data directory yet. */
+const temporaryDirectoryPrefix = "openskyframe-restore-";
 
-/** A file name as a part-written file has it, which is never a backup archive. */
-export const partWrittenName = /\.partial$/;
+/**
+ * Whether a private temporary directory of a restore was left by one that was killed: it is this account's, and
+ * neither it nor anything in it was written within the hour, so that no restore is opening an archive into it now.
+ */
+function abandonedTemporaryDirectory(path: string) {
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isDirectory() || stat.uid !== process.getuid?.()) return false;
+    return [path, ...readdirSync(path).map((name) => join(path, name))].every(abandonedPartWrittenFile);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Removes from the system's temporary directory the private temporary directories that killed restores left, each
+ * holding an opened household database: those of this account last written more than an hour ago. A younger one may
+ * be another restore's, at work now.
+ */
+function removeAbandonedTemporaryDirectories(temporaryDirectory: string) {
+  let names: string[];
+  try {
+    names = readdirSync(temporaryDirectory);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const path = join(temporaryDirectory, name);
+    if (name.startsWith(temporaryDirectoryPrefix) && abandonedTemporaryDirectory(path)) rmSync(path, { recursive: true, force: true });
+  }
+}
+
+/** A household database a restore set aside, with the files SQLite keeps beside it. */
+const setAsidePattern = new RegExp(`^household-set-aside-[0-9TZ.-]+\\.sqlite3${besideDatabasePattern}$`);
+/** The database a restore opens an archive into, under a temporary name, and that a recovery key check opens one into. */
+const openedRestore = /^restore-[0-9a-f]{16}\.sqlite3$/;
+const openedForCheck = /^recovery-key-check-[0-9a-f]{16}\.sqlite3$/;
+
+/**
+ * Whether a file is what an interrupted opening of a backup archive into the data directory leaves: a restore's
+ * opened database, and the part-written file of a restore or a recovery key check.
+ */
+function openingLeftover(name: string) {
+  const written = partWrittenFor(name);
+  return openedRestore.test(name) || (written !== undefined && (openedRestore.test(written) || openedForCheck.test(written)));
+}
 
 function isFile(path: string) {
   try {
@@ -142,20 +201,11 @@ function dated(at: number) {
   return new Date(at).toISOString().replaceAll(":", "-");
 }
 
-/** Takes the lock on the data directory, or says that a server holds it. */
-function lockOrRefuse(directory: string) {
-  try {
-    return lockDataDirectory(directory);
-  } catch (error) {
-    if (error instanceof Error && error.message === dataDirectoryInUse) return undefined;
-    throw error;
-  }
-}
-
 /**
  * Checks the opened archive's database, then readies it to be the household database: migrated to this version's
- * schema version, its live credentials removed, the old installation's backup runs, update records, recovery key
- * checks, backup destination confirmations and manifest cleared, and the restored record written.
+ * schema version, its live credentials removed, the tables of the old installation's own records cleared, as each
+ * table declares (its backup runs, update records, recovery key checks, backup destination confirmations, manifest
+ * and restored record), and the restored record written.
  */
 function readyRestoredDatabase(path: string, { migrations = householdMigrations, credentials, log = noOperationalLog }: RestoreOptions,
   record: { archiveName: string; restoredAt: number }) {
@@ -163,13 +213,13 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
   try {
     let intact = false;
     try {
-      intact = database.prepare("PRAGMA integrity_check(1)").get()?.integrity_check === "ok";
+      intact = passesIntegrityCheck(database);
     } catch {
       // What the archive holds is not a database.
     }
-    if (!intact) return { outcome: "refused", why: "archive-damaged" } as const;
+    if (!intact) return { outcome: "refused", reason: "archive-damaged" } as const;
     if (database.prepare("PRAGMA application_id").get()?.application_id !== householdApplicationId) {
-      return { outcome: "refused", why: "not-a-household-archive" } as const;
+      return { outcome: "refused", reason: "not-a-household-archive" } as const;
     }
     let manifest;
     try {
@@ -177,25 +227,23 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
     } catch {
       manifest = undefined;
     }
-    if (!manifest) return { outcome: "refused", why: "not-a-household-archive" } as const;
-    const archiveSchemaVersion = Number(database.prepare("PRAGMA user_version").get()?.user_version);
-    if (archiveSchemaVersion > migrations.length) {
-      return { outcome: "refused", why: "schema-version-newer", archiveSchemaVersion, supported: migrations.length } as const;
+    if (!manifest) return { outcome: "refused", reason: "not-a-household-archive" } as const;
+    const archiveSchemaVersion = schemaVersionOf(database);
+    const supported = supportedSchemaVersion(migrations);
+    if (archiveSchemaVersion > supported) {
+      return { outcome: "refused", reason: "schema-version-newer", archiveSchemaVersion, supported } as const;
     }
     try {
       migrateHouseholdDatabase(database, migrations, log);
     } catch {
-      return { outcome: "refused", why: "migration-failed" } as const;
+      return { outcome: "refused", reason: "migration-failed" } as const;
     }
     const archiveMadeAt = Number(manifest.made_at);
     database.exec("BEGIN IMMEDIATE");
     try {
       // An archive never holds a live credential, but a restore does not rely on that.
       removeLiveCredentials(database, credentials);
-      database.exec(`
-        DELETE FROM backup_runs; DELETE FROM update_records; DELETE FROM recovery_key_checks;
-        DELETE FROM backup_destination_confirmations; DELETE FROM backup_manifest; DELETE FROM restored_household;
-      `);
+      clearInstallationRecords(database, credentials);
       database.prepare("INSERT INTO restored_household (singleton, archive_name, archive_made_at, restored_at) VALUES (1, ?, ?, ?)")
         .run(record.archiveName, archiveMadeAt, record.restoredAt);
       database.exec("COMMIT");
@@ -203,7 +251,7 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
       database.exec("ROLLBACK");
       throw error;
     }
-    return { outcome: "ready", archiveMadeAt, archiveSchemaVersion, schemaVersion: migrations.length } as const;
+    return { outcome: "ready", archiveMadeAt, archiveSchemaVersion, schemaVersion: supported } as const;
   } finally {
     database.close();
   }
@@ -220,41 +268,42 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
  * taken for the restored database.
  */
 export async function restoreHousehold(options: RestoreOptions): Promise<Restore> {
-  const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now } = options;
-  if (partWrittenName.test(basename(archive))) return { outcome: "refused", why: "archive-part-written" };
-  if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
+  const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now, temporaryDirectory: systemTemporary = tmpdir() } = options;
+  removeAbandonedTemporaryDirectories(systemTemporary);
+  if (partWrittenFor(basename(archive)) !== undefined) return { outcome: "refused", reason: "archive-part-written" };
+  if (updateHeld(directory)) return { outcome: "refused", reason: "update-unfinished" };
   const progress = updateInProgress(directory);
-  if (progress !== undefined) return { outcome: "refused", why: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
+  if (progress !== undefined) return { outcome: "refused", reason: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
   const existed = existsSync(directory);
   if (existed) {
     const stat = lstatSync(directory);
-    if (!stat.isDirectory() || (stat.mode & 0o077) !== 0) return { outcome: "refused", why: "directory-not-private" };
+    if (!stat.isDirectory() || (stat.mode & 0o077) !== 0) return { outcome: "refused", reason: "directory-not-private" };
   }
   // A directory where no server has taken the lock has had no server: the lock is taken, making its file, only
   // when something is about to change.
-  const lockedBefore = existed && existsSync(join(directory, "server.lock"));
-  let release = lockedBefore ? lockOrRefuse(directory) : undefined;
-  if (lockedBefore && !release) return { outcome: "refused", why: "server-running" };
-  const path = join(directory, householdFile);
+  const lockedBefore = existed && existsSync(join(directory, serverLockFile));
+  let release = lockedBefore ? lockDataDirectoryUnlessInUse(directory) : undefined;
+  if (lockedBefore && !release) return { outcome: "refused", reason: "server-running" };
+  const path = join(directory, householdDatabaseFile);
   let opened: string | undefined;
   let temporaryDirectory: string | undefined;
   let restored = false;
   try {
-    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", why: "household-exists" };
-    if (!isFile(archive)) return { outcome: "refused", why: "archive-missing" };
+    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", reason: "household-exists" };
+    if (!isFile(archive)) return { outcome: "refused", reason: "archive-missing" };
     const recoveryKey = await askRecoveryKey();
-    if (!recoveryKey) return { outcome: "refused", why: "no-recovery-key" };
+    if (!recoveryKey) return { outcome: "refused", reason: "no-recovery-key" };
 
     // Made owner-only, as the data directory is.
-    if (!existed) temporaryDirectory = mkdtempSync(join(tmpdir(), "openskyframe-restore-"));
+    if (!existed) temporaryDirectory = mkdtempSync(join(systemTemporary, temporaryDirectoryPrefix));
     const openedName = `restore-${randomBytes(8).toString("hex")}.sqlite3`;
     opened = join(temporaryDirectory ?? directory, openedName);
     try {
       await openBackupArchive({ archive, recoveryKey, to: opened });
     } catch (error) {
-      if (error instanceof MalformedKey) return { outcome: "refused", why: "not-a-recovery-key" };
-      if (error instanceof WrongRecoveryKey) return { outcome: "refused", why: "wrong-recovery-key" };
-      if (error instanceof DamagedBackupArchive) return { outcome: "refused", why: "archive-damaged" };
+      if (error instanceof MalformedKey) return { outcome: "refused", reason: "not-a-recovery-key" };
+      if (error instanceof WrongRecoveryKey) return { outcome: "refused", reason: "wrong-recovery-key" };
+      if (error instanceof DamagedBackupArchive) return { outcome: "refused", reason: "archive-damaged" };
       throw error;
     }
     const restoredAt = now();
@@ -263,14 +312,14 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
     if (ready.outcome === "refused") return ready;
 
     // Every check of the archive has passed: from here on the data directory changes, made if it is not there.
-    release ??= lockOrRefuse(directory);
-    if (!release) return { outcome: "refused", why: "server-running" };
+    release ??= lockDataDirectoryUnlessInUse(directory);
+    if (!release) return { outcome: "refused", reason: "server-running" };
     // A server may have started, made a household database and stopped while the archive was being opened.
-    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", why: "household-exists" };
+    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", reason: "household-exists" };
     for (const name of readdirSync(directory)) {
       const leftover = join(directory, name);
       // A part-written file written to within the hour may be one a recovery key check is writing now.
-      if (name !== openedName && leftoverPattern.test(name) && (!partWrittenName.test(name) || abandonedPartWrittenFile(leftover))) {
+      if (name !== openedName && openingLeftover(name) && (partWrittenFor(name) === undefined || abandonedPartWrittenFile(leftover))) {
         rmSync(leftover, { force: true });
       }
     }
@@ -307,7 +356,7 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
   } finally {
     if (opened && !restored) {
       rmSync(opened, { force: true });
-      rmSync(opened + "-journal", { force: true });
+      for (const beside of besideDatabase) rmSync(opened + beside, { force: true });
     }
     if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true });
     release?.();

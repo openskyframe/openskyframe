@@ -105,6 +105,20 @@ test("with too little free space, preparing exits non-zero before writing an arc
   assert.ok(await acceptsAnEvent(household));
 });
 
+test("the part-written rollback copy and update hold that an interrupted preparing left are removed when preparing runs again, and no part-written file is left", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const leftovers = [
+    "rollback-copy.sqlite3.0123456789abcdef.partial", "rollback-copy.sqlite3.0123456789abcdef.partial-journal",
+    "update-hold.json.fedcba9876543210.partial",
+  ];
+  for (const name of leftovers) writeFileSync(join(directory, name), "left by an interrupted preparing", { mode: 0o600 });
+
+  const result = await prepare(directory);
+
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readdirSync(directory).filter((file) => file.includes(".partial")), []);
+});
+
 test("while an application holds the data directory, preparing refuses and changes nothing", async (t) => {
   const { directory } = await stoppedHousehold(t);
   const household = opened(t, directory);
@@ -158,7 +172,7 @@ test("an application opened under the hold serves the month view and an event's 
   assert.match(page, /Bring the forms/);
 });
 
-test("under the hold, creating, changing and deleting an event, cancelling an occurrence, editing a series, changing calendar settings, approving and revoking a wall display, and requesting a pairing code are each refused with the update message, and the database is unchanged after each", async (t) => {
+test("under the hold, creating, changing and deleting an event, cancelling an occurrence, editing a series, changing calendar settings, approving and revoking a wall display, requesting a pairing code and dismissing the restored notice are each refused with the update message, and the database is unchanged after each", async (t) => {
   // A wall display waits with a pairing code, asked for before the update.
   const { directory } = await stoppedHousehold(t);
   const before = opened(t, directory);
@@ -188,6 +202,7 @@ test("under the hold, creating, changing and deleting an event, cancelling an oc
     ["approving a wall display", () => household.post("/admin/displays", { code: String(pairingCode) }, admin)],
     ["revoking a wall display", () => household.post("/admin/displays/revoke", { displayId: "1" }, admin)],
     ["requesting a pairing code", () => household.post("/wall/connect", { serverUrl: origin + "/" })],
+    ["dismissing the restored notice", () => household.post("/admin/restored/dismiss", {}, admin)],
   ];
   for (const [label, refused] of refusals) {
     const database = dump(directory);

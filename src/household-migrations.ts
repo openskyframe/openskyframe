@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { DiagnosticsSectionSource } from "./diagnostics-fields.ts";
+import { householdDatabaseFile, schemaVersionOf } from "./household-database.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 
 /**
@@ -275,7 +277,27 @@ export const householdMigrations: readonly Migration[] = [
   { number: 6, name: "restored household", change: restoredHousehold },
 ];
 
-function headerField(database: DatabaseSync, field: "application_id" | "user_version" | "foreign_keys") {
+/**
+ * The highest schema version the migrations given bring a database to, which is the one a version holding them
+ * supports: they are numbered from 1 without a gap.
+ */
+export function supportedSchemaVersion(migrations: readonly Migration[] = householdMigrations) {
+  return migrations.length;
+}
+
+/** The migrations a household database has received, for diagnostics, each named as this version names it. */
+export const migrationsDiagnostics: DiagnosticsSectionSource = {
+  title: "Migrations applied",
+  read(_database, { migrations, schemaVersion }) {
+    return {
+      items: Array.from({ length: Math.max(0, schemaVersion) }, (_, index) => [{
+        name: "Migration", value: `${index + 1} ${migrations[index]?.name ?? "unknown to this version"}`,
+      }]),
+    };
+  },
+};
+
+function headerField(database: DatabaseSync, field: "application_id" | "foreign_keys") {
   return Number(database.prepare(`PRAGMA ${field}`).get()?.[field]);
 }
 
@@ -362,15 +384,15 @@ export function migrateHouseholdDatabase(
     throw new Error("The server's migrations must be numbered from 1 without a gap.");
   }
   const identifier = headerField(database, "application_id");
-  const unversioned = identifier === 0 && headerField(database, "user_version") === 0;
+  const unversioned = identifier === 0 && schemaVersionOf(database) === 0;
   if (identifier !== householdApplicationId
     && !(unversioned && (!holds(database) || holds(database, "WHERE type = 'table' AND name = 'household'")))) {
-    throw new Error("The file household.sqlite3 in the data directory is not an OpenSkyframe household database.");
+    throw new Error(`The file ${householdDatabaseFile} in the data directory is not an OpenSkyframe household database.`);
   }
 
-  const supported = migrations.length;
+  const supported = supportedSchemaVersion(migrations);
   for (;;) {
-    const schemaVersion = headerField(database, "user_version");
+    const schemaVersion = schemaVersionOf(database);
     if (schemaVersion < 0) {
       throw new Error(`The household database is at schema version ${schemaVersion}, which no version of OpenSkyframe gives one.`);
     }
@@ -390,7 +412,7 @@ export function migrateHouseholdDatabase(
       if (unenforced) setForeignKeyEnforcement(database, false);
       database.exec("BEGIN IMMEDIATE");
       // Another server may have applied it while this one waited for the transaction.
-      if (headerField(database, "user_version") === schemaVersion) {
+      if (schemaVersionOf(database) === schemaVersion) {
         changeGuarded(database, migration);
         database.exec(`PRAGMA user_version = ${number}`);
         if (database.prepare("PRAGMA foreign_key_check").get()) throw new Error("A row breaks a foreign key.");

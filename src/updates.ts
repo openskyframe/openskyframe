@@ -24,7 +24,7 @@ export const updateEndingCommands = { complete: "complete-update", rollBack: "ro
 
 /** The records of how updates ended hold no secret: versions, times and reasons. */
 export const updateTables: readonly TableDeclaration[] = [
-  { table: "update_records", holds: "no-secret" },
+  { table: "update_records", holds: "no-secret", onRestore: "cleared" },
 ];
 
 /** What a change refused during a write pause is told. */

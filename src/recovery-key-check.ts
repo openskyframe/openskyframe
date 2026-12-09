@@ -9,10 +9,11 @@ import { DatabaseSync } from "node:sqlite";
 import { backupPublicKey, openBackupArchive } from "./backup-archive.ts";
 import { keyFingerprint, type BackupArchiveRecord } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
+import { passesIntegrityCheck } from "./household-database.ts";
 
 /** The record of each recovery key check holds its time and outcome, and no secret. */
 export const recoveryKeyCheckTables: readonly TableDeclaration[] = [
-  { table: "recovery_key_checks", holds: "no-secret" },
+  { table: "recovery_key_checks", holds: "no-secret", onRestore: "cleared" },
 ];
 
 export type RecoveryKeyCheckOutcome =
@@ -70,7 +71,7 @@ async function opensIntact(archive: string, recoveryKey: string, directory: stri
     await openBackupArchive({ archive, recoveryKey, to: opened });
     const database = new DatabaseSync(opened, { readOnly: true });
     try {
-      return database.prepare("PRAGMA integrity_check(1)").get()?.integrity_check === "ok";
+      return passesIntegrityCheck(database);
     } finally {
       database.close();
     }

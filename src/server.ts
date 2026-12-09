@@ -131,16 +131,18 @@ async function main() {
   }
   const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination, log: standardOutputLog,
   });
-  console.log(`OpenSkyframe is available at ${running.origin}/`);
-  // Standard output carries the operational log, which is collected and kept: the setup code is written apart from it.
-  if (running.setupCode) console.error(`One-time administrator setup code: ${running.setupCode}`);
   const stop = () => {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     void running.close().catch(() => { process.exitCode = 1; });
   };
+  // Listened for before the server says it is available: a signal with no listener ends the process at once, as a
+  // power cut does, and the stop line is never written.
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  console.log(`OpenSkyframe is available at ${running.origin}/`);
+  // Standard output carries the operational log, which is collected and kept: the setup code is written apart from it.
+  if (running.setupCode) console.error(`One-time administrator setup code: ${running.setupCode}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { TableDeclaration } from "./credential-registry.ts";
+import { holdsTable } from "./diagnostics-fields.ts";
 
 export const pairingDurationMinutes = 5;
 
@@ -9,13 +10,19 @@ export const pairingDurationMinutes = 5;
  * wall display is paired again after a restore. A row means nothing without its credential, so it goes with it.
  */
 export const displayPairingTables: readonly TableDeclaration[] = [{
-  table: "wall_display", holds: "secrets", columns: {
+  table: "wall_display", holds: "secrets", onRestore: "kept", columns: {
     id: { kind: "not-a-secret" },
     credential_hash: { kind: "live-credential", removal: "row" },
     pairing_code: { kind: "live-credential", removal: "row" },
     pairing_expires_at: { kind: "not-a-secret" },
   },
 }];
+
+/** How many wall displays are paired, for diagnostics: none before there is a table of them. */
+export function pairedDisplayCount(database: DatabaseSync) {
+  if (!holdsTable(database, "wall_display")) return 0;
+  return Number(database.prepare("SELECT COUNT(*) AS count FROM wall_display WHERE pairing_code IS NULL").get()?.count ?? 0);
+}
 
 export function prepareDisplayPairing(database: DatabaseSync) {
   const prune = database.prepare("DELETE FROM wall_display WHERE pairing_expires_at <= ?");

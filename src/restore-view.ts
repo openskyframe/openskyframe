@@ -1,7 +1,6 @@
 // What the administration page says about a restored household: that it was restored, from which backup archive and
 // when, until the administrator dismisses it.
-import { escapeHtml } from "./admin-view.ts";
-import { time } from "./backup-view.ts";
+import { escapeHtml, time } from "./admin-view.ts";
 import type { RestoredRecord } from "./restore.ts";
 
 export const restoredPaths = {

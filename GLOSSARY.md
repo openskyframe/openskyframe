@@ -149,3 +149,19 @@ _Avoid_: Debug dump, support bundle, log export
 **Write pause**
 The period during an update in which the server refuses every change to stored data.
 _Avoid_: Maintenance mode, read-only mode, lockout
+
+**Update hold**
+What marks an update as unfinished, from when it is prepared until it is completed or rolled back. While it is in place the server is in a **Write pause**, and administration says that an update is unfinished and how to end it.
+_Avoid_: Update lock, maintenance flag
+
+**Operational log**
+The lines the server and its commands write as they work, one for each start, stop, **Migration**, **Backup run**, **Restore** and update step, for whatever runs the server to collect and keep. Like the **Diagnostics report**, it never holds household content or secrets.
+_Avoid_: Debug log, audit log
+
+**Backup run**
+One attempt to write a **Backup archive** (a **Scheduled backup**, one the **Administrator** asks for, or a **Pre-update backup**) and its outcome: it succeeded, or it failed for a reason administration shows.
+_Avoid_: Backup job, backup task
+
+**Set-aside household database**
+The household data that was in place when a **Restore** replaced it, kept on the server under a name dated with the time of that **Restore** until a later **Restore** sets other data aside.
+_Avoid_: Old database, previous backup (it is not a **Backup archive**)

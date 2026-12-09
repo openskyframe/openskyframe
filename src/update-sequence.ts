@@ -12,15 +12,22 @@
 // of the version installed at that moment, and where the update stands is kept in the data directory, never in a
 // process: so the version being left prepares and rolls back, and the new version completes and names the schema
 // version to expect of itself.
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { updateEndingCommands, updateHeld, updateRolledBackReasons, type UpdateRolledBackReason } from "./updates.ts";
+import { diagnosticsTime, holdsTable, type DiagnosticsField, type DiagnosticsSectionSource } from "./diagnostics-fields.ts";
+import { writeWhole } from "./part-written-file.ts";
+import { prepareUpdateRecords, readUpdateHold, updateEndingCommands, updateHeld, updateRolledBackReasons, type UpdateRolledBackReason } from "./updates.ts";
 
 /** The record of where an update under the update command stands, kept in the data directory until it is finished. */
 export const updateProgressFile = "update-progress.json";
 
 /** The parts of an installation path's install step, which the sequence names one at a time. */
-export type InstallStepPartName = "stop" | "install" | "start" | "check-health";
+export const installStepParts = ["stop", "install", "start", "check-health"] as const;
+
+export type InstallStepPartName = typeof installStepParts[number];
+
+/** A version as the update command is told it: one word, so that it stays one word in every line printed. */
+export const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 
 export type InstallStepPart =
   | { part: "stop" }
@@ -49,9 +56,11 @@ export interface InstallStep {
  * known, the reason the update is rolled back, the line preparing ended with when the update was not started, and
  * the schema version the new version expects of itself, once named.
  */
-type Stage =
-  | "stopping" | "preparing" | "installing" | "starting" | "checking" | "completing"
-  | "stopping-new" | "reinstalling" | "rolling-back" | "restarting";
+const stages = [
+  "stopping", "preparing", "installing", "starting", "checking", "completing", "stopping-new", "reinstalling", "rolling-back", "restarting",
+] as const;
+
+type Stage = typeof stages[number];
 
 interface Progress {
   to: string;
@@ -67,10 +76,6 @@ const waitsFor: Partial<Record<Stage, InstallStepPartName>> = {
   stopping: "stop", installing: "install", starting: "start", checking: "check-health",
   "stopping-new": "stop", reinstalling: "install", restarting: "start",
 };
-
-const stages: readonly Stage[] = [
-  "stopping", "preparing", "installing", "starting", "checking", "completing", "stopping-new", "reinstalling", "rolling-back", "restarting",
-];
 
 function readProgress(directory: string): Progress | undefined | "unreadable" {
   let text;
@@ -105,19 +110,40 @@ export function updateInProgress(directory: string): { stage: string; to: string
   return { stage: progress.stage, to: progress.to };
 }
 
-/** Writes where the update stands, owner-only, under a part-written name first, so that it is never half there. */
-function writeProgress(directory: string, progress: Progress) {
-  const path = join(directory, updateProgressFile);
-  const partial = path + ".partial";
-  rmSync(partial, { force: true });
-  const handle = openSync(partial, "wx", 0o600);
-  try {
-    writeSync(handle, JSON.stringify(progress) + "\n");
-    fsyncSync(handle);
-  } finally {
-    closeSync(handle);
-  }
-  renameSync(partial, path);
+/**
+ * The update's section of diagnostics: whether an update is unfinished or under the update command now, its stage
+ * and the version it installs, fixed fields only, and how the last update ended.
+ */
+export const updateDiagnostics: DiagnosticsSectionSource = {
+  title: "Last update",
+  read(database, { directory }) {
+    const fields: DiagnosticsField[] = [{ name: "Unfinished update", value: readUpdateHold(directory) ? "yes" : "no" }];
+    const progress = updateInProgress(directory);
+    fields.push({ name: "Update in progress", value: progress === undefined ? "no" : progress === "unreadable" ? "yes, unreadable" : "yes" });
+    if (progress !== undefined && progress !== "unreadable") {
+      fields.push(
+        { name: "Update in progress stage", value: progress.stage },
+        { name: "Update in progress to version", value: versionPattern.test(progress.to) ? progress.to : "not a version" },
+      );
+    }
+    const last = holdsTable(database, "update_records") ? prepareUpdateRecords(database).latest() : undefined;
+    if (!last) return [...fields, { name: "Outcome", value: "none recorded" }];
+    return [
+      ...fields,
+      { name: "Outcome", value: last.outcome },
+      { name: "From version", value: last.from.version },
+      { name: "From schema version", value: last.from.schemaVersion },
+      ...(last.outcome === "completed" ? [{ name: "To version", value: last.to.version }, { name: "To schema version", value: last.to.schemaVersion }] : []),
+      { name: "Recorded at", value: diagnosticsTime(last.recordedAt) },
+      ...(last.outcome === "completed" ? [] : [{ name: "Reason", value: last.reason }]),
+      ...(last.outcome === "not-started" && last.backupFailureReason ? [{ name: "Backup failure reason", value: last.backupFailureReason }] : []),
+    ];
+  },
+};
+
+/** Writes where the update stands, owner-only and whole, so that it is never half there. */
+async function writeProgress(directory: string, progress: Progress) {
+  await writeWhole(join(directory, updateProgressFile), { replacing: true }, (file) => file.writeFile(JSON.stringify(progress) + "\n"));
   return progress;
 }
 
@@ -180,7 +206,7 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
         finished: `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before updating again. Nothing was changed.`,
       };
     }
-    progress = writeProgress(directory, { to, stage: "stopping" });
+    progress = await writeProgress(directory, { to, stage: "stopping" });
   } else {
     progress = read;
   }
@@ -198,7 +224,9 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
   }
   let result = told?.result;
   const left = () => progress.left ?? version;
-  const save = (next: Progress) => (progress = writeProgress(directory, next));
+  const save = async (next: Progress) => {
+    progress = await writeProgress(directory, next);
+  };
   const name = (part: InstallStepPart): UpdateAnswer => {
     lines.push(startLines[part.part](part));
     return { lines, next: part };
@@ -221,7 +249,7 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
           return finish(1, "The update was not started, because the server could not be stopped. Nothing was changed.");
         }
         lines.push("The server is stopped.");
-        save({ ...progress, stage: "preparing", left: version });
+        await save({ ...progress, stage: "preparing", left: version });
         break;
       case "preparing": {
         lines.push(`Preparing the update with version ${left()}.`);
@@ -230,8 +258,8 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
           ? { status: 0, output: "The update is already prepared." }
           : await run(["prepare-update"]);
         lines.push(prepared.output);
-        if (prepared.status === 0) save({ ...progress, stage: "installing" });
-        else save({ ...progress, stage: "restarting", notStarted: prepared.output });
+        if (prepared.status === 0) await save({ ...progress, stage: "installing" });
+        else await save({ ...progress, stage: "restarting", notStarted: prepared.output });
         // The server is started again whether or not the update was prepared.
         break;
       }
@@ -239,32 +267,32 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
         if (!outcome) return name({ part: "install", version: to });
         if (outcome === "failed") {
           lines.push(`Version ${to} could not be installed.`);
-          rollBackBecause("new-version-not-installed");
+          await rollBackBecause("new-version-not-installed");
           break;
         }
         lines.push(`Version ${to} is installed.`);
-        save({ ...progress, stage: "starting" });
+        await save({ ...progress, stage: "starting" });
         break;
       case "starting":
         if (!outcome) return name({ part: "start" });
         if (outcome === "failed") {
           lines.push("The server could not be started.");
-          rollBackBecause("new-version-did-not-start");
+          await rollBackBecause("new-version-did-not-start");
           break;
         }
         lines.push("The server is started.");
         // Named by the new version, which expects its own schema version.
-        save({ ...progress, stage: "checking", schemaVersion });
+        await save({ ...progress, stage: "checking", schemaVersion });
         break;
       case "checking":
         if (!outcome) return name({ part: "check-health", version: to, schemaVersion: progress.schemaVersion ?? schemaVersion });
         if (outcome === "failed") {
           lines.push("The server failed its health check.");
-          rollBackBecause("health-check-failed");
+          await rollBackBecause("health-check-failed");
           break;
         }
         lines.push("The server passes its health check.");
-        save({ ...progress, stage: "completing" });
+        await save({ ...progress, stage: "completing" });
         break;
       case "completing": {
         // No hold here means the update was ended outside the sequence since completing failed, with one of the
@@ -298,7 +326,7 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
           };
         }
         lines.push("The server is stopped.");
-        save({ ...progress, stage: "reinstalling" });
+        await save({ ...progress, stage: "reinstalling" });
         break;
       case "reinstalling":
         if (!outcome) return name({ part: "install", version: left() });
@@ -311,7 +339,7 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
           };
         }
         lines.push(`Version ${left()} is installed.`);
-        save({ ...progress, stage: "rolling-back" });
+        await save({ ...progress, stage: "rolling-back" });
         break;
       case "rolling-back": {
         const reason = progress.reason ?? "update-interrupted";
@@ -328,7 +356,7 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
               + `again to go on with the roll back, or ${rollBackNext()}.`,
           };
         }
-        save({ ...progress, stage: "restarting" });
+        await save({ ...progress, stage: "restarting" });
         break;
       }
       case "restarting":

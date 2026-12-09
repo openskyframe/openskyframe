@@ -4,16 +4,33 @@ import * as sqlite from "node:sqlite";
 import { backupDestinationTables, prepareBackupDestinations } from "./backup-destination.ts";
 import { backupTables, prepareBackups } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
-import { displayPairingTables, prepareDisplayPairing } from "./display-pairing.ts";
+import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.ts";
+import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
+import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
 import {
-  nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
+  nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
 } from "./native-calendar.ts";
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+
+/** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
+export const householdDiagnostics: DiagnosticsSectionSource = {
+  title: "Household",
+  read(database) {
+    const timezone = holdsTable(database, "household") ? database.prepare("SELECT timezone FROM household WHERE singleton = 1").get()?.timezone : undefined;
+    const { events, series } = nativeCalendarCounts(database);
+    return [
+      { name: "Household timezone", value: typeof timezone === "string" ? timezone : "not claimed" },
+      { name: "Events", value: events },
+      { name: "Series", value: series },
+      { name: "Paired wall displays", value: pairedDisplayCount(database) },
+    ];
+  },
+};
 
 interface Household {
   administrator: { passwordHash: string; salt: string };
@@ -26,7 +43,7 @@ interface Household {
  */
 export const credentialRegistry: readonly TableDeclaration[] = [
   {
-    table: "household", holds: "secrets", columns: {
+    table: "household", holds: "secrets", onRestore: "kept", columns: {
       singleton: { kind: "not-a-secret" },
       administrator_hash: { kind: "setting-to-keep" },
       administrator_salt: { kind: "not-a-secret" },
@@ -73,7 +90,7 @@ export function openHouseholdStore(
     throw new Error("Use a private data directory with permissions 0700.");
   }
 
-  const path = join(directory, "household.sqlite3");
+  const path = join(directory, householdDatabaseFile);
   const handle = openSync(path, constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try {
     const file = fstatSync(handle);
@@ -96,9 +113,7 @@ export function openHouseholdStore(
       VALUES (1, ?, ?, ?)
       ON CONFLICT (singleton) DO NOTHING
     `);
-    const readSchemaVersion = database.prepare("PRAGMA user_version");
     const quickCheck = database.prepare("PRAGMA quick_check(1)");
-    const integrityCheck = database.prepare("PRAGMA integrity_check(1)");
 
     const displays = prepareDisplayPairing(database);
     const nativeCalendar = prepareNativeCalendar(database);
@@ -172,7 +187,7 @@ export function openHouseholdStore(
       },
       /** Whether the household database passes its full integrity check. */
       passesIntegrityCheck() {
-        return integrityCheck.get()?.integrity_check === "ok";
+        return passesIntegrityCheck(database);
       },
       /**
        * Copies the household database to a file with the online backup facility, through this connection: household
@@ -229,9 +244,9 @@ export function openHouseholdStore(
        * server's health failing.
        */
       checkedSchemaVersion() {
-        const { user_version: schemaVersion } = readSchemaVersion.get() ?? {};
+        const schemaVersion = schemaVersionOf(database);
         const { quick_check: found } = quickCheck.get() ?? {};
-        if (typeof schemaVersion !== "number" || found !== "ok") throw new Error("The household database failed its quick check.");
+        if (!Number.isInteger(schemaVersion) || found !== "ok") throw new Error("The household database failed its quick check.");
         return schemaVersion;
       },
       household(): Household | undefined {

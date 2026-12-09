@@ -1,6 +1,8 @@
 // The credential registry: every table of the household database is declared here by the component that owns it, in
 // the same change that adds the table or a column, as holding no secret or as holding secrets, and a table holding
-// secrets classifies every one of its columns as a live credential, a setting to keep or not a secret. A backup
+// secrets classifies every one of its columns as a live credential, a setting to keep or not a secret. Each table
+// also says whether a restore clears it: a table of the installation's own records, which say what this installation
+// did and not what the household holds, is cleared, and the restored household starts without them. A backup
 // archive is made from a copy of the household database that has had every live credential removed and every setting
 // to keep written into it as the setting itself, so that an archive and its recovery key together never give live
 // access to a wall display or an integration. A column's name has no effect on what an archive holds.
@@ -23,9 +25,16 @@ export type ColumnClassification =
   /** A column that is copied as it is. */
   | { kind: "not-a-secret" };
 
-export type TableDeclaration =
-  | { table: string; holds: "no-secret" }
-  | { table: string; holds: "secrets"; columns: Readonly<Record<string, ColumnClassification>> };
+/**
+ * What a restore does with a table of the archive's database: keeps its rows, or clears it, for a table of the old
+ * installation's own records, such as its backup runs, which are not the restored installation's.
+ */
+export type RestoreTreatment = "kept" | "cleared";
+
+export type TableDeclaration = { table: string; onRestore: RestoreTreatment } & (
+  | { holds: "no-secret" }
+  | { holds: "secrets"; columns: Readonly<Record<string, ColumnClassification>> }
+);
 
 function quoted(name: string) {
   return `"${name.replaceAll('"', '""')}"`;
@@ -64,6 +73,11 @@ export function removeCredentials(copy: DatabaseSync, declarations: readonly Tab
   for (const { table, column, classification } of classifiedColumns(declarations)) {
     if (classification.kind === "setting-to-keep" && classification.readThroughStore) rewriteColumn(copy, table, column, classification.readThroughStore);
   }
+}
+
+/** Clears every table that a restore clears, as each table declares it, in a database being restored. */
+export function clearInstallationRecords(database: DatabaseSync, declarations: readonly TableDeclaration[]) {
+  for (const { table } of declarations.filter(({ onRestore }) => onRestore === "cleared")) database.exec(`DELETE FROM ${quoted(table)}`);
 }
 
 /**

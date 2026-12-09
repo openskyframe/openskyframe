@@ -253,7 +253,7 @@ const integration: Migration = {
   `),
 };
 const integrationCredentials: TableDeclaration[] = [{
-  table: "test_integration", holds: "secrets", columns: {
+  table: "test_integration", holds: "secrets", onRestore: "kept", columns: {
     singleton: { kind: "not-a-secret" },
     access_token: { kind: "live-credential", removal: "value" },
   },

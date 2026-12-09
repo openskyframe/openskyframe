@@ -1,6 +1,6 @@
 // The administrator's pages about backups: the Backups section of the administration page and the two pages of
 // setting up the recovery key.
-import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
+import { adminPage, errorMessage, escapeHtml, time } from "./admin-view.ts";
 import type { BackupDestination, DestinationAvailability } from "./backup-destination.ts";
 import { backupFailureReasons, type BackupArchiveRecord, type BackupRunRecord } from "./backups.ts";
 import { recoveryKeyCheckOutcomes, type RecoveryKeyCheck, type RecoveryKeyCheckRecord } from "./recovery-key-check.ts";
@@ -17,7 +17,24 @@ export const backupPaths = {
   useDestination: "/admin/backups/destination",
 } as const;
 
-export type BackupNotice = "set-up" | "made" | "destination-confirmed";
+const backupNotices = ["set-up", "made", "destination-confirmed"] as const;
+
+/** What the Backups section says once, after backups were set up, a backup was made or the destination confirmed. */
+export type BackupNotice = typeof backupNotices[number];
+
+/** The query parameter of the administration page that names the Backups section's notice. */
+const backupNoticeParameter = "backups";
+
+/** The administration page showing a notice of the Backups section. */
+export function backupNoticePath(notice: BackupNotice) {
+  return `/admin?${backupNoticeParameter}=${notice}`;
+}
+
+/** The notice of the Backups section the administration page's address names, if it names one. */
+export function readBackupNotice(parameters: URLSearchParams): BackupNotice | undefined {
+  const named = parameters.get(backupNoticeParameter);
+  return backupNotices.find((notice) => notice === named);
+}
 
 export interface BackupsState {
   /** The fingerprint of the backup public key, or nothing when backups are not set up. */
@@ -41,12 +58,6 @@ function size(bytes: number) {
     unit += 1;
   }
   return `${value.toFixed(1)} ${units[unit]}`;
-}
-
-/** A moment as administration shows it, in the household timezone. */
-export function time(at: number, timezone: string) {
-  const shown = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(at);
-  return `<time datetime="${new Date(at).toISOString()}">${escapeHtml(shown)}</time>`;
 }
 
 /** Where backups go and whether that place is available now, with "Use this destination" while it is not confirmed. */

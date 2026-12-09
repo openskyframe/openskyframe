@@ -1,11 +1,18 @@
 import { applicationVersion } from "./application-version.ts";
 import { wallPairingPath } from "./browser/wall-addresses.ts";
+import { diagnosticsPaths } from "./diagnostics.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { pageDocument } from "./page-shell.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
 
 export function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+/** A moment as administration shows it, in the household timezone. */
+export function time(at: number, timezone: string) {
+  const shown = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(at);
+  return `<time datetime="${new Date(at).toISOString()}">${escapeHtml(shown)}</time>`;
 }
 
 export function adminPage(title: string, content: string, scriptPath?: string) {
@@ -88,6 +95,6 @@ export function householdPage(
       </li>`).join("")}</ul>` : ""}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
-    <p><a href="/admin/diagnostics">Diagnostics</a></p>
+    <p><a href="${diagnosticsPaths.page}">Diagnostics</a></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }

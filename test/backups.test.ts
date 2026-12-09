@@ -149,7 +149,7 @@ test("the setup page shows a recovery key and tells the administrator to save it
     await household.post("/admin/backups/recovery-key/confirm", { recoveryKey }, household.admin),
     await household.send("/admin?backups=set-up", household.admin),
     await household.post("/admin/backups", {}, household.admin),
-    await household.send("/admin?backup=made", household.admin),
+    await household.send("/admin?backups=made", household.admin),
     await household.send("/admin/backups/recovery-key", household.admin),
     await household.post("/admin/backups/recovery-key/confirm", { recoveryKey }, household.admin),
     await household.send("/health"),
@@ -215,6 +215,33 @@ test("back up now before setup is refused with the not set up reason, and no fil
 });
 
 const archiveName = /^openskyframe-on-demand-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z\.sqlite3\.gz\.age$/;
+
+test("setting up backups, back up now and using the configured destination each send the administrator to the administration page with a notice named by the one query parameter, backups, which the Backups section shows", async (t) => {
+  const household = await recordedHousehold(t);
+  const recoveryKey = await shownRecoveryKey(household);
+  const setUp = await household.post("/admin/backups/recovery-key/confirm", { recoveryKey }, household.admin);
+  const made = await household.post("/admin/backups", {}, household.admin);
+
+  assert.equal(setUp.headers.get("location"), "/admin?backups=set-up");
+  assert.equal(made.headers.get("location"), "/admin?backups=made");
+  assert.match(await (await household.send("/admin?backups=set-up", household.admin)).text(), /<p role="status">Backups are set up\./);
+  assert.match(await (await household.send("/admin?backups=made", household.admin)).text(), /<p role="status">The backup archive was written\.<\/p>/);
+});
+
+test("setting up backups, checking the recovery key and confirming the configured backup destination are recorded at the time of the administration's clock", async (t) => {
+  const at = Date.UTC(2031, 0, 2, 3, 4, 5);
+  const household = await recordedHousehold(t, { now: () => at, backupDestination: privateDataDirectory(t) });
+  const recoveryKey = await setUpBackups(household);
+
+  assert.equal((await household.post("/admin/backups/destination", {}, household.admin)).status, 303);
+  assert.equal((await household.post("/admin/backups/recovery-key/check", { recoveryKey }, household.admin)).status, 200);
+
+  assert.deepEqual(withDatabase(household.directory, (database) => ({
+    setUp: database.prepare("SELECT set_up_at FROM backup_public_key").get()?.set_up_at,
+    checked: database.prepare("SELECT checked_at FROM recovery_key_checks").get()?.checked_at,
+    confirmed: database.prepare("SELECT confirmed_at FROM backup_destination_confirmations").get()?.confirmed_at,
+  })), { setUp: at, checked: at, confirmed: at });
+});
 
 test("after back up now, the default destination holds one owner-only archive named for its kind and time and no temporary file, and the Backups section lists it with its time and size", async (t) => {
   const household = await recordedHousehold(t);
@@ -287,7 +314,7 @@ test("a credential a test declares as a live credential is absent from the archi
   const household = await recordedHousehold(t, {
     migrations: [...householdMigrations, integration],
     credentials: [{
-      table: "test_integration", holds: "secrets", columns: {
+      table: "test_integration", holds: "secrets", onRestore: "kept", columns: {
         singleton: { kind: "not-a-secret" },
         access_token: { kind: "live-credential", removal: "value" },
         client_secret: {
@@ -328,7 +355,7 @@ test("a column a test declares as a live credential is absent from the archive w
   const household = await recordedHousehold(t, {
     migrations: [...householdMigrations, bearerIntegration],
     credentials: [{
-      table: "test_bearer_integration", holds: "secrets", columns: {
+      table: "test_bearer_integration", holds: "secrets", onRestore: "kept", columns: {
         singleton: { kind: "not-a-secret" },
         bearer: { kind: "live-credential", removal: "value" },
         refresh_token: { kind: "not-a-secret" },
@@ -375,6 +402,8 @@ function undeclared(directory: string, declarations: readonly TableDeclaration[]
       ? Object.keys(declaration.columns).filter((column) => !has(declaration.table, column))
         .map((column) => `classified column ${declaration.table}.${column} does not exist`)
       : []),
+    ...declarations.filter(({ onRestore }) => onRestore !== "kept" && onRestore !== "cleared")
+      .map(({ table }) => `table ${table} does not say whether a restore clears it`),
   ];
 }
 
@@ -388,7 +417,7 @@ function migratedDirectory(t: TestContext, ...later: typeof householdMigrations[
 test("every table of the household database after every migration is declared to the credential registry, and every column of each table declared as holding secrets is classified", (t) => {
   assert.deepEqual(undeclared(migratedDirectory(t), credentialRegistry), [],
     "Declare each table to the credential registry, beside the code that owns it: as holding no secret, or as holding secrets "
-    + "with every column classified as a live credential, a setting to keep or not a secret.");
+    + "with every column classified as a live credential, a setting to keep or not a secret; and whether a restore clears it.");
 });
 
 test("today's tables are declared as they were kept and left out before: wall display credentials and pending pairing codes are live credentials, the administrator password hash and the backup public key are settings to keep, and every other table holds no secret", () => {
@@ -401,6 +430,21 @@ test("today's tables are declared as they were kept and left out before: wall di
     wall_display: { credential_hash: "live-credential", pairing_code: "live-credential" },
     backup_public_key: { public_key: "setting-to-keep" },
   });
+});
+
+test("restore clears the tables that hold the old installation's own records, as each declares, and keeps every other", () => {
+  assert.deepEqual(credentialRegistry.filter(({ onRestore }) => onRestore === "cleared").map(({ table }) => table).sort(), [
+    "backup_destination_confirmations", "backup_manifest", "backup_runs", "recovery_key_checks", "restored_household", "update_records",
+  ]);
+});
+
+test("a declaration that does not say whether a restore clears its table fails the guard, which names the table", (t) => {
+  const declarations = credentialRegistry.map((declaration) => {
+    if (declaration.table !== "backup_runs") return declaration;
+    const { onRestore: _, ...withoutRestore } = declaration;
+    return withoutRestore as TableDeclaration;
+  });
+  assert.deepEqual(undeclared(migratedDirectory(t), declarations), ["table backup_runs does not say whether a restore clears it"]);
 });
 
 test("a table the household database has with no declaration fails the guard, which names the table", (t) => {
@@ -422,7 +466,7 @@ test("a declaration that names a table or a column the household database does n
   const declarations: TableDeclaration[] = [
     ...credentialRegistry.filter((declaration) => declaration !== wallDisplay),
     { ...wallDisplay, columns: { ...wallDisplay.columns, display_name: { kind: "not-a-secret" } } },
-    { table: "test_retired_integration", holds: "no-secret" },
+    { table: "test_retired_integration", holds: "no-secret", onRestore: "kept" },
   ];
   assert.deepEqual(undeclared(migratedDirectory(t), declarations),
     ["declared table test_retired_integration does not exist", "classified column wall_display.display_name does not exist"]);

@@ -198,7 +198,7 @@ const integration: Migration = {
 
 function integrationTables(store: ReturnType<typeof testSecretStore>): TableDeclaration[] {
   return [{
-    table: "test_integration", holds: "secrets", columns: {
+    table: "test_integration", holds: "secrets", onRestore: "kept", columns: {
       singleton: { kind: "not-a-secret" },
       access_token: { kind: "live-credential", removal: "value" },
       client_secret: { kind: "setting-to-keep", readThroughStore: store.open, putIntoStore: store.seal },
@@ -321,6 +321,37 @@ test("the restored household lists none of the old installation's backup runs, r
   household.close();
   const withConfigured = opened(t, directory, { backupDestination: "/mnt/household-backups" });
   assert.match(await diagnosticsReportOf(withConfigured), /Backup destination availability: not-confirmed/);
+});
+
+test("a table a component declares as cleared by a restore is empty in the restored household, and one it declares as kept keeps its rows", async (t) => {
+  const records: Migration = {
+    number: currentSchemaVersion + 1,
+    name: "an integration's own records and its settings",
+    change: (database) => database.exec(`
+      CREATE TABLE test_integration_runs (id INTEGER PRIMARY KEY, ran_at INTEGER NOT NULL) STRICT;
+      CREATE TABLE test_integration_settings (id INTEGER PRIMARY KEY, calendar TEXT NOT NULL) STRICT;
+    `),
+  };
+  const declared: TableDeclaration[] = [
+    { table: "test_integration_runs", holds: "no-secret", onRestore: "cleared" },
+    { table: "test_integration_settings", holds: "no-secret", onRestore: "kept" },
+  ];
+  const migrations = [...householdMigrations, records];
+  const original = await backedUpHousehold(t, { migrations, credentials: declared }, async (_household, directory) => {
+    withDatabase(directory, (database) => database.exec(`
+      INSERT INTO test_integration_runs (ran_at) VALUES (1796000000000);
+      INSERT INTO test_integration_settings (calendar) VALUES ('Family');
+    `));
+  });
+  const directory = privateDataDirectory(t);
+
+  const restored = await restore(directory, original.archive, original.recoveryKey, { migrations, credentials: declared });
+
+  assert.equal(restored.status, 0, restored.output);
+  assert.deepEqual(withDatabase(directory, (database) => ({
+    runs: database.prepare("SELECT COUNT(*) AS count FROM test_integration_runs").get()?.count,
+    settings: database.prepare("SELECT calendar FROM test_integration_settings").all().map(({ calendar }) => calendar),
+  })), { runs: 0, settings: ["Family"] });
 });
 
 test("the restored household drops the archived installation's backup destination confirmations: a configured destination must be confirmed again before a backup writes there", async (t) => {
@@ -502,6 +533,36 @@ test("with a wrong recovery key, a data directory that is not there, nor the dir
   assert.equal(restored.status, 0, restored.output);
   assert.equal(statSync(directory).mode & 0o777, 0o700);
   assert.equal(statSync(databaseFile(directory)).mode & 0o777, 0o600);
+});
+
+test("a private temporary directory a killed restore left in the system temporary directory more than an hour ago is removed by the next restore, refused or not, one less than an hour old is left where it is, and the refused restore makes no data directory", async (t) => {
+  const original = await backedUpHousehold(t);
+  const temporary = privateDataDirectory(t);
+  const leftover = (name: string, old: boolean) => {
+    const path = join(temporary, name);
+    mkdirSync(path, { mode: 0o700 });
+    writeFileSync(join(path, "restore-0123456789abcdef.sqlite3"), "the opened household database", { mode: 0o600 });
+    if (old) for (const each of [join(path, "restore-0123456789abcdef.sqlite3"), path]) olderThanAnHour(each);
+    return path;
+  };
+  const abandoned = leftover("openskyframe-restore-abandoned", true);
+  const recent = leftover("openskyframe-restore-recent", false);
+  const someoneElses = leftover("another-program-abandoned", true);
+  const directory = join(privateDataDirectory(t), "not-there-yet");
+
+  const refused = await restore(directory, original.archive, generateRecoveryKey(), { temporaryDirectory: temporary });
+
+  assert.equal(refused.status, 1);
+  assert.equal(existsSync(directory), false, "The refused restore made the data directory");
+  assert.equal(existsSync(abandoned), false, "Expected the abandoned temporary directory to be removed");
+  assert.deepEqual(readdirSync(recent), ["restore-0123456789abcdef.sqlite3"]);
+  assert.deepEqual(readdirSync(someoneElses), ["restore-0123456789abcdef.sqlite3"]);
+  assert.deepEqual(readdirSync(temporary).sort(), ["another-program-abandoned", "openskyframe-restore-recent"]);
+
+  const restored = await restore(directory, original.archive, original.recoveryKey, { temporaryDirectory: temporary });
+
+  assert.equal(restored.status, 0, restored.output);
+  assert.deepEqual(readdirSync(temporary).sort(), ["another-program-abandoned", "openskyframe-restore-recent"]);
 });
 
 test("a household database that a server made in the data directory while the restore was opening the archive, the server stopped again, is refused without the flag and left as it was", async (t) => {

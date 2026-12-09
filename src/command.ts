@@ -15,7 +15,8 @@ import type { Migration } from "./household-migrations.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import type { DiagnosticsSectionSource } from "./diagnostics.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
-import type { InstallStep, InstallStepPartName, InstallStepPartResult } from "./update-sequence.ts";
+import type { UpdateEndingStep } from "./update-ending.ts";
+import { installStepParts, versionPattern, type InstallStep, type InstallStepPartName, type InstallStepPartResult } from "./update-sequence.ts";
 import {
   isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
 } from "./updates.ts";
@@ -58,6 +59,13 @@ export interface CommandOptions {
    * own, with the migration that adds them, to stand in for a component that stores a credential.
    */
   credentials?: readonly TableDeclaration[];
+  /** The system's temporary directory, for a restore onto a data directory not there yet. A test brings its own. */
+  temporaryDirectory?: string;
+  /**
+   * Called after each step of completing or rolling back an update. A test throws from it to stand in for a power
+   * cut there, and runs the command again to finish.
+   */
+  interruptUpdateEnding?: (step: UpdateEndingStep) => void;
 }
 
 export interface CommandResult {
@@ -82,7 +90,7 @@ const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
   + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped; `
-  + "update --to <version> [--part <stop | install | start | check-health> --result <succeeded | failed>], with the installed version, "
+  + `update --to <version> [--part <${installStepParts.join(" | ")}> --result <succeeded | failed>], with the installed version, `
   + "which prints the next part as its last line (next-part: stop | install <version> | start | check-health <version> <schema version>), "
   + "or the outcome after \"finished: \" once the update is finished.";
 
@@ -302,7 +310,7 @@ const openArchive: Command = async (args, options) => {
  * until the whole archive has been checked.
  */
 const restoreCommand: Command = async (args, options) => {
-  const { environment = {}, migrations, credentials = [], log = noOperationalLog } = options;
+  const { environment = {}, migrations, credentials = [], log = noOperationalLog, temporaryDirectory } = options;
   if (givesRecoveryKey(args)) {
     log({ step: "restore", outcome: "refused", reason: "recovery-key-as-argument" });
     return recoveryKeyAsArgument;
@@ -317,7 +325,7 @@ const restoreCommand: Command = async (args, options) => {
   let restored;
   try {
     restored = await restoreHousehold({
-      directory, archive, replaceHousehold: flags.length === 1, migrations, credentials: [...credentialRegistry, ...credentials], log,
+      directory, archive, replaceHousehold: flags.length === 1, migrations, credentials: [...credentialRegistry, ...credentials], log, temporaryDirectory,
       askRecoveryKey: async () => {
         try {
           return (await readSecretLine("Recovery key: ", options)).trim() || undefined;
@@ -342,11 +350,11 @@ const restoreCommand: Command = async (args, options) => {
         + "and each integration authorized again.",
     };
   }
-  log({ step: "restore", outcome: "refused", reason: restored.why });
-  const why = restored.why === "schema-version-newer"
+  log({ step: "restore", outcome: "refused", reason: restored.reason });
+  const said = restored.reason === "schema-version-newer"
     ? `The backup archive is at schema version ${restored.archiveSchemaVersion}, and this version of OpenSkyframe supports schema version `
       + `${restored.supported} at most. Restore it with that version of OpenSkyframe or a later one.`
-    : restored.why === "update-in-progress"
+    : restored.reason === "update-in-progress"
       ? `An update${restored.to === undefined ? "" : ` to version ${restored.to}`} is under way. Finish it first: run the update command `
         + `again${restored.to === undefined ? "" : ` with --to ${restored.to}`}.`
       : {
@@ -362,8 +370,8 @@ const restoreCommand: Command = async (args, options) => {
         "archive-damaged": "The backup archive is damaged or incomplete.",
         "not-a-household-archive": "The backup archive does not hold an OpenSkyframe household database.",
         "migration-failed": "The household database in the backup archive could not be brought to this version's schema version.",
-      }[restored.why];
-  return { status: 1, output: `${why} Nothing was changed.` };
+      }[restored.reason];
+  return { status: 1, output: `${said} Nothing was changed.` };
 };
 
 /**
@@ -387,15 +395,15 @@ const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace
   } else if (prepared.outcome === "not-started") {
     log({ step: "prepare-update", outcome: "not-started", reason: prepared.reason, backupReason: prepared.backupFailureReason });
   } else {
-    log({ step: "prepare-update", outcome: "refused", reason: prepared.why });
+    log({ step: "prepare-update", outcome: "refused", reason: prepared.reason });
   }
   if (prepared.outcome === "refused") {
-    const why = {
+    const said = {
       "no-household": "There is no household database in the data directory.",
       "server-running": "A server is using the data directory. Stop it before preparing an update.",
       "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before preparing another.`,
-    }[prepared.why];
-    return { status: 1, output: `${why} Nothing was changed.` };
+    }[prepared.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
   }
   if (prepared.outcome === "not-started") {
     const backupReason = prepared.backupFailureReason ? ` ${backupFailureReasons[prepared.backupFailureReason]}` : "";
@@ -425,12 +433,12 @@ const backUpNowCommand: Command = async (args, { environment = {}, migrations, c
   }
   if (run.outcome === "succeeded") return { status: 0, output: `The backup archive ${run.name} was written to the backup destination.` };
   if (run.outcome === "failed") return { status: 1, output: `The backup was not written. ${backupFailureReasons[run.reason]}` };
-  const why = {
+  const said = {
     "no-household": "There is no household database in the data directory.",
     "server-running": "A server is using the data directory. Use Back up now in the Backups section of administration instead.",
     "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before backing up.`,
-  }[run.why];
-  return { status: 1, output: `${why} Nothing was written.` };
+  }[run.reason];
+  return { status: 1, output: `${said} Nothing was written.` };
 };
 
 const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at schema version ${schemaVersion}`;
@@ -439,14 +447,14 @@ const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at s
  * Completes an update with the new version, once it has migrated and passed the health command: the outcome is
  * recorded, the rollback copy and the update hold removed, and the running server accepts changes again.
  */
-const completeUpdateCommand: Command = async (args, { environment = {}, migrations, version, log = noOperationalLog }) => {
+const completeUpdateCommand: Command = async (args, { environment = {}, migrations, version, log = noOperationalLog, interruptUpdateEnding }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const { completeUpdate } = await import("./update-ending.ts");
   let completed;
   try {
-    completed = completeUpdate({ directory, migrations, version });
+    completed = completeUpdate({ directory, migrations, version, interrupt: interruptUpdateEnding });
   } catch {
     log({ step: "complete-update", outcome: "refused", reason: "household-database-not-opened" });
     return { status: 1, output: "The update could not be completed: the household database could not be opened. Nothing was changed." };
@@ -454,9 +462,9 @@ const completeUpdateCommand: Command = async (args, { environment = {}, migratio
   if (completed.outcome === "completed") {
     log({ step: "complete-update", outcome: "completed", ...completed.to });
   } else {
-    log({ step: "complete-update", outcome: "refused", reason: completed.why });
+    log({ step: "complete-update", outcome: "refused", reason: completed.reason });
   }
-  if (completed.outcome === "refused" && completed.why === "schema-version-differs") {
+  if (completed.outcome === "refused" && completed.reason === "schema-version-differs") {
     return {
       status: 1,
       output: `The household database is at schema version ${completed.schemaVersion}, and this version expects schema version ${completed.expected}. `
@@ -464,13 +472,13 @@ const completeUpdateCommand: Command = async (args, { environment = {}, migratio
     };
   }
   if (completed.outcome === "refused") {
-    const why = {
+    const said = {
       "no-update": "There is no unfinished update to complete.",
       "hold-unreadable": `The update hold cannot be read, so the version being left is not known. End the update with ${updateEndingCommands.rollBack}.`,
       "no-household": "There is no household database in the data directory.",
       "rolled-back": `This update was already rolled back. Finish it with ${updateEndingCommands.rollBack}, which removes the update hold.`,
-    }[completed.why];
-    return { status: 1, output: `${why} Nothing was changed.` };
+    }[completed.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
   }
   return {
     status: 0,
@@ -487,14 +495,14 @@ function readRollBackArguments(args: readonly string[]) {
  * Rolls back an update with the previous version and the server stopped: the rollback copy is put back as the
  * household database, the reason given is recorded, and the update hold removed. It needs no recovery key.
  */
-const rollBackUpdateCommand: Command = async (args, { environment = {}, log = noOperationalLog }) => {
+const rollBackUpdateCommand: Command = async (args, { environment = {}, log = noOperationalLog, interruptUpdateEnding }) => {
   const reason = readRollBackArguments(args);
   if (!reason) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
   const { rollBackUpdate } = await import("./update-ending.ts");
   let rolledBack;
   try {
-    rolledBack = rollBackUpdate({ directory, reason });
+    rolledBack = rollBackUpdate({ directory, reason, interrupt: interruptUpdateEnding });
   } catch {
     log({ step: "roll-back-update", outcome: "refused", reason: "rollback-copy-not-put-back" });
     return { status: 1, output: "The update could not be rolled back: the rollback copy could not be put back. The update is still unfinished." };
@@ -502,16 +510,16 @@ const rollBackUpdateCommand: Command = async (args, { environment = {}, log = no
   if (rolledBack.outcome === "rolled-back") {
     log({ step: "roll-back-update", outcome: "rolled-back", reason, ...rolledBack.to });
   } else {
-    log({ step: "roll-back-update", outcome: "refused", reason: rolledBack.why });
+    log({ step: "roll-back-update", outcome: "refused", reason: rolledBack.reason });
   }
   if (rolledBack.outcome === "refused") {
-    const why = {
+    const said = {
       "no-update": "There is no unfinished update to roll back.",
       "server-running": "A server is using the data directory. Stop it before rolling back an update.",
       "no-rollback-copy": "There is no rollback copy in the data directory to put back.",
       "rollback-copy-damaged": "The rollback copy failed its integrity check.",
-    }[rolledBack.why];
-    return { status: 1, output: `${why} Nothing was changed.` };
+    }[rolledBack.reason];
+    return { status: 1, output: `${said} Nothing was changed.` };
   }
   return {
     status: 0,
@@ -529,19 +537,16 @@ const diagnosticsCommand: Command = async (args, { environment = {}, migrations,
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory, backupDestination, buildIdentity } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
-  const { diagnosticsReport, readDiagnostics } = await import("./diagnostics.ts");
+  const { diagnosticsReport, NoHouseholdDatabase, readDiagnostics } = await import("./diagnostics.ts");
   let diagnostics;
   try {
     diagnostics = readDiagnostics({ directory, migrations, version, backupDestination, buildIdentity, sections: diagnosticsSections });
   } catch (error) {
-    if (error instanceof Error && error.message === "There is no household database in the data directory.") return { status: 1, output: error.message };
+    if (error instanceof NoHouseholdDatabase) return { status: 1, output: error.message };
     return { status: 1, output: "The household database could not be read." };
   }
   return { status: diagnostics.newerThanSupported ? 1 : 0, output: diagnosticsReport(diagnostics) };
 };
-
-/** A version as the update command is told it: one word, so that it stays one word in every line printed. */
-const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 
 function readUpdateArguments(args: readonly string[]) {
   const asked: { to?: string; part?: InstallStepPartName; result?: InstallStepPartResult } = {};
@@ -549,7 +554,7 @@ function readUpdateArguments(args: readonly string[]) {
     const [flag, value] = [args[index], args[index + 1]];
     if (value === undefined) return undefined;
     if (flag === "--to" && asked.to === undefined && versionPattern.test(value)) asked.to = value;
-    else if (flag === "--part" && asked.part === undefined && ["stop", "install", "start", "check-health"].includes(value)) asked.part = value as InstallStepPartName;
+    else if (flag === "--part" && asked.part === undefined && (installStepParts as readonly string[]).includes(value)) asked.part = value as InstallStepPartName;
     else if (flag === "--result" && asked.result === undefined && (value === "succeeded" || value === "failed")) asked.result = value;
     else return undefined;
   }
@@ -571,10 +576,10 @@ const updateCommand: Command = async (args, options) => {
   if (options.installStep) return updateThrough(options.installStep, asked.to);
   const { environment = {}, freeSpace, migrations, version = applicationVersion, log = noOperationalLog } = options;
   const { directory } = readServerSettings(environment);
-  const { householdMigrations } = await import("./household-migrations.ts");
+  const { supportedSchemaVersion } = await import("./household-migrations.ts");
   if (asked.told) log({ step: "update-part", outcome: asked.told.result, part: asked.told.part });
   const answer = await askUpdate({
-    directory, to: asked.to, told: asked.told, version, schemaVersion: (migrations ?? householdMigrations).at(-1)?.number ?? 0,
+    directory, to: asked.to, told: asked.told, version, schemaVersion: supportedSchemaVersion(migrations),
     run: (steps) => runCommand(steps, { environment, freeSpace, migrations, version, log }),
   });
   if ("next" in answer) return { status: 0, output: [...answer.lines, nextPartLine(answer.next)].join("\n") };

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { TableDeclaration } from "./credential-registry.ts";
+import { holdsTable } from "./diagnostics-fields.ts";
 import {
   largestCount, occurrenceDatesIn, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames,
   type EventTiming, type OccurrenceTiming, type Period, type RecurrenceException, type RecurrenceRule, type Weekday,
@@ -124,11 +125,18 @@ function rowException(row: EventRow, kind: EventTiming["kind"]): NativeRecurrenc
 
 /** The native calendar's settings, events, deleted events and recurrence exceptions hold no secret. */
 export const nativeCalendarTables: readonly TableDeclaration[] = [
-  { table: "native_calendar", holds: "no-secret" },
-  { table: "native_calendar_events", holds: "no-secret" },
-  { table: "native_calendar_deleted_events", holds: "no-secret" },
-  { table: "native_calendar_recurrence_exceptions", holds: "no-secret" },
+  { table: "native_calendar", holds: "no-secret", onRestore: "kept" },
+  { table: "native_calendar_events", holds: "no-secret", onRestore: "kept" },
+  { table: "native_calendar_deleted_events", holds: "no-secret", onRestore: "kept" },
+  { table: "native_calendar_recurrence_exceptions", holds: "no-secret", onRestore: "kept" },
 ];
+
+/** How many single events and series the native calendar holds, for diagnostics: none before it has its table. */
+export function nativeCalendarCounts(database: DatabaseSync) {
+  if (!holdsTable(database, "native_calendar_events")) return { events: 0, series: 0 };
+  const count = (which: string) => Number(database.prepare(`SELECT COUNT(*) AS count FROM native_calendar_events WHERE ${which}`).get()?.count ?? 0);
+  return { events: count("recurrence_frequency IS NULL"), series: count("recurrence_frequency IS NOT NULL") };
+}
 
 export function prepareNativeCalendar(database: DatabaseSync) {
   const readSettings = database.prepare("SELECT visibility, wall_editing FROM native_calendar WHERE singleton = 1");

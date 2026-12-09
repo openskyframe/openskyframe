@@ -1,7 +1,7 @@
 // Backups of the household database: the backup public key the server keeps in place of the recovery key, the record
 // of each backup run, and the run itself, which writes a backup archive to the backup destination.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, openSync, readdirSync, rmSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, rmSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,7 +9,9 @@ import { applicationVersion } from "./application-version.ts";
 import { UnverifiedBackupArchive, writeBackupArchive } from "./backup-archive.ts";
 import { destinationAvailability, type BackupDestination, type prepareBackupDestinations } from "./backup-destination.ts";
 import { removeCredentials, type TableDeclaration } from "./credential-registry.ts";
+import { besideDatabase, besideDatabasePattern, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
+import { abandonedPartWrittenFile, partWrittenFor } from "./part-written-file.ts";
 
 export type BackupKind = "scheduled" | "on-demand" | "pre-update";
 
@@ -32,15 +34,15 @@ export type BackupFailureReason = keyof typeof backupFailureReasons;
  */
 export const backupTables: readonly TableDeclaration[] = [
   {
-    table: "backup_public_key", holds: "secrets", columns: {
+    table: "backup_public_key", holds: "secrets", onRestore: "kept", columns: {
       singleton: { kind: "not-a-secret" },
       public_key: { kind: "setting-to-keep" },
       fingerprint: { kind: "not-a-secret" },
       set_up_at: { kind: "not-a-secret" },
     },
   },
-  { table: "backup_runs", holds: "no-secret" },
-  { table: "backup_manifest", holds: "no-secret" },
+  { table: "backup_runs", holds: "no-secret", onRestore: "cleared" },
+  { table: "backup_manifest", holds: "no-secret", onRestore: "cleared" },
 ];
 
 /** How many archives of successful runs retention keeps: scheduled ones, and on-demand and pre-update ones counted apart. */
@@ -199,7 +201,7 @@ function archiveName(kind: BackupKind, at: number) {
 }
 
 /** The temporary copy a run makes in the data directory, and the files SQLite keeps beside it. */
-const temporaryCopy = /^backup-copy-[0-9a-f]{16}\.sqlite3(-journal|-wal|-shm)?$/;
+const temporaryCopy = new RegExp(`^backup-copy-[0-9a-f]{16}\\.sqlite3${besideDatabasePattern}$`);
 
 /**
  * Removes from the data directory the temporary copies of the household database that runs left when the server
@@ -216,23 +218,13 @@ export function removeTemporaryCopies(directory: string) {
   for (const name of names) if (temporaryCopy.test(name)) rmSync(join(directory, name), { force: true });
 }
 
-/** The part-written file of an archive that a run left when it was interrupted: never a backup archive. */
-const partWrittenArchive = /^openskyframe-(scheduled|on-demand|pre-update)-[0-9TZ.-]+\.sqlite3\.gz\.age\.[0-9a-f]{16}\.partial$/;
+/** The name of a backup archive a run writes. */
+const archiveNamePattern = /^openskyframe-(scheduled|on-demand|pre-update)-[0-9TZ.-]+\.sqlite3\.gz\.age$/;
 
-/** How long ago a part-written file was last written before it is taken for one an interrupted run left: an hour. */
-const partWrittenAbandonedAfter = 60 * 60 * 1000;
-
-/**
- * Whether a part-written file was last written more than an hour ago, so that nothing is writing it now. Another
- * installation may share a backup destination, and its file in progress is written to all the time. Compared with
- * the system clock, which gave the file its time.
- */
-export function abandonedPartWrittenFile(path: string) {
-  try {
-    return Date.now() - statSync(path).mtimeMs > partWrittenAbandonedAfter;
-  } catch {
-    return false;
-  }
+/** Whether a file is the part-written file of an archive that a run left when it was interrupted: never a backup archive. */
+function partWrittenArchive(name: string) {
+  const written = partWrittenFor(name);
+  return written !== undefined && archiveNamePattern.test(written);
 }
 
 /**
@@ -248,7 +240,7 @@ async function removePartWrittenArchives(destination: string) {
   }
   for (const name of names) {
     const path = join(destination, name);
-    if (partWrittenArchive.test(name) && abandonedPartWrittenFile(path)) await rm(path, { force: true });
+    if (partWrittenArchive(name) && abandonedPartWrittenFile(path)) await rm(path, { force: true });
   }
 }
 
@@ -272,11 +264,10 @@ async function preparedCopy(source: BackupSource, copy: string, run: { kind: Bac
   await source.copyDatabase(copy);
   const database = new DatabaseSync(copy);
   try {
-    const { integrity_check: found } = database.prepare("PRAGMA integrity_check(1)").get() ?? {};
-    if (found !== "ok") throw new RunFailure("copy-failed-integrity-check");
+    if (!passesIntegrityCheck(database)) throw new RunFailure("copy-failed-integrity-check");
     database.exec("PRAGMA secure_delete = ON; BEGIN IMMEDIATE");
     removeCredentials(database, credentials);
-    const schemaVersion = Number(database.prepare("PRAGMA user_version").get()?.user_version);
+    const schemaVersion = schemaVersionOf(database);
     database.prepare(`
       INSERT INTO backup_manifest (singleton, application_version, schema_version, made_at, kind, key_fingerprint) VALUES (1, ?, ?, ?, ?, ?)
     `).run(applicationVersion, schemaVersion, run.at, run.kind, run.fingerprint);
@@ -342,6 +333,6 @@ export async function backUp(options: {
     return { outcome: "failed", reason } as const;
   } finally {
     await rm(copy, { force: true });
-    await rm(copy + "-journal", { force: true });
+    for (const beside of besideDatabase) await rm(copy + beside, { force: true });
   }
 }
