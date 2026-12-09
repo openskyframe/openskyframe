@@ -16,6 +16,11 @@ import { origin } from "./series-fixture.ts";
 /** The application identifier of a household database: "OSKF" as the four bytes of the header field. A file keeps it for good. */
 const householdApplicationId = 0x4f534b46;
 const currentSchemaVersion = householdMigrations.length;
+/**
+ * What a data directory holds after a server was refused its database: the database, and the file the server's
+ * lock on the directory is taken on, which stays. No journal and no copy is left beside them.
+ */
+const databaseAndLock = ["household.sqlite3", "server.lock"];
 
 function open(directory: string, migrations?: readonly Migration[]) {
   return openAdministration({ directory, origin, passwordCost: recordedPasswordCost, ...(migrations ? { migrations } : {}) });
@@ -145,7 +150,7 @@ test("opening the application on a database whose schema version is higher than 
     error.message.includes(`schema version ${currentSchemaVersion + 1},`) && error.message.includes(`schema version ${currentSchemaVersion} at most`));
 
   assert.ok(readFileSync(databaseFile(directory)).equals(before));
-  assert.deepEqual(readdirSync(directory), ["household.sqlite3"]);
+  assert.deepEqual(readdirSync(directory), databaseAndLock);
 });
 
 for (const [about, statements] of [
@@ -171,7 +176,7 @@ for (const [about, statements] of [
     assert.throws(() => open(directory), /is not an OpenSkyframe household database/);
 
     assert.ok(readFileSync(databaseFile(directory)).equals(before));
-    assert.deepEqual(readdirSync(directory), ["household.sqlite3"]);
+    assert.deepEqual(readdirSync(directory), databaseAndLock);
   });
 }
 
@@ -219,7 +224,7 @@ for (const [about, fail] of [
     assert.equal(dump(directory), before
       .replace(`PRAGMA user_version = ${currentSchemaVersion};`, `PRAGMA user_version = ${currentSchemaVersion + 1};`)
       .replace("\nINSERT", "\nCREATE TABLE chores (id INTEGER PRIMARY KEY, title TEXT NOT NULL) STRICT;\n\nINSERT"));
-    assert.deepEqual(readdirSync(directory), ["household.sqlite3"]);
+    assert.deepEqual(readdirSync(directory), databaseAndLock);
 
     const app = open(directory, failing.slice(0, -2));
     t.after(() => app.close());
@@ -241,7 +246,7 @@ test("a database from before schema versions that already holds a recurrence exc
     error.message.includes("Migration 1 (baseline) failed") && error.message.includes("schema version 0") && !error.message.includes("no-such-series"));
 
   assert.ok(readFileSync(databaseFile(directory)).equals(before));
-  assert.deepEqual(readdirSync(directory), ["household.sqlite3"]);
+  assert.deepEqual(readdirSync(directory), databaseAndLock);
 });
 
 test("opening the application on a household database whose schema version is below zero fails with a message that says so, and the file is unchanged", (t) => {
@@ -255,7 +260,7 @@ test("opening the application on a household database whose schema version is be
   assert.throws(() => open(directory), /The household database is at schema version -1, which no version of OpenSkyframe gives one/);
 
   assert.ok(readFileSync(databaseFile(directory)).equals(before));
-  assert.deepEqual(readdirSync(directory), ["household.sqlite3"]);
+  assert.deepEqual(readdirSync(directory), databaseAndLock);
 });
 
 test("a start that cannot begin a migration's transaction, because another connection holds the database past the wait, fails with a message naming that migration, and the database is as it was", (t) => {

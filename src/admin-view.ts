@@ -1,3 +1,4 @@
+import { applicationVersion } from "./application-version.ts";
 import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { pageDocument } from "./page-shell.ts";
@@ -79,5 +80,6 @@ export function householdPage(
           <button type="submit" aria-label="Revoke wall display ${id}">Revoke</button>
         </form>
       </li>`).join("")}</ul>` : ""}
+    <p>OpenSkyframe version: <strong>${escapeHtml(applicationVersion)}</strong></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }
