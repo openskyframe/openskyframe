@@ -116,7 +116,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
    * display never sends it again on its own.
    */
   async function sendChange({ review = false } = {}) {
-    const requestFailed = live.sendingRequest();
+    const { requestFailed } = live.sendingRequest();
     try {
       const reply = await network.request({
         url: view.address, timeout: serverAnswerTimeout, ...(review ? { asksForJson: true } : { form: view.read() }),

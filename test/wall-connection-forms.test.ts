@@ -487,6 +487,62 @@ test("the request a press of the button makes, cancelled as the form is about to
   assert.equal(snapshotRequests().length, 3);
 });
 
+// #59: a request in flight can also be answered between the browser saying the page is about to leave and its leaving.
+test("a snapshot reply with a changed calendar revision that arrives as a form is about to leave is kept, reloads nothing and takes the form nowhere, and the form asks again 3 seconds later and follows that reply", async () => {
+  const { display, network, page, form, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+  const instructed = told(moments).length;
+
+  page.startLeaving();
+  network.requests[1].reply(200, { ...snapshotReply({ eventState: "current" }, noon + 15_000), calendarHtml: privateJune, revision: "calendar-2" });
+  await settled();
+
+  // The form may be shown again; it is not replaced.
+  assert.deepEqual(told(moments).slice(instructed).filter((each) => each !== "show form"), []);
+  assert.equal(page.revealed(), true);
+  assert.deepEqual(form.shown, savingAllowed);
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, privateJune);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  // The browser did not leave after all: the form catches up.
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  network.requests[2].reply(200, snapshotReply({ eventState: "changed" }, noon + 18_000));
+  await settled();
+  assert.equal(form.shown?.message, "Another wall display changed this event.");
+});
+
+test("a reply saying the event is restricted that arrives as a form is about to leave sends the display to the calendar at once", async () => {
+  const { display, network, page, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+
+  page.startLeaving();
+  network.requests[1].reply(200, snapshotReply({ eventState: "restricted" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-06"]);
+});
+
+test("a reply saying the pairing is revoked that arrives as a form is about to leave clears the kept snapshot and sends the display to pairing at once", async () => {
+  const { display, network, page, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+  assert.notEqual(display.snapshots.lastKept(), undefined);
+
+  page.startLeaving();
+  network.requests[1].reply(403, "<h1>Display access required</h1>");
+  await settled();
+
+  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall"]);
+  assert.equal(moments.at(-1)?.kept, undefined);
+});
+
 test("coming online makes a form ask at once", async () => {
   const { display, network, form } = await connectedForm();
   network.goOffline();
@@ -1258,6 +1314,17 @@ test("a change request cancelled as the form is about to leave shows no lost con
   await settled();
   assert.equal(snapshotRequests().length, asked + 1);
   assert.equal(changeRequests().length, 1);
+});
+
+// #59: the reply to a change the household pressed is about that very change, whenever it arrives.
+test("a change applied after the browser said the form was about to leave still takes the display to the receipt", async () => {
+  const { page, change, moments } = await savingForm();
+
+  page.startLeaving();
+  change.reply(200, changeReply({ outcome: "applied", location: "/wall/calendar?month=2027-07&saved=1" }));
+  await settled();
+
+  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-07&saved=1"]);
 });
 
 test("a change refused after the browser said the form was about to leave, and did not leave, excuses nothing: the next request that fails is a lost connection", async () => {

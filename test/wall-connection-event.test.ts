@@ -1131,6 +1131,63 @@ test("a snapshot reply whose body is cancelled as the event details page is abou
   assert.equal(network.requests.length, 2);
 });
 
+// #59: a request in flight can also be answered between the browser saying the page is about to leave and its leaving.
+const juneWithSwimming = "<table><tr><td>Dentist</td><td>Swimming</td></tr></table>";
+/** A reply saying another wall display changed event-7, and with it the calendar and its revision. */
+const eventChangedReply = { ...snapshotReply({ eventState: "changed" }), calendarHtml: juneWithSwimming, revision: "calendar-2" };
+
+test("a snapshot reply saying the event changed that arrives as the event details page is about to leave neither reloads the page nor takes it anywhere", async () => {
+  const { page, asked, moments } = await askingEventDetails();
+
+  page.startLeaving();
+  asked.reply(200, eventChangedReply);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(page.revealed(), true);
+});
+
+test("a snapshot reply that arrives as the event details page is about to leave is kept, and the page asks again 3 seconds later and follows that reply", async () => {
+  const { display, network, page, asked, moments } = await askingEventDetails();
+  page.startLeaving();
+  asked.reply(200, eventChangedReply);
+  await settled();
+
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, juneWithSwimming);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  network.requests[1].reply(200, eventChangedReply);
+  await settled();
+  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+});
+
+test("a reply saying the event is restricted that arrives as the event details page is about to leave sends the display to the calendar at once", async () => {
+  const { page, asked, moments } = await askingEventDetails();
+
+  page.startLeaving();
+  asked.reply(200, snapshotReply({ eventState: "restricted" }));
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", monthViewOfJune]);
+});
+
+test("a reply saying the pairing is revoked that arrives as the event details page is about to leave sends the display to pairing at once", async () => {
+  const { display, page, asked, moments } = await askingEventDetails();
+
+  page.startLeaving();
+  asked.reply(403, accessRequired);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", "go to /wall"]);
+  assert.equal(display.snapshots.lastKept(), undefined);
+});
+
 test("coming online makes an event details page ask at once instead of waiting for the interval", async () => {
   const { display, network, asked } = await askingEventDetails();
   asked.reply(200, snapshotReply());
