@@ -1,6 +1,7 @@
 import { calendarMonthPattern } from "./browser/calendar-month.ts";
+import { dateOf, dayOf, isCalendarDate, millisecondsInADay } from "./browser/calendar-date.ts";
 
-export { calendarMonthPattern };
+export { calendarMonthPattern, dateOf, dayOf, isCalendarDate, millisecondsInADay };
 
 export function calendarDateFormat(timeZone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
@@ -12,4 +13,74 @@ export function isCalendarMonth(value: string | null): value is string {
 
 export function calendarMonth(value: string | null, today: string) {
   return isCalendarMonth(value) ? value : today.slice(0, 7);
+}
+
+export const weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+export type Weekday = (typeof weekdayNames)[number];
+
+/** The count of a calendar date given as numbers, with the month counted from zero. A date past a month's end runs on. */
+export function dayCountOf(year: number, month: number, dayOfMonth: number) {
+  // Not Date.UTC, which reads a year below 100 as one in the twentieth century.
+  return Math.floor(new Date(0).setUTCFullYear(year, month, dayOfMonth) / millisecondsInADay);
+}
+
+/** The weekday of a day count, counted from Sunday as weekdayNames lists them. */
+export function weekdayOf(dayCount: number) {
+  // The day counted as zero, January 1, 1970, was a Thursday.
+  return ((dayCount % 7) + 11) % 7;
+}
+
+/** The day count of the household's date at an instant, read with calendarDateFormat in the household timezone. */
+export function householdDayAt(instant: number | Date, householdDate: Intl.DateTimeFormat) {
+  const part = Object.fromEntries(householdDate.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
+  return dayCountOf(part.year, part.month - 1, part.day);
+}
+
+/**
+ * A pattern that places dates from a first date on: every day, every week on the weekdays selected, every month
+ * on the first date's day of the month, or every year on its month and day. A month or a year without that date
+ * has no date placed in it: no nearby date stands in for it.
+ */
+export interface DatePattern {
+  frequency: "daily" | "weekly" | "monthly" | "yearly";
+  /** The weekdays a weekly pattern places dates on. The first date is placed only when its weekday is one of them. */
+  weekdays: readonly Weekday[];
+}
+
+/**
+ * The day counts the pattern places from the first date on, in order, within a range whose first and last day
+ * counts are both part of it. The work is bounded by the range, not by how far it lies from the first date, so a
+ * caller may stop early on a range that runs to the last calendar date.
+ */
+export function* placedDays({ frequency, weekdays }: DatePattern, firstDay: number, range: { from: number; to: number }) {
+  const { to } = range;
+  const start = Math.max(range.from, firstDay);
+  if (frequency === "daily") {
+    for (let candidate = start; candidate <= to; candidate++) yield candidate;
+    return;
+  }
+  if (frequency === "weekly") {
+    const selected = new Set(weekdays.map((weekday) => weekdayNames.indexOf(weekday)));
+    for (let candidate = start; candidate <= to; candidate++) {
+      if (selected.has(weekdayOf(candidate))) yield candidate;
+    }
+    return;
+  }
+  const first = new Date(firstDay * millisecondsInADay);
+  const dayOfMonth = first.getUTCDate();
+  const from = new Date(start * millisecondsInADay);
+  if (frequency === "monthly") {
+    for (let year = from.getUTCFullYear(), month = from.getUTCMonth(); dayCountOf(year, month, 1) <= to; month++) {
+      const candidate = dayCountOf(year, month, dayOfMonth);
+      // A month without the date does not have it placed: the date that runs on into the next month is not it.
+      if (candidate >= start && candidate <= to && candidate < dayCountOf(year, month + 1, 1)) yield candidate;
+    }
+    return;
+  }
+  const month = first.getUTCMonth();
+  for (let year = from.getUTCFullYear(); dayCountOf(year, 0, 1) <= to; year++) {
+    const candidate = dayCountOf(year, month, dayOfMonth);
+    // February 29 of a year that is not a leap year runs on into March.
+    if (candidate >= start && candidate <= to && candidate < dayCountOf(year, month + 1, 1)) yield candidate;
+  }
 }
