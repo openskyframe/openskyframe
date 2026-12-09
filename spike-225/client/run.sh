@@ -155,12 +155,15 @@ start_kiosk first
 see 01-connect 90 "Connect this wall display"
 log "enter the server address through the Wayland virtual keyboard"
 sleep 2
-as_wall wtype -k Tab
-as_wall wtype "$origin"
-as_wall wtype -k Return
 node "$repo/spike-225/client/admin.mjs" approve "$origin" "$work/data/household" &
 approve=$!
-see 02-pairing 60 "Pair this wall display" || true
+# One virtual keyboard for the whole entry: a keyboard that appears and goes away between keys may never get focus.
+# Tab to the address field, replace whatever is in it, type the server's address and submit. Tried up to three times.
+for attempt in 1 2 3; do
+  as_wall wtype -s 1500 -k Tab -s 300 -M ctrl -k a -m ctrl -s 200 "$origin" -s 300 -k Return
+  if see 02-pairing 25 "Pair this wall display"; then break; fi
+  echo "Attempt $attempt to enter the address did not reach the pairing page"
+done
 wait $approve
 see 03-live-month 90 "Planning"
 log "let the wall display keep its snapshot"
