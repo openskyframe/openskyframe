@@ -1,7 +1,9 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import * as sqlite from "node:sqlite";
-import { prepareDisplayPairing } from "./display-pairing.ts";
+import { backupCredentials, prepareBackups } from "./backups.ts";
+import type { CredentialDeclaration } from "./credential-registry.ts";
+import { displayPairingCredentials, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import type { Period } from "./event-timing.ts";
 import { prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent } from "./native-calendar.ts";
@@ -10,6 +12,16 @@ interface Household {
   administrator: { passwordHash: string; salt: string };
   timezone: string;
 }
+
+/**
+ * The credential registry: every credential the household database stores, as each component declares it. The
+ * administrator password hash is a setting to keep, so a restored household signs in with the password it had.
+ */
+export const credentialRegistry: readonly CredentialDeclaration[] = [
+  { table: "household", column: "administrator_hash", kind: "setting-to-keep" },
+  ...displayPairingCredentials,
+  ...backupCredentials,
+];
 
 /**
  * Fails, in plain words, on a runtime whose database module lacks the online backup function, which copies the
@@ -64,6 +76,7 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
 
     const displays = prepareDisplayPairing(database);
     const nativeCalendar = prepareNativeCalendar(database);
+    const backups = prepareBackups(database);
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -112,6 +125,14 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
     return {
       displays,
       nativeCalendar,
+      backups,
+      /**
+       * Copies the household database to a file with the online backup facility, through this connection: household
+       * writes go on while it runs, and the copy holds what was committed when it ends.
+       */
+      copyDatabase(to: string) {
+        return sqlite.backup(database, to);
+      },
       readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;

@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
@@ -17,12 +18,16 @@ import {
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
+import { backupPaths, backupsSection, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
+import { backupPublicKey, generateRecoveryKey } from "./backup-archive.ts";
+import { backUp, keyFingerprint } from "./backups.ts";
+import type { CredentialDeclaration } from "./credential-registry.ts";
 import { lockDataDirectory } from "./directory-lock.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
 import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import type { Migration } from "./household-migrations.ts";
-import { openHouseholdStore } from "./household-store.ts";
+import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
 import { pageStyleSources } from "./page-shell.ts";
@@ -218,11 +223,16 @@ interface AdministrationOptions {
   migrations?: readonly Migration[];
   /** The commit this build was made from, when the deployment supplied it. */
   buildIdentity?: string;
+  /**
+   * Credentials declared to the credential registry beside the household store's own. A test brings its own, with
+   * the migration that adds their table, to stand in for a component that stores one.
+   */
+  credentials?: readonly CredentialDeclaration[];
 }
 
 export function openAdministration({
   directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
-  buildIdentity,
+  buildIdentity, credentials = [],
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   const releaseDataDirectory = lockDataDirectory(directory);
@@ -230,6 +240,14 @@ export function openAdministration({
   try {
     store = openHouseholdStore(directory, { migrations });
   } catch (error) {
+    releaseDataDirectory();
+    throw error;
+  }
+  try {
+    // A backup still recorded as running was cut short when an earlier server stopped.
+    store.backups.recordInterruptedRuns();
+  } catch (error) {
+    store.close();
     releaseDataDirectory();
     throw error;
   }
@@ -245,9 +263,93 @@ export function openAdministration({
   const sessionDuration = 8 * 60 * 60;
   const displayCookieDuration = 365 * 24 * 60 * 60;
 
-  function activeSession(request: Request) {
+  /** The administrator session a request carries, when it is one that has not expired. */
+  function sessionOf(request: Request) {
     const id = credentialHash(request, sessionCookie);
-    return id !== undefined && (sessions.get(id) ?? 0) > Date.now();
+    return id !== undefined && (sessions.get(id) ?? 0) > Date.now() ? id : undefined;
+  }
+
+  function activeSession(request: Request) {
+    return sessionOf(request) !== undefined;
+  }
+
+  // Backups are written to the default backup destination, a directory inside the data directory.
+  const backupDestination = join(directory, "backups");
+  const backupCredentials = [...credentialRegistry, ...credentials];
+  /**
+   * The backup public key of the recovery key last shown to each administrator session, until it is typed back.
+   * The recovery key itself is held only for the request that shows it.
+   */
+  const shownRecoveryKeys = new Map<string, string>();
+  let backupRunning = false;
+
+  function backupsState() {
+    return { keyFingerprint: store.backups.publicKey()?.fingerprint, archives: store.backups.archives(), latestRun: store.backups.latestRun() };
+  }
+
+  function administrationPage(
+    household: { timezone: string },
+    { backupNotice, ...options }: { error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: "set-up" | "made" } = {},
+    status = 200,
+  ) {
+    return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
+      ...options, backups: backupsSection(backupsState(), household.timezone, backupNotice),
+    }), status);
+  }
+
+  /** Shows a new recovery key, once, and remembers for the session only the backup public key it belongs to. */
+  function showRecoveryKey(session: string) {
+    const recoveryKey = generateRecoveryKey();
+    const publicKey = backupPublicKey(recoveryKey);
+    shownRecoveryKeys.set(session, publicKey);
+    return html(recoveryKeyPage(recoveryKey, keyFingerprint(publicKey)));
+  }
+
+  /**
+   * Keeps the backup public key of the recovery key typed back when it is the one shown to this session, in place of
+   * any earlier one. Anything else stores nothing.
+   */
+  async function confirmRecoveryKey(request: Request, session: string) {
+    const typed = new URLSearchParams(await request.text()).get("recoveryKey") ?? "";
+    const shown = shownRecoveryKeys.get(session);
+    if (!shown) {
+      return html(recoveryKeyNotConfirmedPage("No recovery key is waiting to be confirmed. Nothing was stored. Return to administration and set up backups."), 409);
+    }
+    let publicKey: string | undefined;
+    try {
+      publicKey = backupPublicKey(typed);
+    } catch {
+      publicKey = undefined;
+    }
+    if (publicKey !== shown) {
+      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it."), 400);
+    }
+    store.backups.savePublicKey(publicKey, Date.now());
+    shownRecoveryKeys.delete(session);
+    return redirect("/admin?backups=set-up");
+  }
+
+  /** Writes a backup archive now, on the administrator's request, and shows the Backups section with the outcome. */
+  async function backUpNow(household: { timezone: string }) {
+    if (backupRunning) return administrationPage(household, { error: "A backup is being written now. Try again when it has finished." }, 409);
+    backupRunning = true;
+    let run;
+    try {
+      run = await backUp({ source: store, directory, destination: backupDestination, kind: "on-demand", credentials: backupCredentials });
+    } finally {
+      backupRunning = false;
+    }
+    if (run.outcome === "succeeded") return redirect("/admin?backup=made");
+    return administrationPage(household, {}, run.reason === "not-set-up" ? 409 : 500);
+  }
+
+  async function manageBackups(request: Request, path: string) {
+    const household = store.household();
+    const session = sessionOf(request);
+    if (!household || !session) return html(adminPage("Administrator access required", ""), 403);
+    if (path === backupPaths.recoveryKey) return showRecoveryKey(session);
+    if (path === backupPaths.confirmRecoveryKey) return confirmRecoveryKey(request, session);
+    return backUpNow(household);
   }
 
   async function claim(request: Request) {
@@ -945,9 +1047,7 @@ export function openAdministration({
     const form = new URLSearchParams(await request.text());
     if (path === "/admin/displays") {
       if (!store.displays.approve(form.get("code") ?? "")) {
-        return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
-          error: "That pairing code is invalid, expired, or already used.",
-        }), 400);
+        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used." }, 400);
       }
       return redirect("/admin?display=approved");
     }
@@ -964,9 +1064,7 @@ export function openAdministration({
     const visibility = form.get("visibility");
     const wallEditing = form.get("wallEditing");
     if (!isCalendarVisibility(visibility) || (wallEditing !== null && wallEditing !== "on")) {
-      return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
-        error: "Choose a valid calendar visibility and wall editing setting.",
-      }), 400);
+      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting." }, 400);
     }
     store.nativeCalendar.saveSettings({ visibility, wallEditing: wallEditing === "on" });
     return redirect("/admin?calendar=saved");
@@ -979,6 +1077,7 @@ export function openAdministration({
   function health() {
     const reply: HealthReply = { status: "failing", version: applicationVersion, buildIdentity, writes: "accepted", backups: "not-set-up" };
     try {
+      reply.backups = !store.backups.publicKey() ? "not-set-up" : store.backups.latestRun()?.outcome === "failed" ? "failing" : "working";
       reply.schemaVersion = store.checkedSchemaVersion();
       reply.status = "working";
     } catch {
@@ -1005,6 +1104,9 @@ export function openAdministration({
       if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
         return manageDisplay(request, url.pathname);
       }
+      if (request.method === "POST" && (Object.values(backupPaths) as string[]).includes(url.pathname)) {
+        return manageBackups(request, url.pathname);
+      }
       if (request.method === "GET" && url.pathname === "/") {
         if (!store.household()) return redirect("/setup");
         if (activeSession(request)) return redirect("/admin");
@@ -1023,16 +1125,22 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === "/admin") {
         const household = store.household();
         if (!household) return redirect("/setup");
+        const backupNotice = url.searchParams.get("backups") === "set-up" ? "set-up" as const
+          : url.searchParams.get("backup") === "made" ? "made" as const : undefined;
         return activeSession(request)
-          ? html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
+          ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
-          }))
+            backupNotice,
+          })
           : redirect("/sign-in");
       }
       if (request.method === "POST" && url.pathname === "/sign-out") {
         const id = credentialHash(request, sessionCookie);
-        if (id) sessions.delete(id);
+        if (id) {
+          sessions.delete(id);
+          shownRecoveryKeys.delete(id);
+        }
         return redirect("/sign-in", cookie(sessionCookie, "", 0));
       }
       return html(adminPage("Page unavailable", ""), 404);

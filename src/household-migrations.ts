@@ -134,12 +134,60 @@ function baseline(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 2: backups. The backup public key, which the recovery key opens archives encrypted to, with its
+ * fingerprint; never the recovery key itself. A record of each backup run, which holds no household content: its
+ * kind, times, outcome, archive name and size, the fingerprint of the key it was encrypted to, and on failure one
+ * reason from the fixed list. A run is recorded as running when it starts, so that one the server did not live to
+ * finish is found and recorded as interrupted. And the manifest, which stays empty in the household database and receives its one
+ * row in the copy that goes into a backup archive.
+ */
+function backups(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE backup_public_key (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      public_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      set_up_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE backup_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL CHECK (kind IN ('scheduled', 'on-demand', 'pre-update')),
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER CHECK (ended_at >= started_at),
+      outcome TEXT NOT NULL CHECK (outcome IN ('running', 'succeeded', 'failed')),
+      archive_name TEXT,
+      archive_size INTEGER,
+      key_fingerprint TEXT,
+      failure_reason TEXT CHECK (failure_reason IN (
+        'not-set-up', 'destination-unavailable', 'destination-not-confirmed', 'destination-not-writable',
+        'copy-failed-integrity-check', 'archive-not-verified', 'interrupted'
+      )),
+      CHECK ((outcome = 'running') = (ended_at IS NULL)),
+      CHECK (
+        (outcome = 'running' AND failure_reason IS NULL AND archive_name IS NULL AND archive_size IS NULL)
+        OR (outcome = 'succeeded' AND failure_reason IS NULL AND archive_name IS NOT NULL AND archive_size IS NOT NULL AND key_fingerprint IS NOT NULL)
+        OR (outcome = 'failed' AND failure_reason IS NOT NULL)
+      )
+    ) STRICT;
+    CREATE TABLE backup_manifest (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      application_version TEXT NOT NULL,
+      schema_version INTEGER NOT NULL,
+      made_at INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('scheduled', 'on-demand', 'pre-update')),
+      key_fingerprint TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
  */
 export const householdMigrations: readonly Migration[] = [
   { number: 1, name: "baseline", change: baseline },
+  { number: 2, name: "backups", change: backups },
 ];
 
 function headerField(database: DatabaseSync, field: "application_id" | "user_version" | "foreign_keys") {

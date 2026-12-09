@@ -109,3 +109,15 @@ _Avoid_: Database version, data version
 **Migration**
 One numbered, permanent change that takes the household database from one **Schema version** to the next.
 _Avoid_: Upgrade script
+
+**Backup archive**
+One encrypted file holding a copy of the **Household**'s data as of one moment.
+_Avoid_: Dump, snapshot (which belongs to the **Disconnected calendar snapshot**), export
+
+**Recovery key**
+The secret the **Administrator** saves off the server and that alone opens a **Backup archive**.
+_Avoid_: Backup password, passphrase, encryption key
+
+**Backup destination**
+The directory, on the server or on a mounted drive or share, where **Backup archives** are written.
+_Avoid_: Backup location, target
