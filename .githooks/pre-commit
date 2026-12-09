@@ -3,9 +3,19 @@
 # Checks the working tree with the same command CI runs. Its full output goes to a log in the git directory, which is
 # never committed; when the check fails the hook prints the failing tests and type errors and where the log is, so a
 # terminal that cuts the output off still shows what failed. The commit is refused with the check's exit status.
+# The check runs under the Node version .node-version pins. Where mise is installed the hook asks it for that
+# version by name, since mise reads .node-version only when its idiomatic version files are turned on for Node;
+# elsewhere it runs under whatever Node is on the PATH.
+pinned() {
+  if command -v mise >/dev/null 2>&1 && [ -f .node-version ]; then
+    mise exec "node@$(tr -d '[:space:]' <.node-version)" -- "$@"
+  else
+    "$@"
+  fi
+}
 log="$(git rev-parse --absolute-git-dir)/pre-commit-check.log"
-echo "pre-commit: running npm run check, full output in $log"
-npm run check >"$log" 2>&1
+echo "pre-commit: running npm run check on Node $(pinned node --version), full output in $log"
+pinned npm run check >"$log" 2>&1
 status=$?
 if [ "$status" -ne 0 ]; then
   echo "pre-commit: npm run check failed with exit status $status."
