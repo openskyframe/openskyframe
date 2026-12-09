@@ -8,13 +8,14 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { applicationVersion } from "../src/application-version.ts";
 import { openBackupArchive } from "../src/backup-archive.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
 import { databaseDump, recordedDatabase } from "./database-recording.ts";
 import { databaseFile, dentist, privateDataDirectory, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
 import { lesson, origin, password, postedBy, withFields } from "./series-fixture.ts";
 import {
-  acceptsAnEvent, destination, destinationFiles, hold, manifest, opened, prepare, rollbackCopy, stoppedHousehold, updateMessage,
+  acceptsAnEvent, destination, destinationFiles, hold, opened, prepare, rollbackCopy, stoppedHousehold, updateMessage,
   updatesNotice, type Options,
 } from "./update-household.ts";
 
@@ -34,7 +35,7 @@ test("preparing against a stopped household with backups set up exits zero and l
   assert.ok(existsSync(rollbackCopy(directory)), "Expected a rollback copy");
   assert.equal(statSync(rollbackCopy(directory)).mode & 0o777, 0o600);
   const held = JSON.parse(readFileSync(hold(directory), "utf8"));
-  assert.equal(held.version, manifest.version);
+  assert.equal(held.version, applicationVersion);
   assert.equal(held.schemaVersion, currentSchemaVersion);
   assert.ok(held.heldAt >= before && held.heldAt <= Date.now());
   assert.ok(!readdirSync(directory).some((file) => file.endsWith(".partial")), "Expected no part-written file");
@@ -83,7 +84,7 @@ for (const { name, arrange, reason } of [
     assert.equal((await (await household.send("/health")).json()).writes, "accepted");
     assert.ok(await acceptsAnEvent(household), "Expected the application to accept a new event");
     const notice = await updatesNotice(household);
-    assert.match(notice ?? "", new RegExp(`An update from version ${manifest.version.replaceAll(".", "\\.")} at schema version ${currentSchemaVersion} was not started`));
+    assert.match(notice ?? "", new RegExp(`An update from version ${applicationVersion.replaceAll(".", "\\.")} at schema version ${currentSchemaVersion} was not started`));
     assert.match(notice ?? "", /The pre-update backup failed\./);
     assert.match(notice ?? "", reason);
   });
@@ -286,7 +287,7 @@ test("an application closed and opened again under the hold is still in a write 
   assert.equal((await (await again.send("/health")).json()).writes, "paused");
   assert.ok(!await acceptsAnEvent(again), "Expected the new event to be refused");
   const notice = await updatesNotice(again) ?? "";
-  assert.match(notice, new RegExp(`An update is unfinished from version ${manifest.version.replaceAll(".", "\\.")} at schema version ${currentSchemaVersion}`));
+  assert.match(notice, new RegExp(`An update is unfinished from version ${applicationVersion.replaceAll(".", "\\.")} at schema version ${currentSchemaVersion}`));
   assert.match(notice, /complete-update/);
   assert.match(notice, /roll-back-update/);
 });

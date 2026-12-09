@@ -52,7 +52,9 @@ node src/command.ts health
 
 It needs no browser and no certificate setup: it accepts exactly the certificate in `OPENSKYFRAME_TLS_CERT`. It waits up to 10 seconds for the server to answer (`--wait <seconds>` changes that), and exits with status 0 when the server is working and a non-zero status with a one-line reason otherwise. `--expect-version <version>` and `--expect-schema-version <number>` also require the server to report that version. The signed-in **Household administration** page shows the running version.
 
-To say which build is running, set `OPENSKYFRAME_BUILD_IDENTITY` to the commit the build was made from, for the server and for its commands alike. The health reply carries it, and the diagnostics report shows it, or says that none was supplied.
+The version is recorded in one place, `src/application-version.ts`. Run from the source directory, the server is a development build: it reports the package manifest's version with `-dev` appended. A release is assembled once into a release tree, from which the runtime image is built: `node packaging/release-tree.ts <destination> [--version-tag vX.Y.Z] [--commit <commit>]` copies the sources, the licence and a notices file, stamps the tag's version into the version file, and stamps the commit, or else the one checked out, as the build identity. Without a version tag the tree is a development build. A version never contains `+`.
+
+The health reply carries the build identity, and the diagnostics report shows it, or says that none was supplied. A release tree carries its own. Run from the source directory, set `OPENSKYFRAME_BUILD_IDENTITY` to the commit, for the server and for its commands alike.
 
 A running server holds its data directory. A second server started on the same directory stops with "A server is already using this data directory."
 
@@ -69,7 +71,7 @@ Run each command from the server's shell as `node src/command.ts <command>`, wit
 
 ## Deploy a hosted preview with Coolify
 
-Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can build the application from `src/`. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
+Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can assemble the release tree from the clone and build the image from it with the repository's `Dockerfile`, as a development build whose build identity is the commit checked out. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
 
 On the deployment host, provide `server.pem`, `server.key`, and `ca.pem` in `/srv/openskyframe/tls`. The server certificate must cover the public hostname. Make the server key readable by the container's Node user (UID 1000) and keep the CA private key outside that directory.
 

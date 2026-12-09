@@ -12,7 +12,7 @@ import { serverCertificates } from "./update-household.ts";
 
 const manifest: { engines: { node: string } } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const pinned = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
-const compose = readFileSync(new URL("../docker-compose.yml", import.meta.url), "utf8");
+const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
 
 test("a Node version below the supported range is refused, naming the version found and the range", () => {
   assert.equal(nodeVersionRefusal("22.17.1"), "OpenSkyframe 0.1.0-dev cannot run on Node 22.17.1: it runs on Node >=22.18.0 <25.");
@@ -132,12 +132,13 @@ test("the README states the supported runtime and the range, and that Node 22.18
   }
 });
 
-test("the runtime image copies exactly the pinned Node version, and both its stages are pinned by digest", () => {
-  const stages = [...compose.matchAll(/^ *FROM (.+)$/gm)].map((match) => match[1]);
+test("the runtime image copies exactly the pinned Node version, and both its base images are pinned by digest", () => {
+  const stages = [...dockerfile.matchAll(/^FROM (.+)$/gm)].map((match) => match[1]);
 
   assert.deepEqual(stages.map((stage) => stage?.replace(/@sha256:[0-9a-f]{64}/, "@sha256:<digest>")), [
     `node:${pinned}-trixie-slim@sha256:<digest> AS node`,
-    "debian:trixie-slim@sha256:<digest>",
+    "node AS release-tree",
+    "debian:trixie-slim@sha256:<digest> AS runtime",
   ]);
-  assert.match(compose, /^ *COPY --from=node \/usr\/local\/bin\/node \/usr\/local\/bin\/node$/m);
+  assert.match(dockerfile, /^COPY --from=node \/usr\/local\/bin\/node \/usr\/local\/bin\/node$/m);
 });

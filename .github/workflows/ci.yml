@@ -107,11 +107,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # The release tree, assembled on the runner as the Dockerfile assembles it in its build: a development build,
+      # whose build identity is the commit checked out.
+      - name: Assemble the release tree
+        run: node packaging/release-tree.ts "$RUNNER_TEMP/release-tree"
+      # The hosted-preview Compose definition builds the image with the one Dockerfile.
       - name: Build and check the runtime image
         run: |
           docker compose build --pull openskyframe
-          # The image must run exactly the Node version pinned in .node-version, not only its major.
+          # The image's application is the staged release tree: the same paths, bytes and modes, and nothing else.
+          container=$(docker create openskyframe-ci-openskyframe)
+          mkdir "$RUNNER_TEMP/image"
+          docker cp "$container:/app" - | tar -x --no-same-owner -p -C "$RUNNER_TEMP/image"
+          docker rm "$container"
+          diff -r --no-dereference "$RUNNER_TEMP/release-tree" "$RUNNER_TEMP/image/app"
+          listing() { (cd "$1" && find . -printf '%y %m %p\n' | sort); }
+          diff <(listing "$RUNNER_TEMP/release-tree") <(listing "$RUNNER_TEMP/image/app")
+          # The image must run exactly the Node version pinned in .node-version, not only its major, and report the
+          # development build's version and, as its build identity, the commit it was built from.
           docker run --rm --network none -i --env "PINNED_NODE_VERSION=$(tr -d '[:space:]' <.node-version)" \
+            --env "BUILT_FROM=$(git rev-parse HEAD)" --env "DEVELOPMENT_VERSION=$(node -p 'require("./package.json").version')-dev" \
             --entrypoint /bin/sh openskyframe-ci-openskyframe -es <<'SH'
           test "$(id -u)" = 1000
           for tool in npm npx corepack yarn; do
@@ -123,18 +141,27 @@ jobs:
           node --input-type=module <<'JS'
           import assert from "node:assert/strict";
           import { openAdministration } from "./src/administration.ts";
+          import { readServerSettings } from "./src/server-settings.ts";
           assert.match(process.env.PINNED_NODE_VERSION ?? "", /^\d+\.\d+\.\d+$/);
           assert.equal(process.versions.node, process.env.PINNED_NODE_VERSION);
           const origin = "https://127.0.0.1:8443";
-          const app = openAdministration({ directory: "/var/lib/openskyframe/household", origin });
+          // As the server opens it: with the settings it reads, which carry the build identity the tree was stamped with.
+          const { buildIdentity } = readServerSettings({});
+          const app = openAdministration({ directory: "/var/lib/openskyframe/household", origin, buildIdentity });
           try {
             const response = await app.handle(new Request(origin));
             assert.equal(response.status, 303);
             assert.equal(response.headers.get("location"), "/setup");
+            const health = await (await app.handle(new Request(`${origin}/health`))).json();
+            assert.equal(health.version, process.env.DEVELOPMENT_VERSION);
+            assert.equal(health.buildIdentity, process.env.BUILT_FROM);
           } finally {
             app.close();
           }
           JS
+          OPENSKYFRAME_DATA_DIR=/var/lib/openskyframe/household node src/command.ts diagnostics >/tmp/diagnostics
+          grep -Fx "  Application version: $DEVELOPMENT_VERSION" /tmp/diagnostics
+          grep -Fx "  Build identity: $BUILT_FROM" /tmp/diagnostics
           SH
       - name: Scan OpenSkyframe and Cloudflared images
         run: |
