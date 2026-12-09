@@ -1,0 +1,293 @@
+// Restoring a backup archive onto a data directory that no server holds: the archive is opened with the recovery key
+// into a temporary owner-only file in the data directory and checked whole (it opens, it passes its integrity check,
+// it is a household database with its manifest, at a schema version this version supports) before anything else in
+// the data directory changes. The temporary file is then migrated, its credentials removed again, the old
+// installation's backup and update records cleared, and the restored record written, and only then does it take
+// the household database's place. A household database already there is set aside under a dated name. The key file
+// of the integration secret store is neither read nor written: the settings to keep the archive carries are put back
+// into the store at the first start, under that installation's own key file.
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
+import { putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
+import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
+import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
+import { updateHeld } from "./updates.ts";
+import { updateInProgress } from "./update-sequence.ts";
+
+/** The restored record holds the archive's name and times, and no secret. */
+export const restoredHouseholdTables: readonly TableDeclaration[] = [
+  { table: "restored_household", holds: "no-secret" },
+];
+
+/** That this household was restored: from which archive, made when, and when it was restored. */
+export interface RestoredRecord {
+  archiveName: string;
+  archiveMadeAt: number;
+  restoredAt: number;
+  /** Whether the administrator has dismissed the notice that says so. */
+  dismissed: boolean;
+}
+
+/**
+ * The restored record, which the store offers to other components: `google-calendar-sync` holds pending calendar
+ * edits for review when it finds one, and `home-assistant` asks for a fresh token.
+ */
+export function prepareRestoredRecord(database: DatabaseSync) {
+  const read = database.prepare("SELECT archive_name, archive_made_at, restored_at, dismissed_at FROM restored_household WHERE singleton = 1");
+  const dismiss = database.prepare("UPDATE restored_household SET dismissed_at = ? WHERE singleton = 1 AND dismissed_at IS NULL");
+  const awaitingSettings = database.prepare("SELECT 1 FROM restored_household WHERE singleton = 1 AND settings_put_back_at IS NULL");
+  const settingsPutBack = database.prepare("UPDATE restored_household SET settings_put_back_at = ? WHERE singleton = 1");
+  return {
+    /** That this household was restored, if it was. */
+    latest(): RestoredRecord | undefined {
+      const row = read.get();
+      return row ? {
+        archiveName: String(row.archive_name), archiveMadeAt: Number(row.archive_made_at), restoredAt: Number(row.restored_at),
+        dismissed: row.dismissed_at !== null,
+      } : undefined;
+    },
+    /** Records that the administrator dismissed the notice that this household was restored. */
+    dismiss(at: number) {
+      dismiss.run(at);
+    },
+    /**
+     * At the first start after a restore, puts each setting to keep that the archive carried back into the store
+     * that keeps it encrypted, under this installation's own key, and records that it did, in one transaction, so
+     * that it is done once.
+     */
+    putSettingsBack(declarations: readonly TableDeclaration[], at: number) {
+      if (!awaitingSettings.get()) return;
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        if (awaitingSettings.get()) {
+          putSettingsIntoStore(database, declarations);
+          settingsPutBack.run(at);
+        }
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+}
+
+/** Why a restore was refused: one reason from this fixed list. Nothing in the data directory changed. */
+export type RestoreRefusalReason =
+  | "archive-part-written" | "archive-missing" | "update-unfinished" | "update-in-progress" | "directory-not-private"
+  | "server-running" | "household-exists" | "no-recovery-key" | "not-a-recovery-key" | "wrong-recovery-key" | "archive-damaged"
+  | "not-a-household-archive" | "schema-version-newer" | "migration-failed";
+
+export type Restore =
+  | { outcome: "refused"; why: Exclude<RestoreRefusalReason, "update-in-progress" | "schema-version-newer"> }
+  /** An update command run is under way, to the version given. */
+  | { outcome: "refused"; why: "update-in-progress"; to?: string }
+  | { outcome: "refused"; why: "schema-version-newer"; archiveSchemaVersion: number; supported: number }
+  | {
+    outcome: "restored"; archiveName: string; archiveMadeAt: number; archiveSchemaVersion: number; schemaVersion: number;
+    /** The name the household database that was there is set aside under, if one was. */
+    setAside?: string;
+  };
+
+export interface RestoreOptions {
+  directory: string;
+  /** The backup archive to restore. */
+  archive: string;
+  /**
+   * Asks for the recovery key, once the restore knows it can go ahead; nothing when none was given. The key is held
+   * only for the restore, and is never written anywhere.
+   */
+  askRecoveryKey: () => Promise<string | undefined>;
+  /** Whether the administrator confirmed that a household database already in the data directory is replaced. */
+  replaceHousehold: boolean;
+  /** The migrations of the installed version. A test brings its own to stand in for another build. */
+  migrations?: readonly Migration[];
+  /** Every table declared to the credential registry, as the installed version declares them. */
+  credentials: readonly TableDeclaration[];
+  now?: () => number;
+  /** Where each migration the archive's database receives writes its line. */
+  log?: OperationalLog;
+}
+
+const householdFile = "household.sqlite3";
+const besideDatabase = ["-journal", "-wal", "-shm"];
+/** A household database a restore set aside, with the files SQLite keeps beside it. */
+const setAsidePattern = /^household-set-aside-[0-9TZ.-]+\.sqlite3(-journal|-wal|-shm)?$/;
+/**
+ * What an interrupted opening of a backup archive into the data directory leaves: the part-written file of a
+ * restore or a recovery key check, and a restore's opened database.
+ */
+const leftoverPattern = /^(restore-[0-9a-f]{16}\.sqlite3(\.[0-9a-f]{16}\.partial)?|recovery-key-check-[0-9a-f]{16}\.sqlite3\.[0-9a-f]{16}\.partial)$/;
+
+/** A file name as a part-written file has it, which is never a backup archive. */
+export const partWrittenName = /\.partial$/;
+
+function isFile(path: string) {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** A time as a file name can hold it. */
+function dated(at: number) {
+  return new Date(at).toISOString().replaceAll(":", "-");
+}
+
+/** Takes the lock on the data directory, or says that a server holds it. */
+function lockOrRefuse(directory: string) {
+  try {
+    return lockDataDirectory(directory);
+  } catch (error) {
+    if (error instanceof Error && error.message === dataDirectoryInUse) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Checks the opened archive's database, then readies it to be the household database: migrated to this version's
+ * schema version, its live credentials removed, the old installation's backup runs, update records, recovery key
+ * checks, backup destination confirmations and manifest cleared, and the restored record written.
+ */
+function readyRestoredDatabase(path: string, { migrations = householdMigrations, credentials, log = noOperationalLog }: RestoreOptions,
+  record: { archiveName: string; restoredAt: number }) {
+  const database = new DatabaseSync(path, { enableForeignKeyConstraints: true });
+  try {
+    let intact = false;
+    try {
+      intact = database.prepare("PRAGMA integrity_check(1)").get()?.integrity_check === "ok";
+    } catch {
+      // What the archive holds is not a database.
+    }
+    if (!intact) return { outcome: "refused", why: "archive-damaged" } as const;
+    if (database.prepare("PRAGMA application_id").get()?.application_id !== householdApplicationId) {
+      return { outcome: "refused", why: "not-a-household-archive" } as const;
+    }
+    let manifest;
+    try {
+      manifest = database.prepare("SELECT made_at FROM backup_manifest WHERE singleton = 1").get();
+    } catch {
+      manifest = undefined;
+    }
+    if (!manifest) return { outcome: "refused", why: "not-a-household-archive" } as const;
+    const archiveSchemaVersion = Number(database.prepare("PRAGMA user_version").get()?.user_version);
+    if (archiveSchemaVersion > migrations.length) {
+      return { outcome: "refused", why: "schema-version-newer", archiveSchemaVersion, supported: migrations.length } as const;
+    }
+    try {
+      migrateHouseholdDatabase(database, migrations, log);
+    } catch {
+      return { outcome: "refused", why: "migration-failed" } as const;
+    }
+    const archiveMadeAt = Number(manifest.made_at);
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      // An archive never holds a live credential, but a restore does not rely on that.
+      removeLiveCredentials(database, credentials);
+      database.exec(`
+        DELETE FROM backup_runs; DELETE FROM update_records; DELETE FROM recovery_key_checks;
+        DELETE FROM backup_destination_confirmations; DELETE FROM backup_manifest; DELETE FROM restored_household;
+      `);
+      database.prepare("INSERT INTO restored_household (singleton, archive_name, archive_made_at, restored_at) VALUES (1, ?, ?, ?)")
+        .run(record.archiveName, archiveMadeAt, record.restoredAt);
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+    return { outcome: "ready", archiveMadeAt, archiveSchemaVersion, schemaVersion: migrations.length } as const;
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Restores a backup archive onto the data directory, which no server may hold. It refuses, changing nothing, while
+ * an update is unfinished, while a server holds the directory, when a household database is there and replacing it
+ * was not confirmed, and when the archive does not open with the recovery key, is damaged, holds no household
+ * database or holds one at a newer schema version than this version supports. Leftovers of an interrupted opening of
+ * an archive are removed first, and are never taken for the restored database.
+ */
+export async function restoreHousehold(options: RestoreOptions): Promise<Restore> {
+  const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now } = options;
+  if (partWrittenName.test(basename(archive))) return { outcome: "refused", why: "archive-part-written" };
+  if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
+  const progress = updateInProgress(directory);
+  if (progress !== undefined) return { outcome: "refused", why: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
+  const existed = existsSync(directory);
+  if (existed) {
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || (stat.mode & 0o077) !== 0) return { outcome: "refused", why: "directory-not-private" };
+  }
+  // A directory where no server has taken the lock has had no server: the lock is taken, making its file, only
+  // when something is about to change.
+  const lockedBefore = existed && existsSync(join(directory, "server.lock"));
+  let release = lockedBefore ? lockOrRefuse(directory) : undefined;
+  if (lockedBefore && !release) return { outcome: "refused", why: "server-running" };
+  const path = join(directory, householdFile);
+  let opened: string | undefined;
+  let restored = false;
+  try {
+    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", why: "household-exists" };
+    if (!isFile(archive)) return { outcome: "refused", why: "archive-missing" };
+    const recoveryKey = await askRecoveryKey();
+    if (!recoveryKey) return { outcome: "refused", why: "no-recovery-key" };
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    for (const name of readdirSync(directory)) if (leftoverPattern.test(name)) rmSync(join(directory, name), { force: true });
+
+    opened = join(directory, `restore-${randomBytes(8).toString("hex")}.sqlite3`);
+    try {
+      await openBackupArchive({ archive, recoveryKey, to: opened });
+    } catch (error) {
+      if (error instanceof MalformedKey) return { outcome: "refused", why: "not-a-recovery-key" };
+      if (error instanceof WrongRecoveryKey) return { outcome: "refused", why: "wrong-recovery-key" };
+      if (error instanceof DamagedBackupArchive) return { outcome: "refused", why: "archive-damaged" };
+      throw error;
+    }
+    const restoredAt = now();
+    const archiveName = basename(archive);
+    const ready = readyRestoredDatabase(opened, options, { archiveName, restoredAt });
+    if (ready.outcome === "refused") return ready;
+
+    release ??= lockOrRefuse(directory);
+    if (!release) return { outcome: "refused", why: "server-running" };
+    let setAside: string | undefined;
+    if (existsSync(path)) {
+      setAside = `household-set-aside-${dated(restoredAt)}.sqlite3`;
+      for (const beside of besideDatabase) if (existsSync(path + beside)) renameSync(path + beside, join(directory, setAside + beside));
+      renameSync(path, join(directory, setAside));
+      chmodSync(join(directory, setAside), 0o600);
+      // One set-aside database is kept: the one set aside now.
+      for (const name of readdirSync(directory)) {
+        if (setAsidePattern.test(name) && name !== setAside && !besideDatabase.some((beside) => name === setAside + beside)) {
+          rmSync(join(directory, name), { force: true });
+        }
+      }
+    }
+    renameSync(opened, path);
+    restored = true;
+    return {
+      outcome: "restored", archiveName, archiveMadeAt: ready.archiveMadeAt, archiveSchemaVersion: ready.archiveSchemaVersion,
+      schemaVersion: ready.schemaVersion, ...(setAside ? { setAside } : {}),
+    };
+  } finally {
+    if (opened && !restored) {
+      rmSync(opened, { force: true });
+      rmSync(opened + "-journal", { force: true });
+    }
+    release?.();
+    // A data directory the restore made, and left empty, is not left behind.
+    if (!existed && !restored) {
+      try {
+        rmdirSync(directory);
+      } catch {
+        // It holds something, or was never made.
+      }
+    }
+  }
+}

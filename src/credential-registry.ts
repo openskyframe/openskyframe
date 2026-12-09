@@ -16,9 +16,10 @@ export type ColumnClassification =
    * A setting that is kept, such as the administrator password hash or the household's own client secret. When the
    * column holds it encrypted under a key that is never in an archive, as the integration secret store does,
    * `readThroughStore` gives the setting from what is stored, and the copy holds the setting, protected there by
-   * the recovery key alone.
+   * the recovery key alone. `putIntoStore` does the reverse at the first start after a restore: it gives what the
+   * store keeps for the setting, encrypted under the restored installation's own key.
    */
-  | { kind: "setting-to-keep"; readThroughStore?: (stored: string) => string }
+  | { kind: "setting-to-keep"; readThroughStore?: (stored: string) => string; putIntoStore?: (setting: string) => string }
   /** A column that is copied as it is. */
   | { kind: "not-a-secret" };
 
@@ -30,28 +31,47 @@ function quoted(name: string) {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
+/** Each column of the tables declared as holding secrets, quoted, with its table and its classification. */
+function classifiedColumns(declarations: readonly TableDeclaration[]) {
+  return declarations.flatMap((declaration) => declaration.holds === "no-secret" ? [] : Object.entries(declaration.columns)
+    .map(([name, classification]) => ({ table: quoted(declaration.table), column: quoted(name), classification })));
+}
+
+/** Writes each value of a column again as what `change` gives for it. */
+function rewriteColumn(database: DatabaseSync, table: string, column: string, change: (value: string) => string) {
+  const write = database.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`);
+  for (const { value } of database.prepare(`SELECT DISTINCT ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL`).all()) {
+    write.run(change(String(value)), String(value));
+  }
+}
+
+/** Takes every live credential out of a household database, as each table declares them, and leaves the rest. */
+export function removeLiveCredentials(database: DatabaseSync, declarations: readonly TableDeclaration[]) {
+  for (const { table, column, classification } of classifiedColumns(declarations)) {
+    if (classification.kind !== "live-credential") continue;
+    database.exec(classification.removal === "row"
+      ? `DELETE FROM ${table} WHERE ${column} IS NOT NULL`
+      : `UPDATE ${table} SET ${column} = NULL WHERE ${column} IS NOT NULL`);
+  }
+}
+
 /**
  * Takes the credentials out of a copy of the household database, as each table declares them: a live credential is
  * removed, and a setting to keep that is stored encrypted is written into the copy as the setting.
  */
 export function removeCredentials(copy: DatabaseSync, declarations: readonly TableDeclaration[]) {
-  for (const declaration of declarations) {
-    if (declaration.holds === "no-secret") continue;
-    const table = quoted(declaration.table);
-    for (const [name, classification] of Object.entries(declaration.columns)) {
-      const column = quoted(name);
-      if (classification.kind === "live-credential") {
-        copy.exec(classification.removal === "row"
-          ? `DELETE FROM ${table} WHERE ${column} IS NOT NULL`
-          : `UPDATE ${table} SET ${column} = NULL WHERE ${column} IS NOT NULL`);
-        continue;
-      }
-      const read = classification.kind === "setting-to-keep" ? classification.readThroughStore : undefined;
-      if (!read) continue;
-      const write = copy.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`);
-      for (const { stored } of copy.prepare(`SELECT DISTINCT ${column} AS stored FROM ${table} WHERE ${column} IS NOT NULL`).all()) {
-        write.run(read(String(stored)), String(stored));
-      }
-    }
+  removeLiveCredentials(copy, declarations);
+  for (const { table, column, classification } of classifiedColumns(declarations)) {
+    if (classification.kind === "setting-to-keep" && classification.readThroughStore) rewriteColumn(copy, table, column, classification.readThroughStore);
+  }
+}
+
+/**
+ * Puts each setting to keep that a restored household database holds as the setting itself back into the store that
+ * keeps it encrypted, as each table declares it: the reverse of what `removeCredentials` does to a copy.
+ */
+export function putSettingsIntoStore(database: DatabaseSync, declarations: readonly TableDeclaration[]) {
+  for (const { table, column, classification } of classifiedColumns(declarations)) {
+    if (classification.kind === "setting-to-keep" && classification.putIntoStore) rewriteColumn(database, table, column, classification.putIntoStore);
   }
 }

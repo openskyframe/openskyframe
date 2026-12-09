@@ -2,7 +2,7 @@
 // of each backup run, and the run itself, which writes a backup archive to the backup destination.
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applicationVersion } from "./application-version.ts";
@@ -198,6 +198,23 @@ function archiveName(kind: BackupKind, at: number) {
   return `openskyframe-${kind}-${new Date(at).toISOString().replaceAll(":", "-")}.sqlite3.gz.age`;
 }
 
+/** The part-written file of an archive that a run left when it was interrupted: never a backup archive. */
+const partWrittenArchive = /^openskyframe-(scheduled|on-demand|pre-update)-[0-9TZ.-]+\.sqlite3\.gz\.age\.[0-9a-f]{16}\.partial$/;
+
+/**
+ * Removes from the destination the part-written archives that interrupted runs left, as the next run begins. One
+ * installation writes one archive at a time, so none of them is being written now.
+ */
+async function removePartWrittenArchives(destination: string) {
+  let names: string[];
+  try {
+    names = await readdir(destination);
+  } catch {
+    return;
+  }
+  for (const name of names) if (partWrittenArchive.test(name)) await rm(join(destination, name), { force: true });
+}
+
 class RunFailure extends Error {
   readonly reason: BackupFailureReason;
   constructor(reason: BackupFailureReason) {
@@ -268,6 +285,7 @@ export async function backUp(options: {
     } catch {
       throw new RunFailure("destination-not-writable");
     }
+    await removePartWrittenArchives(destination.path);
     await preparedCopy(source, copy, { kind, at: startedAt, fingerprint: key.fingerprint }, credentials);
     const name = archiveName(kind, startedAt);
     let size;

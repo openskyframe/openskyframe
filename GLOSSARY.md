@@ -138,6 +138,10 @@ _Avoid_: Safety backup
 The temporary, access-restricted, unencrypted copy of the household database kept on the server during an update so that the previous version can be put back.
 _Avoid_: Backup (it is not a **Backup archive**), snapshot
 
+**Restore**
+Replacing an installation's household data with the contents of a **Backup archive**, using the **Recovery key**. The restored **Household** keeps its data, settings and administrator password, and needs each **Wall display** paired and each integration authorized again.
+_Avoid_: Import, recover (as a verb for this action)
+
 **Diagnostics report**
 The redacted plain text account of an installation (its versions, its backup, update and migration history, and each component's status) that the **Administrator** downloads from administration or prints from the server's shell, and that never holds household content or secrets.
 _Avoid_: Debug dump, support bundle, log export

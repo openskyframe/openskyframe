@@ -45,6 +45,7 @@ import { wrongPasswordLimit } from "./wrong-password-limit.ts";
 import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
+import { restoredPaths, restoredSection } from "./restore-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -280,7 +281,7 @@ export function openAdministration({
   }
   let store: ReturnType<typeof openHouseholdStore>;
   try {
-    store = openHouseholdStore(directory, { migrations, log });
+    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials] });
   } catch (error) {
     releaseDataDirectory();
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
@@ -377,7 +378,17 @@ export function openAdministration({
       version,
       backups: backupsSection(backupsState(), household.timezone, backupNotice),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
+      restored: restoredSection(store.restored.latest(), household.timezone),
     }), status);
+  }
+
+  /** Dismisses the notice that this household was restored. The restored record itself stays, for other components. */
+  function dismissRestored(request: Request) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    if (store.writesPaused()) return pausedAdministration(household);
+    store.restored.dismiss(now());
+    return redirect("/admin");
   }
 
   /** The administration page with the write pause's refusal, for a change it asked for that is not made. */
@@ -1292,6 +1303,7 @@ export function openAdministration({
       if (request.method === "POST" && (Object.values(backupPaths) as string[]).includes(url.pathname)) {
         return manageBackups(request, url.pathname);
       }
+      if (request.method === "POST" && url.pathname === restoredPaths.dismiss) return dismissRestored(request);
       if (request.method === "GET" && url.pathname === "/") {
         if (!store.household()) return redirect("/setup");
         if (activeSession(request)) return redirect("/admin");

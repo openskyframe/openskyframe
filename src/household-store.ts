@@ -12,6 +12,7 @@ import {
   nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
 } from "./native-calendar.ts";
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
+import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 
 interface Household {
@@ -38,6 +39,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...updateTables,
   ...recoveryKeyCheckTables,
   ...backupDestinationTables,
+  ...restoredHouseholdTables,
 ];
 
 /**
@@ -54,12 +56,15 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
 /**
  * Opens the household database of a data directory: checks the runtime and the file, brings the database to the
  * current schema version with the migrations it lacks, and only then prepares the statements of the modules built
- * on it, which create and alter nothing themselves. A test stands in for a later build of the server by bringing
- * that build's migrations.
+ * on it, which create and alter nothing themselves. At the first start after a restore, the settings to keep that
+ * the archive carried are put back into the store that keeps them, as `credentials` declares them. A test stands in
+ * for a later build of the server by bringing that build's migrations, and for a component by bringing its tables.
  */
 export function openHouseholdStore(
   directory: string,
-  { migrations = householdMigrations, log }: { migrations?: readonly Migration[]; log?: OperationalLog } = {},
+  { migrations = householdMigrations, log, credentials = credentialRegistry }: {
+    migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
+  } = {},
 ) {
   requireOnlineBackup();
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -101,6 +106,8 @@ export function openHouseholdStore(
     const updates = prepareUpdateRecords(database);
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
+    const restored = prepareRestoredRecord(database);
+    restored.putSettingsBack(credentials, Date.now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -153,6 +160,8 @@ export function openHouseholdStore(
       updates,
       recoveryKeyChecks,
       backupDestinations,
+      /** That this household was restored from a backup archive, which other components read. */
+      restored,
       /**
        * Whether writes are paused: true while the update hold of an update under way is in the data directory.
        * Every request that would change stored data asks it, and so does background work before it writes. It is

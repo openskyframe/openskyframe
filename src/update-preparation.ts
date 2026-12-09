@@ -123,7 +123,7 @@ export async function prepareUpdate({ directory, backupDestination, freeSpace = 
   try {
     // Checked before the household database is opened, which could migrate it.
     if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
-    const store = openHouseholdStore(directory, { migrations, log });
+    const store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials] });
     try {
       const left = { version: applicationVersion, schemaVersion: store.checkedSchemaVersion() };
       const notStarted = (reason: UpdateNotStartedReason, backupFailureReason?: BackupFailureReason): UpdatePreparation => {
