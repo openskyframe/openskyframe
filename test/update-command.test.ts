@@ -4,7 +4,7 @@
 // list has one more entry, which passes or fails. Each version's own command-line entry point is that build's: the
 // command is run with that build's migrations and version, as an installation runs the installed version's command.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -349,6 +349,73 @@ test("when the stand-in cannot start the previous version after the rollback, th
   assert.equal(lastLine(result.output), `The update to version ${newVersion} was rolled back, and version ${previousVersion} could not be started. `
     + `The update hold is removed: run the update to version ${newVersion} again to start it, or start the server.`);
   assert.ok(!existsSync(join(directory, "update-hold.json")));
+});
+
+/**
+ * The stand-in's install step, with the update hold made unreadable once the new version has passed its health
+ * check, so that completing the update fails, and the hold as it was before.
+ */
+function completingFails(path: ReturnType<typeof standIn>, directory: string) {
+  let held: Buffer | undefined;
+  const installStep: InstallStep = {
+    ...path.installStep,
+    async checkHealth(expected) {
+      const passed = await path.installStep.checkHealth(expected);
+      if (passed) {
+        held = readFileSync(join(directory, "update-hold.json"));
+        writeFileSync(join(directory, "update-hold.json"), "{");
+      }
+      return passed;
+    },
+  };
+  return { installStep, putHoldBack: () => writeFileSync(join(directory, "update-hold.json"), held!) };
+}
+
+const completionFailed = `The update to version ${newVersion} could not be completed. The update hold is still in place: run the update to version `
+  + `${newVersion} again to go on with it, or end it with complete-update or roll-back-update, then run the update to version ${newVersion} again `
+  + "to finish.";
+
+test("when completing fails after the health check passed, the command stops with one line naming both commands that end the update, exits non-zero, keeps where the update stands, and run again completes the update", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const path = standIn(t, directory);
+  await path.startInstalled();
+  const failing = completingFails(path, directory);
+
+  const stopped = await update(failing.installStep);
+
+  assert.equal(stopped.status, 1, stopped.output);
+  assert.equal(lastLine(stopped.output), completionFailed);
+  assert.ok(existsSync(join(directory, "update-progress.json")), "Expected where the update stands to be kept");
+  assert.deepEqual(callsOf(path).slice(-2), [`check-health ${newVersion} ${newSchemaVersion}`, "complete"]);
+
+  failing.putHoldBack();
+  const resumed = await update(path.installStep);
+
+  assert.equal(resumed.status, 0, resumed.output);
+  assert.deepEqual(callsOf(path).slice(-2), ["complete", "complete"]);
+  assert.equal(lastLine(resumed.output), `The update from version ${previousVersion} to version ${newVersion} is completed.`);
+  assert.ok(!existsSync(join(directory, "update-progress.json")));
+  assert.ok(!existsSync(join(directory, "update-hold.json")));
+  assert.ok(await acceptsAnEvent(path.running!), "Expected the running application to accept a new event");
+});
+
+test("when completing failed and the update was then ended with complete-update by hand, the update run again finishes it, says it was ended outside the update command, and keeps nothing of where it stood", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const path = standIn(t, directory);
+  await path.startInstalled();
+  const failing = completingFails(path, directory);
+  assert.equal(lastLine((await update(failing.installStep)).output), completionFailed);
+  failing.putHoldBack();
+  const completed = await runCommand(["complete-update"], { environment: { OPENSKYFRAME_DATA_DIR: directory }, migrations: newBuild.migrations, version: newVersion });
+  assert.equal(completed.status, 0, completed.output);
+
+  const finished = await update(path.installStep);
+
+  assert.equal(finished.status, 1, finished.output);
+  assert.equal(lastLine(finished.output), `No update hold is in place: the update to version ${newVersion} was ended outside the update command, `
+    + "with complete-update or roll-back-update. The Updates section of administration says how it ended.");
+  assert.ok(!existsSync(join(directory, "update-progress.json")));
+  assert.equal(callsOf(path).filter((call) => call === "complete").length, 1);
 });
 
 test("run while the hold of an unfinished update is in place, the command changes nothing in the data directory, leaves the server started as it found it, and exits non-zero naming the two commands that end an unfinished update", async (t) => {

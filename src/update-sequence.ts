@@ -267,12 +267,23 @@ export async function askUpdate({ directory, to, told, version, schemaVersion, r
         save({ ...progress, stage: "completing" });
         break;
       case "completing": {
+        // No hold here means the update was ended outside the sequence since completing failed, with one of the
+        // commands that end an update run by hand, or that this update's own completing was interrupted after it.
+        if (!updateHeld(directory)) {
+          return finish(1, `No update hold is in place: the update to version ${to} was ended outside the update command, with `
+            + `${updateEndingCommands.complete} or ${updateEndingCommands.rollBack}. The Updates section of administration says how it ended.`);
+        }
         lines.push(`Completing the update with version ${version}.`);
         const completed = await run([updateEndingCommands.complete]);
         lines.push(completed.output);
+        // Where the update stands is kept, so that the update run again completes it.
         if (completed.status !== 0) {
-          return finish(1, `The update to version ${to} could not be completed. The update hold is still in place: end the update with `
-            + `${updateEndingCommands.complete} or ${updateEndingCommands.rollBack}.`);
+          return {
+            lines,
+            stopped: `The update to version ${to} could not be completed. The update hold is still in place: run the update to version ${to} `
+              + `again to go on with it, or end it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack}, then run the `
+              + `update to version ${to} again to finish.`,
+          };
         }
         return finish(0, `The update from version ${left()} to version ${to} is completed.`);
       }
