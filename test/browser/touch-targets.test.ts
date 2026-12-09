@@ -178,6 +178,8 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   for (const [link, heading, screen] of [[edit, "Edit event", "edit form"], [deletion, "Delete event", "delete confirmation"]] as const) {
     await link.click();
     await wall.getByRole("heading", { name: heading }).waitFor();
+    // The edit form of an all-day event shows its first day and its last day.
+    if (screen === "edit form") assertTouchSized(await target(firstDay), await target(lastDay));
     await assertEveryControlIsTouchSized(wall, screen);
     await wall.getByRole("link", { name: "Cancel" }).click();
     await wall.getByRole("heading", { name: "Picnic" }).waitFor();

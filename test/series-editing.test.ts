@@ -175,25 +175,14 @@ test("a single event's details page on a wall-editable calendar offers \"Make th
   assert.match(page, /<p>Native calendar<\/p>\s*<p>Choose how often this event repeats: saving then makes it a series that starts on the event's own date\.<\/p>/);
   assert.doesNotMatch(page, /every occurrence of the series|end this series|create a new one|changed or cancelled on its own/);
   assert.deepEqual(Object.fromEntries(fields.filter(([name]) => name !== "revision")), {
-    month: "2027-05", event: picnic, scope: "series", title: "Family picnic", kind: "all-day", date: "2027-05-14",
+    month: "2027-05", event: picnic, scope: "series", title: "Family picnic", kind: "all-day", date: "2027-05-14", lastDate: "2027-05-14",
     repeats: "none", ends: "never", endDate: "", count: "", location: "", notes: "Bring a blanket", password: "",
   });
   assert.equal(linksOf(page).find(({ name }) => name === "Cancel")?.href, addresses(picnic, undefined, "2027-05").details);
 });
 
-test("the details page of an event that offers no Edit offers no \"Make this repeat\", and the ordinary edit form of a single event contains no recurrence control and no password field, and saves without a password", async (t) => {
+test("the details page of an event on a calendar that is not wall-editable offers neither Edit nor \"Make this repeat\" and its series form is refused, and the ordinary edit form of a single event contains no recurrence control and no password field, and saves without a password", async (t) => {
   const { send, post, wall, addresses, open, setAccess, directory } = await seriesHousehold(t);
-  // An all-day event over several days, which the editor cannot hold, and so offers no Edit.
-  const trip = "77777777-7777-4777-8777-777777777773";
-  const database = new DatabaseSync(join(directory, "household.sqlite3"));
-  database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title) VALUES (?, 'all-day', '2027-05-21', '2027-05-24', 'Camping trip')").run(trip);
-  database.close();
-
-  const tripDetails = await (await send(addresses(trip, undefined, "2027-05").details, wall)).text();
-  assert.deepEqual(linksOf(tripDetails).map(({ name }) => name), ["Delete", "Return to calendar"]);
-  const unavailable = await send(addresses(trip, undefined, "2027-05").seriesForm, wall);
-  assert.equal(unavailable.status, 409);
-  assert.match(await unavailable.text(), /<h1>Editing unavailable<\/h1>/);
   // A calendar that is not wall-editable offers no action at all.
   await setAccess("public", false);
   assert.deepEqual(linksOf(await (await send(addresses(picnic, undefined, "2027-05").details, wall)).text()).map(({ name }) => name), ["Return to calendar"]);
@@ -203,7 +192,7 @@ test("the details page of an event that offers no Edit offers no \"Make this rep
   const { page, path, fields } = await open(`/wall/events/edit?event=${picnic}&month=2027-05`);
   assert.match(page, /<h1>Edit event<\/h1>/);
   assert.doesNotMatch(page, /name="(?:repeats|weekdays|ends|endDate|count|password|scope)"|type="password"|Administrator password/);
-  assert.deepEqual(fields.map(([name]) => name), ["month", "revision", "event", "title", "kind", "date", "location", "notes"]);
+  assert.deepEqual(fields.map(([name]) => name), ["month", "revision", "event", "title", "kind", "date", "lastDate", "location", "notes"]);
   assert.equal((await post(path, withFields(fields, { title: "Family lunch" }), wall)).status, 303);
   assert.equal(storedEvents(directory).find(({ id }) => id === picnic)?.title, "Family lunch");
 });
@@ -550,7 +539,7 @@ test("a series edit that removes a weekday on which an exception sits is answere
   // The page carries the drafted change, at the series form's address, and a password field with no value.
   const review = postedBy(page);
   assert.equal(review.path, path);
-  assert.deepEqual(Object.fromEntries(draftOf(review.fields)), Object.fromEntries(draftOf(withFields(draft, { date: "", count: "" }))));
+  assert.deepEqual(Object.fromEntries(draftOf(review.fields)), Object.fromEntries(draftOf(withFields(draft, { date: "", lastDate: "", count: "" }))));
   assert.deepEqual(fieldValues(review.fields, "weekdays"), ["thursday"]);
   assert.deepEqual(fieldValues(review.fields, "reviewed"), ["2027-06-14,2027-06-21"]);
   assert.deepEqual(fieldValues(review.fields, "password"), [""]);

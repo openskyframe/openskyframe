@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   eventTimingFields, eventTimingFromFields, eventTimingText, householdPeriod, occurrenceDatesIn, occurrenceOn, occurrencesIn, recurrenceRuleText,
-  seriesEndsBefore, supportsEventEditing, unmatchedExceptions,
+  seriesEndsBefore, unmatchedExceptions,
   type EventTiming, type RecurrenceRule,
 } from "../src/event-timing.ts";
 
@@ -1968,14 +1968,6 @@ for (const row of textRows) {
     assert.match(eventTimingText(row.timing, row.householdTimezone), row.text);
   });
 }
-
-test("the editor's fields hold a timed event or an all-day event on one date, and not an all-day event on several", () => {
-  assert.equal(supportsEventEditing(dentist), true);
-  assert.equal(supportsEventEditing(nightShifts), true);
-  assert.equal(supportsEventEditing(schoolHoliday), true);
-  assert.equal(supportsEventEditing(allDay("2027-12-31", "2028-01-01")), true);
-  assert.equal(supportsEventEditing(campingTrip), false);
-});
 
 // The usual ways to step one millisecond or one day back from an end, or one day on from a last date. The scan is
 // a tripwire for a second copy of the exclusive-end rule, not a proof that there is none: arithmetic spelled some

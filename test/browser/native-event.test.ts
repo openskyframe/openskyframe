@@ -183,7 +183,8 @@ test("a wall display reviews an event another wall display changed before saving
   await wall.getByRole("heading", { name: "Picnic" }).waitFor();
   await wall.getByRole("link", { name: "Edit", exact: true }).click();
   await wall.getByLabel("Title").fill("July picnic");
-  await wall.getByLabel("Date", { exact: true }).fill("2027-07-03");
+  await wall.getByLabel("First day", { exact: true }).fill("2027-07-03");
+  await wall.getByLabel("Last day", { exact: true }).fill("2027-07-03");
 
   await display.setOffline(true);
   await wall.getByText("Calendar connection lost. Saving is unavailable.").waitFor({ timeout: 25_000 });
@@ -207,7 +208,8 @@ test("a wall display reviews an event another wall display changed before saving
   await wall.getByRole("heading", { name: "Current event" }).waitFor();
   await wall.getByText("June picnic", { exact: true }).waitFor();
   assert.equal(await wall.getByLabel("Title").inputValue(), "");
-  assert.equal(await wall.getByLabel("Date", { exact: true }).inputValue(), "2027-07-03");
+  assert.equal(await wall.getByLabel("First day", { exact: true }).inputValue(), "2027-07-03");
+  assert.equal(await wall.getByLabel("Last day", { exact: true }).inputValue(), "2027-07-03");
   await wall.getByLabel("Title").fill("July picnic");
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByText("Event saved.", { exact: true }).waitFor();
