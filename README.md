@@ -140,6 +140,19 @@ The browser tests use loopback by default. CI runs the reconnect checkpoint on a
 
 For the native calendar checkpoint sign-off, use a separate wall device on the private LAN. Verify that it trusts the server's HTTPS certificate, that a native event survives a server restart, and that loss of the server shows the read-only snapshot. Record the separate-device result on [the native calendar checkpoint issue](https://github.com/openskyframe/openskyframe/issues/1).
 
+### Run the install check against an installation
+
+The install check drives the core flows through a real Firefox against a running installation it did not start. It asks the installation's health check and reports the version, makes sure a client without the certificate authority is refused, then claims the first administrator, signs in, connects a wall display and approves its display pairing, creates a native event, restarts, stops and starts the server, and revokes the display pairing, checking at each step what the wall display or the administrator's browser shows. Run it against a new installation whose household is not claimed yet, because it claims it. CI runs it against the Compose path on AMD64 and ARM64.
+
+To run it from another machine on the LAN against a Compose installation, use a checkout of this repository after the `npm ci` and Firefox install commands above, with NSS `certutil` installed and SSH access to the server's Docker:
+
+```bash
+DOCKER_HOST=ssh://<account>@<server> npm run install-check -- https://<server address>:8443 \
+  --certificate-authority ca.pem --adapter container --compose-project <Compose project name>
+```
+
+`ca.pem` is the installation's certificate authority file. The container adapter restarts, stops and starts the server, and shows the setup code, with `docker compose` for the project named, whose service is `openskyframe` unless `--service` names another. Leave out `DOCKER_HOST` when the check runs on the server itself. The check exits with status 0 when every flow passed and 1 with a line naming the step that failed, and stops itself after 10 minutes.
+
 ## License
 
 OpenSkyframe is licensed under the [GNU Affero General Public License v3.0](LICENSE).
