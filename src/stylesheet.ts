@@ -59,7 +59,8 @@ nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; 
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
 nav .add-event:active, .retry:active { background: var(--accent-pressed); }
-.retry[aria-disabled="true"] { background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
+.retry[aria-disabled="true"] { border-style: dashed; border-color: var(--color-text-secondary);
+  background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
 
 .calendar { display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface-calendar); }
@@ -94,13 +95,17 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
   padding: 28px var(--space-8) 6px var(--space-16); font-weight: 600; }
 .events li > strong > a { display: block; min-height: 100%; margin: -28px calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16));
   padding: inherit; border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
-.events li > strong > a:hover { text-decoration: underline; }
+.events li > strong > a:hover, .events summary:hover { text-decoration: underline; }
+/* A pressed title or disclosure darkens its part of the entry; a timed event keeps its bar. */
+.events li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
+.events li > strong > a:active, .events li > details:first-child > summary:active { box-shadow: inset 4px 0 0 var(--color-accent); }
+.events li:not(:has(time)) > strong > a:active, .events li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
 .events summary { position: relative; cursor: pointer; list-style: none; }
 .events summary::-webkit-details-marker { display: none; }
 .events summary::after { content: ""; position: absolute; right: var(--space-16); top: 50%; width: 9px; height: 9px; margin-top: -7px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion); }
 .events details[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
-.events li > details:first-child > summary { padding-right: var(--space-32); }
+.events li > details:first-child > summary { padding-right: var(--space-32); border-radius: var(--radius-compact); }
 .events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
 .events li:not(:has(time)) summary { color: inherit; }
@@ -160,6 +165,13 @@ input, select, textarea { width: 100%; min-height: var(--control); padding: 0 va
   background-color: var(--color-surface-calendar); color: var(--color-text-primary);
   font-family: inherit; font-size: var(--type-body); font-weight: 400; }
 input:hover, select:hover, textarea:hover { border-color: var(--color-accent); }
+/* A field that cannot be changed answers no pointer. A disabled one is dashed, on the page's colour, with lighter text;
+   a read-only one keeps its text, dotted, on a quiet tint. A select cannot be read-only in HTML, so it says so with ARIA. */
+input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover, textarea:disabled:hover {
+  border-style: dashed; border-color: var(--color-text-secondary); background-color: var(--color-background);
+  color: var(--color-text-secondary); cursor: default; }
+input[readonly], textarea[readonly], select[aria-readonly="true"], input[readonly]:hover, textarea[readonly]:hover, select[aria-readonly="true"]:hover {
+  border-style: dotted; border-color: var(--color-text-secondary); background-color: var(--fill-weekend); cursor: default; }
 textarea { min-height: 112px; padding: var(--space-12) var(--space-16); line-height: 1.45; resize: vertical; }
 select { appearance: none; padding-right: 48px; cursor: pointer;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
@@ -177,6 +189,15 @@ input[type="checkbox"]::before { content: ""; width: 24px; height: 13px; margin-
   border: solid transparent; border-width: 0 0 4px 4px; transform: rotate(-45deg); }
 input[type="checkbox"]:checked { border-color: var(--color-accent); background-color: var(--color-accent); }
 input[type="checkbox"]:checked::before { border-color: var(--color-surface-calendar); }
+input[type="checkbox"]:active { background-color: var(--fill-accent-pressed); }
+input[type="checkbox"]:checked:hover { border-color: var(--accent-hover); background-color: var(--accent-hover); }
+input[type="checkbox"]:checked:active { border-color: var(--accent-pressed); background-color: var(--accent-pressed); }
+/* A checkbox that cannot be changed, such as the start date's weekday of a weekly series, is a dashed box on the page's
+   colour with a lighter tick, beside a lighter label: not the filled box of a choice that can be undone. */
+input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover {
+  border-style: dashed; border-color: var(--color-text-secondary); background-color: var(--color-background); cursor: default; }
+input[type="checkbox"]:checked:disabled::before { border-color: var(--color-text-secondary); }
+label.checkbox:has(> input:disabled) { color: var(--color-text-secondary); cursor: default; }
 /* The weekdays of a weekly series, laid out as the week is in the calendar. */
 fieldset${weekdays} { grid-template-columns: repeat(7, 1fr); gap: var(--space-16) var(--space-4); }
 ${weekdays} label.checkbox { flex-direction: column; gap: var(--space-4); font-size: var(--type-secondary); }
@@ -198,14 +219,18 @@ button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions but
 button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover { background: var(--fill-accent); }
 button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active { background: var(--fill-accent-pressed); }
 .event-actions a.delete-event { color: var(--color-error); }
-.event-actions a.delete-event:hover, .event-actions a.delete-event:active { background: var(--fill-error); }
-button:disabled, button:disabled:hover { border-color: transparent; background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
+.event-actions a.delete-event:hover { background: var(--fill-error); }
+.event-actions a.delete-event:active { background: var(--fill-error-pressed); }
+button:disabled, button:disabled:hover { border-style: dashed; border-color: var(--color-text-secondary);
+  background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
 .event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
 .sheet p.event-actions { margin-bottom: 0; }
 .event-actions + .event-actions { margin-top: var(--space-16); }
 .sheet p.actions, form.actions { margin: var(--space-32) 0 0; padding-top: var(--space-24); border-top: 1px solid var(--color-border); }
 /* A link in a sentence is still pressed with a finger. */
-.sheet p a:not(.cancel) { display: inline-flex; align-items: center; min-height: var(--touch); font-weight: 600; }
+.sheet p a:not(.cancel) { display: inline-flex; align-items: center; min-height: var(--touch); border-radius: var(--radius-compact); font-weight: 600; }
+.sheet p:not(.event-actions, .actions) a:not(.cancel):hover { color: var(--accent-hover); text-decoration-thickness: 3px; }
+.sheet p:not(.event-actions, .actions) a:not(.cancel):active { color: var(--accent-pressed); background: var(--fill-accent-pressed); }
 .sheet p.event-actions a, .sheet p.actions a { min-height: var(--control); }
 
 /* The pairing code is what its page is read for, from the wall, by someone typing it elsewhere. */
