@@ -288,6 +288,11 @@ async function runDocker(args: string[], timeout: number) {
   }
 }
 
+/** Restarts the Docker engine of this machine through its service manager, as a reboot would stop and start it. */
+async function restartDockerEngine() {
+  await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000 });
+}
+
 /** How long the container adapter waits for a started server's container to report itself healthy. */
 const healthyWithin = 90_000;
 
@@ -300,7 +305,16 @@ const healthyWithin = 90_000;
 export function containerAdapter(project: string, service = "openskyframe", {
   docker = runDocker,
   pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
-}: { docker?: DockerRunner; pause?: (milliseconds: number) => Promise<void> } = {}): InstallationAdapter {
+  restartEngine,
+}: {
+  docker?: DockerRunner;
+  pause?: (milliseconds: number) => Promise<void>;
+  /**
+   * Restarts the container engine itself. Given, the adapter's restart restarts the engine instead of the service,
+   * and the server must come back by its restart policy alone, as it does when the machine boots.
+   */
+  restartEngine?: () => Promise<void>;
+} = {}): InstallationAdapter {
   const compose = (args: string[], timeout: number) => docker(["compose", "--project-name", project, ...args], timeout);
   async function healthOfService() {
     const containers = (await docker(["ps", "--all", "--quiet", "--filter", `label=com.docker.compose.project=${project}`,
@@ -310,32 +324,45 @@ export function containerAdapter(project: string, service = "openskyframe", {
     return (await docker(["inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
       ...containers], 30_000)).split("\n").filter(Boolean);
   }
+  /** Resolves once the service's container reports itself healthy, reading Docker's own health status once a second. */
+  async function healthyAgain(after: string) {
+    const deadline = Date.now() + healthyWithin;
+    for (;;) {
+      const health = await healthOfService();
+      if (health.every((status) => status === "healthy" || status === "running")) return;
+      if (health.some((status) => status === "unhealthy" || status === "exited" || status === "dead")) {
+        throw new Error(`service ${service} of Compose project ${project} is ${health.join(", ")} ${after}`);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`service ${service} of Compose project ${project} is still ${health.join(", ")} ${healthyWithin / 1000} seconds ${after}`);
+      }
+      await pause(1_000);
+    }
+  }
   return {
     async setupCode() {
       return (await compose(["exec", "-T", service, "node", "src/command.ts", "setup-code"], 60_000)).trim();
     },
-    async restart() { await compose(["restart", service], 120_000); },
+    async restart() {
+      if (!restartEngine) {
+        await compose(["restart", service], 120_000);
+        return;
+      }
+      await restartEngine();
+      await healthyAgain("after the container engine restarted");
+    },
     async stop() { await compose(["stop", service], 120_000); },
     async start() {
       await compose(["start", service], 120_000);
-      const deadline = Date.now() + healthyWithin;
-      for (;;) {
-        const health = await healthOfService();
-        if (health.every((status) => status === "healthy" || status === "running")) return;
-        if (health.some((status) => status === "unhealthy" || status === "exited" || status === "dead")) {
-          throw new Error(`service ${service} of Compose project ${project} is ${health.join(", ")} after starting`);
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(`service ${service} of Compose project ${project} is still ${health.join(", ")} ${healthyWithin / 1000} seconds after starting`);
-        }
-        await pause(1_000);
-      }
+      await healthyAgain("after starting");
     },
   };
 }
 
 const usage = "Usage: npm run install-check -- <address> --certificate-authority <file> --adapter container "
-  + "--compose-project <name> [--service <name>], where <address> is the installation's HTTPS address. "
+  + "--compose-project <name> [--service <name>] [--restart service | engine], where <address> is the installation's HTTPS "
+  + "address. With --restart engine, the restart step restarts the container engine (sudo systemctl restart docker.service) "
+  + "on the machine the check runs on, which must then be the server. "
   + "Run it against a new installation: it claims the first administrator.";
 
 /** Reads the command's arguments, or nothing when it was not asked properly. */
@@ -345,7 +372,7 @@ export function readInstallCheckArguments(args: readonly string[]) {
   const flags = new Map<string, string>();
   for (let index = 0; index < rest.length; index += 2) {
     const [flag, value] = [rest[index], rest[index + 1]];
-    if (!["--certificate-authority", "--adapter", "--compose-project", "--service"].includes(flag) || flags.has(flag)) return undefined;
+    if (!["--certificate-authority", "--adapter", "--compose-project", "--service", "--restart"].includes(flag) || flags.has(flag)) return undefined;
     flags.set(flag, value);
   }
   let url;
@@ -356,8 +383,11 @@ export function readInstallCheckArguments(args: readonly string[]) {
   }
   const certificateAuthority = flags.get("--certificate-authority");
   const project = flags.get("--compose-project");
+  const restart = flags.get("--restart") ?? "service";
   if (url.protocol !== "https:" || !certificateAuthority || flags.get("--adapter") !== "container" || !project) return undefined;
-  return { address: url.origin, certificateAuthority, adapter: containerAdapter(project, flags.get("--service")) };
+  if (restart !== "service" && restart !== "engine") return undefined;
+  const restartEngine = restart === "engine" ? restartDockerEngine : undefined;
+  return { address: url.origin, certificateAuthority, adapter: containerAdapter(project, flags.get("--service"), { restartEngine }) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

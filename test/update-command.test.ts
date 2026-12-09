@@ -519,7 +519,7 @@ async function askedByCaller(path: ReturnType<typeof standIn>, { askTwice = fals
     const last = answered.pop() ?? "";
     const part = last.match(/^next-part: (.*)$/)?.[1];
     lines.push(...answered);
-    if (!part) return { named, status: answer.status, output: [...lines, last.replace(/^finished: /, "")].join("\n"), last };
+    if (!part) return { named, status: answer.status, output: [...lines, last.replace(/^(finished|stopped): /, "")].join("\n"), last };
     if (askTwice) {
       const again = await path.installStep.command(["update", "--to", newVersion]);
       assert.equal(again.status, 0);
@@ -606,6 +606,22 @@ for (const { name, options } of reportedBranches) {
     }
   });
 }
+
+test("asked by a caller, the command's last line is always next-part:, finished: or stopped:, and it is stopped: when the command stops with the update not finished", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const caller = standIn(t, directory, { build: unexpectedVersionBuild, failsToInstall: [previousVersion] });
+
+  const asked = await askedByCaller(caller);
+
+  assert.match(asked.last, /^stopped: Version \S+ could not be installed again, so the update was not rolled back\. The update hold is still in place/);
+  assert.equal(asked.status, 1);
+  const unasked = await stoppedHousehold(t);
+  const told = await runCommand(["update", "--to", newVersion, "--part", "stop", "--result", "succeeded"], {
+    environment: { OPENSKYFRAME_DATA_DIR: unasked.directory },
+  });
+  assert.equal(told.status, 1);
+  assert.equal(lastLine(told.output), "stopped: No update is under way to take the result of the part stop. Nothing was changed.");
+});
 
 test("what the command prints holds one line for the start and one for the end of each step, and none of the marker strings seeded in the household's event titles, notes and password", async (t) => {
   const markers = { title: "marker-title-3f9c1a", notes: "marker-notes-7b2e4d" };
