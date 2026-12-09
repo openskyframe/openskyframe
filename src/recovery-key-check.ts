@@ -18,6 +18,21 @@ export const recoveryKeyCheckTables: readonly TableDeclaration[] = [
 export type RecoveryKeyCheckOutcome =
   | "opens-newest-archive" | "opens-only-older-archives" | "opens-no-archive-held" | "archive-damaged" | "no-archive-yet";
 
+/** The record of one check: its time and outcome, and nothing of the key. */
+export interface RecoveryKeyCheckRecord {
+  checkedAt: number;
+  outcome: RecoveryKeyCheckOutcome;
+}
+
+/** Each outcome of a check, in the few words the Backups section shows for the last one. */
+export const recoveryKeyCheckOutcomes: Record<RecoveryKeyCheckOutcome, string> = {
+  "opens-newest-archive": "the key checked opens the newest backup archive.",
+  "opens-only-older-archives": "the key checked opens only older backup archives.",
+  "opens-no-archive-held": "the key checked opens no backup archive held.",
+  "archive-damaged": "the key checked is the right one, and the newest backup archive is damaged.",
+  "no-archive-yet": "no backup archive was held to check it against.",
+};
+
 export type RecoveryKeyCheck =
   | { outcome: "no-archive-yet" }
   | { outcome: "opens-newest-archive" | "archive-damaged" | "opens-no-archive-held"; newest: BackupArchiveRecord }
@@ -26,10 +41,16 @@ export type RecoveryKeyCheck =
 
 export function prepareRecoveryKeyChecks(database: DatabaseSync) {
   const insert = database.prepare("INSERT INTO recovery_key_checks (checked_at, outcome) VALUES (?, ?)");
+  const latest = database.prepare("SELECT checked_at, outcome FROM recovery_key_checks ORDER BY id DESC LIMIT 1");
   return {
     /** Records that a recovery key was checked, when, and with what outcome. */
     record(checkedAt: number, outcome: RecoveryKeyCheckOutcome) {
       insert.run(checkedAt, outcome);
+    },
+    /** When the last check was made, and its outcome, if a recovery key has been checked. */
+    latest(): RecoveryKeyCheckRecord | undefined {
+      const row = latest.get();
+      return row ? { checkedAt: Number(row.checked_at), outcome: row.outcome as RecoveryKeyCheckOutcome } : undefined;
     },
   };
 }

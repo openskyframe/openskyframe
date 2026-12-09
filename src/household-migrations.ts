@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 
 /**
  * The application identifier in the header of a household database file, which marks the file as one: "OSKF" as
@@ -334,7 +335,9 @@ function setForeignKeyEnforcement(database: DatabaseSync, enforced: boolean) {
  * is the error's cause. A transaction that cannot begin, because another connection holds the database past the
  * wait, fails the same way.
  */
-export function migrateHouseholdDatabase(database: DatabaseSync, migrations: readonly Migration[] = householdMigrations) {
+export function migrateHouseholdDatabase(
+  database: DatabaseSync, migrations: readonly Migration[] = householdMigrations, log: OperationalLog = noOperationalLog,
+) {
   if (migrations.some(({ number }, index) => number !== index + 1)) {
     throw new Error("The server's migrations must be numbered from 1 without a gap.");
   }
@@ -362,6 +365,7 @@ export function migrateHouseholdDatabase(database: DatabaseSync, migrations: rea
     // Dropping a table deletes the rows that refer to it by a cascade while foreign keys are enforced, and
     // enforcement can only be switched outside a transaction: so it is off around a migration that rebuilds one.
     const unenforced = Boolean(migration.rebuilds?.length) && headerField(database, "foreign_keys") === 1;
+    let applied = false;
     try {
       if (unenforced) setForeignKeyEnforcement(database, false);
       database.exec("BEGIN IMMEDIATE");
@@ -370,10 +374,13 @@ export function migrateHouseholdDatabase(database: DatabaseSync, migrations: rea
         changeGuarded(database, migration);
         database.exec(`PRAGMA user_version = ${number}`);
         if (database.prepare("PRAGMA foreign_key_check").get()) throw new Error("A row breaks a foreign key.");
+        applied = true;
       }
       database.exec("COMMIT");
+      if (applied) log({ step: "migration", outcome: "applied", number, name });
     } catch (cause) {
       if (database.isTransaction) database.exec("ROLLBACK");
+      log({ step: "migration", outcome: "failed", number, name });
       throw new Error(`Migration ${number} (${name}) failed, and the household database is still at schema version ${schemaVersion}.`, { cause });
     } finally {
       if (unenforced) setForeignKeyEnforcement(database, true);

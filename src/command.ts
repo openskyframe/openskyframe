@@ -12,6 +12,8 @@ import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey
 import { healthPath, type HealthReply } from "./health.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 import type { Migration } from "./household-migrations.ts";
+import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
+import type { DiagnosticsSectionSource } from "./diagnostics.ts";
 import type { InstallStep, InstallStepPartName, InstallStepPartResult } from "./update-sequence.ts";
 import {
   isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
@@ -32,8 +34,8 @@ export interface CommandOptions {
   /** The free space at a path, in bytes, for preparing an update. A test brings its own to stand in for a full disk. */
   freeSpace?: (path: string) => number;
   /**
-   * The migrations of the installed version, for completing an update and for the schema version the update command
-   * expects of it. A test brings its own to stand in for a later build.
+   * The migrations of the installed version, for preparing and completing an update, for the schema version the
+   * update command expects of it, and for diagnostics. A test brings its own to stand in for another build.
    */
   migrations?: readonly Migration[];
   /** The version installed. A test brings its own to stand in for another build. */
@@ -43,6 +45,13 @@ export interface CommandOptions {
    * update command answers a caller that performs the parts: it names the next part and is told the result.
    */
   installStep?: InstallStep;
+  /**
+   * The operational log, where each update step writes its line: standard output when run from a shell. Without
+   * one nothing is logged.
+   */
+  log?: OperationalLog;
+  /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
+  diagnosticsSections?: readonly DiagnosticsSectionSource[];
 }
 
 export interface CommandResult {
@@ -57,6 +66,7 @@ type Command = (args: readonly string[], options: CommandOptions) => Promise<Com
 /** How each subcommand is used, in the one usage line every misuse is answered with. */
 const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "health [--expect-version <version>] [--expect-schema-version <number>] [--wait <seconds>]; "
+  + "diagnostics, which prints the diagnostics report without a running server; "
   + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
@@ -274,16 +284,24 @@ const openArchive: Command = async (args, options) => {
  * Prepares an update with the server stopped, run with the version being left: the pre-update backup, the rollback
  * copy and the update hold. On failure the reason the update was not started is recorded for administration too.
  */
-const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace }) => {
+const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace, migrations, log = noOperationalLog }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory, backupDestination } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const [{ prepareUpdate }, { backupFailureReasons }] = await Promise.all([import("./update-preparation.ts"), import("./backups.ts")]);
   let prepared;
   try {
-    prepared = await prepareUpdate({ directory, backupDestination, freeSpace });
+    prepared = await prepareUpdate({ directory, backupDestination, freeSpace, migrations, log });
   } catch {
+    log({ step: "prepare-update", outcome: "refused", reason: "household-database-not-opened" });
     return { status: 1, output: "The update could not be prepared: the household database could not be opened. Nothing was changed." };
+  }
+  if (prepared.outcome === "prepared") {
+    log({ step: "prepare-update", outcome: "prepared", version: prepared.hold.version, schemaVersion: prepared.hold.schemaVersion });
+  } else if (prepared.outcome === "not-started") {
+    log({ step: "prepare-update", outcome: "not-started", reason: prepared.reason, backupReason: prepared.backupFailureReason });
+  } else {
+    log({ step: "prepare-update", outcome: "refused", reason: prepared.why });
   }
   if (prepared.outcome === "refused") {
     const why = {
@@ -310,7 +328,7 @@ const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at s
  * Completes an update with the new version, once it has migrated and passed the health command: the outcome is
  * recorded, the rollback copy and the update hold removed, and the running server accepts changes again.
  */
-const completeUpdateCommand: Command = async (args, { environment = {}, migrations, version }) => {
+const completeUpdateCommand: Command = async (args, { environment = {}, migrations, version, log = noOperationalLog }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
@@ -319,7 +337,13 @@ const completeUpdateCommand: Command = async (args, { environment = {}, migratio
   try {
     completed = completeUpdate({ directory, migrations, version });
   } catch {
+    log({ step: "complete-update", outcome: "refused", reason: "household-database-not-opened" });
     return { status: 1, output: "The update could not be completed: the household database could not be opened. Nothing was changed." };
+  }
+  if (completed.outcome === "completed") {
+    log({ step: "complete-update", outcome: "completed", ...completed.to });
+  } else {
+    log({ step: "complete-update", outcome: "refused", reason: completed.why });
   }
   if (completed.outcome === "refused" && completed.why === "schema-version-differs") {
     return {
@@ -352,7 +376,7 @@ function readRollBackArguments(args: readonly string[]) {
  * Rolls back an update with the previous version and the server stopped: the rollback copy is put back as the
  * household database, the reason given is recorded, and the update hold removed. It needs no recovery key.
  */
-const rollBackUpdateCommand: Command = async (args, { environment = {} }) => {
+const rollBackUpdateCommand: Command = async (args, { environment = {}, log = noOperationalLog }) => {
   const reason = readRollBackArguments(args);
   if (!reason) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
@@ -361,7 +385,13 @@ const rollBackUpdateCommand: Command = async (args, { environment = {} }) => {
   try {
     rolledBack = rollBackUpdate({ directory, reason });
   } catch {
+    log({ step: "roll-back-update", outcome: "refused", reason: "rollback-copy-not-put-back" });
     return { status: 1, output: "The update could not be rolled back: the rollback copy could not be put back. The update is still unfinished." };
+  }
+  if (rolledBack.outcome === "rolled-back") {
+    log({ step: "roll-back-update", outcome: "rolled-back", reason, ...rolledBack.to });
+  } else {
+    log({ step: "roll-back-update", outcome: "refused", reason: rolledBack.why });
   }
   if (rolledBack.outcome === "refused") {
     const why = {
@@ -377,6 +407,26 @@ const rollBackUpdateCommand: Command = async (args, { environment = {} }) => {
     output: `The update is rolled back: the household database is back at ${at(rolledBack.to)}, and the update hold is removed. `
       + updateRolledBackReasons[reason],
   };
+};
+
+/**
+ * Prints the Diagnostics report from the data directory without a running server, for a server that will not start.
+ * The household database is read, never changed or migrated. A database newer than this version supports is reported
+ * as far as this version can read it, and the command says so and fails.
+ */
+const diagnosticsCommand: Command = async (args, { environment = {}, migrations, version, diagnosticsSections }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory, backupDestination, buildIdentity } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const { diagnosticsReport, readDiagnostics } = await import("./diagnostics.ts");
+  let diagnostics;
+  try {
+    diagnostics = readDiagnostics({ directory, migrations, version, backupDestination, buildIdentity, sections: diagnosticsSections });
+  } catch (error) {
+    if (error instanceof Error && error.message === "There is no household database in the data directory.") return { status: 1, output: error.message };
+    return { status: 1, output: "The household database could not be read." };
+  }
+  return { status: diagnostics.newerThanSupported ? 1 : 0, output: diagnosticsReport(diagnostics) };
 };
 
 /** A version as the update command is told it: one word, so that it stays one word in every line printed. */
@@ -408,20 +458,26 @@ const updateCommand: Command = async (args, options) => {
   if (!asked || (options.installStep && asked.told)) return { status: 2, output: usage };
   const { askUpdate, finishedPrefix, nextPartLine, updateThrough } = await import("./update-sequence.ts");
   if (options.installStep) return updateThrough(options.installStep, asked.to);
-  const { environment = {}, freeSpace, migrations, version = applicationVersion } = options;
+  const { environment = {}, freeSpace, migrations, version = applicationVersion, log = noOperationalLog } = options;
   const { directory } = readServerSettings(environment);
   const { householdMigrations } = await import("./household-migrations.ts");
+  if (asked.told) log({ step: "update-part", outcome: asked.told.result, part: asked.told.part });
   const answer = await askUpdate({
     directory, to: asked.to, told: asked.told, version, schemaVersion: (migrations ?? householdMigrations).at(-1)?.number ?? 0,
-    run: (steps) => runCommand(steps, { environment, freeSpace, migrations, version }),
+    run: (steps) => runCommand(steps, { environment, freeSpace, migrations, version, log }),
   });
   if ("next" in answer) return { status: 0, output: [...answer.lines, nextPartLine(answer.next)].join("\n") };
-  if ("finished" in answer) return { status: answer.status, output: [...answer.lines, finishedPrefix + answer.finished].join("\n") };
+  if ("finished" in answer) {
+    log({ step: "update", outcome: answer.status === 0 ? "completed" : "not-completed" });
+    return { status: answer.status, output: [...answer.lines, finishedPrefix + answer.finished].join("\n") };
+  }
+  log({ step: "update", outcome: "stopped-unfinished" });
   return { status: 1, output: [...answer.lines, answer.stopped].join("\n") };
 };
 
 const commands: Record<string, Command> = {
   health,
+  diagnostics: diagnosticsCommand,
   update: updateCommand,
   "open-archive": openArchive,
   "prepare-update": prepareUpdateCommand,
@@ -438,7 +494,9 @@ export async function runCommand(args: readonly string[], options: CommandOption
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { status, output } = await runCommand(process.argv.slice(2), { input: process.stdin, prompt: process.stderr, environment: process.env });
+  const { status, output } = await runCommand(process.argv.slice(2), {
+    input: process.stdin, prompt: process.stderr, environment: process.env, log: standardOutputLog,
+  });
   (status === 0 ? process.stdout : process.stderr).write(output + "\n");
   process.exitCode = status;
 }

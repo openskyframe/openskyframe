@@ -95,6 +95,16 @@ function readProgress(directory: string): Progress | undefined | "unreadable" {
   }
 }
 
+/**
+ * Whether an update command run is under way in a data directory, for diagnostics: its stage and the version it
+ * installs, fixed fields only, and nothing else of the file. Nothing when none is under way.
+ */
+export function updateInProgress(directory: string): { stage: string; to: string } | "unreadable" | undefined {
+  const progress = readProgress(directory);
+  if (progress === undefined || progress === "unreadable") return progress;
+  return { stage: progress.stage, to: progress.to };
+}
+
 /** Writes where the update stands, owner-only, under a part-written name first, so that it is never half there. */
 function writeProgress(directory: string, progress: Progress) {
   const path = join(directory, updateProgressFile);

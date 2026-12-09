@@ -2,6 +2,7 @@
 // moment has a successful scheduled backup and runs one when it has not.
 import { calendarDateFormat } from "./calendar-date.ts";
 import type { BackupRunRecord } from "./backups.ts";
+import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 
 const second = 1000;
 const minute = 60 * second;
@@ -90,17 +91,20 @@ export interface ScheduledBackupSource {
  * until a run succeeds or the next due moment arrives. It runs nothing before the household is claimed, before
  * backups are set up, or during a write pause; those checks record nothing.
  */
-export function startBackupScheduler({ source, now, timer, runScheduledBackup }: {
+export function startBackupScheduler({ source, now, timer, runScheduledBackup, log = noOperationalLog }: {
   source: ScheduledBackupSource;
   now: () => number;
   timer: BackupScheduleTimer;
   /** Runs one scheduled backup, with what follows a successful one. */
   runScheduledBackup: () => Promise<unknown>;
+  /** Where a check that fails unexpectedly is logged. A run logs its own outcome. */
+  log?: OperationalLog;
 }) {
   let stopped = false;
   let cancel: () => void;
 
   async function check() {
+    let running = false;
     try {
       if (stopped) return;
       const household = source.household();
@@ -109,9 +113,12 @@ export function startBackupScheduler({ source, now, timer, runScheduledBackup }:
       const due = latestDueMoment(at, household.timezone);
       const last = source.backups.latestScheduledRun();
       if (last && last.startedAt >= due && (last.outcome === "succeeded" || at < last.endedAt + retryAfterFailure)) return;
+      running = true;
       await runScheduledBackup();
     } catch {
-      // A check that could not be made is made again at the next one. A run records its own failure.
+      // A check that could not be made is made again at the next one. A run records its own failure; this is
+      // what failed around it, or before it, and nothing of the error is logged.
+      log({ step: "scheduled-backup-check", outcome: "failed", reason: running ? "scheduled-run-not-finished" : "schedule-not-read" });
     } finally {
       if (!stopped) cancel = timer(check, checkInterval);
     }

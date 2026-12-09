@@ -85,5 +85,6 @@ export function householdPage(
       </li>`).join("")}</ul>` : ""}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
+    <p><a href="/admin/diagnostics">Diagnostics</a></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }
