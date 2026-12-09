@@ -197,6 +197,17 @@ function writeHeader(recipient: Uint8Array) {
   return { fileKey, header: Buffer.concat([upToMark, Buffer.from(` ${base64(headerMac(fileKey, upToMark))}\n`)]) };
 }
 
+/** Whether a shared secret can be agreed with a public key: not so for a key of low order, which Node refuses. */
+function agreesASecret(recipient: Uint8Array) {
+  try {
+    const ephemeral = generateKeyPairSync("x25519");
+    const sharedSecret = diffieHellman({ privateKey: ephemeral.privateKey, publicKey: publicKeyFromBytes(recipient) });
+    return !sharedSecret.every((byte) => byte === 0);
+  } catch {
+    return false;
+  }
+}
+
 interface Stanza {
   arguments: string[];
   body: Buffer;
@@ -284,6 +295,7 @@ function unwrapFileKey(stanzas: readonly Stanza[], privateKey: KeyObject) {
 export function ageEncryption(publicKey: string): Transform {
   const recipient = bech32Decode(publicKeyPrefix, publicKey.trim());
   if (recipient?.length !== 32) throw new MalformedKey("That is not a backup public key. A backup public key begins with age1.");
+  if (!agreesASecret(recipient)) throw new MalformedKey("That backup public key cannot be encrypted to. Make a new recovery key.");
   let payloadKey: Buffer | undefined;
   let held: Buffer = Buffer.alloc(0);
   let number = 0;
@@ -300,19 +312,27 @@ export function ageEncryption(publicKey: string): Transform {
 
   return new Transform({
     transform(bytes: Buffer, _encoding, done: TransformCallback) {
-      const key = begin(this);
-      held = held.length === 0 ? bytes : Buffer.concat([held, bytes]);
-      // A full chunk is written only once a byte follows it, because the last chunk of a payload may be a full one.
-      while (held.length > chunkBytes) {
-        this.push(seal(key, chunkNonce(number, false), held.subarray(0, chunkBytes)));
-        held = held.subarray(chunkBytes);
-        number += 1;
+      try {
+        const key = begin(this);
+        held = held.length === 0 ? bytes : Buffer.concat([held, bytes]);
+        // A full chunk is written only once a byte follows it, because the last chunk of a payload may be a full one.
+        while (held.length > chunkBytes) {
+          this.push(seal(key, chunkNonce(number, false), held.subarray(0, chunkBytes)));
+          held = held.subarray(chunkBytes);
+          number += 1;
+        }
+        done();
+      } catch (error) {
+        done(error as Error);
       }
-      done();
     },
     flush(done: TransformCallback) {
-      this.push(seal(begin(this), chunkNonce(number, true), held));
-      done();
+      try {
+        this.push(seal(begin(this), chunkNonce(number, true), held));
+        done();
+      } catch (error) {
+        done(error as Error);
+      }
     },
   });
 }

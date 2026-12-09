@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import nodeCrypto, { createHash } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -97,6 +98,36 @@ test("text that is not a recovery key or a backup public key is refused as malfo
   for (const text of ["", specificationRecoveryKey, specificationPublicKey.replace("zvkyg2", "zvkyg3")]) {
     assert.throws(() => ageEncryption(text), MalformedKey, text);
   }
+});
+
+/** A public key of low order: 32 zero bytes, in Bech32 with a valid checksum. No shared secret can be agreed with it. */
+const lowOrderPublicKey = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq5cu47z";
+
+test("a backup public key of low order is refused as malformed before any file is written", async (t) => {
+  assert.throws(() => ageEncryption(lowOrderPublicKey), MalformedKey);
+  const directory = privateDataDirectory(t);
+  const from = join(directory, "copy.sqlite3");
+  writeFileSync(from, content(1000));
+  await assert.rejects(writeBackupArchive({ from, archive: join(directory, "household.age"), publicKey: lowOrderPublicKey }), MalformedKey);
+  assert.deepEqual(readdirSync(directory), ["copy.sqlite3"]);
+});
+
+test("a failure while writing a backup archive is reported by the promise and leaves no file", async (t) => {
+  const directory = privateDataDirectory(t);
+  const from = join(directory, "copy.sqlite3");
+  writeFileSync(from, content(1000));
+  const failure = new Error("no key pair this time");
+  // The writer makes its ephemeral key pair inside the stream, once the first bytes arrive.
+  const writing = writeBackupArchive({ from, archive: join(directory, "household.age"), publicKey: specificationPublicKey });
+  const keyPairs = t.mock.method(nodeCrypto, "generateKeyPairSync", () => { throw failure; });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(writing, failure);
+  } finally {
+    keyPairs.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(readdirSync(directory), ["copy.sqlite3"]);
 });
 
 // Writing and then reading.
