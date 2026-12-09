@@ -213,6 +213,22 @@ function updates(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 4: the records of recovery key checks. Each holds the time of one check of a recovery key against
+ * the backup archives held and its outcome, and nothing of the key.
+ */
+function recoveryKeyChecks(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE recovery_key_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      checked_at INTEGER NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN (
+        'opens-newest-archive', 'opens-only-older-archives', 'opens-no-archive-held', 'archive-damaged', 'no-archive-yet'
+      ))
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -221,6 +237,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 1, name: "baseline", change: baseline },
   { number: 2, name: "backups", change: backups },
   { number: 3, name: "updates", change: updates },
+  { number: 4, name: "recovery key checks", change: recoveryKeyChecks },
 ];
 
 function headerField(database: DatabaseSync, field: "application_id" | "user_version" | "foreign_keys") {
