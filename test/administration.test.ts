@@ -162,7 +162,7 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   // The month view's one layout check: a card sits in its day's cell and carries the occurrence's start and end.
   // Which dates and clock times an occurrence has is asserted as table rows in test/event-timing.test.ts.
   assert.match(busy, new RegExp([
-    'datetime="2027-05-14">14</time>', '<ul class="events"><li><strong>Busy</strong><div class="event-timing">',
+    'datetime="2027-05-14">14</time>', '<ul class="events"><li><strong><span class="event-title">Busy</span></strong><div class="event-timing">',
     '<time datetime="2027-05-15T04:00:00\\.000Z">May 14, 11:00\\sPM</time>', '<span aria-hidden="true">–</span>',
     '<time datetime="2027-05-16T06:00:00\\.000Z">May 16, 1:00\\sAM</time>',
   ].join("\\s*")));
@@ -228,7 +228,7 @@ test("a paired wall can save a native event exactly once while both permissions 
   for (const [fields, error] of [
     [{ title: "Family\0picnic" }, /Remove null characters/],
     [{ kind: "timed", month: "2027-03", startsAt: "2027-03-14T02:30", endsAt: "2027-03-14T03:30" },
-      /<p class="error" role="alert">Choose a valid start and end in the selected timezone\.<\/p>/],
+      /<p class="error" role="alert" id="page-error">Choose a valid start and end in the selected timezone\.<\/p>/],
   ] as const) {
     const refused = await post("/wall/events", { ...event, ...fields }, wall);
     assert.equal(refused.status, 400);
@@ -251,7 +251,7 @@ test("a paired wall can save a native event exactly once while both permissions 
 
   app = fixture.restart();
   const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
-  assert.equal(month.match(/Family picnic/g)?.length, 1);
+  assert.equal(month.match(/>Family picnic</g)?.length, 1);
   assert.doesNotMatch(month, /Different event|Event saved/);
 });
 
@@ -379,30 +379,30 @@ async function nativeEventFixture(t: TestContext) {
   return { ...fixture, send, post, admin, wall, pairWall, setAccess, original };
 }
 
+/** The address of the link whose text is `name`: an event's entry is found by its title, without the day it is on. */
 function linkTo(page: string, name: string) {
-  const link = Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>/g))
+  const link = Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>(?:<span class="event-title">)?([^<]+)</g))
     .find((match) => match[2] === name)?.[1];
   assert.ok(link, `Expected a link to ${name}`);
   return link.replaceAll("&amp;", "&");
 }
 
-test("each day of an event across midnight names its details disclosure after its own title link", async (t) => {
+test("each day of an event across midnight names its details disclosure after its own title, which says the day", async (t) => {
   const { send, post, wall } = await nativeEventFixture(t);
   assert.equal((await post("/wall/events", {
     requestId: "5d0c7f0e-6a55-4c1e-9d55-0a4a1c0e7b11", title: "Night shift", notes: "Bring a lamp", kind: "timed",
     timezone: "America/Chicago", startsAt: "2027-05-20T22:00", endsAt: "2027-05-21T02:00", month: "2027-05",
   }, wall)).status, 303);
   const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
-  const ids = Array.from(month.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
-  assert.equal(new Set(ids).size, ids.length);
-  const disclosures = Array.from(month.matchAll(/<summary id="([^"]+)" aria-labelledby="([^" ]+) ([^"]+)">Details<\/summary>/g));
-  // The picnic on May 14, and the night shift on May 20 and May 21.
-  assert.equal(disclosures.length, 3);
-  const titles = disclosures.map(([, disclosure, title, self]) => {
-    assert.equal(self, disclosure);
-    return month.match(new RegExp(`<a id="${title}" [^>]*>([^<]+)</a>`))?.[1];
-  });
-  assert.deepEqual(titles, ["Family picnic", "Night shift", "Night shift"]);
+  // The picnic on May 14, and the night shift on May 20 and May 21: each entry's link, and its disclosure after it.
+  const names = Array.from(month.matchAll(/<a [^>]*aria-label="([^"]+)">[\s\S]*?<summary aria-label="([^"]+) Details">Details<\/summary>/g),
+    ([, link, disclosure]) => {
+      assert.equal(disclosure, link);
+      return link.replace(/\s/g, " ");
+    });
+  assert.deepEqual(names, [
+    "Family picnic, Friday, May 14", "Night shift, Thursday, May 20, starting May 20, 10:00 PM", "Night shift, Friday, May 21, starting May 20, 10:00 PM",
+  ]);
 });
 
 test("a wall can inspect a native event when it has full-detail visibility", async (t) => {
@@ -513,7 +513,7 @@ test("editing keeps the native event identity, rejects stale writes, and moves t
 
   restart();
   const june = await (await send("/wall/calendar?month=2027-06", wall)).text();
-  assert.equal(june.match(/Summer picnic/g)?.length, 1);
+  assert.equal(june.match(/>Summer picnic</g)?.length, 1);
   assert.doesNotMatch(june, /My stale draft/);
   const revisedDetails = await (await send(details, wall)).text();
   assert.match(revisedDetails, /Summer picnic/);
@@ -804,7 +804,7 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 function cardsByDate(page: string) {
   const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
-    title: card.match(/<(?:strong|summary)>(?:<a [^>]*>)?([^<]+)/)?.[1],
+    title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
     link: card.match(/<a [^>]*href="([^"]+)"/)?.[1].replaceAll("&amp;", "&"),
   }))]));
@@ -893,7 +893,7 @@ test("posting a count of 0 or 1000 is refused with the draft kept, and a count o
     const refused = await post("/wall/events", { ...draft, requestId: "33333333-3333-4333-8333-333333333330", count }, wall);
     assert.equal(refused.status, 400, count);
     const page = await refused.text();
-    assert.match(page, /<p class="error" role="alert">Enter a number of occurrences from 1 to 999\.<\/p>/, count);
+    assert.match(page, /<p class="error" role="alert" id="page-error">Enter a number of occurrences from 1 to 999\.<\/p>/, count);
     assert.match(page, /name="title" required maxlength="\d+" value="Piano lesson"/, count);
     assert.match(page, /name="startsAt" required value="2027-06-10T16:00"/, count);
     assert.match(page, /<option value="daily" selected>Daily<\/option>/, count);
@@ -922,7 +922,7 @@ test("posting Ends \"On a date\" with a date before the start date is refused as
 
   assert.equal(refused.status, 400);
   const page = await refused.text();
-  assert.match(page, /<p class="error" role="alert">The series cannot end before its first occurrence\.<\/p>/);
+  assert.match(page, /<p class="error" role="alert" id="page-error">The series cannot end before its first occurrence\.<\/p>/);
   assert.match(page, /name="title" required maxlength="\d+" value="Piano lesson"/);
   assert.match(page, /<option value="weekly" selected>Weekly<\/option>/);
   assert.match(page, /<option value="on-date" selected>On a date<\/option>/);
@@ -949,7 +949,7 @@ test("for each frequency a series whose occurrence lasts exactly as long as the 
     const refused = await postDraft(row, row.exactly, `55555555-5555-4555-8555-55555555555${index}`);
     assert.equal(refused.status, 400, row.repeats);
     const page = await refused.text();
-    assert.match(page, /<p class="error" role="alert">An occurrence of this series would still be going when the next one starts\. Shorten the event or repeat it less often\.<\/p>/, row.repeats);
+    assert.match(page, /<p class="error" role="alert" id="page-error">An occurrence of this series would still be going when the next one starts\. Shorten the event or repeat it less often\.<\/p>/, row.repeats);
     assert.match(page, new RegExp(`name="title" required maxlength="\\d+" value="Long ${row.repeats}"`), row.repeats);
     assert.match(page, new RegExp(`name="endsAt" required value="${row.exactly}"`), row.repeats);
     assert.match(page, new RegExp(`<option value="${row.repeats}" selected>`), row.repeats);
@@ -1034,10 +1034,10 @@ test("each occurrence's month card carries the repeat marker with its accessible
   assert.deepEqual(cards["2027-06-14"].find((card) => card.title === "Dentist"),
     { title: "Dentist", repeats: false, link: "/wall/events/view?event=77777777-7777-4777-8777-777777777772&month=2027-06" });
   assert.equal(june.split(repeatMarker).length - 1, lessonDates.length);
-  // Each occurrence's disclosure is named after its own title link.
-  const ids = Array.from(june.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
-  assert.equal(new Set(ids).size, ids.length);
-  assert.equal(ids.length, 2 * lessonDates.length);
+  // Each occurrence's disclosure is named after its own entry, with its day.
+  const disclosures = Array.from(june.matchAll(/<summary aria-label="([^"]+)">/g), (match) => match[1]);
+  assert.equal(new Set(disclosures).size, disclosures.length);
+  assert.equal(disclosures.length, lessonDates.length);
 });
 
 test("the disconnected calendar snapshot kept by the wall display carries the same repeat marker on each occurrence", async (t) => {
@@ -1146,7 +1146,7 @@ test("a series is not changed or deleted through a single event's edit form or d
   const revision = details.match(new RegExp(`${wallHooks.detailsRevision}="([^"]+)"`))?.[1];
   assert.ok(revision && revision !== "initial");
   const change = { ...lessonDraft, title: "Changed", startsAt: "2027-06-11T16:00", endsAt: "2027-06-11T17:00", event: lesson, revision };
-  const wrongPassword = /<p class="error" role="alert" data-mutation-error>The administrator password is incorrect\. Nothing was changed\.<\/p>/;
+  const wrongPassword = /<p class="error" role="alert" id="page-error" data-mutation-error>The administrator password is incorrect\. Nothing was changed\.<\/p>/;
   let judged = 0;
 
   for (const [path, heading] of [["/wall/events/edit", "Edit entire series"], ["/wall/events/delete", "Delete entire series"]]) {
@@ -1639,7 +1639,7 @@ test("an occurrence moved to another month appears once in that month, and its l
   const july = await (await send("/wall/calendar?month=2027-07", wall)).text();
   const link = `/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-06-17`;
   assert.deepEqual(cardsByDate(july), { "2027-07-08": [{ title: "Piano lesson", repeats: true, link }] });
-  assert.equal(july.split(">Piano lesson</a>").length - 1, 1);
+  assert.equal(july.split(">Piano lesson</span>").length - 1, 1);
   assert.deepEqual(datesShowing(await (await send("/wall/calendar?month=2027-06", wall)).text(), "Piano lesson"),
     lessonDates.filter((date) => date !== "2027-06-17"));
   const details = await send(link, wall);

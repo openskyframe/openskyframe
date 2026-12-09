@@ -7,6 +7,7 @@ import type { Locator, Page } from "playwright-core";
 import { contrast, materialExtremes, materials, themes, type Theme } from "../../src/design-tokens.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { reducedEffectsClass } from "../../src/stylesheet.ts";
+import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import {
   allowWallEditing, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword, testCertificates,
@@ -22,15 +23,6 @@ async function target(control: Locator) {
   const box = await control.boundingBox();
   assert.ok(box, "Expected a rendered control");
   return box;
-}
-
-// The name aria-labelledby gives a control: the text of each referenced element, in order.
-function labelledName(control: Locator) {
-  return control.evaluate((element) => (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean)
-    .map((id) => {
-      const referenced = document.querySelectorAll(`[id="${CSS.escape(id)}"]`);
-      return referenced.length === 1 ? referenced[0].textContent?.trim() : `<${referenced.length} elements with id ${id}>`;
-    }).join(" "));
 }
 
 function assertTouchSized(...boxes: Awaited<ReturnType<typeof target>>[]) {
@@ -63,17 +55,6 @@ async function assertEveryControlIsTouchSized(page: Page, screen: string) {
     return !reason;
   }).map(({ control, width, height }) => `${screen}: ${control} is ${width} x ${height}`);
   assert.deepEqual(tooSmall, [], `Expected every control at least ${minimumTarget} x ${minimumTarget} CSS px`);
-}
-
-async function assertKeyboardFocusIsVisible(control: Locator) {
-  await control.focus();
-  const focus = await control.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { focused: element.matches(":focus-visible"), outline: style.outlineStyle, width: parseFloat(style.outlineWidth) };
-  });
-  assert.equal(focus.focused, true);
-  assert.notEqual(focus.outline, "none");
-  assert.ok(focus.width >= 2, `Expected a visible focus outline, got ${focus.width}px`);
 }
 
 // The smallest size DESIGN.md §6 gives each role, in CSS px: headings 24, body text and what a control says 16, and
@@ -307,7 +288,7 @@ type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page }
  * and returns the page that shows it, after asserting what is particular to it. `sizes` gives the smallest size of
  * text a role takes on that page beyond what every page gives it.
  */
-type Entry = { screen: string; arrive: (walk: Walk) => Promise<Page>; sizes?: Record<string, number> };
+type Entry = { screen: string; arrive: (walk: Walk) => Promise<Page>; sizes?: Record<string, number>; fieldInError?: string };
 
 // May 2027 begins on a Saturday: its 31 days span six weeks of a calendar that starts on Sunday.
 const sixWeekMonth = "/wall/calendar?month=2027-05";
@@ -346,7 +327,7 @@ const entries: Entry[] = [
     await admin.getByRole("heading", { name: "Claim this installation" }).waitFor();
     return admin;
   } },
-  { screen: "claim with an error", async arrive({ admin }) {
+  { screen: "claim with an error", fieldInError: "setupCode", async arrive({ admin }) {
     await admin.getByLabel("Setup code").fill("incorrect");
     await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
     await admin.getByRole("button", { name: "Create administrator" }).click();
@@ -361,7 +342,7 @@ const entries: Entry[] = [
     await admin.getByRole("heading", { name: "Administrator sign-in" }).waitFor();
     return admin;
   } },
-  { screen: "sign-in with an error", async arrive({ admin }) {
+  { screen: "sign-in with an error", fieldInError: "password", async arrive({ admin }) {
     await admin.getByLabel("Administrator password").fill("not the administrator password");
     await admin.getByRole("button", { name: "Sign in" }).click();
     await admin.getByRole("alert").waitFor();
@@ -376,7 +357,7 @@ const entries: Entry[] = [
     await allowWallEditing(admin);
     return admin;
   } },
-  { screen: "household administration with an error", async arrive({ admin }) {
+  { screen: "household administration with an error", fieldInError: "code", async arrive({ admin }) {
     await admin.getByLabel("Pairing code").fill("NOT-A-CODE");
     await admin.getByRole("button", { name: "Approve display" }).click();
     await admin.getByRole("alert").waitFor();
@@ -448,15 +429,13 @@ const entries: Entry[] = [
     await eventLink.waitFor();
     assert.equal(await wall.locator("summary a").count(), 0);
     assert.equal(await disclosure(wall).count(), 1);
-    // The visible text stays "Details"; the accessible name says which event it expands.
+    // The visible text stays "Details"; the accessible name says which event it expands, and on which day.
     assert.equal(await disclosure(wall).innerText(), "Details");
-    assert.equal(await labelledName(disclosure(wall)), "Picnic Details");
+    assert.equal(await disclosure(wall).getAttribute("aria-label"), "Picnic, Saturday, June 19 Details");
     const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure(wall))];
     assertTouchSized(linkBox, disclosureBox);
     assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
     assert.equal(await notes(wall).isVisible(), false);
-    await assertKeyboardFocusIsVisible(eventLink);
-    await assertKeyboardFocusIsVisible(disclosure(wall));
     return wall;
   } },
   { screen: "month view with an event's details open", sizes: monthSizes, async arrive({ wall }) {
@@ -481,7 +460,6 @@ const entries: Entry[] = [
     const belowGap = deleteBox.y - (editBox.y + editBox.height);
     assert.ok(Math.max(besideGap, belowGap) >= 8, "Expected visible spacing between Edit and Delete");
     assert.ok(backBox.y - (deleteBox.y + deleteBox.height) >= 8, "Expected Return to calendar to sit clear of Delete");
-    for (const control of [edit, deletion, back]) await assertKeyboardFocusIsVisible(control);
     return wall;
   } },
   { screen: "edit form", async arrive({ wall }) {
@@ -498,8 +476,8 @@ const entries: Entry[] = [
     return wall;
   } },
 
-  // One occurrence of a series: its details with the four actions, its form and its cancellation.
-  { screen: "occurrence details", async arrive({ wall }) {
+  // A series that occurs on two days: each entry, and each disclosure, is named for its own day.
+  { screen: "month view with a series", sizes: monthSizes, async arrive({ wall }) {
     await cancelTo(wall, "Picnic");
     await eventActions(wall)[2].press("Enter");
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
@@ -512,6 +490,13 @@ const entries: Entry[] = [
     await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
     await wall.getByRole("button", { name: "Save event" }).click();
     await wall.getByText("Event saved.", { exact: true }).waitFor();
+    assert.deepEqual(await wall.getByRole("link", { name: "Chess club" }).evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")?.replace(/\s/g, " "))),
+      ["Chess club, Tuesday, June 22, starting 4:00 PM", "Chess club, Wednesday, June 23, starting 4:00 PM"]);
+    return wall;
+  } },
+
+  // One occurrence of a series: its details with the four actions, its form and its cancellation.
+  { screen: "occurrence details", async arrive({ wall }) {
     await wall.getByRole("link", { name: "Chess club" }).first().click();
     await wall.getByRole("heading", { name: "Chess club" }).waitFor();
     const actionBoxes = await Promise.all(occurrenceActions(wall).map(target));
@@ -521,7 +506,6 @@ const entries: Entry[] = [
         assert.ok(apart >= 8, "Expected visible spacing between the actions of an occurrence");
       }
     }
-    for (const control of occurrenceActions(wall)) await assertKeyboardFocusIsVisible(control);
     return wall;
   } },
   { screen: "occurrence form", async arrive({ wall }) {
@@ -540,7 +524,15 @@ const entries: Entry[] = [
     await cancelTo(wall, "Chess club");
     await occurrenceActions(wall)[1].click();
     await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
-    await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
+    return wall;
+  } },
+  // The series form posted with a changed title and a wrong password, which the browser sends itself: the page it is
+  // answered with refuses the password, and the password field has focus.
+  { screen: "series form with a refused password", fieldInError: "password", async arrive({ wall }) {
+    await wall.getByLabel("Title").fill("Chess club night");
+    await wall.getByLabel("Administrator password").fill("not the administrator password");
+    await wall.getByRole("button", { name: "Save series" }).click();
+    await wall.getByText("The administrator password is incorrect. Nothing was changed.").waitFor();
     return wall;
   } },
   { screen: "series form for a weekly series that ends on a date", async arrive({ wall }) {
@@ -570,9 +562,6 @@ const entries: Entry[] = [
     await wall.getByLabel("Administrator password").fill("not checked before the review");
     await wall.getByRole("button", { name: "Save series" }).click();
     await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
-    await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
-    // The review's Cancel is a button, which returns to the series form with the draft: it is seen focused as a link is.
-    await assertKeyboardFocusIsVisible(wall.getByRole("button", { name: "Cancel", exact: true }));
     return wall;
   } },
   { screen: "series form after the review's Cancel", async arrive({ wall }) {
@@ -626,24 +615,31 @@ const entries: Entry[] = [
 /**
  * Opens every entry in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the browser
  * drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving under
- * reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for. Another
- * colour-scheme preference is one more call.
+ * reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for; and as a keyboard
+ * and a screen reader meet it: an error leading to its field, the title, heading, landmarks, labels, legends and
+ * messages, a name for every control that tells it apart, and Tab reaching every control in reading order with its
+ * focus outline whole. Another colour-scheme preference is one more call.
  */
 async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences });
   for (const entry of entries) {
     const page = await entry.arrive(walk);
+    // Read first, as the page opened: where focus is when it opens with an error.
+    await assertErrorLeadsToItsField(page, entry.screen, entry.fieldInError);
     await assertTheme(page, entry.screen, preferences);
     await assertEveryControlIsTouchSized(page, entry.screen);
     await assertReadable(page, entry.screen, entry.sizes ?? {});
     await assertMotionAndReducedEffects(page, entry.screen, preferences);
     await assertForcedColoursKeepBoundaries(page, entry.screen, preferences);
     await assertRenderedContrast(page, entry.screen);
+    await assertPageStructure(page, entry.screen);
+    await assertControlsAreNamed(page, entry.screen);
+    await assertKeyboardReachesEveryControl(page, entry.screen);
   }
   assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
 }
 
-test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, and the contrast WCAG 2.2 AA asks of what the browser drew", { timeout: 180_000 }, async (t) => {
+test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls and a whole focus outline on each control Tab reaches in reading order", { timeout: 180_000 }, async (t) => {
   await walkEveryEntry(t, {});
 });
 

@@ -86,7 +86,7 @@ test("pressing \"Review current event\" after a second wall display changed the 
   // revision that save gave it.
   const stored = await replaceWithNewPage(other, origin + june);
   assert.equal(await stored.getByRole("link", { name: "Dentist, moved" }).count(), 0);
-  await dayCell(stored, "2027-06-05").getByRole("link", { name: "Dentist", exact: true }).click();
+  await dayCell(stored, "2027-06-05").getByRole("link", { name: /^Dentist, / }).click();
   await stored.getByRole("heading", { name: "Dentist", exact: true }).waitFor();
   await stored.getByText("Location: Main Street", { exact: true }).waitFor();
   assert.equal(await stored.getByText("Bring the referral").count(), 0);

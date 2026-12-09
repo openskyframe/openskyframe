@@ -33,12 +33,17 @@ a { color: var(--color-accent); text-underline-offset: 0.2em; }
 a, button, summary, input, select, textarea {
   transition: background-color var(--motion), border-color var(--motion), color var(--motion), box-shadow var(--motion); }
 :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 3px; }
+/* A control that Tab scrolls to stops clear of the window's edge, so its outline shows whole. */
+a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
+/* Said by a screen reader and not shown, such as the day an event's entry is on, which its place in the month shows. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* The month view and the disconnected calendar page: a toolbar of glass over a calendar that fills the frame. */
 .wall-calendar main { display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap);
   min-height: calc(100dvh - 2 * var(--frame-margin)); }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
-  display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
@@ -87,31 +92,35 @@ td:has(> .day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-acce
 td .day-number[aria-current] { border: 2px solid transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 
 /* An event's entry: its time above its title. A timed event is a tinted entry with a bar. An all-day event, whose
-   entry gives no clock time, is filled. */
+   entry gives no clock time, is filled. The time is the entry's first row and the title its second; the title, and
+   its link, span both rows, so the whole entry is pressed as one, and the time takes as many lines as its text
+   needs, at any text size, pushing the title down rather than running under it. */
 .events { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: 0; list-style: none;
   font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
-.events li { position: relative; border-radius: var(--radius-compact); background: var(--fill-accent);
-  box-shadow: inset 4px 0 0 var(--color-accent); }
+.events li { position: relative; display: grid; grid-template-rows: auto auto; border-radius: var(--radius-compact);
+  background: var(--fill-accent); box-shadow: inset 4px 0 0 var(--color-accent); }
 .events li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
-.event-timing { position: absolute; top: 7px; left: var(--space-16); right: var(--space-8); overflow: hidden;
+.event-timing { grid-area: 1 / 1; padding: 7px var(--space-8) 0 var(--space-16);
   color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums;
-  white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+  pointer-events: none; }
 .events li:not(:has(time)) .event-timing { color: inherit; }
-.events li > strong, .events li > details:first-child > summary { display: block; min-height: var(--touch);
-  padding: 28px var(--space-8) 6px var(--space-16); font-weight: 600; }
-.events li > strong > a { display: block; min-height: 100%; margin: -28px calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16));
-  padding: inherit; border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.events li > strong { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: subgrid; min-height: var(--touch);
+  padding: 0 var(--space-8) 6px var(--space-16); font-weight: 600; }
+.events li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
+  margin: 0 calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16)); padding: inherit;
+  border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.event-title { grid-row: 2; padding-top: 3.5px; }
+.events li > details { grid-row: 3; }
 .events li > strong > a:hover, .events summary:hover { text-decoration: underline; }
 /* A pressed title or disclosure darkens its part of the entry; a timed event keeps its bar. */
 .events li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
-.events li > strong > a:active, .events li > details:first-child > summary:active { box-shadow: inset 4px 0 0 var(--color-accent); }
+.events li > strong > a:active { box-shadow: inset 4px 0 0 var(--color-accent); }
 .events li:not(:has(time)) > strong > a:active, .events li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
 .events summary { position: relative; cursor: pointer; list-style: none; }
 .events summary::-webkit-details-marker { display: none; }
 .events summary::after { content: ""; position: absolute; right: var(--space-16); top: 50%; width: 9px; height: 9px; margin-top: -7px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion); }
 .events details[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
-.events li > details:first-child > summary { padding-right: var(--space-32); border-radius: var(--radius-compact); }
 .events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
 /* On a filled entry the disclosure takes the entry's own text colour, over the accent the rule above gives it. */
@@ -187,7 +196,8 @@ fieldset { display: grid; gap: var(--space-16); min-width: 0; margin: 0; padding
   border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 legend { padding: 0 var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 fieldset .help { margin-top: calc(-1 * var(--space-8)); }
-.event-time { grid-template-columns: 1fr 1fr; }
+/* Start and end side by side, or one above the other when larger text leaves no room for both. */
+.event-time { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr)); }
 .event-time > label:nth-of-type(n+3), .event-time > .help { grid-column: 1 / -1; }
 label.checkbox { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="checkbox"] { appearance: none; display: grid; place-content: center; flex: none; width: var(--touch); height: var(--touch); min-height: var(--touch);
@@ -206,7 +216,7 @@ input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover {
 input[type="checkbox"]:checked:disabled::before { border-color: var(--color-text-secondary); }
 label.checkbox:has(> input:disabled) { color: var(--color-text-secondary); cursor: default; }
 /* The weekdays of a weekly series, laid out as the week is in the calendar. */
-fieldset${weekdays} { grid-template-columns: repeat(7, 1fr); gap: var(--space-16) var(--space-4); }
+fieldset${weekdays} { grid-template-columns: repeat(auto-fit, minmax(5em, 1fr)); gap: var(--space-16) var(--space-4); }
 ${weekdays} label.checkbox { flex-direction: column; gap: var(--space-4); font-size: var(--type-secondary); }
 ${weekdays} .help { grid-column: 1 / -1; margin-top: 0; }
 
