@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -14,7 +15,9 @@ const lists = "/wall/lists";
 /** A claimed household with one paired wall display and nothing on its lists. */
 async function listsHousehold(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
-  const open = () => openAdministration({ directory, origin, passwordCost: 1024 });
+  // The household's clock, which each check of an item moves on by a second unless a test moves it itself.
+  let clock = Date.UTC(2027, 5, 10, 17);
+  const open = () => openAdministration({ directory, origin, passwordCost: 1024, now: () => clock });
   let app = open();
   t.after(() => {
     app.close();
@@ -33,12 +36,12 @@ async function listsHousehold(t: TestContext) {
   assert.ok(code);
   assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
 
-  /** Opens a page with a form and reads what its form would post. */
-  async function open_(path: string) {
+  /** Opens a page with a form and reads what its first form, or the form with the id given, would post. */
+  async function open_(path: string, id?: string) {
     const opened = await send(path, wall);
     assert.equal(opened.status, 200, path);
     const page = await opened.text();
-    return { page, ...postedBy(page) };
+    return { page, ...postedBy(page, { id }) };
   }
   /** Fills the index's create form with a name and posts it. */
   async function createList(name: string) {
@@ -53,12 +56,23 @@ async function listsHousehold(t: TestContext) {
   }
   /** Fills a list page's add form with a text and posts it. */
   async function addItem(address: string, text: string) {
-    const { path, fields } = await open_(address);
+    const { path, fields } = await open_(address, "add-item");
     return post(path, withFields(fields, { text }), wall);
+  }
+  /** Presses the control of a list page that has the accessible name given, such as "Check off Milk", as the browser sends it. */
+  async function press(address: string, name: string, page?: string) {
+    clock += 1_000;
+    const { path, fields } = pressed(page ?? await (await send(address, wall)).text(), name);
+    return post(path, fields, wall);
   }
 
   return {
-    directory, admin, wall, send, post, open: open_, createList, listAddress, addItem,
+    directory, admin, wall, send, post, open: open_, createList, listAddress, addItem, press,
+    /** Moves the household's clock on by a second. */
+    later() {
+      clock += 1_000;
+    },
+    page: async (address: string) => (await send(address, wall)).text(),
     index: async () => (await send(lists, wall)).text(),
     restart() {
       app.close();
@@ -76,7 +90,35 @@ function listsShown(page: string) {
 /** A list page's unchecked items, in the order shown. */
 function itemsShown(page: string) {
   const list = page.match(/<ol class="list-items">([\s\S]*?)<\/ol>/)?.[1] ?? "";
-  return Array.from(list.matchAll(/<li>([^<]*)<\/li>/g), ([, text]) => text);
+  return Array.from(list.matchAll(/<li><span class="item-text">([^<]*)<\/span>/g), ([, text]) => text);
+}
+
+/** A list page's checked items, in the order shown, under the heading of their section. */
+function checkedShown(page: string) {
+  const list = page.match(/<h2>Checked items<\/h2>\s*<ol class="list-items checked-items">([\s\S]*?)<\/ol>/)?.[1] ?? "";
+  return Array.from(list.matchAll(/<li><span class="item-text"><s>([^<]*)<\/s><\/span>/g), ([, text]) => text);
+}
+
+/** The form of the control with the accessible name given, and the fields it posts. */
+function pressed(page: string, name: string) {
+  const form = Array.from(page.matchAll(/<form method="post" action="([^"]+)">([\s\S]*?)<\/form>/g))
+    .find(([, , content]) => content.includes(`aria-label="${name}"`));
+  assert.ok(form, `Expected a control named ${name}`);
+  const fields: Fields = Array.from(form[2].matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, field, value]) => [field, value]);
+  return { path: form[1], fields };
+}
+
+/** The revision of every stored list, and when each stored item was checked. */
+function stored(directory: string) {
+  const database = new DatabaseSync(join(directory, "household.sqlite3"));
+  try {
+    return {
+      revisions: database.prepare("SELECT id, revision FROM shared_lists ORDER BY id").all().map((row) => ({ ...row })),
+      checks: database.prepare("SELECT text, checked_at FROM shared_list_items ORDER BY position").all().map((row) => ({ ...row })),
+    };
+  } finally {
+    database.close();
+  }
 }
 
 /** The value of the field with a name on a page. */
@@ -192,7 +234,7 @@ test("an item that is empty after trimming or longer than 200 characters is refu
 test("the add form posted twice with one request identifier and text adds one item, and with another text is refused with status 409 and the text kept", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
-  const { path, fields } = await home.open(address);
+  const { path, fields } = await home.open(address, "add-item");
 
   const first = await home.post(path, withFields(fields, { text: "Milk" }), home.wall);
   const second = await home.post(path, withFields(fields, { text: "Milk" }), home.wall);
@@ -233,7 +275,7 @@ test("every lists address answers a wall display that is not paired, one whose p
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
   const create = await home.open(lists);
-  const add = await home.open(address);
+  const add = await home.open(address, "add-item");
   const requests = () => [
     home.send(lists, home.wall), home.send(address, home.wall),
     home.post(create.path, withFields(create.fields, { name: "Packing" }), home.wall),
@@ -288,7 +330,7 @@ test("a household that is not claimed answers every lists address as it answers 
 test("a list page or an item posted to a list that does not exist is answered with status 404 and a link back to Lists", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
-  const { path, fields } = await home.open(address);
+  const { path, fields } = await home.open(address, "add-item");
 
   for (const response of [
     await home.send("/wall/lists/view?list=00000000-0000-4000-8000-000000000000", home.wall),
@@ -389,4 +431,181 @@ test("no lists page has a style element or a style attribute, and each is served
     assert.match(page, /<link rel="stylesheet" href="\/styles.css">/);
     assert.equal(response.headers.get("content-security-policy"), policy);
   }
+});
+
+/** A list with the items given, added in that order, and its page's address. */
+async function listWith(home: Awaited<ReturnType<typeof listsHousehold>>, items: string[]) {
+  const address = await home.listAddress("Groceries");
+  for (const text of items) assert.equal((await home.addItem(address, text)).status, 303, text);
+  return address;
+}
+
+test("checking an item off redirects to the list page, where it is in the checked section and absent from the unchecked section", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread"]);
+
+  const checked = await home.press(address, "Check off Milk");
+
+  assert.equal(checked.status, 303);
+  assert.equal(checked.headers.get("location"), address);
+  const page = await home.page(address);
+  assert.deepEqual(itemsShown(page), ["Bread"]);
+  assert.deepEqual(checkedShown(page), ["Milk"]);
+  assert.match(page, /<p class="access">1 unchecked item<\/p>/);
+});
+
+test("the checked section lists items by when they were checked, latest first", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["A", "B", "C"]);
+
+  for (const text of ["C", "A", "B"]) assert.equal((await home.press(address, `Check off ${text}`)).status, 303, text);
+
+  const page = await home.page(address);
+  assert.deepEqual(checkedShown(page), ["B", "A", "C"]);
+  assert.match(page, /Every item of this list is checked\./);
+});
+
+test("unchecking returns an item to its place in the manual order among the unchecked items", async (t) => {
+  for (const { items, checks, unchecks, unchecked, checked } of [
+    { items: ["A", "B", "C"], checks: ["B"], unchecks: ["B"], unchecked: ["A", "B", "C"], checked: [] },
+    { items: ["A", "B", "C", "D"], checks: ["B", "C"], unchecks: ["C"], unchecked: ["A", "C", "D"], checked: ["B"] },
+  ]) {
+    const home = await listsHousehold(t);
+    const address = await listWith(home, items);
+    for (const text of checks) assert.equal((await home.press(address, `Check off ${text}`)).status, 303, text);
+
+    for (const text of unchecks) {
+      const response = await home.press(address, `Uncheck ${text}`);
+      assert.equal(response.status, 303, text);
+      assert.equal(response.headers.get("location"), address, text);
+    }
+
+    const page = await home.page(address);
+    assert.deepEqual({ unchecked: itemsShown(page), checked: checkedShown(page) }, { unchecked, checked }, items.join());
+  }
+});
+
+test("checking an item that is checked, or unchecking one that is not, stores nothing, keeps the revision, and is answered with the same redirect", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread"]);
+  const checkMilk = pressed(await home.page(address), "Check off Milk");
+  const sent = async ({ path, fields }: ReturnType<typeof pressed>) => {
+    home.later();
+    const response = await home.post(path, fields, home.wall);
+    return { status: response.status, location: response.headers.get("location") };
+  };
+  assert.deepEqual(await sent(checkMilk), { status: 303, location: address });
+  const checked = stored(home.directory);
+
+  assert.deepEqual(await sent(checkMilk), { status: 303, location: address });
+
+  assert.deepEqual(stored(home.directory), checked);
+  const uncheckMilk = pressed(await home.page(address), "Uncheck Milk");
+  assert.deepEqual(await sent(uncheckMilk), { status: 303, location: address });
+  const unchecked = stored(home.directory);
+  assert.notDeepEqual(unchecked.revisions, checked.revisions);
+
+  assert.deepEqual(await sent(uncheckMilk), { status: 303, location: address });
+
+  assert.deepEqual(stored(home.directory), unchecked);
+  assert.deepEqual(itemsShown(await home.page(address)), ["Milk", "Bread"]);
+});
+
+test("checking an item from a page rendered before another item was added succeeds", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk"]);
+  const before = await home.page(address);
+  assert.equal((await home.addItem(address, "Bread")).status, 303);
+
+  const checked = await home.press(address, "Check off Milk", before);
+
+  assert.equal(checked.status, 303);
+  assert.equal(checked.headers.get("location"), address);
+  const page = await home.page(address);
+  assert.deepEqual({ unchecked: itemsShown(page), checked: checkedShown(page) }, { unchecked: ["Bread"], checked: ["Milk"] });
+});
+
+test("checking or unchecking an item that was removed is answered with status 404 and a link back to the list, and on a list that is gone with a link back to Lists", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread"]);
+  assert.equal((await home.press(address, "Check off Bread")).status, 303);
+  const page = await home.page(address);
+  const check = pressed(page, "Check off Milk");
+  const uncheck = pressed(page, "Uncheck Bread");
+  const database = new DatabaseSync(join(home.directory, "household.sqlite3"));
+  try {
+    database.exec("DELETE FROM shared_list_items");
+  } finally {
+    database.close();
+  }
+
+  for (const { path, fields } of [check, uncheck]) {
+    const response = await home.post(path, fields, home.wall);
+    assert.equal(response.status, 404, path);
+    assert.deepEqual(linksOf(await response.text()), [{ name: "Return to the list", href: address }], path);
+  }
+  for (const { path, fields } of [check, uncheck]) {
+    const response = await home.post(path, withFields(fields, { list: "00000000-0000-4000-8000-000000000000" }), home.wall);
+    assert.equal(response.status, 404, path);
+    assert.deepEqual(linksOf(await response.text()), [{ name: "Return to Lists", href: "/wall/lists" }], path);
+  }
+});
+
+test("an item of another list is answered as a removed item, and changes nothing on either list", async (t) => {
+  const home = await listsHousehold(t);
+  const groceries = await listWith(home, ["Milk"]);
+  const packing = await home.listAddress("Packing");
+  const check = pressed(await home.page(groceries), "Check off Milk");
+
+  const response = await home.post(check.path, withFields(check.fields, { list: new URL(origin + packing).searchParams.get("list") ?? "" }), home.wall);
+
+  assert.equal(response.status, 404);
+  assert.deepEqual(linksOf(await response.text()), [{ name: "Return to the list", href: packing }]);
+  assert.deepEqual(itemsShown(await home.page(groceries)), ["Milk"]);
+});
+
+test("the index's unchecked count for a list falls by one when an item is checked and rises by one when it is unchecked", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread"]);
+  assert.deepEqual(listsShown(await home.index()), [{ name: "Groceries", count: "2 unchecked items" }]);
+
+  await home.press(address, "Check off Milk");
+  assert.deepEqual(listsShown(await home.index()), [{ name: "Groceries", count: "1 unchecked item" }]);
+  await home.press(address, "Uncheck Milk");
+  assert.deepEqual(listsShown(await home.index()), [{ name: "Groceries", count: "2 unchecked items" }]);
+});
+
+test("checked and unchecked items differ by their section, their struck-through text and their control's words, each control named after its item", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread"]);
+  await home.press(address, "Check off Bread");
+
+  const page = await home.page(address);
+
+  const section = (heading: string) => page.slice(page.indexOf(`<h2>${heading}</h2>`)).match(/<ol[^>]*>([\s\S]*?)<\/ol>/)?.[1] ?? "";
+  assert.match(section("Unchecked items"), /<li><span class="item-text">Milk<\/span><form[^>]*>[\s\S]*<button type="submit" aria-label="Check off Milk">Check off<\/button>/);
+  assert.doesNotMatch(section("Unchecked items"), /<s>|Bread/);
+  assert.match(section("Checked items"), /<li><span class="item-text"><s>Bread<\/s><\/span><form[^>]*>[\s\S]*<button type="submit" aria-label="Uncheck Bread">Uncheck<\/button>/);
+  assert.doesNotMatch(section("Checked items"), /Milk/);
+  assert.doesNotMatch(page, /<style|\sstyle=/i);
+});
+
+test("checking or unchecking from a wall display whose pairing was revoked is refused with status 403 and changes nothing, and while writes are paused with status 503", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread"]);
+  await home.press(address, "Check off Bread");
+  const page = await home.page(address);
+  const before = stored(home.directory);
+
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+  for (const name of ["Check off Milk", "Uncheck Bread"]) assert.equal((await home.press(address, name, page)).status, 503, name);
+  rmSync(join(home.directory, updateHoldFile));
+  assert.equal((await home.post("/admin/displays/revoke", { displayId: "1" }, home.admin)).status, 303);
+  for (const name of ["Check off Milk", "Uncheck Bread"]) {
+    const response = await home.press(address, name, page);
+    assert.equal(response.status, 403, name);
+    assert.match(await response.text(), /data-clear-calendar-snapshot/);
+  }
+
+  assert.deepEqual(stored(home.directory), before);
 });

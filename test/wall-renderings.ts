@@ -113,15 +113,19 @@ export async function wallRenderings() {
     }
 
     await page("month-view", send("/wall/calendar?month=2027-06", wall));
-    // Lists: the index with none, then with two, one of which has items in the order they were added.
+    // Lists: the index with none, then with two, one of which has items in the order they were added and one checked.
     await page("lists-index-empty", send("/wall/lists", wall));
     const groceries = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d";
     for (const [requestId, name] of [[groceries, "Groceries & \"essentials\""], ["1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b", "Packing"]]) {
       assert.equal((await post("/wall/lists", { requestId, name }, wall)).status, 303, name);
     }
-    for (const [requestId, text] of [["3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d", "Milk"], ["4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e", "Bread <wholemeal>"]]) {
+    const eggs = "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f";
+    for (const [requestId, text] of [["3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d", "Milk"], ["4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e", "Bread <wholemeal>"],
+      [eggs, "Eggs & \"free range\""]]) {
       assert.equal((await post("/wall/lists/items", { list: groceries, requestId, text }, wall)).status, 303, text);
     }
+    // One item checked off, so that the list page shows both of its sections.
+    assert.equal((await post("/wall/lists/items/check", { list: groceries, item: eggs }, wall)).status, 303);
     await page("lists-index", send("/wall/lists", wall));
     await page("list-page", send(`/wall/lists/view?list=${groceries}`, wall));
     await page("add-form", send("/wall/events/new?month=2027-06", wall));

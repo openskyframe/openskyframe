@@ -251,6 +251,14 @@ export function openHouseholdStore(
       addWallListItem(display: string, listId: string, id: string, text: string) {
         return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.addItem(listId, id, text) : { status: "unpaired" } as const);
       },
+      /**
+       * Checks an item of a shared list off at the time given, or unchecks it with none, for a paired wall display:
+       * the pairing check and the change are one transaction.
+       */
+      markWallListItem(display: string, listId: string, itemId: string, checkedAt: number | undefined) {
+        return transaction("IMMEDIATE", () => !displays.paired(display) ? { status: "unpaired" } as const
+          : checkedAt === undefined ? sharedLists.uncheck(listId, itemId) : sharedLists.check(listId, itemId, checkedAt));
+      },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));
       },
