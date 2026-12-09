@@ -181,8 +181,17 @@ export const sizes = {
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
   motion: 140,
-  // The navigation bar's height is DESIGN.md §3's, a proposed value to be checked on the reference hardware.
-  frame: { margin: 24, gap: 16, navigationBar: 72 },
+  // The reference frame of DESIGN.md §3, which a layout's fit is decided against: its outer margin and gaps, the
+  // navigation bar's height, the calendar's least size, a side region's three widths and a top or bottom region's three
+  // heights, a side region's unit (a top or bottom region has 12 across its width). All are proposed values, to be
+  // checked on the reference hardware.
+  frame: {
+    width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
+    calendar: { width: 1120, height: 620 },
+    sideRegion: { narrow: 240, medium: 280, wide: 320 },
+    endRegion: { short: 100, medium: 120, tall: 144 },
+    unit: 96, rowUnits: 12,
+  },
 } as const;
 
 function customProperty(name: string) {
@@ -212,6 +221,9 @@ export function tokenDeclarations() {
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
     `--navigation-bar: ${sizes.frame.navigationBar}px;`,
+    ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${value}px;`),
+    ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${value}px;`),
+    `--region-unit: ${sizes.frame.unit}px;`,
   ];
   return `:root {\n  ${lines.join("\n  ")}\n}`;
 }

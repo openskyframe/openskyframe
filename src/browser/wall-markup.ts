@@ -41,6 +41,20 @@ export const wallHooks = {
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
 
+  // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
+  // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
+  region: "data-region",
+  regionSize: "data-region-size",
+  // A widget in a region: its value is the widget's type. Its units, a whole number, and the state it was rendered in.
+  widget: "data-widget",
+  widgetUnits: "data-widget-units",
+  widgetState: "data-widget-state",
+  // The clock widget: its value is the household timezone it shows. Inside it, the time, empty and hidden until the
+  // script shows it, and the date, which the server writes.
+  clock: "data-clock",
+  clockTime: "data-clock-time",
+  clockDate: "data-clock-date",
+
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
   detailsEvent: "data-event",

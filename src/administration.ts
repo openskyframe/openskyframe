@@ -8,7 +8,7 @@ import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
-  changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
+  calendarViewUrl, changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
 } from "./browser/wall-addresses.ts";
@@ -57,8 +57,9 @@ import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPag
 import { systemClock } from "./system-clock.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
-  calendarPageRevision, isNavigationPosition, navigationPositionField, wallLayoutPaths, wallLayoutSection,
+  calendarPageRevision, isNavigationPosition, navigationPositionField, wallLayoutPaths, wallLayoutSection, wallRegions,
 } from "./wall-layout.ts";
+import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -283,12 +284,14 @@ interface AdministrationOptions {
    * test brings its own to stand in for the components'.
    */
   navigationDestinations?: readonly NavigationDestination[];
+  /** The widget types the regions are rendered with: the registered ones. A test brings its own to stand in for a component's. */
+  widgetTypes?: readonly WidgetType[];
 }
 
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [],
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [], widgetTypes = registeredWidgetTypes,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -1228,6 +1231,10 @@ export function openAdministration({
         return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
       }
       const { calendar, layout } = view;
+      // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
+      const regions = wallRegions(layout, widgetTypes, {
+        householdTimezone: household.timezone, now: refreshedAt, canEdit: calendar.canEdit, returnTo: calendarViewUrl(calendarView),
+      }, log);
       if (refreshingSnapshot) {
         // A page about an entire series says so, and is told about the series: the occurrence it was reached from
         // may be gone. Every other page about a series is told about its occurrence.
@@ -1245,7 +1252,7 @@ export function openAdministration({
         const reply: SnapshotReply = {
           version: 1, title, ...parameters, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-          revision: calendarPageRevision(calendarRevision, layout), eventState,
+          revision: calendarPageRevision(calendarRevision, layout, regions), eventState,
         };
         return Response.json(reply, { headers });
       }
@@ -1255,7 +1262,7 @@ export function openAdministration({
       if (matches) eventReceipts.delete(token);
       const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
       return wallHtml(calendarViewPage(calendarView, period, today, calendar, refreshedAt, shownReceipt, {
-        layout, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation),
+        layout, regions, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation),
       }));
     }
     if (!household) {
