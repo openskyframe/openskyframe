@@ -31,6 +31,10 @@ function sharedListsFixture(t: TestContext) {
     add: (text: string) => inTransaction(() => sharedLists.addItem(list, text, text)),
     check: (text: string, at: number) => inTransaction(() => sharedLists.check(list, text, at)),
     uncheck: (text: string) => inTransaction(() => sharedLists.uncheck(list, text)),
+    up: (text: string) => inTransaction(() => sharedLists.move(list, text, sharedLists.find(list)?.revision ?? "", "up")),
+    down: (text: string) => inTransaction(() => sharedLists.move(list, text, sharedLists.find(list)?.revision ?? "", "down")),
+    remove: (text: string) => inTransaction(() => sharedLists.remove(list, text, sharedLists.find(list)?.revision ?? "")),
+    removeChecked: () => inTransaction(() => sharedLists.removeChecked(list, sharedLists.find(list)?.revision ?? "")),
   };
   const shown = () => {
     const found = sharedLists.find(list);
@@ -40,7 +44,7 @@ function sharedListsFixture(t: TestContext) {
   return { sharedLists, inTransaction, steps, shown, revision: () => sharedLists.find(list)?.revision };
 }
 
-type Step = ["add" | "check" | "uncheck", string];
+type Step = ["add" | "check" | "uncheck" | "up" | "down" | "remove", string] | ["removeChecked"];
 
 const orderingCases: { name: string; steps: Step[]; unchecked: string[]; checked: string[] }[] = [
   { name: "items are added after every other item", steps: [["add", "A"], ["add", "B"], ["add", "C"]], unchecked: ["A", "B", "C"], checked: [] },
@@ -69,6 +73,38 @@ const orderingCases: { name: string; steps: Step[]; unchecked: string[]; checked
     name: "an item added after others were checked goes after every item, checked or not, and an unchecked one comes back before it",
     steps: [["add", "A"], ["add", "B"], ["check", "B"], ["add", "C"], ["uncheck", "B"]], unchecked: ["A", "B", "C"], checked: [],
   },
+  { name: "an item moved up goes before the item above it", steps: [["add", "A"], ["add", "B"], ["add", "C"], ["up", "C"]], unchecked: ["A", "C", "B"], checked: [] },
+  { name: "an item moved down goes after the item below it", steps: [["add", "A"], ["add", "B"], ["add", "C"], ["down", "A"]], unchecked: ["B", "A", "C"], checked: [] },
+  {
+    name: "an item moved up goes immediately before the nearest unchecked item above it, past a checked one",
+    steps: [["add", "A"], ["add", "B"], ["add", "C"], ["add", "D"], ["check", "B"], ["up", "C"]], unchecked: ["C", "A", "D"], checked: ["B"],
+  },
+  {
+    name: "an item moved past a checked one leaves the checked one where it was, so that unchecking it puts it between the items around it",
+    steps: [["add", "A"], ["add", "B"], ["add", "C"], ["add", "D"], ["check", "B"], ["up", "C"], ["uncheck", "B"]],
+    unchecked: ["C", "A", "B", "D"], checked: [],
+  },
+  {
+    name: "an item moved down goes immediately after the nearest unchecked item below it, past a checked one",
+    steps: [["add", "A"], ["add", "B"], ["add", "C"], ["add", "D"], ["check", "C"], ["down", "B"], ["uncheck", "C"]],
+    unchecked: ["A", "C", "D", "B"], checked: [],
+  },
+  {
+    name: "the first unchecked item moved up, the last moved down, or a checked item moved, stays where it is",
+    steps: [["add", "A"], ["add", "B"], ["add", "C"], ["check", "A"], ["up", "B"], ["down", "C"], ["up", "A"], ["down", "A"], ["uncheck", "A"]],
+    unchecked: ["A", "B", "C"], checked: [],
+  },
+  {
+    name: "a removed item is gone and every other item keeps its place",
+    steps: [["add", "A"], ["add", "B"], ["add", "C"], ["add", "D"], ["check", "C"], ["remove", "B"], ["uncheck", "C"]],
+    unchecked: ["A", "C", "D"], checked: [],
+  },
+  { name: "a checked item can be removed", steps: [["add", "A"], ["add", "B"], ["check", "B"], ["remove", "B"]], unchecked: ["A"], checked: [] },
+  {
+    name: "removing the checked items removes every checked item and leaves the unchecked ones in their order",
+    steps: [["add", "A"], ["add", "B"], ["add", "C"], ["add", "D"], ["check", "B"], ["check", "D"], ["up", "C"], ["removeChecked"]],
+    unchecked: ["C", "A"], checked: [],
+  },
 ];
 
 for (const { name, steps, unchecked, checked } of orderingCases) {
@@ -77,8 +113,9 @@ for (const { name, steps, unchecked, checked } of orderingCases) {
     let clock = 1_000;
 
     for (const [step, text] of steps) {
-      const result = step === "check" ? fixture.steps.check(text, clock += 1_000) : fixture.steps[step](text);
-      assert.notEqual(result.status, "missing", `${step} ${text}`);
+      const result = step === "removeChecked" ? fixture.steps.removeChecked()
+        : step === "check" ? fixture.steps.check(text, clock += 1_000) : fixture.steps[step](text);
+      assert.ok(!["missing", "item-missing", "stale"].includes(result.status), `${step} ${text ?? ""}: ${result.status}`);
     }
 
     assert.deepEqual(fixture.shown(), { unchecked, checked });
@@ -214,4 +251,88 @@ test("renaming a list or editing an item outside a transaction is refused", (t) 
 
   assert.throws(() => sharedLists.rename(list, revision() ?? "", "Other"), /inside a transaction/);
   assert.throws(() => sharedLists.editItem(list, "A", revision() ?? "", "B"), /inside a transaction/);
+});
+
+test("every move and removal replaces the list's revision: move up, move down, remove and remove the checked items", (t) => {
+  const { steps, revision, shown } = sharedListsFixture(t);
+  for (const text of ["A", "B", "C", "D"]) steps.add(text);
+  steps.check("D", 2_000);
+  const seen = [revision()];
+  const changes: [string, () => { status: string }][] = [
+    ["move up", () => steps.up("B")],
+    ["move down", () => steps.down("B")],
+    ["remove", () => steps.remove("A")],
+    ["remove checked", () => steps.removeChecked()],
+  ];
+
+  for (const [change, run] of changes) {
+    assert.ok(["moved", "removed"].includes(run().status), change);
+    assert.ok(!seen.includes(revision()), change);
+    seen.push(revision());
+  }
+
+  assert.deepEqual(shown(), { unchecked: ["B", "C"], checked: [] });
+});
+
+test("a move that has nowhere to go, or a removal of the checked items when none is checked, stores nothing and keeps the revision", (t) => {
+  const { steps, revision } = sharedListsFixture(t);
+  steps.add("A");
+  steps.add("B");
+  steps.check("B", 2_000);
+  const current = revision();
+
+  assert.deepEqual(steps.up("A"), { status: "unmoved" });
+  assert.deepEqual(steps.down("A"), { status: "unmoved" });
+  assert.deepEqual(steps.up("B"), { status: "unmoved" });
+  assert.equal(revision(), current);
+  steps.uncheck("B");
+  const unchecked = revision();
+  assert.deepEqual(steps.removeChecked(), { status: "removed", count: 0 });
+
+  assert.equal(revision(), unchecked);
+});
+
+test("removing the checked items says how many it removed", (t) => {
+  const { steps } = sharedListsFixture(t);
+  for (const text of ["A", "B", "C"]) steps.add(text);
+  steps.check("A", 2_000);
+  steps.check("C", 3_000);
+
+  assert.deepEqual(steps.removeChecked(), { status: "removed", count: 2 });
+});
+
+test("a move or a removal answers a missing list, then a missing item, then a stale revision, in that order, and stores nothing", (t) => {
+  const { sharedLists, inTransaction, steps, revision, shown } = sharedListsFixture(t);
+  const other = "1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b";
+  inTransaction(() => sharedLists.create(other, "Packing"));
+  inTransaction(() => sharedLists.addItem(other, "Passport", "Passport"));
+  steps.add("A");
+  steps.add("B");
+  steps.check("B", 2_000);
+  const current = revision() ?? "";
+  const gone = "00000000-0000-4000-8000-000000000000";
+
+  for (const direction of ["up", "down"] as const) {
+    assert.deepEqual(inTransaction(() => sharedLists.move(gone, "A", "out-of-date", direction)), { status: "missing" });
+    assert.deepEqual(inTransaction(() => sharedLists.move(list, "Passport", "out-of-date", direction)), { status: "item-missing" });
+    assert.deepEqual(inTransaction(() => sharedLists.move(list, "B", "out-of-date", direction)), { status: "stale" });
+  }
+  assert.deepEqual(inTransaction(() => sharedLists.remove(gone, "A", "out-of-date")), { status: "missing" });
+  assert.deepEqual(inTransaction(() => sharedLists.remove(list, "Passport", "out-of-date")), { status: "item-missing" });
+  assert.deepEqual(inTransaction(() => sharedLists.remove(list, "A", "out-of-date")), { status: "stale" });
+  assert.deepEqual(inTransaction(() => sharedLists.removeChecked(gone, "out-of-date")), { status: "missing" });
+  assert.deepEqual(inTransaction(() => sharedLists.removeChecked(list, "out-of-date")), { status: "stale" });
+
+  assert.equal(revision(), current);
+  assert.deepEqual(shown(), { unchecked: ["A"], checked: ["B"] });
+  assert.deepEqual(sharedLists.find(other)?.unchecked.map(({ text }) => text), ["Passport"]);
+});
+
+test("moving or removing an item, or removing the checked items, outside a transaction is refused", (t) => {
+  const { sharedLists, steps, revision } = sharedListsFixture(t);
+  steps.add("A");
+
+  assert.throws(() => sharedLists.move(list, "A", revision() ?? "", "down"), /inside a transaction/);
+  assert.throws(() => sharedLists.remove(list, "A", revision() ?? ""), /inside a transaction/);
+  assert.throws(() => sharedLists.removeChecked(list, revision() ?? ""), /inside a transaction/);
 });

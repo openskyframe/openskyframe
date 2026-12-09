@@ -131,10 +131,10 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .shared-lists a:hover { background: var(--fill-accent); }
 .shared-lists a:active { background: var(--fill-accent-pressed); }
 .unchecked-count { color: var(--color-text-secondary); font-size: var(--type-label); }
-.list-items li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
+.list-items li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-16);
   padding: var(--space-8) var(--space-16); font-size: var(--type-event); overflow-wrap: anywhere; }
-/* An item's link to its form and its one-press control, outlined after its text; a checked item's text is struck
-   through and quieter. */
+/* An item's link to its form and its one-press controls (move, remove, check off), outlined after its text and
+   wrapping under it when the row is narrow; a checked item's text is struck through and quieter. */
 .list-items .item-text { flex: 1 1 auto; }
 .list-items a { flex: none; }
 .list-items form { display: block; flex: none; }

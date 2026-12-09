@@ -839,3 +839,198 @@ test("the rename form and the item form have no style element or style attribute
   }
   assert.equal((await home.send(linkNamed(page, "Rename list"), home.wall)).headers.get("content-security-policy"), policy);
 });
+
+/** The accessible names of the controls in each row of a list page's section, by the item's text. */
+function controlsShown(page: string, heading: string) {
+  const section = page.slice(page.indexOf(`<h2>${heading}</h2>`)).match(/<ol[^>]*>([\s\S]*?)<\/ol>/)?.[1] ?? "";
+  return Object.fromEntries(Array.from(section.matchAll(/<li><span class="item-text">(?:<s>)?([^<]*)(?:<\/s>)?<\/span>([\s\S]*?)<\/li>/g),
+    ([, text, row]) => [text, Array.from(row.matchAll(/aria-label="([^"]*)"/g), ([, name]) => name)]));
+}
+
+const listChanged = "Another wall display changed this list, so nothing was moved or removed. The list is shown as it is now.";
+
+test("moving an item up or down redirects to the list page, where it is before the nearest unchecked item above it or after the nearest below it", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["A", "B", "C", "D"]);
+
+  const up = await home.press(address, "Move up C");
+  assert.equal(up.status, 303);
+  assert.equal(up.headers.get("location"), address);
+  assert.deepEqual(itemsShown(await home.page(address)), ["A", "C", "B", "D"]);
+  const down = await home.press(address, "Move down A");
+  assert.equal(down.status, 303);
+  assert.equal(down.headers.get("location"), address);
+  assert.deepEqual(itemsShown(await home.page(address)), ["C", "A", "B", "D"]);
+});
+
+test("with A, B, C, D where B is checked, moving C up gives C, A, D, and unchecking B afterwards puts it between A and D", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["A", "B", "C", "D"]);
+  assert.equal((await home.press(address, "Check off B")).status, 303);
+
+  assert.equal((await home.press(address, "Move up C")).status, 303);
+  assert.deepEqual(itemsShown(await home.page(address)), ["C", "A", "D"]);
+  assert.equal((await home.press(address, "Uncheck B")).status, 303);
+
+  assert.deepEqual(itemsShown(await home.page(address)), ["C", "A", "B", "D"]);
+});
+
+test("the first unchecked item has no move-up control, the last no move-down control, checked items neither, and every item a remove control, each named after its item", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread", "Eggs", "Tea"]);
+  await home.press(address, "Check off Tea");
+
+  const page = await home.page(address);
+
+  assert.deepEqual(controlsShown(page, "Unchecked items"), {
+    Milk: ["Edit Milk", "Move down Milk", "Remove Milk", "Check off Milk"],
+    Bread: ["Edit Bread", "Move up Bread", "Move down Bread", "Remove Bread", "Check off Bread"],
+    Eggs: ["Edit Eggs", "Move up Eggs", "Remove Eggs", "Check off Eggs"],
+  });
+  assert.deepEqual(controlsShown(page, "Checked items"), { Tea: ["Edit Tea", "Remove Tea", "Uncheck Tea"] });
+  assert.doesNotMatch(page, /<style|\sstyle=/i);
+});
+
+test("removing an item redirects to the list page without it, and every other item keeps its place in the order", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["A", "B", "C", "D"]);
+  await home.press(address, "Check off C");
+
+  const removed = await home.press(address, "Remove B");
+
+  assert.equal(removed.status, 303);
+  assert.equal(removed.headers.get("location"), address);
+  assert.deepEqual(itemsShown(await home.page(address)), ["A", "D"]);
+  await home.press(address, "Uncheck C");
+  assert.deepEqual(itemsShown(await home.page(address)), ["A", "C", "D"]);
+  assert.equal((await home.press(address, "Remove C")).status, 303);
+  assert.deepEqual(itemsShown(await home.page(address)), ["A", "D"]);
+});
+
+test("each move and removal replaces the list's revision", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["A", "B", "C"]);
+  await home.press(address, "Check off C");
+  const seen = [stored(home.directory).revisions[0].revision];
+
+  for (const name of ["Move down A", "Move up A", "Remove C", "Remove B"]) {
+    assert.equal((await home.press(address, name)).status, 303, name);
+    const { revision } = stored(home.directory).revisions[0];
+    assert.ok(!seen.includes(revision), name);
+    seen.push(revision);
+  }
+});
+
+test("the confirmation to remove the checked items states their number, confirming removes exactly those, and Cancel removes nothing", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread", "Eggs"]);
+  for (const name of ["Check off Milk", "Check off Eggs"]) await home.press(address, name);
+  const before = stored(home.directory);
+
+  const confirmation = await home.open(linkNamed(await home.page(address), "Remove checked items"));
+
+  assert.match(confirmation.page, /<h1>Remove checked items<\/h1>/);
+  assert.match(confirmation.page, /<p>Remove the 2 checked items from Groceries\? They cannot be restored\.<\/p>/);
+  assert.match(confirmation.page, /<button type="submit">Remove 2 checked items<\/button>/);
+  assert.deepEqual(linksOf(confirmation.page), [{ name: "Cancel", href: address }]);
+  assert.doesNotMatch(confirmation.page, /<style|\sstyle=/i);
+  assert.deepEqual(stored(home.directory), before);
+  assert.equal((await home.send(linksOf(confirmation.page)[0].href, home.wall)).status, 200);
+  assert.deepEqual(stored(home.directory), before);
+
+  const confirmed = await home.post(confirmation.path, confirmation.fields, home.wall);
+
+  assert.equal(confirmed.status, 303);
+  assert.equal(confirmed.headers.get("location"), address);
+  const page = await home.page(address);
+  assert.deepEqual({ unchecked: itemsShown(page), checked: checkedShown(page) }, { unchecked: ["Bread"], checked: [] });
+  assert.doesNotMatch(page, /Remove checked items/);
+});
+
+test("a confirmation to remove the checked items opened before another item was checked removes nothing, and opened again states the new number", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread", "Eggs"]);
+  await home.press(address, "Check off Milk");
+  const confirmation = await home.open(linkNamed(await home.page(address), "Remove checked items"));
+  assert.match(confirmation.page, /Remove 1 checked item</);
+  await home.press(address, "Check off Eggs");
+  const before = stored(home.directory);
+
+  const response = await home.post(confirmation.path, confirmation.fields, home.wall);
+
+  assert.equal(response.status, 409);
+  const page = await response.text();
+  assert.equal(errorOf(page), listChanged);
+  assert.deepEqual(checkedShown(page), ["Eggs", "Milk"]);
+  assert.deepEqual(stored(home.directory), before);
+  assert.match((await home.open(linkNamed(page, "Remove checked items"))).page, /Remove 2 checked items</);
+});
+
+test("a move, a removal or a removal of the checked items posted with a revision that is not the list's is answered with status 409, the list page as it is now, and a message that nothing was moved or removed", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread", "Eggs"]);
+  await home.press(address, "Check off Eggs");
+  const old = await home.page(address);
+  const confirmation = await home.open(linkNamed(old, "Remove checked items"));
+  assert.equal((await home.addItem(address, "Tea")).status, 303);
+  const before = stored(home.directory);
+
+  for (const { path, fields } of [
+    pressed(old, "Move up Bread"), pressed(old, "Move down Milk"), pressed(old, "Remove Milk"), pressed(old, "Remove Eggs"), confirmation,
+  ]) {
+    const response = await home.post(path, fields, home.wall);
+    assert.equal(response.status, 409, path);
+    const page = await response.text();
+    assert.equal(errorOf(page), listChanged, path);
+    assert.deepEqual({ unchecked: itemsShown(page), checked: checkedShown(page) }, { unchecked: ["Milk", "Bread", "Tea"], checked: ["Eggs"] }, path);
+    assert.match(page, /<h1>Groceries<\/h1>/);
+  }
+
+  assert.deepEqual(stored(home.directory), before);
+});
+
+test("a move or a removal of an item that no longer exists is answered with status 404 and a link back to the list, and on a list that is gone with a link back to Lists", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread", "Tea"]);
+  await home.press(address, "Check off Bread");
+  const page = await home.page(address);
+  const controls = [pressed(page, "Move down Milk"), pressed(page, "Remove Milk")];
+  const confirmation = await home.open(linkNamed(page, "Remove checked items"));
+  assert.equal((await home.press(address, "Remove Milk")).status, 303);
+
+  for (const { path, fields } of controls) {
+    const response = await home.post(path, fields, home.wall);
+    assert.equal(response.status, 404, path);
+    assert.deepEqual(linksOf(await response.text()), [{ name: "Return to the list", href: address }], path);
+  }
+  for (const { path, fields } of [...controls, confirmation]) {
+    const response = await home.post(path, withFields(fields, { list: "00000000-0000-4000-8000-000000000000" }), home.wall);
+    assert.equal(response.status, 404, path);
+    assert.deepEqual(linksOf(await response.text()), [{ name: "Return to Lists", href: "/wall/lists" }], path);
+  }
+  const missing = await home.send(linkNamed(page, "Remove checked items").replace(/list=[^&]*/, "list=00000000-0000-4000-8000-000000000000"), home.wall);
+  assert.equal(missing.status, 404);
+});
+
+test("a move or a removal from a wall display whose pairing was revoked is refused with status 403, while writes are paused with status 503, and changes nothing", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread", "Tea"]);
+  await home.press(address, "Check off Bread");
+  const page = await home.page(address);
+  const confirmation = await home.open(linkNamed(page, "Remove checked items"));
+  const controls = [pressed(page, "Move down Milk"), pressed(page, "Remove Milk"), confirmation];
+  const before = stored(home.directory);
+
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+  for (const { path, fields } of controls) assert.equal((await home.post(path, fields, home.wall)).status, 503, path);
+  rmSync(join(home.directory, updateHoldFile));
+  assert.equal((await home.post("/admin/displays/revoke", { displayId: "1" }, home.admin)).status, 303);
+  for (const { path, fields } of controls) {
+    const response = await home.post(path, fields, home.wall);
+    assert.equal(response.status, 403, path);
+    assert.match(await response.text(), /data-clear-calendar-snapshot/);
+  }
+  assert.equal((await home.send(linkNamed(page, "Remove checked items"), home.wall)).headers.get("location"), "/wall");
+
+  assert.deepEqual(stored(home.directory), before);
+});

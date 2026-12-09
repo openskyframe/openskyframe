@@ -1,12 +1,14 @@
 // The lists pages of the wall display: the index of the household's shared lists, where a list is created, a list's
-// page, where items are added, checked off and unchecked, and the forms that rename a list and edit an item. The
-// index and a list's page are main screens of the wall frame with the navigation bar, and the two forms are sheets;
+// page, where items are added, checked off, unchecked, moved and removed, the forms that rename a list and edit an
+// item, and the confirmation that removes the checked items. The index and a list's page are main screens of the
+// wall frame with the navigation bar, and the forms and the confirmation are sheets;
 // all are drawn with the one stylesheet and no style of their own, and every form is sent by the browser and works
 // without scripts.
 import { adminPage, errorMessage } from "./admin-view.ts";
 import {
-  wallListItemCheckPath, wallListItemEditPath, wallListItemEditUrl, wallListItemsPath, wallListItemUncheckPath, wallListRenamePath,
-  wallListRenameUrl, wallListsPath, wallListUrl, wallScriptPath,
+  wallListItemCheckPath, wallListItemEditPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
+  wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenamePath, wallListRenameUrl,
+  wallListsPath, wallListUrl, wallScriptPath,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, wallHooks } from "./browser/wall-markup.ts";
 import type { NavigationDestination } from "./navigation-bar.ts";
@@ -48,6 +50,8 @@ export interface ListEditDraft {
 
 export const staleRenameMessage = "Another wall display changed this list. Review the current name before saving your changes.";
 export const staleItemMessage = "Another wall display changed this list. Review the current item before saving your changes.";
+/** The words a move or a removal from a page that held an older revision of the list is answered with. */
+export const listChangedMessage = "Another wall display changed this list, so nothing was moved or removed. The list is shown as it is now.";
 export const invalidListRequestMessage = "The save request is invalid. Try saving again.";
 
 function uncheckedCount(count: number) {
@@ -87,37 +91,60 @@ export function listsIndexPage(
     </section>` });
 }
 
-/**
- * One item with the one-press control that turns it over: a check-off control on an unchecked item, an uncheck
- * control on a checked one, each named after the item. A checked item's text is struck through, so that the two are
- * told apart by more than the section they are in.
- */
-function itemRow(listId: string, { id, text }: ListItem, checked: boolean) {
-  const shown = escapeHtml(text);
-  const [action, label] = checked ? [wallListItemUncheckPath, "Uncheck"] : [wallListItemCheckPath, "Check off"];
-  return `
-        <li><span class="item-text">${checked ? `<s>${shown}</s>` : shown}</span><a href="${
-          escapeHtml(wallListItemEditUrl(listId, id))}" aria-label="Edit ${shown}">Edit</a><form method="post" action="${action}">
+/** A one-press control of an item, which posts the list, the item and, when given, the revision the page held. */
+function itemControl(action: string, listId: string, itemId: string, label: string, name: string, revision?: string) {
+  return `<form method="post" action="${action}">
           <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(listId)}">
-          <input type="hidden" name="${listFormFields.item}" value="${escapeHtml(id)}">
-          <button type="submit" aria-label="${label} ${shown}">${label}</button>
-        </form></li>`;
+          <input type="hidden" name="${listFormFields.item}" value="${escapeHtml(itemId)}">${revision === undefined ? "" : `
+          <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(revision)}">`}
+          <button type="submit" aria-label="${label} ${name}">${label}</button>
+        </form>`;
+}
+
+/** Where an unchecked item stands among the unchecked items: whether one is above it and whether one is below it. */
+interface Neighbours {
+  above: boolean;
+  below: boolean;
+}
+
+/**
+ * One item with its controls, each named after the item: the link to its form; on an unchecked item, a move-up
+ * control when an unchecked item is above it and a move-down control when one is below it; a remove control; and
+ * the one-press control that turns it over, check off on an unchecked item and uncheck on a checked one. Moves and
+ * removals carry the list's revision, so that one from a page drawn before the list changed is refused. A checked
+ * item's text is struck through, so that the two are told apart by more than the section they are in.
+ */
+function itemRow(list: SharedList, { id, text }: ListItem, neighbours?: Neighbours) {
+  const shown = escapeHtml(text);
+  const [action, label] = neighbours ? [wallListItemCheckPath, "Check off"] : [wallListItemUncheckPath, "Uncheck"];
+  const control = (path: string, words: string, revision?: string) => itemControl(path, list.id, id, words, shown, revision);
+  return `
+        <li><span class="item-text">${neighbours ? shown : `<s>${shown}</s>`}</span><a href="${
+          escapeHtml(wallListItemEditUrl(list.id, id))}" aria-label="Edit ${shown}">Edit</a>${
+          neighbours?.above ? control(wallListItemMoveUpPath, "Move up", list.revision) : ""}${
+          neighbours?.below ? control(wallListItemMoveDownPath, "Move down", list.revision) : ""}${
+          control(wallListItemRemovePath, "Remove", list.revision)}${control(action, label)}</li>`;
 }
 
 /**
  * A list's page: its name, its unchecked items in the manual order, the form that adds an item, holding the draft
- * given when it was refused, and its checked items, latest checked first, in a section of their own.
+ * given when it was refused, and its checked items, latest checked first, in a section of their own with the way to
+ * remove them all. Answering a move or a removal refused because the list changed, it says so above the items.
  */
-export function listPage(list: SharedList, navigation: Navigation, { draft, error }: { draft: ListDraft; error?: string }) {
+export function listPage(
+  list: SharedList, navigation: Navigation, { draft, error, changed = false }: { draft: ListDraft; error?: string; changed?: boolean },
+) {
   const name = escapeHtml(list.name);
+  const last = list.unchecked.length - 1;
   const items = list.unchecked.length
-    ? `<ol class="list-items">${list.unchecked.map((item) => itemRow(list.id, item, false)).join("")}
+    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, item, { above: index > 0, below: index < last })).join("")}
       </ol>`
     : list.checked.length ? "<p>Every item of this list is checked.</p>" : "<p>This list has no items yet.</p>";
   const checked = !list.checked.length ? "" : `
       <h2>Checked items</h2>
-      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list.id, item, true)).join("")}
-      </ol>`;
+      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, item)).join("")}
+      </ol>
+      <a href="${escapeHtml(wallListRemoveCheckedUrl(list.id))}">Remove checked items</a>`;
   return wallFramePage({ title: name, navigation, centre: `
     <header>
       <div>
@@ -129,7 +156,7 @@ export function listPage(list: SharedList, navigation: Navigation, { draft, erro
         <a href="${wallListsPath}">All lists</a>
       </nav>
     </header>
-    <section class="lists">
+    <section class="lists">${changed ? errorMessage(listChangedMessage) : ""}
       <h2>Unchecked items</h2>
       ${items}
       <h2>Add an item</h2>
@@ -187,6 +214,26 @@ export function editItemPage(
       <div id="item-text-help" class="help">Up to ${itemTextLength.max} characters.</div>
       <button type="submit">Save item</button>
       <a class="cancel" href="${escapeHtml(wallListUrl(listId))}">Cancel</a>
+    </form>`, wallScriptPath);
+}
+
+function checkedCount(count: number) {
+  return `${count} checked ${count === 1 ? "item" : "items"}`;
+}
+
+/**
+ * The confirmation that removes every checked item of a list, which says how many there are and holds the list's
+ * revision, so that confirming removes exactly the items checked when it was drawn. Cancel returns to the list.
+ */
+export function removeCheckedPage(list: SharedList) {
+  const count = checkedCount(list.checked.length);
+  return adminPage("Remove checked items", `
+    <p>Remove the ${count} from ${escapeHtml(list.name)}? They cannot be restored.</p>
+    <form method="post" action="${wallListRemoveCheckedPath}">
+      <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
+      <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
+      <button type="submit">Remove ${count}</button>
+      <a class="cancel" href="${escapeHtml(wallListUrl(list.id))}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
