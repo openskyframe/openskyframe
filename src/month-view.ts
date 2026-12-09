@@ -1,5 +1,6 @@
 // The month view: the calendar view whose view period is one calendar month, drawn as a grid of its weeks.
 import { createHash } from "node:crypto";
+import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import type { CalendarViewAddress } from "./browser/wall-addresses.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { eventCard } from "./event-card.ts";
@@ -8,6 +9,15 @@ import type { WallCalendar } from "./native-calendar.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
+
+/**
+ * The first date of the week that contains a date: its Sunday. The one place a calendar view says which day a week
+ * starts on, so that the rows of the month view and the week view start on the same day. The date returned can lie
+ * before the year 1000.
+ */
+export function firstDateOfWeek(date: string) {
+  return dateOf(dayOf(date) - new Date(date).getUTCDay());
+}
 
 /** The period a wall display's month view shows: every date of one calendar month in the household timezone. */
 export function monthPeriod(month: string, householdTimezone: string) {
@@ -28,7 +38,7 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
   const firstDay = new Date(`${shownMonth}-01T00:00:00Z`);
   const year = firstDay.getUTCFullYear();
   const month = firstDay.getUTCMonth();
-  const offset = firstDay.getUTCDay();
+  const offset = dayOf(`${shownMonth}-01`) - dayOf(firstDateOfWeek(`${shownMonth}-01`));
   const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const occurrences = occurrencesIn(calendar.events, period);
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {

@@ -182,6 +182,16 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await assertEveryControlIsTouchSized(wall, "day view");
   await assertReadableAndStill(wall, "day view", { h1: 36, h2: 24, "nav a": 16 });
   for (const control of await wall.locator("main a[href]").all()) await assertKeyboardFocusIsVisible(control);
+  // The week view, opened from the day view's selector at the week containing that day: every control on it is
+  // touch sized and shows where the keyboard is.
+  await wall.getByRole("link", { name: "Week", exact: true }).click();
+  await wall.getByRole("heading", { name: "May 30 – June 5, 2027" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "week view");
+  await assertReadableAndStill(wall, "week view", { h1: 36, h2: 14, "nav a": 16 });
+  for (const control of await wall.locator("main a[href]").all()) await assertKeyboardFocusIsVisible(control);
+  // That week begins in May, so the month view of June is opened from the week after it.
+  await wall.getByRole("link", { name: "Next week", exact: true }).click();
+  await wall.getByRole("heading", { name: "June 6 – 12, 2027" }).waitFor();
   await wall.getByRole("link", { name: "Month", exact: true }).click();
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 

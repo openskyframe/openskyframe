@@ -55,14 +55,22 @@ export const wallHooks = {
   clockTime: "data-clock-time",
   clockDate: "data-clock-date",
 
-  // The timed region of the day view, which the one stylesheet lays out as a grid of steps (timedRegion below) and
-  // no script reads. On the region: the first clock hour it shows. On a block, and on a "N more" entry: the step it
+  // The timed region of the day view and of each date of the week view, which the one stylesheet lays out as a grid
+  // of steps (timedRegion below) and no script reads. On the region: the first clock hour it shows. On a block, and on a "N more" entry: the step it
   // starts on, the step it ends on, its column and its group's column count. On an hour's label: the step it starts on.
   firstHour: "data-first-hour",
   startStep: "data-start-step",
   endStep: "data-end-step",
   column: "data-column",
   columns: "data-columns",
+  // The week view, which the one stylesheet lays out as a grid of its dates (weekRegionHookValues below) and no script
+  // reads. On the week: how many lanes its all-day region draws. On a date: its place in the week, counted from 0 on
+  // the week's first day. On an entry of the all-day region, and on its "N more" entry: its lane, and how many of
+  // the week's dates it spans.
+  lanes: "data-lanes",
+  dayOfWeek: "data-day-of-week",
+  lane: "data-lane",
+  days: "data-days",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
@@ -110,6 +118,20 @@ export const timedRegionHookValues = {
   [wallHooks.endStep]: fromTo(1, timedRegion.steps),
   [wallHooks.column]: fromTo(0, timedRegion.mostColumns - 1),
   [wallHooks.columns]: fromTo(1, timedRegion.mostColumns),
+} as const;
+
+/**
+ * The week view: at most two columns of blocks in a date, and at most three lanes in its all-day region, the last
+ * of which holds a date's "N more" entry when the date has more entries than that.
+ */
+export const weekRegion = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as const;
+
+/** Every value the week view's hooks can carry, for each of them. The stylesheet has a rule for each one. */
+export const weekRegionHookValues = {
+  [wallHooks.lanes]: fromTo(0, weekRegion.mostLanes),
+  [wallHooks.dayOfWeek]: fromTo(0, weekRegion.daysInAWeek - 1),
+  [wallHooks.lane]: fromTo(0, weekRegion.mostLanes - 1),
+  [wallHooks.days]: fromTo(1, weekRegion.daysInAWeek),
 } as const;
 
 /**

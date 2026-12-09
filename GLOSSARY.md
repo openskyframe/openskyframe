@@ -76,7 +76,7 @@ The level of detail a calendar exposes to an authorized **Wall display**. Public
 An **Administrator**'s explicit opt-in to editing a calendar from the **Wall display**. Editing also requires public **Calendar visibility** and a writable calendar.
 
 **Calendar view**
-One of the ways a **Wall display** shows the calendar: the month view, the day view and the agenda view so far, and the week view to come.
+One of the four ways a **Wall display** shows the calendar: the month view, the week view, the day view or the agenda view.
 _Avoid_: Mode (for a calendar view), tab (for a calendar view), screen (for a calendar view)
 
 **View period**

@@ -1995,3 +1995,34 @@ test("a live day view keeps its own calendar, goes to its own disconnected addre
   assert.deepEqual(disconnected.moments.map((each) => each.told),
     [`show ${dayTitle}: Disconnected · Read-only`, showReconnecting, "go to /wall/calendar?view=day&date=2027-06-14"]);
 });
+
+// #132: the week view keeps itself, drops to its own disconnected page and returns to itself, as every calendar view does.
+
+test("a live week view keeps its own calendar, goes to its own disconnected address when the connection is lost, and reconnects to its own live address", async () => {
+  const weekHtml = "<div class=\"week-view\" data-lanes=\"0\"><ol class=\"week\"><li><h2><time datetime=\"2027-06-13\">Sunday, June 13</time></h2></li></ol></div>";
+  const weekShown = { kind: "week", date: "2027-06-16" } as const;
+  const weekTitle = "June 13 – 19, 2027";
+  const live = wallDisplay();
+  const { moments, moment, network } = live.openMonthView({ shows: weekShown, title: weekTitle, calendarHtml: weekHtml });
+  await settled();
+
+  const [revealed] = moment("reveal");
+  assert.deepEqual([revealed.kept?.view, revealed.kept?.date, revealed.kept?.month, revealed.kept?.calendarHtml], ["week", "2027-06-16", undefined, weekHtml]);
+  assert.equal(network.requests[0].url, "/wall/snapshot?view=week&date=2027-06-16");
+  network.requests[0].fail();
+  await settled();
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "go to /wall/calendar?disconnected=1&view=week&date=2027-06-16"]);
+
+  const display = wallDisplay();
+  const reply = { version: 1, title: weekTitle, view: "week", date: "2027-06-16", calendarHtml: weekHtml, refreshedAt: noon - 5_000, expiresAt: noon - 5_000 + day, canEdit: true, revision: "revision-1" };
+  assert.equal(await display.snapshots.keep(reply, noon - 6_000), true);
+  const disconnected = display.openDisconnectedPage(weekShown);
+  await settled();
+  assert.deepEqual(disconnected.moments.map((each) => each.told), [`show ${weekTitle}: Disconnected · Read-only`]);
+
+  disconnected.network.requests[0].reply(200);
+  await settled();
+
+  assert.deepEqual(disconnected.moments.map((each) => each.told),
+    [`show ${weekTitle}: Disconnected · Read-only`, showReconnecting, "go to /wall/calendar?view=week&date=2027-06-16"]);
+});

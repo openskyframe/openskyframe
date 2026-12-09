@@ -225,6 +225,8 @@ test("a wall page's only scripts are the wall script, inline on a calendar view 
     "series-review": wallScriptAtItsAddress,
     "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-review-after-wrong-password": wallScriptAtItsAddress,
+    "week-view": ["<script>"],
+    "week-view-busy-only": ["<script>"],
   });
 });
 

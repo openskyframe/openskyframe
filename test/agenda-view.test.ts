@@ -199,17 +199,20 @@ test("the month view and the agenda each carry the view selector, with the open 
   // The household date is January 4, 2027.
   assert.deepEqual(await selector("/wall/calendar"), [
     { name: "Month", href: "/wall/calendar?month=2027-01", current: true },
+    { name: "Week", href: "/wall/calendar?view=week&date=2027-01-04", current: false },
     { name: "Day", href: "/wall/calendar?view=day&date=2027-01-04", current: false },
     { name: "Agenda", href: "/wall/calendar?view=agenda&date=2027-01-04", current: false },
   ]);
   assert.deepEqual(await selector("/wall/calendar?month=2027-06"), [
     { name: "Month", href: "/wall/calendar?month=2027-06", current: true },
+    { name: "Week", href: "/wall/calendar?view=week&date=2027-06-01", current: false },
     { name: "Day", href: "/wall/calendar?view=day&date=2027-06-01", current: false },
     { name: "Agenda", href: "/wall/calendar?view=agenda&date=2027-06-01", current: false },
   ]);
   // An agenda that contains today opens today's month, even when it starts in another; one that does not, its first date's.
   assert.deepEqual(await selector("/wall/calendar?view=agenda&date=2026-12-20"), [
     { name: "Month", href: "/wall/calendar?month=2027-01", current: false },
+    { name: "Week", href: "/wall/calendar?view=week&date=2027-01-04", current: false },
     { name: "Day", href: "/wall/calendar?view=day&date=2027-01-04", current: false },
     { name: "Agenda", href: "/wall/calendar?view=agenda&date=2026-12-20", current: true },
   ]);

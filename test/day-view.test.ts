@@ -231,14 +231,16 @@ test("Previous day and Next day lead across a month and a year boundary, Today l
 test("Day is in the selector of every view; from a month not containing today it carries the first of the month, and from a day the selector opens the month containing it and the agenda from it", async (t) => {
   const household = await seriesHousehold(t);
   const selector = async (address: string) => selectorOf(await (await household.send(address, household.wall)).text());
+  const day = async (address: string) => (await selector(address)).find(({ name }) => name === "Day");
 
   // The household date is January 4, 2027.
-  assert.deepEqual((await selector("/wall/calendar"))[1], { name: "Day", href: "/wall/calendar?view=day&date=2027-01-04", current: false });
-  assert.deepEqual((await selector("/wall/calendar?month=2027-06"))[1], { name: "Day", href: "/wall/calendar?view=day&date=2027-06-01", current: false });
-  assert.deepEqual((await selector("/wall/calendar?view=agenda&date=2026-12-20"))[1], { name: "Day", href: "/wall/calendar?view=day&date=2027-01-04", current: false });
-  assert.deepEqual((await selector("/wall/calendar?view=agenda&date=2027-06-20"))[1], { name: "Day", href: "/wall/calendar?view=day&date=2027-06-20", current: false });
+  assert.deepEqual(await day("/wall/calendar"), { name: "Day", href: "/wall/calendar?view=day&date=2027-01-04", current: false });
+  assert.deepEqual(await day("/wall/calendar?month=2027-06"), { name: "Day", href: "/wall/calendar?view=day&date=2027-06-01", current: false });
+  assert.deepEqual(await day("/wall/calendar?view=agenda&date=2026-12-20"), { name: "Day", href: "/wall/calendar?view=day&date=2027-01-04", current: false });
+  assert.deepEqual(await day("/wall/calendar?view=agenda&date=2027-06-20"), { name: "Day", href: "/wall/calendar?view=day&date=2027-06-20", current: false });
   assert.deepEqual(await selector("/wall/calendar?view=day&date=2027-06-20"), [
     { name: "Month", href: "/wall/calendar?month=2027-06", current: false },
+    { name: "Week", href: "/wall/calendar?view=week&date=2027-06-20", current: false },
     { name: "Day", href: "/wall/calendar?view=day&date=2027-06-20", current: true },
     { name: "Agenda", href: "/wall/calendar?view=agenda&date=2027-06-20", current: false },
   ]);
