@@ -17,8 +17,8 @@ import {
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
-import { backupPaths, backupsSection, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
-import { backupPublicKey, generateRecoveryKey } from "./backup-archive.ts";
+import { backupPaths, backupsSection, recoveryKeyCheckPage, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
+import { backupPublicKey, generateRecoveryKey, MalformedKey } from "./backup-archive.ts";
 import { backUp, defaultBackupDestination, keyFingerprint } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { lockDataDirectory } from "./directory-lock.ts";
@@ -34,6 +34,7 @@ import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
+import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
 
@@ -355,6 +356,27 @@ export function openAdministration({
     return administrationPage(household, {}, run.reason === "not-set-up" ? 409 : 500);
   }
 
+  /**
+   * Checks the recovery key typed in against the backup archives held, and records the check's time and outcome and
+   * nothing else. The key is held only for this request: it is in no reply, no error and no stored row.
+   */
+  async function checkTypedRecoveryKey(request: Request, household: { timezone: string }) {
+    let check;
+    try {
+      check = await checkRecoveryKey({
+        recoveryKey: new URLSearchParams(await request.text()).get("recoveryKey") ?? "",
+        archives: store.backups.archives(), destination: backupDestination, directory,
+      });
+    } catch (error) {
+      if (!(error instanceof MalformedKey)) throw error;
+      return html(recoveryKeyCheckPage(household.timezone, {
+        error: "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1. Nothing was checked.",
+      }), 400);
+    }
+    store.recoveryKeyChecks.record(Date.now(), check.outcome);
+    return html(recoveryKeyCheckPage(household.timezone, { check }));
+  }
+
   async function manageBackups(request: Request, path: string) {
     const household = store.household();
     const session = sessionOf(request);
@@ -362,6 +384,7 @@ export function openAdministration({
     if (store.writesPaused()) return pausedAdministration(household);
     if (path === backupPaths.recoveryKey) return showRecoveryKey(session);
     if (path === backupPaths.confirmRecoveryKey) return confirmRecoveryKey(request, session);
+    if (path === backupPaths.checkRecoveryKey) return checkTypedRecoveryKey(request, household);
     return backUpNow(household);
   }
 

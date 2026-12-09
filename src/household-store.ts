@@ -9,6 +9,7 @@ import type { Period } from "./event-timing.ts";
 import {
   nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
 } from "./native-calendar.ts";
+import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 
 interface Household {
@@ -33,6 +34,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...nativeCalendarTables,
   ...backupTables,
   ...updateTables,
+  ...recoveryKeyCheckTables,
 ];
 
 /**
@@ -91,6 +93,7 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
     const nativeCalendar = prepareNativeCalendar(database);
     const backups = prepareBackups(database);
     const updates = prepareUpdateRecords(database);
+    const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -141,6 +144,7 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
       nativeCalendar,
       backups,
       updates,
+      recoveryKeyChecks,
       /**
        * Whether writes are paused: true while the update hold of an update under way is in the data directory.
        * Every request that would change stored data asks it, and so does background work before it writes. It is
