@@ -7,21 +7,9 @@ import type { TestContext } from "node:test";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
 
-export function testCertificates(directory: string, serverHost = "127.0.0.1") {
-  const openssl = (...args: string[]) => execFileSync("openssl", args, { cwd: directory, stdio: "ignore" });
-  openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=OpenSkyframe Browser Test CA",
-    "-keyout", "ca.key", "-out", "ca.pem", "-addext", "basicConstraints=critical,CA:TRUE",
-    "-addext", "keyUsage=critical,keyCertSign,cRLSign");
-  openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=OpenSkyframe browser test",
-    "-keyout", "server.key", "-out", "server.csr");
-  writeFileSync(join(directory, "server.ext"), `subjectAltName=IP:${serverHost}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n`);
-  openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
-    "-days", "1", "-extfile", "server.ext", "-out", "server.pem");
-  execFileSync("openssl", ["verify", "-CAfile", "ca.pem", "-verify_ip", serverHost, "server.pem"], {
-    cwd: directory, stdio: ["ignore", "ignore", "inherit"],
-  });
-  return { certPath: join(directory, "server.pem"), keyPath: join(directory, "server.key"), caPath: join(directory, "ca.pem") };
-}
+import { testCertificates } from "../test-certificates.ts";
+
+export { testCertificates };
 
 export function launchTrustedFirefox(profile: string, caPath: string) {
   mkdirSync(profile, { recursive: true });

@@ -40,6 +40,18 @@ On the administrator's browser, open the HTTPS URL printed on the server console
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 
+### Check that the server is working
+
+The server answers `/health` without a sign-in, with its version, the schema version of the household database, whether it accepts changes, and the state of backups. The reply holds no household data. To ask from the server's own shell, run the health command with the same environment variables as the server:
+
+```bash
+node src/command.ts health
+```
+
+It needs no browser and no certificate setup: it accepts exactly the certificate in `OPENSKYFRAME_TLS_CERT`. It waits up to 10 seconds for the server to answer (`--wait <seconds>` changes that), and exits with status 0 when the server is working and a non-zero status with a one-line reason otherwise. `--expect-version <version>` and `--expect-schema-version <number>` also require the server to report that version. The signed-in **Household administration** page shows the running version.
+
+A running server holds its data directory. A second server started on the same directory stops with "A server is already using this data directory."
+
 ## Deploy a hosted preview with Coolify
 
 Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can build the application from `src/`. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
@@ -90,7 +102,7 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs the typecheck and the application tests; `npm ci` enables a pre-commit hook (`.githooks/pre-commit`) that runs the same command. `npm run check` and `npm run test:browser` each stop themselves with GNU `timeout` (coreutils), which must be on the `PATH`; a run that reaches its limit exits with status 124.
+`npm run check` runs the typecheck and the application tests; `npm ci` enables a pre-commit hook (`.githooks/pre-commit`) that runs the same command. `npm run check` and `npm run test:browser` each stop themselves with GNU `timeout` (coreutils), which must be on the `PATH`; a run that reaches its limit exits with status 124. The application tests of the health command start a server on a local TCP listener and use OpenSSL to issue its certificate from a temporary CA.
 
 The wall pages and snapshot replies are recorded under `test/recorded/` and compared byte for byte with what the server renders, apart from inline script and style text. After changing wall page markup on purpose, record them again and review the diff:
 
