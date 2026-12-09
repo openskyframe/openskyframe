@@ -18,6 +18,8 @@ interface ServerOptions {
   buildIdentity?: string;
   /** The migrations this build of the server holds. A test brings its own to stand in for a later build. */
   migrations?: readonly Migration[];
+  /** The version this build reports. A test brings its own to stand in for another build. */
+  version?: string;
 }
 
 const maxFormBytes = 8 * 1024;
@@ -68,7 +70,7 @@ export async function startAdministrationServer(options: ServerOptions) {
     const origin = parsed.origin;
     const application = openAdministration({
       directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
-      backupScheduleTimer: systemBackupScheduleTimer,
+      version: options.version, backupScheduleTimer: systemBackupScheduleTimer,
     });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {

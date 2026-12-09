@@ -59,7 +59,7 @@ let certificates: ReturnType<typeof testCertificates> | undefined;
  * The certificate of the servers these tests start, made once when the first is started and removed when the test
  * run ends: a hook registered from inside a test would run when that test ends.
  */
-function serverCertificates() {
+export function serverCertificates() {
   if (!certificates) {
     const directory = mkdtempSync(join(tmpdir(), "openskyframe-update-certificates-"));
     process.once("exit", () => rmSync(directory, { recursive: true, force: true }));
@@ -69,14 +69,16 @@ function serverCertificates() {
 }
 
 /**
- * A server started on a data directory with the migrations of the build it stands in for, and requests to it over
- * HTTPS. The settings it was started with are given as the commands read them from their environment. The
- * administrator does not sign in to it: the recorded password hash is checked at the cost it was made with, which
- * only the handler opened by `opened` is given.
+ * A server started on a data directory with the migrations and the version of the build it stands in for, and
+ * requests to it over HTTPS. The settings it was started with are given as the commands read them from their
+ * environment. The administrator does not sign in to it: the recorded password hash is checked at the cost it was
+ * made with, which only the handler opened by `opened` is given.
  */
-export async function served(t: TestContext, directory: string, { migrations }: { migrations?: readonly Migration[] } = {}) {
+export async function served(
+  t: TestContext, directory: string, { migrations, version }: { migrations?: readonly Migration[]; version?: string } = {},
+) {
   const { certPath, keyPath, caPath } = serverCertificates();
-  const server = await startAdministrationServer({ directory, host, port: 0, certPath, keyPath, migrations });
+  const server = await startAdministrationServer({ directory, host, port: 0, certPath, keyPath, migrations, version });
   let closed: Promise<void> | undefined;
   const close = () => (closed ??= server.close());
   t.after(close);
@@ -154,4 +156,18 @@ export async function acceptsAnEvent(household: Requests, title = "Swimming") {
   }, recordedWall);
   const june = await (await household.send("/wall/calendar?month=2027-06", recordedWall)).text();
   return saved.status === 303 && june.includes(title);
+}
+
+/**
+ * What the paired wall display is served of the months that hold the recorded household's events, but for the time
+ * each page was made.
+ */
+export async function wallMonths(household: Requests) {
+  const months = [];
+  for (const month of ["2027-05", "2027-06"]) {
+    const reply = await household.send(`/wall/calendar?month=${month}`, recordedWall);
+    assert.equal(reply.status, 200, `Expected the paired wall display to be served ${month}`);
+    months.push((await reply.text()).replace(/ data-refreshed-at="\d+"/, ""));
+  }
+  return months;
 }
