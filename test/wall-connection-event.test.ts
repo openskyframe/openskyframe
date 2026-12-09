@@ -115,7 +115,7 @@ const deletionOf = (revision: string) => "month=2027-06&revision=" + revision + 
 /** A delete confirmation with nothing in the way: the reviewed event shown, the button enabled and reading "Delete event". */
 const deletingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
-  showsDraft: true, showsCurrentEvent: true, error: "",
+  showsDraft: true, showsCurrentEvent: true, error: "", subjectReplacedBy: "",
 };
 const connectionLost: FormState = {
   ...deletingAllowed, message: "Calendar connection lost. Deleting is unavailable.", canSubmit: false, showsCurrentEvent: false,

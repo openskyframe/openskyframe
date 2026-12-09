@@ -34,6 +34,14 @@ export const wallListItemMoveDownPath = wallListItemsPath + "/move-down";
 export const wallListItemRemovePath = wallListItemsPath + "/remove";
 /** The confirmation that removes every checked item of a list, which the confirmation is posted to. */
 export const wallListRemoveCheckedPath = wallListsPath + "/remove-checked";
+/**
+ * The lists reply (lists-reply.ts): the revision of what the index or a list's page shows, which an open one of them
+ * asks for to learn whether what it shows has changed, and asked with the content parameter, what it shows. Asked
+ * with the list's query parameter, it is about that list's page; without it, about the index.
+ */
+export const wallListsReplyPath = wallListsPath + "/reply";
+/** The query parameter of the lists reply that asks for what the page shows beside its revision. */
+export const contentParameter = "content";
 /** The query parameter of a list's page that names the list, and of an item's form that names the item. */
 export const listParameter = "list";
 export const itemParameter = "item";
@@ -41,6 +49,15 @@ export const itemParameter = "item";
 /** The page of one shared list. */
 export function wallListUrl(id: string) {
   return wallListPath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+
+/** The lists reply about one list's page, or about the index when no list is named, with or without what it shows. */
+export function wallListsReplyUrl(id: string | undefined, withContent = false) {
+  const query = new URLSearchParams({
+    ...(id === undefined ? {} : { [listParameter]: id }),
+    ...(withContent ? { [contentParameter]: "1" } : {}),
+  });
+  return String(query) === "" ? wallListsReplyPath : wallListsReplyPath + "?" + query;
 }
 
 /** The form that renames a shared list. */
@@ -66,9 +83,13 @@ export function wallCalendarUrl(month: string) {
 /** How the calendar's address says that the disconnected calendar page is wanted, whether or not the server answers. */
 export const disconnectedCalendarMark = { parameter: "disconnected", value: "1" };
 
-/** The disconnected calendar page for one month (YYYY-MM). */
-export function disconnectedCalendarUrl(month: string) {
-  return wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value + "&month=" + month;
+/**
+ * The disconnected calendar page for one month (YYYY-MM). Without a month, the page shows the month of the snapshot
+ * the wall display keeps.
+ */
+export function disconnectedCalendarUrl(month?: string) {
+  const address = wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value;
+  return month === undefined ? address : address + "&month=" + month;
 }
 
 /**

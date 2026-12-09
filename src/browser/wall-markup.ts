@@ -40,6 +40,16 @@ export const wallHooks = {
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
 
+  // The lists forms with a draft: create a list, add an item, rename a list and edit an item. The form: its value is
+  // what its messages call what it changes ("List", "Item"). They share the status line, the error line and the
+  // panel of what is reviewed with the calendar's forms.
+  storedForm: "data-stored-form",
+  // On the form of the index or of a list's page: the revision of what the page shows, as the lists reply gives it.
+  listsRevision: "data-lists-revision",
+  // An element that shows a list, or the lists, beside a form's draft: replaced by "Unavailable while disconnected"
+  // while the server is lost, and asked for afresh when it answers again.
+  storedContent: "data-stored-content",
+
   // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
   // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
   region: "data-region",
@@ -131,10 +141,11 @@ export const seriesFormFields = {
 } as const;
 
 /**
- * The form fields of the lists pages, which only the server reads so far: the list a form is about, hidden; the item
- * a one-press action or an item's form is about, hidden; the request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
+ * The form fields of the lists pages: the list a form is about, hidden, which the wall scripts read on a list's page
+ * to ask the lists reply about it; the item a one-press action or an item's form is about, hidden; the request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
  * form store nothing more; the revision of the list that a rename or item form was rendered from, hidden, which is
- * the calendar forms' field of that name; a list's name; and an item's text.
+ * the calendar forms' field of that name; a list's name; and an item's text, which the wall scripts read to tell
+ * whether a draft is in progress.
  */
 export const listFormFields = {
   list: "list",

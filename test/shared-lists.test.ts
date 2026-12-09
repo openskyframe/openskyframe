@@ -127,7 +127,7 @@ function fieldValue(page: string, name: string) {
 }
 
 function errorOf(page: string) {
-  return page.match(/<p class="error" role="alert">([^<]*)<\/p>/)?.[1];
+  return page.match(/<p class="error" role="alert"(?: data-mutation-error)?>([^<]*)<\/p>/)?.[1];
 }
 
 test("Lists from a paired wall display is the index, which says there are no lists when there are none", async (t) => {

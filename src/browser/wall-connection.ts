@@ -8,6 +8,7 @@
 // The behaviour of each kind of view is in the wall-connection-*.ts file named after it, and what the live pages
 // share is in wall-connection-live-page.ts.
 import { snapshotStore } from "./calendar-snapshot.ts";
+import type { ListsContent } from "./lists-reply.ts";
 import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
@@ -127,6 +128,14 @@ export type StoredFormSubject = {
   about: "stored";
   /** What its messages call it at the start of a sentence: "List", "Item". */
   name: string;
+  /**
+   * On the index and a list's page, whose form creates a list or adds an item around what the page shows: the list
+   * the page is about (undefined on the index) and the revision of what it shows, as the lists reply gives it. Such a
+   * form adds something new, so the browser sends it once the server answers, as it sends the calendar's add form.
+   * With no draft in progress the page is replaced when what it shows has changed, and leaves for the disconnected
+   * calendar when the server is lost. Undefined on a form of its own, which the module sends.
+   */
+  page?: { list: string | undefined; revision: string };
 };
 
 /** An open form, as the server rendered it, and what only a form can do. */
@@ -142,6 +151,11 @@ export type FormView = {
    * as a wrong administrator password on a form the browser sends. Empty when it rendered none.
    */
   renderedError: string;
+  /**
+   * Whether the server rendered the current panel with something in it, as it does on a form refused because what
+   * it changes changed, and on the delete confirmation.
+   */
+  renderedCurrent: boolean;
   /** Shows the form in this state. The draft's fields are never touched. */
   show(state: FormState): void;
   /**
@@ -160,6 +174,13 @@ export type FormView = {
    * reply, to a change or to a request for the current event. Whether the panel is shown is left to the module.
    */
   putCurrentEvent(current: { html: string; revision: string }): void;
+  /** Whether the household has typed a draft: a field it types into holds more than white space. */
+  hasDraft(): boolean;
+  /**
+   * Puts what the page shows around the form, its draft aside, as the lists reply gives it now: each part of the page
+   * by its name, and the tab's title. Only a form on the index or a list's page is told this.
+   */
+  putPage(content: ListsContent): void;
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
   /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
@@ -183,6 +204,12 @@ export type FormState = {
   showsCurrentEvent: boolean;
   /** The error line: what the server said when it refused the form's last change. Empty shows none. */
   error: string;
+  /**
+   * What the page shows in place of everything of the form's subject other than the draft: what the page shows
+   * around the form and the current panel. Empty shows the subject. Only a form about something else the server
+   * stores is ever shown with words here.
+   */
+  subjectReplacedBy: string;
 };
 
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */

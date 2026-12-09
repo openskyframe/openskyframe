@@ -1,6 +1,7 @@
 // In-memory adapters for the wall display's connection module: a wall display that exists only in a test.
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
+import type { ListsContent } from "./lists-reply.ts";
 import type {
   DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, MonthView, WallClock, WallNetwork,
   WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
@@ -181,14 +182,19 @@ export function inMemoryNetwork(
 
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
- * "show <title>: <message>" on the disconnected calendar page, and "show form", "put current event" and
- * "submit natively" on a form.
+ * "show <title>: <message>" on the disconnected calendar page, and "show form", "put current event", "put page"
+ * and "submit natively" on a form.
  */
 export type PageInstruction = string;
 
-/** A form as the server rendered it. Without `renderedError` it rendered no error line. */
+/**
+ * A form as the server rendered it. Without `renderedError` it rendered no error line, and without `renderedCurrent`
+ * an empty current panel. `currentEvent` is what that panel holds as rendered, and `pageContent` what the page
+ * shows around the form as rendered, on the index or a list's page.
+ */
 type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
-  & Partial<Pick<FormView, "renderedError">>;
+  & Partial<Pick<FormView, "renderedError" | "renderedCurrent">>
+  & { currentEvent?: string; pageContent?: ListsContent };
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
@@ -227,7 +233,11 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     revision: rendered?.kind === "form" && (rendered.subject.about === "stored" || rendered.subject.event !== undefined)
       ? "revision-1" : undefined,
     /** What the "Current event" panel holds, shown or not. */
-    currentEvent: undefined as string | undefined,
+    currentEvent: rendered?.kind === "form" ? rendered.currentEvent : undefined,
+    /** On the index or a list's page: what the page holds around the form, shown or not. */
+    pageContent: rendered?.kind === "form" ? rendered.pageContent : undefined,
+    /** What the page was told to put around the form, oldest first. */
+    pagesPut: [] as ListsContent[],
     /** The state the page was last told to show. Undefined while it shows what the server rendered. */
     shown: undefined as FormState | undefined,
     /** How many times the browser sent the form its own way. */
@@ -239,10 +249,11 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     reads: [] as string[],
   };
 
-  function formView(view: RenderedForm): FormView {
+  function formView({ currentEvent: _current, pageContent: _content, ...view }: RenderedForm): FormView {
     return {
       ...view,
       renderedError: view.renderedError ?? "",
+      renderedCurrent: view.renderedCurrent ?? false,
       show(state) { form.shown = state; tell("show form"); },
       revision() {
         form.reads.push("revision");
@@ -269,6 +280,12 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
         form.currentEvent = html;
         form.revision = revision;
         tell("put current event");
+      },
+      hasDraft: () => Object.values(form.fields).some((value) => value.trim() !== ""),
+      putPage(content) {
+        form.pageContent = content;
+        form.pagesPut.push(content);
+        tell("put page");
       },
       onSubmit(listener) { submitListeners.push(listener); },
       submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
@@ -303,6 +320,25 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     pressSubmit() {
       if (submitListeners.length === 0) form.nativeSubmissions++;
       for (const listener of submitListeners) listener();
+    },
+    /**
+     * What the household sees of the form's page now, as the browser adapter draws it: the draft's fields, the page
+     * around the form and the current panel, each replaced by what the form state says while it says so, and the
+     * status line. A panel or a page content that is not shown is undefined.
+     */
+    seen() {
+      const shown = form.shown;
+      const replaced = shown?.subjectReplacedBy || undefined;
+      const panelShown = (shown?.showsCurrentEvent ?? true) && form.currentEvent !== undefined;
+      return {
+        fields: { ...form.fields },
+        pageContent: form.pageContent === undefined ? undefined
+          : replaced === undefined ? form.pageContent
+          : { title: replaced, parts: Object.fromEntries(Object.keys(form.pageContent.parts).map((name) => [name, replaced])) },
+        currentEvent: panelShown ? replaced ?? form.currentEvent : undefined,
+        message: shown?.message ?? "",
+        canSubmit: shown?.canSubmit ?? true,
+      };
     },
     /** Every instruction so far, oldest first. */
     instructions,
