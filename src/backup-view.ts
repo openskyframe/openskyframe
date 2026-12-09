@@ -30,7 +30,8 @@ function size(bytes: number) {
   return `${value.toFixed(1)} ${units[unit]}`;
 }
 
-function time(at: number, timezone: string) {
+/** A moment as administration shows it, in the household timezone. */
+export function time(at: number, timezone: string) {
   const shown = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(at);
   return `<time datetime="${new Date(at).toISOString()}">${escapeHtml(shown)}</time>`;
 }

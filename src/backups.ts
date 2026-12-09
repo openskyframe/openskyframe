@@ -29,6 +29,11 @@ export const backupCredentials: readonly CredentialDeclaration[] = [
   { table: "backup_public_key", column: "public_key", kind: "setting-to-keep" },
 ];
 
+/** The default backup destination: a directory inside the data directory. */
+export function defaultBackupDestination(directory: string) {
+  return join(directory, "backups");
+}
+
 /** A short fingerprint of a backup public key, which tells the recovery key that opens an archive from another. */
 export function keyFingerprint(publicKey: string) {
   return createHash("sha256").update(publicKey).digest("hex").slice(0, 16).match(/.{4}/g)!.join("-");

@@ -6,6 +6,7 @@ import type { CredentialDeclaration } from "./credential-registry.ts";
 import { displayPairingCredentials, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import type { Period } from "./event-timing.ts";
+import { prepareUpdateRecords, updateHeld } from "./updates.ts";
 import { prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent } from "./native-calendar.ts";
 
 interface Household {
@@ -73,10 +74,12 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
     `);
     const readSchemaVersion = database.prepare("PRAGMA user_version");
     const quickCheck = database.prepare("PRAGMA quick_check(1)");
+    const integrityCheck = database.prepare("PRAGMA integrity_check(1)");
 
     const displays = prepareDisplayPairing(database);
     const nativeCalendar = prepareNativeCalendar(database);
     const backups = prepareBackups(database);
+    const updates = prepareUpdateRecords(database);
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -126,6 +129,19 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
       displays,
       nativeCalendar,
       backups,
+      updates,
+      /**
+       * Whether writes are paused: true while the update hold of an update under way is in the data directory.
+       * Every request that would change stored data asks it, and so does background work before it writes. It is
+       * asked each time, so the hold's removal is seen on the next write without a restart.
+       */
+      writesPaused() {
+        return updateHeld(directory);
+      },
+      /** Whether the household database passes its full integrity check. */
+      passesIntegrityCheck() {
+        return integrityCheck.get()?.integrity_check === "ok";
+      },
       /**
        * Copies the household database to a file with the online backup facility, through this connection: household
        * writes go on while it runs, and the copy holds what was committed when it ends.

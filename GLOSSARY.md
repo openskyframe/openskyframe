@@ -121,3 +121,15 @@ _Avoid_: Backup password, passphrase, encryption key
 **Backup destination**
 The directory, on the server or on a mounted drive or share, where **Backup archives** are written.
 _Avoid_: Backup location, target
+
+**Pre-update backup**
+The **Backup archive** that must be written successfully before an update changes anything.
+_Avoid_: Safety backup
+
+**Rollback copy**
+The temporary, access-restricted, unencrypted copy of the household database kept on the server during an update so that the previous version can be put back.
+_Avoid_: Backup (it is not a **Backup archive**), snapshot
+
+**Write pause**
+The period during an update in which the server refuses every change to stored data.
+_Avoid_: Maintenance mode, read-only mode, lockout

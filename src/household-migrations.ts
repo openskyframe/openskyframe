@@ -181,6 +181,38 @@ function backups(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 3: the records of updates. Each says how an update ended, with the version and schema version it
+ * left: not started, with the reason from a fixed list (and the backup run's own reason when the pre-update backup
+ * failed), completed, or rolled back with its reason. An update under way is not recorded here but in the update
+ * hold, a file in the data directory, because rolling back replaces this database.
+ */
+function updates(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE update_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      outcome TEXT NOT NULL CHECK (outcome IN ('not-started', 'completed', 'rolled-back')),
+      from_version TEXT NOT NULL,
+      from_schema_version INTEGER NOT NULL,
+      to_version TEXT,
+      to_schema_version INTEGER,
+      held_at INTEGER,
+      recorded_at INTEGER NOT NULL,
+      reason TEXT,
+      backup_failure_reason TEXT CHECK (backup_failure_reason IN (
+        'not-set-up', 'destination-unavailable', 'destination-not-confirmed', 'destination-not-writable',
+        'copy-failed-integrity-check', 'archive-not-verified', 'interrupted'
+      )),
+      CHECK ((outcome = 'completed') = (reason IS NULL)),
+      CHECK (outcome <> 'not-started' OR reason IN (
+        'not-enough-free-space', 'database-failed-integrity-check', 'pre-update-backup-failed', 'rollback-copy-not-written',
+        'hold-not-written'
+      )),
+      CHECK ((reason IS 'pre-update-backup-failed') = (backup_failure_reason IS NOT NULL))
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -188,6 +220,7 @@ function backups(database: DatabaseSync) {
 export const householdMigrations: readonly Migration[] = [
   { number: 1, name: "baseline", change: baseline },
   { number: 2, name: "backups", change: backups },
+  { number: 3, name: "updates", change: updates },
 ];
 
 function headerField(database: DatabaseSync, field: "application_id" | "user_version" | "foreign_keys") {
