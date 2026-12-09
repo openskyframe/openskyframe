@@ -78,6 +78,11 @@ export function inMemoryClock(startingAt: number) {
     waiting: () => timers.length,
     /** Someone, or a time server, sets the display's clock back. No time passes and no timer moves. */
     setBack(duration: number) { setBackBy += duration; },
+    /**
+     * The clock as another page of the same display reads it: the same time passes and the same timers run, and it
+     * reads `duration` earlier, as the clocks of two pages of one browser can differ by a millisecond.
+     */
+    readingBehind(duration: number): WallClock { return { ...clock, now: () => clock.now() - duration }; },
   };
 }
 

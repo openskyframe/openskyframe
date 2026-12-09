@@ -3,15 +3,13 @@
 // back to a live page.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { calendarMonthPattern } from "./calendar-month.ts";
-import { invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
+import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
 import { wallCalendarPath, wallCalendarUrl, wallPairingPath, wallPairingStatusPath } from "./wall-addresses.ts";
 import { retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
 
 const longestWaitBetweenExpiryChecks = 60_000;
-// The wall display's clock may fall this far behind the time that has passed before it counts as set back.
-const clockTolerance = 1000;
 const checkingAccess = "Checking calendar access\u2026";
 
 /** A screen of the page before it is said whether "Try again" can be pressed: one predicate says that for all of them. */
@@ -121,7 +119,7 @@ export function connectDisconnectedView(
     }
     // Records this look, so that a clock later found reading earlier than it is known to have been set back.
     try {
-      storage.setItem(snapshotKey, JSON.stringify({ ...snapshot, checkedAt: now }));
+      snapshots.checked(snapshot, now);
     } catch {
       showConnectionLoss();
       return;

@@ -6,6 +6,12 @@ export const snapshotKey = "openskyframe.disconnectedCalendar";
 export const invalidationKey = snapshotKey + ".invalidatedAt";
 const disconnectedKey = snapshotKey + ".disconnected";
 export const snapshotLifetime = 24 * 60 * 60 * 1000;
+/**
+ * How far the wall display's clock may read behind what is known of it before it counts as set back: behind the last
+ * check of the snapshot, or behind the time that has passed on the disconnected calendar page. Two pages of one
+ * display can read clocks a millisecond apart, so a check must not take the other page's for a clock set back.
+ */
+export const clockTolerance = 1000;
 
 export type CalendarSnapshot = {
   version: 1;
@@ -65,11 +71,24 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     return undefined;
   }
 
+  /** A clock that was set back would keep the snapshot past its 24 hours. */
+  function clockWentBack(time: number, snapshot: KeptSnapshot) {
+    return time + clockTolerance < snapshot.checkedAt;
+  }
+
+  /**
+   * Records a look at the snapshot at `time`. The latest look stays on record when this clock reads a little
+   * behind it, so that a clock set back a little at a time is still found out.
+   */
+  function checked(snapshot: KeptSnapshot, time: number) {
+    storage.setItem(snapshotKey, JSON.stringify({ ...snapshot, checkedAt: Math.max(time, snapshot.checkedAt) }));
+  }
+
   /** The kept snapshot, while the wall display's clock says it may still be shown. */
   function read() {
     const snapshot = lastKept();
     const time = now();
-    return snapshot && time >= snapshot.checkedAt && time - snapshot.requestedAt < snapshotLifetime ? snapshot : undefined;
+    return snapshot && !clockWentBack(time, snapshot) && time - snapshot.requestedAt < snapshotLifetime ? snapshot : undefined;
   }
 
   function clear() {
@@ -109,7 +128,7 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
       try {
         if (requestedAt <= invalidatedAt()) return false;
         const previous = lastKept();
-        if (previous && time < previous.checkedAt) {
+        if (previous && clockWentBack(time, previous)) {
           clear();
           return false;
         }
@@ -123,14 +142,15 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
 
         // The server's clock labels the refresh. The browser measures its lifetime from request start.
         const { version, title, month, calendarHtml, refreshedAt, expiresAt } = snapshot;
-        const kept: KeptSnapshot = { version, title, month, calendarHtml, refreshedAt, expiresAt, requestedAt, checkedAt: time };
+        const checkedAt = Math.max(time, previous?.checkedAt ?? time);
+        const kept: KeptSnapshot = { version, title, month, calendarHtml, refreshedAt, expiresAt, requestedAt, checkedAt };
         storage.setItem(snapshotKey, JSON.stringify(kept));
       } catch { /* The live calendar remains usable if snapshots cannot be stored. */ }
       return true;
     });
   }
 
-  return { keep, read, lastKept, clear, clearDisconnected, markDisconnected, wasDisconnected, withLock };
+  return { keep, read, checked, lastKept, clear, clearDisconnected, markDisconnected, wasDisconnected, withLock };
 }
 
 /** The disconnected calendar snapshot as one wall display keeps it. */
