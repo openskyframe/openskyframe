@@ -114,19 +114,7 @@ _Avoid_: Sort order, priority
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.
 
 **Sync conflict**
-A change to a **Google calendar** that overlaps a **Shared list**
-A named list of items that the **Household** keeps together at the **Wall display**.
-_Avoid_: Grocery list or to-do list as kinds; checklist, which FEATURES uses for routines, and those are ordinary chores in v0.1
-
-**List item**
-One entry of a **Shared list**, with a text, a place in the list's **Manual order**, and a checked or unchecked state.
-_Avoid_: Task, which belongs to chores; entry, which belongs to meals
-
-**Manual order**
-The order the **Household** has given the items of a **Shared list**, which checking an item leaves untouched.
-_Avoid_: Sort order, priority
-
-**Pending calendar edit** to the same **Event** or **Series** and requires an **Administrator** to choose how to proceed.
+A change to a **Google calendar** that overlaps a **Pending calendar edit** to the same **Event** or **Series** and requires an **Administrator** to choose how to proceed.
 
 **Chore definition**
 A chore's description, assignment, and schedule.
