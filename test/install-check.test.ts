@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { startAdministrationServer } from "../src/server.ts";
-import { containerAdapter, InstallCheckFailure, runInstallCheck, type InstallationAdapter } from "./install-check.ts";
+import {
+  containerAdapter, firefoxWallDisplay, InstallCheckFailure, installCheckFlows, installCheckFlowsFor, packagedClientFlows,
+  readInstallCheckArguments, runInstallCheck, type InstallationAdapter,
+} from "./install-check.ts";
 import { testCertificates } from "./test-certificates.ts";
 
 const run = promisify(execFile);
@@ -122,4 +125,17 @@ test("the container adapter's start fails when the started container reports its
   const { docker } = recordingDocker("starting", "unhealthy");
   await assert.rejects(containerAdapter("openskyframe", undefined, { docker, pause: async () => {} }).start(),
     /service openskyframe of Compose project openskyframe is unhealthy after starting/);
+});
+
+test("with --packaged-client the wall display is the packaged client, which the check restarts with the server stopped and again with it running", () => {
+  const base = ["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "container", "--compose-project", "openskyframe"];
+  assert.equal(readInstallCheckArguments(base)?.wallDisplay, firefoxWallDisplay);
+  const asked = readInstallCheckArguments([...base, "--packaged-client", "/usr/bin/openskyframe-client"]);
+  assert.equal(asked?.wallDisplay.packagedClient, true);
+  const flows = installCheckFlowsFor({ packagedClient: true });
+  assert.deepEqual(flows.filter((flow) => !(installCheckFlows as readonly string[]).includes(flow)), Object.values(packagedClientFlows));
+  const after = (flow: (typeof flows)[number]) => flows[flows.indexOf(flow) - 1];
+  assert.equal(after(packagedClientFlows.restartWhileStopped), "stop the server and see the disconnected calendar snapshot");
+  assert.equal(after(packagedClientFlows.restartWhileRunning), "start the server and see the wall display resume");
+  assert.deepEqual(installCheckFlowsFor(firefoxWallDisplay), [...installCheckFlows]);
 });

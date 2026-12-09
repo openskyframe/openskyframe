@@ -13,7 +13,8 @@
     "test": "node --test --experimental-test-isolation=none test/*.test.ts .agents/skills/*/*.test.ts",
     "record": "timeout --signal=TERM --kill-after=10s 60s node test/record.ts",
     "install-check": "timeout --signal=TERM --kill-after=10s 600s node test/install-check.ts",
-    "test:browser": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/*.test.ts"
+    "test:browser": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/*.test.ts",
+    "test:browser:packaged-client": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/packaged-client/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

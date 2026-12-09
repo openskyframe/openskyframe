@@ -5,6 +5,11 @@
 // administrator, so it is run against a new installation whose household is not claimed yet.
 //
 //   npm run install-check -- <address> --certificate-authority <file> --adapter container --compose-project <name>
+//     [--packaged-client <launcher>]
+//
+// With --packaged-client, the wall display is the packaged client, started by its launcher as the check starts a
+// Firefox, headless: it is given the server's address and certificate authority on its own setup screen, and the
+// check restarts it, once with the server stopped and once running.
 //
 // It exits 0 when every flow passed, 1 with a line naming the step that failed, and 2 when it was not asked properly.
 import { execFile } from "node:child_process";
@@ -15,7 +20,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
-import { launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword } from "./browser/support.ts";
+import {
+  connectAndApproveWall, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
+} from "./browser/support.ts";
+import { clientPages, clientPort } from "../src/client/setup-screen.ts";
 
 /**
  * What the check needs from an installation path: the setup code, as whoever can read the server's own files is shown
@@ -29,12 +37,56 @@ export interface InstallationAdapter {
   start(): Promise<void>;
 }
 
+/** The browser the wall display runs in, which the check starts and, for the packaged client, restarts. */
+export interface WallDisplayBrowser {
+  /** Starts it, in the scratch directory given, trusting the certificate authority given; resolves with the page it shows. */
+  start(directory: string, certificateAuthority: string): Promise<{ context: BrowserContext; page: Page }>;
+  /** Whether it is the packaged client, which is given the server's address on its setup screen and is restarted. */
+  packagedClient: boolean;
+}
+
+/** A Firefox of the check's own, trusting the installation's certificate authority, as any browser on the LAN is. */
+export const firefoxWallDisplay: WallDisplayBrowser = {
+  packagedClient: false,
+  async start(directory, certificateAuthority) {
+    const context = await launchTrustedFirefox(join(directory, "wall-display"), certificateAuthority);
+    return { context, page: await context.newPage() };
+  },
+};
+
+/**
+ * The packaged client, started by its launcher headless, as the check would start a Firefox over WebDriver BiDi. The
+ * client runs on its own profile, and its start page opens what it opens on the wall: its setup screen until an
+ * address is saved, then the saved server's wall page. The launcher must serve its pages on the default port.
+ */
+export function packagedClientWallDisplay(launcher: string): WallDisplayBrowser {
+  let starts = 0;
+  return {
+    packagedClient: true,
+    async start(directory) {
+      starts += 1;
+      // The launcher leaves out the profile given here: it is only where Playwright writes its own preferences.
+      const context = await firefox.launchPersistentContext(join(directory, `packaged-client-${starts}`), {
+        channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false,
+      });
+      // Firefox does not report to the check the tab it opened from its command line, so the check opens the
+      // client's start page itself, in the client's Firefox, as the launcher had Firefox do: the launcher's own page
+      // decides whether that is the setup screen or the saved server's wall page.
+      const page = await context.newPage();
+      await page.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`, { timeout: shownWithin }).catch(() => undefined);
+      return { context, page };
+    },
+  };
+}
+
 export interface InstallCheckOptions {
   /** The installation's HTTPS address, as a browser on the LAN opens it. */
   address: string;
   /** The certificate authority file the installation's server certificate verifies against. */
   certificateAuthority: string;
   adapter: InstallationAdapter;
+  /** The wall display's browser: a Firefox of the check's own unless given. */
+  wallDisplay?: WallDisplayBrowser;
   /** Where each passed step is reported. */
   report?: (line: string) => void;
 }
@@ -54,6 +106,20 @@ export const installCheckFlows = [
   "start the server and see the wall display resume",
   "revoke the display pairing and see the wall display stop",
 ] as const;
+
+/** The flows the check adds when the wall display is the packaged client, each after the flow it follows. */
+export const packagedClientFlows = {
+  restartWhileStopped: "restart the packaged client while the server is stopped and see the disconnected calendar snapshot",
+  restartWhileRunning: "restart the packaged client and see the current month without an address or a pairing code",
+} as const;
+
+/** The flows the check drives with the wall display given, in order. */
+export function installCheckFlowsFor(wallDisplay: Pick<WallDisplayBrowser, "packagedClient">) {
+  if (!wallDisplay.packagedClient) return [...installCheckFlows];
+  const [claim, signIn, connect, create, restart, stop, start, revoke] = installCheckFlows;
+  return [claim, signIn, connect, create, restart, stop, packagedClientFlows.restartWhileStopped, start,
+    packagedClientFlows.restartWhileRunning, revoke];
+}
 
 /** The check failed at the step it names. */
 export class InstallCheckFailure extends Error {
@@ -162,13 +228,16 @@ const eventTitle = "Install check appointment";
  * Runs the install check against the installation at `address`. Resolves with the version and build identity the
  * installation reported, once every flow has passed; rejects with an InstallCheckFailure naming the step that failed.
  */
-export async function runInstallCheck({ address, certificateAuthority, adapter, report = console.log }: InstallCheckOptions) {
+export async function runInstallCheck({
+  address, certificateAuthority, adapter, wallDisplay = firefoxWallDisplay, report = console.log,
+}: InstallCheckOptions) {
   const origin = new URL(address).origin;
   const reported = await step(installationAnswersHealthCheck, () => readHealth(origin, certificateAuthority));
   report(`The installation answers its health check: version ${reported.version}, build ${reported.buildIdentity ?? "not reported"}.`);
 
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-install-check-"));
   const contexts: BrowserContext[] = [];
+  let wallContext: BrowserContext | undefined;
   try {
     await step(certificateVerificationInForce, () => assertUntrustedClientsRefuse(origin, directory));
     report(`Passed: ${certificateVerificationInForce}.`);
@@ -178,11 +247,9 @@ export async function runInstallCheck({ address, certificateAuthority, adapter, 
     let admin!: Page;
     let wall!: Page;
     await step(claim, async () => {
-      for (const role of ["administrator", "wall-display"]) {
-        contexts.push(await launchTrustedFirefox(join(directory, role), certificateAuthority));
-      }
+      contexts.push(await launchTrustedFirefox(join(directory, "administrator"), certificateAuthority));
       admin = await contexts[0].newPage();
-      wall = await contexts[1].newPage();
+      ({ context: wallContext, page: wall } = await wallDisplay.start(directory, certificateAuthority));
       const setupCode = await adapter.setupCode();
       await admin.goto(origin + "/setup");
       await admin.getByLabel("Setup code").fill(setupCode);
@@ -199,7 +266,16 @@ export async function runInstallCheck({ address, certificateAuthority, adapter, 
     await step(signIn, () => signInTestAdministrator(admin));
     passed(signIn);
 
-    await step(connect, () => pairWall(admin, wall, origin));
+    await step(connect, async () => {
+      if (!wallDisplay.packagedClient) return pairWall(admin, wall, origin);
+      // The packaged client's setup screen: the address and the certificate authority file, tested and saved, and
+      // then the wall page.
+      await wall.getByLabel("Server address").fill(origin);
+      await wall.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
+      await wall.getByRole("button", { name: "Test and save" }).click();
+      await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor({ timeout: shownWithin });
+      await connectAndApproveWall(admin, wall, origin);
+    });
     passed(connect);
 
     const { date, month } = eventDay(new Date());
@@ -208,6 +284,12 @@ export async function runInstallCheck({ address, certificateAuthority, adapter, 
     const title = () => wall.getByText(eventTitle, { exact: true });
     const addEvent = () => wall.getByRole("link", { name: "Add event" });
     const disconnected = () => wall.getByText("Disconnected · Read-only", { exact: true });
+    /** Ends the packaged client's process and starts it again: what the wall display shows is then its own doing. */
+    async function restartPackagedClient() {
+      await wallContext?.close();
+      wallContext = undefined;
+      ({ context: wallContext, page: wall } = await wallDisplay.start(directory, certificateAuthority));
+    }
     async function showsLiveCalendarWithEvent() {
       await wall.getByRole("status").filter({ hasText: "Disconnected" }).waitFor({ state: "hidden", timeout: shownWithin });
       await addEvent().waitFor({ timeout: shownWithin });
@@ -247,11 +329,33 @@ export async function runInstallCheck({ address, certificateAuthority, adapter, 
     });
     passed(stop);
 
+    if (wallDisplay.packagedClient) {
+      await step(packagedClientFlows.restartWhileStopped, async () => {
+        await restartPackagedClient();
+        await disconnected().waitFor({ timeout: shownWithin });
+        await title().waitFor();
+      });
+      passed(packagedClientFlows.restartWhileStopped);
+    }
+
     await step(start, async () => {
       await adapter.start();
       await showsLiveCalendarWithEvent();
     });
     passed(start);
+
+    if (wallDisplay.packagedClient) {
+      await step(packagedClientFlows.restartWhileRunning, async () => {
+        await restartPackagedClient();
+        const currentMonth = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
+        await wall.getByRole("heading", { name: currentMonth, exact: true }).waitFor({ timeout: shownWithin });
+        await showsLiveCalendarWithEvent();
+        for (const asked of [wall.getByLabel("Server address"), wall.getByLabel("Server URL"), wall.getByRole("heading", { name: "Pair this wall display" })]) {
+          if (await asked.count() !== 0) throw new Error("the restarted packaged client asked for an address or showed a pairing code");
+        }
+      });
+      passed(packagedClientFlows.restartWhileRunning);
+    }
 
     await step(revoke, async () => {
       // The server was restarted, so the administrator signs in again.
@@ -263,6 +367,7 @@ export async function runInstallCheck({ address, certificateAuthority, adapter, 
     });
     passed(revoke);
   } finally {
+    await wallContext?.close();
     for (const context of contexts.reverse()) await context.close();
     rmSync(directory, { recursive: true, force: true });
   }
@@ -335,7 +440,8 @@ export function containerAdapter(project: string, service = "openskyframe", {
 }
 
 const usage = "Usage: npm run install-check -- <address> --certificate-authority <file> --adapter container "
-  + "--compose-project <name> [--service <name>], where <address> is the installation's HTTPS address. "
+  + "--compose-project <name> [--service <name>] [--packaged-client <launcher>], where <address> is the installation's "
+  + "HTTPS address and <launcher> starts the packaged client to use as the wall display. "
   + "Run it against a new installation: it claims the first administrator.";
 
 /** Reads the command's arguments, or nothing when it was not asked properly. */
@@ -345,7 +451,7 @@ export function readInstallCheckArguments(args: readonly string[]) {
   const flags = new Map<string, string>();
   for (let index = 0; index < rest.length; index += 2) {
     const [flag, value] = [rest[index], rest[index + 1]];
-    if (!["--certificate-authority", "--adapter", "--compose-project", "--service"].includes(flag) || flags.has(flag)) return undefined;
+    if (!["--certificate-authority", "--adapter", "--compose-project", "--service", "--packaged-client"].includes(flag) || flags.has(flag)) return undefined;
     flags.set(flag, value);
   }
   let url;
@@ -357,7 +463,11 @@ export function readInstallCheckArguments(args: readonly string[]) {
   const certificateAuthority = flags.get("--certificate-authority");
   const project = flags.get("--compose-project");
   if (url.protocol !== "https:" || !certificateAuthority || flags.get("--adapter") !== "container" || !project) return undefined;
-  return { address: url.origin, certificateAuthority, adapter: containerAdapter(project, flags.get("--service")) };
+  const launcher = flags.get("--packaged-client");
+  return {
+    address: url.origin, certificateAuthority, adapter: containerAdapter(project, flags.get("--service")),
+    wallDisplay: launcher ? packagedClientWallDisplay(launcher) : firefoxWallDisplay,
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

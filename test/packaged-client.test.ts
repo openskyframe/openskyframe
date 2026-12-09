@@ -1,0 +1,202 @@
+// The packaged client's launcher and setup screen, run as functions: the launcher with its arguments, the environment
+// that names the client's directories, and a stand-in for Firefox that records what it was asked to open; the setup
+// screen through its own loopback address, against a server of this machine whose certificate comes from a private
+// authority. The setup screen as Firefox shows it is tested in test/browser/packaged-client/.
+import assert from "node:assert/strict";
+import { X509Certificate } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test, type TestContext } from "node:test";
+import { applicationVersion } from "../src/application-version.ts";
+import { clientDirectories } from "../src/client/client-configuration.ts";
+import { clientProfilePreferences } from "../src/client/client-profile.ts";
+import { readClientArguments, runClient } from "../src/client/launcher.ts";
+import { serverOrigin, testServerAddress } from "../src/client/server-address-test.ts";
+import { setupScreenFields } from "../src/client/setup-screen.ts";
+import { startAdministrationServer } from "../src/server.ts";
+import { testCertificates } from "./test-certificates.ts";
+
+const scratch = mkdtempSync(join(tmpdir(), "openskyframe-packaged-client-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+let made = 0;
+
+/** A port of this machine that nothing listens on. */
+async function freePort() {
+  const listener = createServer();
+  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  const { port } = listener.address() as { port: number };
+  await new Promise<void>((resolve) => listener.close(() => resolve()));
+  return port;
+}
+
+/** A running server with its own private certificate authority, which nothing here trusts until given it. */
+async function householdServer(t: TestContext) {
+  const directory = join(scratch, `server-${made += 1}`);
+  mkdirSync(directory);
+  const certificates = testCertificates(directory);
+  const server = await startAdministrationServer({ directory: join(directory, "data"), host: "127.0.0.1", port: 0, ...certificates });
+  t.after(() => server.close());
+  return { origin: server.origin, caPath: certificates.caPath };
+}
+
+/**
+ * The client of one household member's account: its environment, and a stand-in Firefox. While the stand-in runs,
+ * `whileOpen` is given the page the launcher asked it to open; it then exits with status 0.
+ */
+function clientAccount() {
+  const home = join(scratch, `home-${made += 1}`);
+  mkdirSync(home);
+  const environment = { HOME: home, OPENSKYFRAME_CLIENT_PORT: "0" };
+  const certificateTool: string[][] = [];
+  const opened: string[][] = [];
+  return {
+    environment, directories: clientDirectories(environment), certificateTool, opened,
+    launch(args: string[], whileOpen: (page: string) => Promise<void> = async () => undefined) {
+      const reported: string[] = [];
+      return runClient(args, {
+        environment, nodeVersion: process.versions.node, report: (line) => reported.push(line),
+        certificateTool: async (toolArgs) => { certificateTool.push(toolArgs); },
+        firefox: async (firefoxArgs) => {
+          opened.push(firefoxArgs);
+          await whileOpen(firefoxArgs.at(-1) as string);
+          return 0;
+        },
+      }).then((status) => ({ status, reported }));
+    },
+  };
+}
+
+/** Where the client's start page sends Firefox. */
+async function wallPageOpened(start: string) {
+  const reply = await fetch(start, { redirect: "manual" });
+  assert.equal(reply.status, 303);
+  return reply.headers.get("location");
+}
+
+/** Submits the setup screen's form, as Firefox sends it from the screen itself. */
+async function submitSetup(screen: string, address: string, certificateAuthority?: string) {
+  const form = new FormData();
+  form.set(setupScreenFields.serverAddress, address);
+  form.set(setupScreenFields.certificateAuthority, certificateAuthority
+    ? new File([readFileSync(certificateAuthority)], "ca.pem", { type: "application/x-x509-ca-cert" })
+    : new File([], "", { type: "application/octet-stream" }));
+  const reply = await fetch(screen, { method: "POST", body: form, headers: { origin: new URL(screen).origin } });
+  return { status: reply.status, page: await reply.text() };
+}
+
+test("an HTTPS address is taken as the server's origin, and any other address is refused", () => {
+  assert.equal(serverOrigin(" https://192.168.1.20:8443/wall "), "https://192.168.1.20:8443");
+  assert.equal(serverOrigin("http://192.168.1.20:8443"), undefined);
+  assert.equal(serverOrigin("192.168.1.20"), undefined);
+});
+
+test("testing an address tells a server that cannot be reached apart from one whose certificate cannot be verified", async (t) => {
+  const { origin, caPath } = await householdServer(t);
+  const authority = new X509Certificate(readFileSync(caPath));
+  assert.equal(await testServerAddress(`https://127.0.0.1:${await freePort()}`, authority), "unreachable");
+  assert.equal(await testServerAddress(origin), "unverifiable");
+  assert.equal(await testServerAddress(origin, authority), "accepted");
+});
+
+test("the first launch opens the setup screen full-screen in the client's own profile, which is created with password saving off", async () => {
+  const client = clientAccount();
+  const { status, reported } = await client.launch(["--headless"]);
+  assert.equal(status, 0);
+  const [args] = client.opened;
+  assert.deepEqual(args?.slice(0, 4), ["--kiosk", "--profile", client.directories.profile, "--headless"]);
+  assert.match(args?.[4] ?? "", /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  assert.deepEqual(reported, [`OpenSkyframe client ${applicationVersion}: opening the setup screen at ${new URL(args?.[4] ?? "").origin}.`]);
+  assert.deepEqual(client.certificateTool, [["-N", "--empty-password", "-d", `sql:${client.directories.profile}`]]);
+  const preferences = readFileSync(join(client.directories.profile, "user.js"), "utf8");
+  assert.match(preferences, /^user_pref\("signon\.rememberSignons", false\);$/m);
+  assert.equal(clientProfilePreferences["security.certerror.hideAddException"], true);
+});
+
+test("the setup screen saves nothing for an address that cannot be reached, nor for one whose certificate cannot be verified", async (t) => {
+  const { origin } = await householdServer(t);
+  const client = clientAccount();
+  const unreachable = `https://127.0.0.1:${await freePort()}`;
+  await client.launch([], async (start) => {
+    const screen = new URL("/setup", start).href;
+    const notReached = await submitSetup(screen, unreachable);
+    assert.equal(notReached.status, 400);
+    assert.match(notReached.page, new RegExp(`role="alert">The server at ${unreachable} could not be reached\\.`));
+    const notVerified = await submitSetup(screen, origin);
+    assert.match(notVerified.page, /its certificate could not be verified\. Choose the household's certificate authority file/);
+    assert.match(notVerified.page, /name="certificateAuthority" type="file"[^>]* required/);
+  });
+  assert.equal(existsSync(client.directories.configuration), false);
+  assert.equal(client.certificateTool.some((args) => args[0] === "-A"), false);
+});
+
+test("the setup screen refuses a file that is not a certificate authority's certificate", async (t) => {
+  const { origin, caPath } = await householdServer(t);
+  const client = clientAccount();
+  await client.launch([], async (start) => {
+    const refused = await submitSetup(new URL("/setup", start).href, origin, join(caPath, "..", "server.pem"));
+    assert.equal(refused.status, 400);
+    assert.match(refused.page, /That file is not a certificate authority's certificate\./);
+  });
+  assert.equal(existsSync(client.directories.configuration), false);
+});
+
+test("the setup screen answers only its own address, and takes a change only from its own page", async () => {
+  const client = clientAccount();
+  await client.launch([], async (screen) => {
+    const { port } = new URL(screen);
+    assert.equal((await fetch(`http://localhost:${port}/`)).status, 403);
+    const form = new FormData();
+    form.set(setupScreenFields.serverAddress, "https://192.168.1.20:8443");
+    assert.equal((await fetch(new URL("/setup", screen), { method: "POST", body: form, headers: { origin: "https://elsewhere.example" } })).status, 403);
+  });
+});
+
+test("an address saved on the setup screen is opened on later launches, and the setup screen, opened again with --setup, changes it for the next launch", async (t) => {
+  const first = await householdServer(t);
+  const second = await householdServer(t);
+  const client = clientAccount();
+  await client.launch([], async (start) => {
+    const saved = await submitSetup(new URL("/setup", start).href, first.origin, first.caPath);
+    assert.equal(saved.status, 200);
+    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${first.origin}/wall">`));
+  });
+  const savedAuthority = join(client.directories.configuration, "certificate-authority.pem");
+  assert.ok(client.certificateTool.some((args) => args[0] === "-A" && args.at(-1) === savedAuthority));
+
+  // Later launches open the client's start page, which sends Firefox on to the saved server's wall page.
+  const later = await client.launch([], async (start) => assert.equal(await wallPageOpened(start), `${first.origin}/wall`));
+  assert.equal(later.status, 0);
+  assert.deepEqual(later.reported, [`OpenSkyframe client ${applicationVersion}: opening the wall display at ${first.origin}.`]);
+
+  await client.launch(["--setup"], async (screen) => {
+    assert.equal(new URL(screen).pathname, "/setup");
+    assert.match(await (await fetch(screen)).text(), new RegExp(`name="serverAddress" type="url" required value="${first.origin}"`));
+    assert.equal((await submitSetup(screen, second.origin, second.caPath)).status, 200);
+  });
+  await client.launch([], async (start) => assert.equal(await wallPageOpened(start), `${second.origin}/wall`));
+});
+
+test("a second launch while the client is running says so and starts no second Firefox", async () => {
+  const client = clientAccount();
+  await client.launch([], async (start) => {
+    const second = clientAccount();
+    const reported: string[] = [];
+    const status = await runClient([], {
+      environment: { ...second.environment, OPENSKYFRAME_CLIENT_PORT: new URL(start).port }, nodeVersion: process.versions.node,
+      report: (line) => reported.push(line), certificateTool: async () => undefined, firefox: async () => assert.fail("Firefox was started"),
+    });
+    assert.equal(status, 1);
+    assert.deepEqual(reported, [`The OpenSkyframe client is running already, or another program uses port ${new URL(start).port} of 127.0.0.1.`]);
+  });
+});
+
+test("the launcher passes Firefox's options through, leaves out a profile it was given, and refuses an unsupported Node", async () => {
+  assert.deepEqual(readClientArguments(["--remote-debugging-port=0", "--headless", "--profile", "/tmp/other", "--setup"]),
+    { setup: true, help: false, firefox: ["--remote-debugging-port=0", "--headless"] });
+  assert.equal(readClientArguments(["https://elsewhere.example"]), undefined);
+  const reported: string[] = [];
+  assert.equal(await runClient([], { nodeVersion: "20.19.0", report: (line) => reported.push(line), firefox: async () => assert.fail("Firefox was started") }), 1);
+  assert.match(reported[0] ?? "", /cannot run on Node 20\.19\.0/);
+});

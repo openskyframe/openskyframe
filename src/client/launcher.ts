@@ -1,0 +1,111 @@
+// The packaged client's launcher (ADR-0017): it prepares the client's own Firefox profile and opens the saved server's
+// wall page full-screen in the distribution's Firefox ESR, or the setup screen when no address is saved yet or the
+// setup screen is asked for.
+//
+//   openskyframe-client           opens the wall display, or the setup screen on first launch
+//   openskyframe-client --setup   opens the setup screen, to change the server address; the next launch uses it
+//
+// Firefox opens the client's own start page, which sends it on to the saved server's wall page. Any other option
+// starting with "-" is passed to Firefox, such as --headless. A --profile option and its value are
+// left out: the client always runs on its own profile. The install check starts the client the way it starts a
+// Firefox, and the client then behaves as it does on the wall.
+import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { applicationVersion } from "../application-version.ts";
+import { nodeVersionRefusal } from "../node-runtime.ts";
+import { clientDirectories, readClientConfiguration, savedCertificateAuthority } from "./client-configuration.ts";
+import { certutil, prepareClientProfile, trustCertificateAuthority, type CertificateTool } from "./client-profile.ts";
+import { clientPages, clientPort, startSetupScreen } from "./setup-screen.ts";
+
+export const clientUsage = [
+  "Usage: openskyframe-client [--setup] [Firefox option...]",
+  "Opens this wall display full-screen at the saved server address, or the setup screen on first launch.",
+  "  --setup   open the setup screen to change the server address; the next launch uses the address saved there.",
+  "Close the wall display before opening the setup screen.",
+  `The client serves its own pages on 127.0.0.1:${clientPort}, or the port OPENSKYFRAME_CLIENT_PORT names.`,
+].join("\n");
+
+/** The distribution's Firefox ESR, which the client launches and does not ship. */
+export const firefoxProgram = "firefox-esr";
+
+/** Starts Firefox with the arguments given and resolves with its exit status once it has exited. */
+export type FirefoxStarter = (args: string[]) => Promise<number>;
+
+export const startFirefox: FirefoxStarter = (args) => new Promise((resolve, reject) => {
+  const firefox = spawn(firefoxProgram, args, { stdio: "inherit" });
+  const forward = (signal: NodeJS.Signals) => () => { firefox.kill(signal); };
+  const forwarded = (["SIGTERM", "SIGINT", "SIGHUP"] as const).map((signal) => [signal, forward(signal)] as const);
+  for (const [signal, handler] of forwarded) process.on(signal, handler);
+  firefox.on("error", reject);
+  firefox.on("exit", (code, signal) => {
+    for (const [name, handler] of forwarded) process.off(name, handler);
+    resolve(code ?? (signal ? 128 : 1));
+  });
+});
+
+/** What the launcher was asked, or nothing when it was not asked properly. */
+export function readClientArguments(args: readonly string[]) {
+  let setup = false;
+  let help = false;
+  const firefox: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] as string;
+    if (arg === "--setup") setup = true;
+    else if (arg === "--help") help = true;
+    else if (arg === "--profile" || arg === "-profile") index += 1;
+    else if (arg.startsWith("-")) firefox.push(arg);
+    else return undefined;
+  }
+  return { setup, help, firefox };
+}
+
+export interface ClientOptions {
+  environment?: Readonly<Record<string, string | undefined>>;
+  firefox?: FirefoxStarter;
+  certificateTool?: CertificateTool;
+  nodeVersion?: string;
+  report?: (line: string) => void;
+}
+
+/** Runs the launcher with its arguments. Resolves with the exit status: Firefox's own once it has exited. */
+export async function runClient(args: readonly string[], {
+  environment = process.env, firefox = startFirefox, certificateTool = certutil, nodeVersion, report = console.error,
+}: ClientOptions = {}) {
+  const refused = nodeVersionRefusal(nodeVersion);
+  if (refused) {
+    report(refused);
+    return 1;
+  }
+  const asked = readClientArguments(args);
+  if (!asked || asked.help) {
+    report(clientUsage);
+    return asked ? 0 : 2;
+  }
+  const { configuration, profile } = clientDirectories(environment);
+  await prepareClientProfile(profile, certificateTool);
+  const certificateAuthority = savedCertificateAuthority(configuration);
+  if (certificateAuthority) await trustCertificateAuthority(profile, certificateAuthority, certificateTool);
+  const firefoxArgs = (page: string) => ["--kiosk", "--profile", profile, ...asked.firefox, page];
+
+  const port = environment.OPENSKYFRAME_CLIENT_PORT === undefined ? clientPort : Number(environment.OPENSKYFRAME_CLIENT_PORT);
+  let pages;
+  try {
+    pages = await startSetupScreen({ configuration, profile, certificateTool, port });
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) throw error;
+    report(`The OpenSkyframe client is running already, or another program uses port ${port} of 127.0.0.1.`);
+    return 1;
+  }
+  try {
+    const saved = readClientConfiguration(configuration);
+    if (asked.setup || !saved) report(`OpenSkyframe client ${applicationVersion}: opening the setup screen at ${pages.origin}.`);
+    else report(`OpenSkyframe client ${applicationVersion}: opening the wall display at ${saved.serverAddress}.`);
+    return await firefox(firefoxArgs(pages.origin + (asked.setup ? clientPages.setup : clientPages.start)));
+  } finally {
+    await pages.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await runClient(process.argv.slice(2), { nodeVersion: process.versions.node });
+}
