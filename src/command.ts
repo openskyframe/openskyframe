@@ -529,12 +529,12 @@ const diagnosticsCommand: Command = async (args, { environment = {}, migrations,
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory, backupDestination, buildIdentity } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
-  const { diagnosticsReport, readDiagnostics } = await import("./diagnostics.ts");
+  const { diagnosticsReport, NoHouseholdDatabase, readDiagnostics } = await import("./diagnostics.ts");
   let diagnostics;
   try {
     diagnostics = readDiagnostics({ directory, migrations, version, backupDestination, buildIdentity, sections: diagnosticsSections });
   } catch (error) {
-    if (error instanceof Error && error.message === "There is no household database in the data directory.") return { status: 1, output: error.message };
+    if (error instanceof NoHouseholdDatabase) return { status: 1, output: error.message };
     return { status: 1, output: "The household database could not be read." };
   }
   return { status: diagnostics.newerThanSupported ? 1 : 0, output: diagnosticsReport(diagnostics) };

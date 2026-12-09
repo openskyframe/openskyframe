@@ -7,7 +7,7 @@ import { existsSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applicationVersion } from "./application-version.ts";
-import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
+import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
 import { householdMigrations, type Migration } from "./household-migrations.ts";
 import {
   prepareUpdateRecords, readUpdateHold, rollbackCopyFile, updateHoldFile, type LeftVersion, type UpdateHold, type UpdateRolledBackReason,
@@ -121,13 +121,8 @@ export type UpdateRollBack =
 export function rollBackUpdate({ directory, reason, now = Date.now, interrupt }: UpdateRollBackOptions): UpdateRollBack {
   // Read before the lock is taken, so that a directory with nothing to roll back is not touched at all.
   if (!readUpdateHold(directory)) return { outcome: "refused", why: "no-update" };
-  let release;
-  try {
-    release = lockDataDirectory(directory);
-  } catch (error) {
-    if (error instanceof Error && error.message === dataDirectoryInUse) return { outcome: "refused", why: "server-running" };
-    throw error;
-  }
+  const release = lockDataDirectoryUnlessInUse(directory);
+  if (!release) return { outcome: "refused", why: "server-running" };
   try {
     const hold = readUpdateHold(directory);
     if (!hold) return { outcome: "refused", why: "no-update" };

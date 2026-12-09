@@ -153,6 +153,14 @@ function householdSections(database: DatabaseSync, directory: string, configured
   ];
 }
 
+/** Diagnostics are read from a household database, and the data directory holds none. */
+export class NoHouseholdDatabase extends Error {
+  constructor() {
+    super("There is no household database in the data directory.");
+    this.name = "NoHouseholdDatabase";
+  }
+}
+
 export interface DiagnosticsReading {
   directory: string;
   /** The migrations of this version, which name the migrations a database has received. */
@@ -177,7 +185,7 @@ export function readDiagnostics({
   directory, migrations = householdMigrations, backupDestination, version = applicationVersion, buildIdentity, runningFor, sections = [],
 }: DiagnosticsReading): Diagnostics & { newerThanSupported: boolean } {
   const path = join(directory, "household.sqlite3");
-  if (!existsSync(path)) throw new Error("There is no household database in the data directory.");
+  if (!existsSync(path)) throw new NoHouseholdDatabase();
   const database = new DatabaseSync(path, { readOnly: true });
   try {
     const schemaVersion = Number(database.prepare("PRAGMA user_version").get()?.user_version);

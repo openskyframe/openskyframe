@@ -9,7 +9,7 @@ import { applicationVersion } from "./application-version.ts";
 import { backupDestinationOf } from "./backup-destination.ts";
 import { backUp, type BackupFailureReason } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
-import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
+import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import type { Migration } from "./household-migrations.ts";
 import type { OperationalLog } from "./operational-log.ts";
@@ -84,13 +84,8 @@ async function writeHold(directory: string, hold: UpdateHold) {
  */
 export async function prepareUpdate({ directory, backupDestination, freeSpace = freeSpaceAt, now = Date.now, credentials = [], log, migrations }: UpdatePreparationOptions): Promise<UpdatePreparation> {
   if (!existsSync(join(directory, "household.sqlite3"))) return { outcome: "refused", why: "no-household" };
-  let release;
-  try {
-    release = lockDataDirectory(directory);
-  } catch (error) {
-    if (error instanceof Error && error.message === dataDirectoryInUse) return { outcome: "refused", why: "server-running" };
-    throw error;
-  }
+  const release = lockDataDirectoryUnlessInUse(directory);
+  if (!release) return { outcome: "refused", why: "server-running" };
   try {
     // Checked before the household database is opened, which could migrate it.
     if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };

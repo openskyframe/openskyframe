@@ -14,7 +14,7 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
 import { putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
-import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
+import { lockDataDirectoryUnlessInUse } from "./directory-lock.ts";
 import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 import { abandonedPartWrittenFile, partWrittenFor } from "./part-written-file.ts";
@@ -146,16 +146,6 @@ function dated(at: number) {
   return new Date(at).toISOString().replaceAll(":", "-");
 }
 
-/** Takes the lock on the data directory, or says that a server holds it. */
-function lockOrRefuse(directory: string) {
-  try {
-    return lockDataDirectory(directory);
-  } catch (error) {
-    if (error instanceof Error && error.message === dataDirectoryInUse) return undefined;
-    throw error;
-  }
-}
-
 /**
  * Checks the opened archive's database, then readies it to be the household database: migrated to this version's
  * schema version, its live credentials removed, the old installation's backup runs, update records, recovery key
@@ -237,7 +227,7 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
   // A directory where no server has taken the lock has had no server: the lock is taken, making its file, only
   // when something is about to change.
   const lockedBefore = existed && existsSync(join(directory, "server.lock"));
-  let release = lockedBefore ? lockOrRefuse(directory) : undefined;
+  let release = lockedBefore ? lockDataDirectoryUnlessInUse(directory) : undefined;
   if (lockedBefore && !release) return { outcome: "refused", why: "server-running" };
   const path = join(directory, householdFile);
   let opened: string | undefined;
@@ -267,7 +257,7 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
     if (ready.outcome === "refused") return ready;
 
     // Every check of the archive has passed: from here on the data directory changes, made if it is not there.
-    release ??= lockOrRefuse(directory);
+    release ??= lockDataDirectoryUnlessInUse(directory);
     if (!release) return { outcome: "refused", why: "server-running" };
     // A server may have started, made a household database and stopped while the archive was being opened.
     if (existsSync(path) && !replaceHousehold) return { outcome: "refused", why: "household-exists" };

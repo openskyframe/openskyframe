@@ -27,7 +27,7 @@ import {
   backUp, keyFingerprint, removeArchivesBeyondKept, removeTemporaryCopies, runRecordsKeptFor, type BackupKind,
 } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
-import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
+import { DataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 import { diagnosticsPage, diagnosticsPaths, diagnosticsReport, readDiagnostics, type DiagnosticsSectionSource } from "./diagnostics.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, unmatchedExceptions } from "./event-timing.ts";
@@ -275,7 +275,7 @@ export function openAdministration({
   try {
     releaseDataDirectory = lockDataDirectory(directory);
   } catch (error) {
-    const inUse = error instanceof Error && error.message === dataDirectoryInUse;
+    const inUse = error instanceof DataDirectoryInUse;
     log({ step: "start", outcome: "failed", reason: inUse ? "another-server-running" : "household-database-not-opened" });
     throw error;
   }
