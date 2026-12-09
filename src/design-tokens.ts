@@ -115,7 +115,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the focus outline on the page", colour: "color.accent", on: "color.background", atLeast: graphic },
   { what: "the focus outline in a weekend column", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
   { what: "a day number in a weekend column", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
-  { what: "the label of a primary control, today's day number, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+  { what: "the label of a primary control, today's day number or date, the selected view, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
   { what: "the label of a hovered primary control", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
   { what: "the label of a pressed primary control", colour: "color.surface.calendar", on: "accent.pressed", atLeast: text },
   { what: "the label of a destructive control", colour: "color.surface.calendar", on: "color.error", atLeast: text },

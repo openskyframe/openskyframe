@@ -100,6 +100,11 @@ function occupiedDays({ kind, startsAt, endsAt }: EventTiming, household: ZoneCl
     : { first: zoneDayAt(Date.parse(startsAt), household), last: zoneDayAt(lastMoment(endsAt).getTime(), household) };
 }
 
+/** The last calendar date an all-day event or occurrence occupies, wherever a view period cuts it short. */
+export function allDayLastDate({ endsAt }: Pick<EventTiming, "endsAt">) {
+  return lastMoment(endsAt).toISOString().slice(0, 10);
+}
+
 /**
  * A run of whole calendar dates in the household timezone. The dates are compared with all-day events and the
  * instants with timed events, each written as that kind of event is stored.

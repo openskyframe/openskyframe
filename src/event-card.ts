@@ -3,7 +3,8 @@
 // view writes an occurrence with this card, so that what a card shows is added once and appears in every view.
 import { escapeHtml } from "./admin-view.ts";
 import { wallEventDetailsPath, wallEventUrl } from "./browser/wall-addresses.ts";
-import type { Occurrence } from "./event-timing.ts";
+import { dateRangeText } from "./calendar-date.ts";
+import { allDayLastDate, type Occurrence } from "./event-timing.ts";
 import type { WallCalendarEvent } from "./native-calendar.ts";
 
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
@@ -11,15 +12,19 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 /**
  * One occurrence's card, as a list item. With `link`, a card of a full-detail occurrence links to its details,
  * reached from the month `link.month`. A card is rendered once for each day its occurrence is shown on, so a linked
- * card takes that day (`link.date`) to keep its ids unique.
+ * card takes that day (`link.date`) to keep its ids unique. With `allDayDates`, the card of an all-day occurrence
+ * that occupies several dates names its first and last, as a timed one crossing midnight names its dated start and end.
  */
 export function eventCard(
   { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
+  { allDayDates = false } = {},
 ) {
+  const lastDate = allDayLastDate({ endsAt });
+  const allDay = allDayDates && lastDate !== startsAt ? `All day, ${dateRangeText(startsAt, lastDate)}` : "All day";
   const clockTimes = clock ? `
     <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
     <span aria-hidden="true">–</span>
-    <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : "All day";
+    <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : allDay;
   if (event.visibility === "busy-only") {
     // A busy-only calendar shows time and availability: not that the time is part of a series.
     return `<li><strong>Busy</strong><div class="event-timing">${clockTimes}</div></li>`;

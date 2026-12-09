@@ -40,7 +40,7 @@ import { administratorPasswordLength, householdTimezones, validAdministratorPass
 import type { Migration } from "./household-migrations.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import {
-  calendarViewPage, calendarViewPeriod, calendarViewSnapshot, disconnectedCalendarPage, requestedCalendarView, type EventReceiptKind,
+  addFormDate, calendarViewPage, calendarViewPeriod, calendarViewSnapshot, disconnectedCalendarPage, requestedCalendarView, type EventReceiptKind,
 } from "./calendar-view.ts";
 import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
 import { pageStyleSources } from "./page-shell.ts";
@@ -694,7 +694,7 @@ export function openAdministration({
     if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(month, false);
 
     if (!form) {
-      const date = today.startsWith(month) ? today : month + "-01";
+      const date = addFormDate(url.search, month, today);
       const fields = readEventFields(new URLSearchParams({
         requestId: randomUUID(), kind: "timed", date,
         startsAt: date + "T09:00", endsAt: date + "T10:00",

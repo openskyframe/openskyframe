@@ -46,16 +46,22 @@ a, button, summary, input, select, textarea {
 .connection${connectionMessage} { background: var(--fill-warning); color: var(--color-warning); }
 
 nav { display: flex; align-items: center; gap: var(--space-16); }
-.month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+/* Previous, Today and Next, and the view selector: each a segmented control. In the selector the open view is told
+   by a filled segment, heavier type and an underline. */
+.month-steps, .view-selector { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
   min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-24);
   border: 1.5px solid var(--color-text-secondary); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.month-steps a { margin-left: -1.5px; background: var(--color-surface-calendar); }
-.month-steps a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
-.month-steps a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
-.month-steps a:hover { background: var(--fill-accent); }
-.month-steps a:active { background: var(--fill-accent-pressed); }
-.month-steps a:focus-visible { position: relative; z-index: 1; }
+.month-steps a, .view-selector a { margin-left: -1.5px; background: var(--color-surface-calendar); }
+.month-steps a:first-child, .view-selector a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+.month-steps a:last-child, .view-selector a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+.month-steps a:hover, .view-selector a:hover { background: var(--fill-accent); }
+.month-steps a:active, .view-selector a:active { background: var(--fill-accent-pressed); }
+.month-steps a:focus-visible, .view-selector a:focus-visible { position: relative; z-index: 1; }
+.view-selector a[aria-current] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar);
+  font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.view-selector a[aria-current]:hover { background: var(--accent-hover); }
+.view-selector a[aria-current]:active { background: var(--accent-pressed); }
 nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; border-radius: var(--radius-pill);
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
@@ -109,6 +115,20 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
+
+/* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
+   down its side, and says so in words when nothing is on it. */
+.agenda { margin: 0; padding: 0; list-style: none; }
+.agenda > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); align-items: start; gap: var(--space-8) var(--space-24);
+  padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); }
+.agenda > li:first-child { border-top: 0; }
+.agenda h2 { font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.agenda h2 time { display: inline-block; padding: var(--space-4) 0; }
+.agenda > li:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
+.agenda h2 time[aria-current] { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill);
+  background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+.agenda .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
+.nothing-scheduled { padding: var(--space-8) 0; color: var(--color-text-secondary); }
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
 .sheet { display: grid; justify-items: center; align-content: center; }
@@ -232,7 +252,8 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
   .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
 }
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]),
+    .agenda > li:has(time[aria-current]) { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

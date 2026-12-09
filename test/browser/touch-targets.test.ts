@@ -162,6 +162,18 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await notes.waitFor({ state: "hidden" });
   assert.equal(wall.url(), monthUrl);
 
+  // The agenda view, opened from the month view's selector: every control on it, the picnic's link and disclosure
+  // among them, is touch sized and shows where the keyboard is.
+  await wall.getByRole("link", { name: "Agenda", exact: true }).click();
+  await wall.getByRole("heading", { name: "June 1 – 28, 2027" }).waitFor();
+  await assertEveryControlIsTouchSized(wall, "agenda view");
+  await assertReadableAndStill(wall, "agenda view", { h1: 36, h2: 24, ".events a": 16, ".event-timing": 14, "nav a": 16 });
+  const agendaControls = await wall.locator("main a[href], main summary").all();
+  assert.ok(agendaControls.length >= 8, `Expected the agenda's controls, found ${agendaControls.length}`);
+  for (const control of agendaControls) await assertKeyboardFocusIsVisible(control);
+  await wall.getByRole("link", { name: "Month", exact: true }).click();
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+
   await eventLink.click();
   await wall.getByRole("heading", { name: "Picnic" }).waitFor();
   const edit = wall.getByRole("link", { name: "Edit", exact: true });

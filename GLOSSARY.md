@@ -76,12 +76,16 @@ The level of detail a calendar exposes to an authorized **Wall display**. Public
 An **Administrator**'s explicit opt-in to editing a calendar from the **Wall display**. Editing also requires public **Calendar visibility** and a writable calendar.
 
 **Calendar view**
-One of the ways a **Wall display** shows the calendar: the month view so far, and the week view, the day view and the agenda view to come.
+One of the ways a **Wall display** shows the calendar: the month view and the agenda view so far, and the week view and the day view to come.
 _Avoid_: Mode (for a calendar view), tab (for a calendar view), screen (for a calendar view)
 
 **View period**
 The run of whole dates in the **Household timezone** that a **Calendar view** shows at once.
 _Avoid_: Range (for a view period), window (for a view period), page (for a view period)
+
+**Agenda view**
+The **Calendar view** that lists **Occurrences** in order under date headings.
+_Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
 
 **Disconnected calendar snapshot**
 The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
