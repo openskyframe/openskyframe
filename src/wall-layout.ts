@@ -9,6 +9,8 @@ import { escapeHtml } from "./page-shell.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { sizes } from "./design-tokens.ts";
+import type { Period } from "./event-timing.ts";
+import type { WallCalendar } from "./native-calendar.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 import {
   optionsWithDefaults, optionValues, widgetSizes, widgetUnits, type Orientation, type WidgetRendering, type WidgetSize, type WidgetType,
@@ -49,12 +51,15 @@ export interface WallLayout {
 }
 
 /**
- * The regions of a household that has stored none: the right region at medium width holding the clock, and the
- * other three off at their middle size. The default ("Right rail") gains upcoming events and the agenda with them.
+ * The regions of a household that has stored none: the right region at medium width holding the clock and, below
+ * it, upcoming events, and the other three off at their middle size. The default ("Right rail") gains the agenda
+ * with them.
  */
 export const defaultRegions: Readonly<Record<RegionName, RegionLayout>> = {
   top: { on: false, size: "medium", placements: [] },
-  right: { on: true, size: "medium", placements: [{ type: "clock", size: "medium", options: {} }] },
+  right: { on: true, size: "medium", placements: [
+    { type: "clock", size: "medium", options: {} }, { type: "upcoming", size: "medium", options: {} },
+  ] },
   bottom: { on: false, size: "medium", placements: [] },
   left: { on: false, size: "medium", placements: [] },
 };
@@ -186,6 +191,46 @@ export interface WidgetPage {
   now: number;
   canEdit: boolean;
   returnTo: string;
+  /**
+   * The wall display's authorized view of a period a widget asked for (`widgetPeriods`), read in the same transaction
+   * as the calendar the page shows. A widget that asks for a period it is not given is shown in its error state.
+   */
+  calendarOf?: (period: Period) => WallCalendar | undefined;
+}
+
+/** The placements that are rendered: those in regions that are on, whose type is registered and fits where it is. */
+function renderedPlacements(layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[]) {
+  return regionNames.flatMap((region) => {
+    const { on, placements } = layout.regions[region];
+    if (!on) return [];
+    const orientation = orientationOf(region);
+    return placements.map((placement, index) => {
+      const type = registry.find(({ type: registered }) => registered === placement.type);
+      const units = type && widgetUnits(type, orientation, placement.size);
+      return { region, orientation, index, placement, type, units };
+    });
+  });
+}
+
+/** The same period, however many widgets ask for it, is read once. */
+export function periodKey(period: Period) {
+  return JSON.stringify([period.householdTimezone, period.firstDate, period.lastDate]);
+}
+
+/**
+ * The periods the widgets of the regions that are on ask for, each once: the store reads the wall display's
+ * authorized view of each in the transaction it reads the calendar in, and the page gives them back (`calendarOf`).
+ */
+export function widgetPeriods(
+  layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], { householdTimezone, now }: Pick<WidgetPage, "householdTimezone" | "now">,
+): Period[] {
+  const periods = new Map<string, Period>();
+  for (const { type, units, placement } of renderedPlacements(layout, registry)) {
+    if (!type?.period || units === undefined) continue;
+    const period = type.period({ options: optionsWithDefaults(type, placement.options), householdTimezone, now });
+    periods.set(periodKey(period), period);
+  }
+  return [...periods.values()];
 }
 
 /**
@@ -196,20 +241,21 @@ export interface WidgetPage {
 export function wallRegions(
   layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
 ): Partial<Record<RegionName, string>> {
+  const { calendarOf, ...given } = page;
+  const placed = renderedPlacements(layout, registry);
   const rendered: Partial<Record<RegionName, string>> = {};
   for (const region of regionNames) {
-    const { on, size, placements } = layout.regions[region];
+    const { on, size } = layout.regions[region];
     if (!on) continue;
-    const orientation = orientationOf(region);
-    const widgets = placements.map((placement, index) => {
-      const type = registry.find(({ type: registered }) => registered === placement.type);
-      const units = type && widgetUnits(type, orientation, placement.size);
+    const widgets = placed.filter((each) => each.region === region).map(({ orientation, index, placement, type, units }) => {
       if (!type || units === undefined) return "";
       const options = optionsWithDefaults(type, placement.options);
       const title = escapeHtml(widgetTitle(type, options));
       let rendering: WidgetRendering;
       try {
-        rendering = type.render({ region, orientation, size: placement.size, options, ...page });
+        const calendar = type.period && calendarOf?.(type.period({ options, householdTimezone: page.householdTimezone, now: page.now }));
+        if (type.period && !calendar) throw new Error("The widget was given no calendar for its period.");
+        rendering = type.render({ region, orientation, size: placement.size, options, ...given, ...(calendar ? { calendar } : {}) });
       } catch {
         log({ step: "widget", outcome: "failed", type: type.type });
         rendering = { state: "error", content: `<p class="widget-error">${title} could not be shown.</p>` };

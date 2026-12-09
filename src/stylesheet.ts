@@ -104,6 +104,20 @@ ${regionsHiddenBelow("height", ["top", "bottom"], frame.endRegion, frame.calenda
 .clock-time { font-size: var(--type-display); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .clock-date { font-size: var(--type-body); font-weight: 600; }
 ${units(1)} .clock-time { font-size: var(--type-heading); }
+/* A calendar widget's entries (upcoming-widget.ts): a column of them in a side region, a row in a top or bottom
+   region. Each is pressed as a whole, its day, "Now" and time above its title; the list draws nothing beyond the widget. */
+.entries { display: flex; flex-direction: column; gap: var(--space-4); min-height: 0; margin: 0; padding: 0; list-style: none; }
+${region("top")} .entries, ${region("bottom")} .entries { flex-direction: row; }
+${region("top")} .entries > li, ${region("bottom")} .entries > li { flex: 1 1 0; min-width: 0; }
+.entry { display: flex; flex-direction: column; justify-content: center; min-height: var(--touch); padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+a.entry:hover { background: var(--fill-accent); }
+a.entry:active { background: var(--fill-accent-pressed); }
+.entry-when, .entry-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry-when { color: var(--color-text-secondary); font-size: var(--type-secondary); line-height: 1.2; }
+.entry-now { font-weight: 700; }
+.entry-title { font-size: var(--type-event); font-weight: 600; line-height: 1.25; }
+.widget-empty { color: var(--color-text-secondary); }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);

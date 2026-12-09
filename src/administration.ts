@@ -55,7 +55,7 @@ import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPag
 import { systemClock } from "./system-clock.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
-  calendarPageRevision, isNavigationPosition, navigationPositionField, wallLayoutPaths, wallLayoutSection, wallRegions,
+  calendarPageRevision, isNavigationPosition, navigationPositionField, periodKey, wallLayoutPaths, wallLayoutSection, wallRegions, widgetPeriods,
 } from "./wall-layout.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 
@@ -1223,14 +1223,17 @@ export function openAdministration({
       const today = calendarDateFormat(household.timezone).format(refreshedAt);
       const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), household.timezone);
       const occurrenceDate = url.searchParams.get(occurrenceParameter);
-      const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
+      const clockReading = { householdTimezone: household.timezone, now: refreshedAt };
+      const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate,
+        (layout) => widgetPeriods(layout, widgetTypes, clockReading));
       if (!view) {
         return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
       }
-      const { calendar, layout } = view;
+      const { calendar, layout, widgetCalendars } = view;
       // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
       const regions = wallRegions(layout, widgetTypes, {
-        householdTimezone: household.timezone, now: refreshedAt, canEdit: calendar.canEdit, returnTo: wallCalendarUrl(period.firstDate.slice(0, 7)),
+        ...clockReading, canEdit: calendar.canEdit, returnTo: wallCalendarUrl(period.firstDate.slice(0, 7)),
+        calendarOf: (asked) => widgetCalendars.find(({ period: read }) => periodKey(read) === periodKey(asked))?.calendar,
       }, log);
       if (refreshingSnapshot) {
         // A page about an entire series says so, and is told about the series: the occurrence it was reached from

@@ -7,9 +7,12 @@ import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { runWallClock } from "./wall-clock.ts";
+import { runUpcomingEntries } from "./widget-entries.ts";
+import type { EntryElements } from "./widget-entries.ts";
 import { rememberServerAddress } from "./server-address.ts";
 import { connectBrowserWallDisplay, installDisconnectedCalendarPage } from "./wall-connection-browser.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
+import type { WallHook } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
@@ -40,6 +43,41 @@ export function startWallPage(browser: WallPageWindow) {
       time: clockTime,
       householdTimezone, serverTime, displayTimeAtRefresh,
       date: clock.querySelector(hookSelector(wallHooks.clockDate)) as ClockPart | null,
+      displayTime: () => browser.Date.now(),
+      later: (action, delay) => { browser.setTimeout(action, delay); },
+    });
+  }
+
+  // The calendar widgets' entries, which move with the same server's clock: each minute, those that have ended
+  // give way to the next, and their days are labelled again.
+  const entryLists = Array.from(find("body")?.querySelectorAll(hookSelector(wallHooks.entries)) ?? []);
+  if (entryLists.length > 0 && refreshed && Number.isFinite(serverTime)) {
+    const data = (element: PageElement, hook: WallHook) => element.dataset[hookDataKey(hook)];
+    const widgets = entryLists.flatMap((list): EntryElements[] => {
+      const empty = list.closest(hookSelector(wallHooks.widget))?.querySelector(hookSelector(wallHooks.entriesEmpty));
+      const householdTimezone = data(list, wallHooks.entries);
+      if (!empty || !householdTimezone) return [];
+      const entries = Array.from(list.querySelectorAll(hookSelector(wallHooks.entry))).flatMap((element) => {
+        const day = element.querySelector(hookSelector(wallHooks.entryDay));
+        const now = element.querySelector(hookSelector(wallHooks.entryNow));
+        if (!day) return [];
+        const entry = {
+          startsAt: Number(data(element, wallHooks.entryStartsAt)),
+          endsAt: Number(data(element, wallHooks.entryEndsAt)),
+          date: data(element, wallHooks.entryDate) ?? "",
+          // An all-day entry carries no "Now" mark.
+          allDay: now === null,
+        };
+        return [{ entry, element, day, now }];
+      });
+      return [{
+        householdTimezone, empty, entries,
+        lookAheadDays: Number(data(list, wallHooks.entriesLookAhead)),
+        count: Number(data(list, wallHooks.entriesShown)),
+      }];
+    });
+    runUpcomingEntries({
+      widgets, serverTime, displayTimeAtRefresh,
       displayTime: () => browser.Date.now(),
       later: (action, delay) => { browser.setTimeout(action, delay); },
     });
