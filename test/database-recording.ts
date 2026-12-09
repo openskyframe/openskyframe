@@ -85,6 +85,16 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('2c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Bread', 3, NULL);
     `,
   },
+  12: {
+    says: "12 (meal plan), with three saved meal slots in the week of June 6, 2027: breakfast on June 6, Pancakes, dinner on\n"
+      + "-- June 10, Tacos, rice and salad, and lunch on June 10, which was filled and then cleared.",
+    rows: `
+      INSERT INTO meal_slots (date, slot, entry, revision) VALUES
+        ('2027-06-06', 'breakfast', 'Pancakes', '3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a'),
+        ('2027-06-10', 'dinner', 'Tacos, rice and salad', '5f6a7b8c-9d0e-4f1a-9b2c-3d4e5f6a7b8c'),
+        ('2027-06-10', 'lunch', NULL, '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e');
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

@@ -99,7 +99,7 @@ function navigationBarOf(page: string) {
   };
 }
 
-test("a household that has stored no layout gets the calendar page with one navigation bar after the calendar, holding the calendar marked as current and the registered Lists, named apart from the calendar's own navigation", async (t) => {
+test("a household that has stored no layout gets the calendar page with one navigation bar after the calendar, holding the calendar marked as current and the registered Lists and Meals, named apart from the calendar's own navigation", async (t) => {
   const home = await household(t);
 
   const page = await home.calendar();
@@ -109,6 +109,7 @@ test("a household that has stored no layout gets the calendar page with one navi
   assert.deepEqual(bar.links, [
     { href: "/wall/calendar", label: "Calendar", current: true },
     { href: "/wall/lists", label: "Lists", current: false },
+    { href: "/wall/meals", label: "Meals", current: false },
   ]);
   const calendarNavigation = page.match(/<nav aria-label="([^"]*)">/)?.[1];
   assert.equal(calendarNavigation, "Calendar navigation");

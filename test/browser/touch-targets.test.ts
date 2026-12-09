@@ -53,13 +53,15 @@ async function assertEveryControlIsTouchSized(page: Page, screen: string) {
   assert.deepEqual(tooSmall, [], `Expected every control at least ${minimumTarget} x ${minimumTarget} CSS px`);
 }
 
-// Every control showing on the page has an accessible name that no other control showing there has.
+// Every control showing on the page has an accessible name that no other control showing there has. A control named
+// by reference is named by the text of each element it refers to, in order.
 async function assertDistinctNames(page: Page, screen: string) {
   const names = await page.evaluate(() => {
     const pressable = "a[href], button, summary, select, textarea, input:not([type=hidden]), [role=button], [role=link]";
     return [...document.querySelectorAll<HTMLElement>(pressable)].filter((element) => element.checkVisibility()).map((element) => {
       const label = "labels" in element ? (element as HTMLInputElement).labels?.[0] : undefined;
-      return (element.getAttribute("aria-label") ?? label?.firstChild?.textContent ?? element.textContent ?? "").replace(/\s+/g, " ").trim();
+      const referenced = element.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+      return (referenced ?? element.getAttribute("aria-label") ?? label?.firstChild?.textContent ?? element.textContent ?? "").replace(/\s+/g, " ").trim();
     });
   });
   assert.ok(names.every(Boolean), `${screen}: expected every control to have a name, got ${JSON.stringify(names)}`);
@@ -293,6 +295,22 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("link", { name: "All lists" }).click();
   await wall.getByRole("link", { name: "Groceries 1 unchecked item" }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "lists index");
+
+  // Meals, from the navigation bar: the week's plan, a slot's form, and the plan with the slot's meal entry.
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Meals" }).click();
+  await wall.getByRole("heading", { name: "Meals", exact: true }).waitFor();
+  const slots = wall.locator(".meal-slots a");
+  assert.equal(await slots.count(), 28);
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "meal plan");
+  // Each slot is named by its date and its slot name.
+  const firstDate = await wall.locator(".meal-day h2").first().textContent() ?? "";
+  assert.match(await labelledName(slots.first()), new RegExp(`^${firstDate.trim()} Breakfast Empty$`));
+  await slots.nth(2).click();
+  await wall.getByLabel("Meal entry").fill("Tacos");
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "meal slot form");
+  await wall.getByRole("button", { name: "Save meal" }).click();
+  await wall.getByRole("link", { name: /Dinner Tacos$/ }).waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "meal plan with a meal entry");
   await wall.goto(june);
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 

@@ -20,6 +20,7 @@ import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
+import { mealPlanTables, prepareMealPlan, type MealSlotName } from "./meal-plan.ts";
 import { prepareWallLayout, wallLayoutTables } from "./wall-layout.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
@@ -66,6 +67,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...integrationSecretTables,
   ...wallLayoutTables,
   ...sharedListTables,
+  ...mealPlanTables,
 ];
 
 /**
@@ -137,6 +139,7 @@ export function openHouseholdStore(
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
     const wallLayout = prepareWallLayout(database);
     const sharedLists = prepareSharedLists(database);
+    const mealPlan = prepareMealPlan(database);
     restored.putSettingsBack(credentials, directory, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
@@ -250,6 +253,21 @@ export function openHouseholdStore(
       /** Adds an item to a shared list for a paired wall display: the pairing check and the change are one transaction. */
       addWallListItem(display: string, listId: string, id: string, text: string) {
         return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.addItem(listId, id, text) : { status: "unpaired" } as const);
+      },
+      /**
+       * The week of the meal plan that contains a date and the layout its page is drawn in, as a paired wall display
+       * may see them, or nothing when the display is not paired.
+       */
+      readWallMealWeek(display: string, date: string) {
+        return transaction("DEFERRED", () => displays.paired(display) ? { week: mealPlan.week(date), layout: wallLayout.read() } : undefined);
+      },
+      /** One meal slot as it is stored now, as a paired wall display may see it, or nothing when the display is not paired. */
+      readWallMealSlot(display: string, date: string, slot: MealSlotName) {
+        return transaction("DEFERRED", () => displays.paired(display) ? mealPlan.slot(date, slot) : undefined);
+      },
+      /** Saves a meal slot for a paired wall display: the pairing check, the revision check and the change are one transaction. */
+      saveWallMealSlot(display: string, date: string, slot: MealSlotName, revision: string, typed: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.save(date, slot, revision, typed) : { status: "unpaired" } as const);
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));

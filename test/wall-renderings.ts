@@ -124,6 +124,19 @@ export async function wallRenderings() {
     }
     await page("lists-index", send("/wall/lists", wall));
     await page("list-page", send(`/wall/lists/view?list=${groceries}`, wall));
+    // Meals: a slot's form, then the week with entries and empty slots, then the form after a stale save against an
+    // entry changed since it was opened and against a slot cleared since then.
+    const dinner = "/wall/meals/slot?date=2027-06-10&slot=dinner";
+    const lunch = "/wall/meals/slot?date=2027-06-10&slot=lunch";
+    await page("meal-slot-form", send(dinner, wall));
+    for (const [address, entry] of [[dinner, "Tacos & \"rice\""], [lunch, "Soup <tomato>"], ["/wall/meals/slot?date=2027-06-06&slot=breakfast", "Pancakes"]]) {
+      assert.equal((await post(address, { revision: "initial", entry }, wall)).status, 303, entry);
+    }
+    await page("meal-plan", send("/wall/meals", wall));
+    await page("meal-slot-form-after-stale-save", post(dinner, { revision: "initial", entry: "Pizza" }, wall), 409);
+    const lunchRevision = (await (await send(lunch, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
+    assert.equal((await post(lunch, { revision: lunchRevision, entry: "" }, wall)).status, 303);
+    await page("meal-slot-form-after-stale-save-against-a-cleared-slot", post(lunch, { revision: lunchRevision, entry: "Salad" }, wall), 409);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

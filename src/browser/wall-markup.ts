@@ -142,6 +142,14 @@ export const listFormFields = {
   text: "text",
 } as const;
 
+/**
+ * The form field of a meal slot's form that only the server reads so far: the meal entry as typed. The form also
+ * carries the slot's revision as it was when the page was rendered, in `wallFormFields.revision`.
+ */
+export const mealFormFields = {
+  entry: "entry",
+} as const;
+
 /** The selector that finds the element carrying a hook. */
 export function hookSelector(hook: WallHook) {
   return "[" + hook + "]";
