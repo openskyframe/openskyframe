@@ -8,7 +8,7 @@ User-visible copy, identifiers and test names use the [GLOSSARY.md](GLOSSARY.md)
 
 ## Touch targets
 
-Frequent controls are 48 x 48 CSS px or larger ([DESIGN.md](docs/product/DESIGN.md) §6 "Proposed design tokens", Touch row; §9 "Touch, accessibility and ambient behavior"). `test/browser/touch-targets.test.ts` enforces this on the wall pages it opens. A wall page or state the change adds is measured there, and a new `smallerForAReason` entry gives a reason worth accepting.
+Frequent controls are 48 x 48 CSS px or larger ([DESIGN.md](docs/product/DESIGN.md) §6 "Proposed design tokens", Touch row; §9 "Touch, accessibility and ambient behavior"). `test/browser/touch-targets.test.ts` enforces this on every page and state in its `entries` list, where it also measures text size, sideways scrolling and the contrast of text and control boundaries as Firefox drew them. A page or state the change adds, wall or administration, joins that list as one entry, and a new `smallerForAReason` entry gives a reason worth accepting.
 
 ## Accessible names
 
