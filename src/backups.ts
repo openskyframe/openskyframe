@@ -1,0 +1,217 @@
+// Backups of the household database: the backup public key the server keeps in place of the recovery key, the record
+// of each backup run, and the run itself, which writes a backup archive to the backup destination.
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, openSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { applicationVersion } from "./application-version.ts";
+import { UnverifiedBackupArchive, writeBackupArchive } from "./backup-archive.ts";
+import { removeCredentials, type CredentialDeclaration } from "./credential-registry.ts";
+
+export type BackupKind = "scheduled" | "on-demand" | "pre-update";
+
+/** Why a backup run failed: one reason from this fixed list, in the words administration shows. */
+export const backupFailureReasons = {
+  "not-set-up": "Backups are not set up.",
+  "destination-unavailable": "The backup destination is not available.",
+  "destination-not-confirmed": "The backup destination has not been confirmed.",
+  "destination-not-writable": "The backup destination cannot be written to, or is full.",
+  "copy-failed-integrity-check": "The copy of the household database failed its integrity check.",
+  "archive-not-verified": "The backup archive could not be verified after it was written.",
+  interrupted: "The backup was interrupted.",
+} as const;
+
+export type BackupFailureReason = keyof typeof backupFailureReasons;
+
+/** The backup public key is a setting to keep: a restored household backs up under the same recovery key. */
+export const backupCredentials: readonly CredentialDeclaration[] = [
+  { table: "backup_public_key", column: "public_key", kind: "setting-to-keep" },
+];
+
+/** A short fingerprint of a backup public key, which tells the recovery key that opens an archive from another. */
+export function keyFingerprint(publicKey: string) {
+  return createHash("sha256").update(publicKey).digest("hex").slice(0, 16).match(/.{4}/g)!.join("-");
+}
+
+export interface BackupArchiveRecord {
+  name: string;
+  size: number;
+  /** When the archive was written, in milliseconds since the epoch. */
+  madeAt: number;
+  kind: BackupKind;
+  keyFingerprint: string;
+}
+
+export interface BackupRunRecord {
+  kind: BackupKind;
+  startedAt: number;
+  endedAt: number;
+  outcome: "succeeded" | "failed";
+  failureReason?: BackupFailureReason;
+}
+
+export function prepareBackups(database: DatabaseSync) {
+  const readKey = database.prepare("SELECT public_key, fingerprint FROM backup_public_key WHERE singleton = 1");
+  const saveKey = database.prepare(`
+    INSERT INTO backup_public_key (singleton, public_key, fingerprint, set_up_at) VALUES (1, ?, ?, ?)
+    ON CONFLICT (singleton) DO UPDATE SET public_key = excluded.public_key, fingerprint = excluded.fingerprint, set_up_at = excluded.set_up_at
+  `);
+  const start = database.prepare("INSERT INTO backup_runs (kind, started_at, outcome, key_fingerprint) VALUES (?, ?, 'running', ?) RETURNING id");
+  const finish = database.prepare(`
+    UPDATE backup_runs SET ended_at = ?, outcome = ?, archive_name = ?, archive_size = ?, failure_reason = ?
+    WHERE id = ? AND outcome = 'running'
+  `);
+  const interrupted = database.prepare(`
+    UPDATE backup_runs SET ended_at = started_at, outcome = 'failed', failure_reason = 'interrupted' WHERE outcome = 'running'
+  `);
+  const archives = database.prepare(`
+    SELECT archive_name, archive_size, ended_at, kind, key_fingerprint FROM backup_runs
+    WHERE outcome = 'succeeded' ORDER BY ended_at DESC, id DESC
+  `);
+  const latest = database.prepare(`
+    SELECT kind, started_at, ended_at, outcome, failure_reason FROM backup_runs
+    WHERE outcome <> 'running' ORDER BY ended_at DESC, id DESC LIMIT 1
+  `);
+
+  return {
+    /** The backup public key archives are encrypted to, with its fingerprint, or nothing when backups are not set up. */
+    publicKey() {
+      const row = readKey.get();
+      return row ? { publicKey: String(row.public_key), fingerprint: String(row.fingerprint) } : undefined;
+    },
+    /** Keeps a backup public key, in place of any earlier one, and nothing of the recovery key it belongs to. */
+    savePublicKey(publicKey: string, at: number) {
+      saveKey.run(publicKey, keyFingerprint(publicKey), at);
+    },
+    /** Records a run as running, encrypting to the key with the fingerprint given if any, and gives the record's number. */
+    startRun(kind: BackupKind, startedAt: number, fingerprint: string | undefined) {
+      return Number(start.get(kind, startedAt, fingerprint ?? null)?.id);
+    },
+    /** Records how a running run ended: with the archive it wrote, or with the reason it failed. */
+    finishRun(id: number, endedAt: number, outcome: { archive: { name: string; size: number } } | { failureReason: BackupFailureReason }) {
+      const archive = "archive" in outcome ? outcome.archive : undefined;
+      const failureReason = "failureReason" in outcome ? outcome.failureReason : null;
+      finish.run(endedAt, archive ? "succeeded" : "failed", archive?.name ?? null, archive?.size ?? null, failureReason, id);
+    },
+    /**
+     * Records every run still recorded as running as interrupted. Called when the server starts, which holds the data
+     * directory alone, so no run of its own is running yet.
+     */
+    recordInterruptedRuns() {
+      interrupted.run();
+    },
+    /** The archives of successful runs, newest first. */
+    archives(): BackupArchiveRecord[] {
+      return archives.all().map((row) => ({
+        name: String(row.archive_name), size: Number(row.archive_size), madeAt: Number(row.ended_at),
+        kind: row.kind as BackupKind, keyFingerprint: String(row.key_fingerprint),
+      }));
+    },
+    /** The most recent run, if any has been recorded. */
+    latestRun(): BackupRunRecord | undefined {
+      const row = latest.get();
+      if (!row) return undefined;
+      return {
+        kind: row.kind as BackupKind, startedAt: Number(row.started_at), endedAt: Number(row.ended_at),
+        outcome: row.outcome as BackupRunRecord["outcome"], failureReason: (row.failure_reason ?? undefined) as BackupFailureReason | undefined,
+      };
+    },
+  };
+}
+
+/** What a backup run needs of the household store. */
+export interface BackupSource {
+  backups: ReturnType<typeof prepareBackups>;
+  /** Copies the household database with its online backup facility, through the server's own connection. */
+  copyDatabase(to: string): Promise<unknown>;
+}
+
+/** The name of a backup archive, which says why and when it was made: its kind and the UTC time. */
+function archiveName(kind: BackupKind, at: number) {
+  return `openskyframe-${kind}-${new Date(at).toISOString().replaceAll(":", "-")}.sqlite3.gz.age`;
+}
+
+class RunFailure extends Error {
+  readonly reason: BackupFailureReason;
+  constructor(reason: BackupFailureReason) {
+    super(backupFailureReasons[reason]);
+    this.reason = reason;
+  }
+}
+
+/**
+ * Makes the copy that goes into an archive: taken through the server's own connection while household writes go on,
+ * checked for integrity, given its manifest row and stripped of credentials. Removed rows are overwritten and the
+ * copy is rebuilt, so nothing removed is left in its free pages.
+ */
+async function preparedCopy(source: BackupSource, copy: string, run: { kind: BackupKind; at: number; fingerprint: string },
+  credentials: readonly CredentialDeclaration[]) {
+  // The online backup facility makes a file that others may read; this one is the server's account's alone from the start.
+  closeSync(openSync(copy, "wx", 0o600));
+  await source.copyDatabase(copy);
+  const database = new DatabaseSync(copy);
+  try {
+    const { integrity_check: found } = database.prepare("PRAGMA integrity_check(1)").get() ?? {};
+    if (found !== "ok") throw new RunFailure("copy-failed-integrity-check");
+    database.exec("PRAGMA secure_delete = ON; BEGIN IMMEDIATE");
+    removeCredentials(database, credentials);
+    const schemaVersion = Number(database.prepare("PRAGMA user_version").get()?.user_version);
+    database.prepare(`
+      INSERT INTO backup_manifest (singleton, application_version, schema_version, made_at, kind, key_fingerprint) VALUES (1, ?, ?, ?, ?, ?)
+    `).run(applicationVersion, schemaVersion, run.at, run.kind, run.fingerprint);
+    database.exec("COMMIT; VACUUM");
+  } catch (error) {
+    if (database.isTransaction) database.exec("ROLLBACK");
+    throw error instanceof RunFailure ? error : new RunFailure("copy-failed-integrity-check");
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Runs one backup: writes a backup archive of the household database to the destination and records the run, with
+ * its reason when it fails. The archive is the database copy and nothing else: no other file of the data directory
+ * goes into it or to the destination. A run that fails leaves no file under an archive name.
+ */
+export async function backUp(options: {
+  source: BackupSource;
+  /** The data directory, where the copy is made before it is encrypted. */
+  directory: string;
+  destination: string;
+  kind: BackupKind;
+  credentials: readonly CredentialDeclaration[];
+  now?: () => number;
+}) {
+  const { source, directory, destination, kind, credentials, now = Date.now } = options;
+  const startedAt = now();
+  const key = source.backups.publicKey();
+  const run = source.backups.startRun(kind, startedAt, key?.fingerprint);
+  const end = (outcome: Parameters<typeof source.backups.finishRun>[2]) => source.backups.finishRun(run, Math.max(now(), startedAt), outcome);
+  const copy = join(directory, `backup-copy-${randomBytes(8).toString("hex")}.sqlite3`);
+  try {
+    if (!key) throw new RunFailure("not-set-up");
+    try {
+      await mkdir(destination, { recursive: true, mode: 0o700 });
+    } catch {
+      throw new RunFailure("destination-not-writable");
+    }
+    await preparedCopy(source, copy, { kind, at: startedAt, fingerprint: key.fingerprint }, credentials);
+    const name = archiveName(kind, startedAt);
+    let size;
+    try {
+      ({ size } = await writeBackupArchive({ from: copy, archive: join(destination, name), publicKey: key.publicKey }));
+    } catch (error) {
+      throw new RunFailure(error instanceof UnverifiedBackupArchive ? "archive-not-verified" : "destination-not-writable");
+    }
+    end({ archive: { name, size } });
+    return { outcome: "succeeded", name } as const;
+  } catch (error) {
+    const reason = error instanceof RunFailure ? error.reason : "copy-failed-integrity-check";
+    end({ failureReason: reason });
+    return { outcome: "failed", reason } as const;
+  } finally {
+    await rm(copy, { force: true });
+    await rm(copy + "-journal", { force: true });
+  }
+}

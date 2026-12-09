@@ -207,6 +207,11 @@ output { display: block; margin-bottom: var(--space-24); padding: var(--space-32
   background: var(--fill-weekend); text-align: center; }
 output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
+/* A recovery key is read once, to be copied whole: it wraps anywhere rather than run off the sheet. */
+output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overflow-wrap: anywhere; }
+.archives { display: grid; gap: var(--space-12); margin: 0 0 var(--space-24); padding: 0; list-style: none; }
+.archives li { display: grid; gap: var(--space-4); padding-top: var(--space-12); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
+.archive-name { font-weight: 600; }
 .displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
 .displays li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }

@@ -2,7 +2,7 @@
 // recipient, whose payload is a gzip stream. A stock age tool with the recovery key, and then a stock gunzip, open
 // one. Everything here is Node's built-in cryptography: X25519, HKDF-SHA-256, HMAC-SHA-256 and ChaCha20-Poly1305.
 import {
-  createCipheriv, createDecipheriv, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
+  createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
   hkdfSync, randomBytes, timingSafeEqual, type KeyObject,
 } from "node:crypto";
 import { createReadStream, type WriteStream } from "node:fs";
@@ -24,6 +24,14 @@ export class DamagedBackupArchive extends Error {
   constructor() {
     super("The backup archive is damaged or incomplete.");
     this.name = "DamagedBackupArchive";
+  }
+}
+
+/** The backup archive read back from the disk is not what was written to it. */
+export class UnverifiedBackupArchive extends Error {
+  constructor() {
+    super("The backup archive read back after writing is not what was written.");
+    this.name = "UnverifiedBackupArchive";
   }
 }
 
@@ -427,13 +435,13 @@ async function refuseTaken(path: string) {
  * for only once all of it is written and on disk. A link to that name refuses a name taken by then, so nothing is
  * written over. The part-written name is removed whether the writing succeeds or fails.
  */
-async function writingNewFile(path: string, write: (file: WriteStream) => Promise<void>) {
+async function writingNewFile(path: string, write: (file: WriteStream, partWritten: string) => Promise<void>) {
   await refuseTaken(path);
   const partWritten = `${path}.${randomBytes(8).toString("hex")}.partial`;
   const handle = await open(partWritten, "wx", 0o600);
   try {
     // The stream puts what it wrote on disk, and closes the file, before it finishes.
-    await write(handle.createWriteStream({ flush: true }));
+    await write(handle.createWriteStream({ flush: true }), partWritten);
     await link(partWritten, path);
   } finally {
     await handle.close().catch(() => {});
@@ -443,11 +451,28 @@ async function writingNewFile(path: string, write: (file: WriteStream) => Promis
 
 /**
  * Writes a file as a backup archive: gzip, then the age format, encrypted to the public key. The archive is a new
- * file that only its owner reads; no file is left when writing fails.
+ * file that only its owner reads. Once it is on disk it is read back and compared against a checksum of what was
+ * written, and it fails as unverified when the two differ. No file is left when writing fails. Gives the archive's
+ * size in bytes.
  */
 export async function writeBackupArchive(options: { from: string; archive: string; publicKey: string }) {
   const encryption = ageEncryption(options.publicKey);
-  await writingNewFile(options.archive, (file) => pipeline(createReadStream(options.from), createGzip(), encryption, file));
+  const written = createHash("sha256");
+  let size = 0;
+  const checksum = new Transform({
+    transform(bytes: Buffer, _encoding, done: TransformCallback) {
+      written.update(bytes);
+      size += bytes.length;
+      done(null, bytes);
+    },
+  });
+  await writingNewFile(options.archive, async (file, partWritten) => {
+    await pipeline(createReadStream(options.from), createGzip(), encryption, checksum, file);
+    const readBack = createHash("sha256");
+    for await (const bytes of createReadStream(partWritten)) readBack.update(bytes as Buffer);
+    if (!timingSafeEqual(readBack.digest(), written.digest())) throw new UnverifiedBackupArchive();
+  });
+  return { size };
 }
 
 /**

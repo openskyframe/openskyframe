@@ -108,7 +108,7 @@ test("a database from before schema versions, in the shape it had when they arri
   assert.match(before, /^PRAGMA application_id = 0;\nPRAGMA user_version = 0;\n/);
 
   // The first migration alone adopts it: nothing but the header's two numbers changes.
-  start(directory, householdMigrations.slice(0, 1));
+  withDatabase(directory, (database) => migrateHouseholdDatabase(database, householdMigrations.slice(0, 1)));
   assert.equal(dump(directory), before.replace(/^.*\n.*\n/, `PRAGMA application_id = ${householdApplicationId};\nPRAGMA user_version = 1;\n`));
 
   const app = await assertServed(directory, servedBefore, t);
@@ -327,7 +327,8 @@ test("a new household database at schema version 1 has, byte for byte, the table
   const directory = privateDataDirectory(t);
   const created = (statements: string) => statements.slice(statements.indexOf("CREATE"), statements.indexOf("\nINSERT"));
 
-  start(directory, householdMigrations.slice(0, 1));
+  writeDatabase(directory, "");
+  withDatabase(directory, (database) => migrateHouseholdDatabase(database, householdMigrations.slice(0, 1)));
 
   assert.equal(created(dump(directory)), created(recordedDatabase("before-schema-versions")));
 });

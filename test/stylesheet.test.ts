@@ -81,6 +81,9 @@ test("every page links the stylesheet, carries no style of its own but the two n
   const code = (await pages["pairing code"].clone().text()).match(/<code>([A-F0-9-]+)<\/code>/)?.[1] ?? "";
   await post("/admin/displays", { code }, admin);
   await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin);
+  pages["recovery key"] = await post("/admin/backups/recovery-key", {}, admin);
+  pages["recovery key not confirmed"] = await post("/admin/backups/recovery-key/confirm", { recoveryKey: "" }, admin);
+  pages["backup refused"] = await post("/admin/backups", {}, admin);
   pages["household administration"] = await send("/admin", { Cookie: admin });
   pages["month view"] = await send("/wall/calendar?month=2027-06", { Cookie: wall });
   pages["add form"] = await send("/wall/events/new?month=2027-06", { Cookie: wall });

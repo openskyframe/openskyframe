@@ -50,7 +50,7 @@ export function householdPage(
   timezone: string,
   displays: number[],
   calendar: CalendarSettings,
-  { error, approved, calendarSaved }: { error?: string; approved?: boolean; calendarSaved?: boolean } = {},
+  { error, approved, calendarSaved, backups = "" }: { error?: string; approved?: boolean; calendarSaved?: boolean; backups?: string } = {},
 ) {
   return adminPage("Household administration", `
     <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
@@ -80,6 +80,7 @@ export function householdPage(
           <button type="submit" aria-label="Revoke wall display ${id}">Revoke</button>
         </form>
       </li>`).join("")}</ul>` : ""}
+    ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(applicationVersion)}</strong></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }
