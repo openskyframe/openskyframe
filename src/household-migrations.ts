@@ -295,6 +295,21 @@ function integrationSecrets(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 9: the household's layout of the wall display, one record beside the household record. So far it
+ * holds the navigation bar's position, and the revision every stored change of the layout draws anew. A household
+ * from before has none stored, and is shown the default layout.
+ */
+function wallLayout(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_layout (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
+      revision TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -308,6 +323,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 6, name: "restored household", change: restoredHousehold },
   { number: 7, name: "household profiles", change: householdProfiles },
   { number: 8, name: "integration secrets", change: integrationSecrets },
+  { number: 9, name: "wall layout", change: wallLayout },
 ];
 
 /**

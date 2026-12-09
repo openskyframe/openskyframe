@@ -20,11 +20,14 @@ export type WallFrame = {
   styles?: string;
 };
 
+/** The centre's id, which the skip link leads to. */
+export const centreId = "centre";
+
 export function wallFramePage(
   { title, centre, navigation, regions = {}, script = wallScript, guardLiveView = false, styles }: WallFrame,
 ) {
-  // The document order is the order the frame is seen in: a top bar, the top region, the left region, the centre,
-  // the right region, the bottom region, a bottom bar.
+  // The document order is the order the frame is seen in, after a skip link to the centre: a top bar, the top
+  // region, the left region, the centre, the right region, the bottom region, a bottom bar.
   const bar = (position: "top" | "bottom") => navigation?.position === position ? navigation.markup : "";
   const before = [bar("top"), regions.top, regions.left].join("");
   const after = [regions.right, regions.bottom, bar("bottom")].join("");
@@ -32,7 +35,7 @@ export function wallFramePage(
     title, layout: "wall-calendar", styles,
     head: guardLiveView ? revealedWithoutScripts("page") : "",
     body: `
-  ${before}<main${guardLiveView ? " hidden" : ""}>${centre}</main>${after}
+  <a class="skip-link" href="#${centreId}">Skip to main content</a>${before}<main id="${centreId}"${guardLiveView ? " hidden" : ""}>${centre}</main>${after}
   <script>${script}</script>
 `,
   });

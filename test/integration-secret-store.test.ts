@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { removeCredentials } from "../src/credential-registry.ts";
 import { credentialRegistry, openHouseholdStore } from "../src/household-store.ts";
+import { supportedSchemaVersion } from "../src/household-migrations.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { databaseFile, privateDataDirectory, withDatabase, writeDatabase } from "./recorded-household.ts";
 
@@ -213,7 +214,7 @@ test("a household database from before the store, at schema version 7, is brough
   household.store.integrationSecrets().write("test-integration.token", "MARKER-SECRET-c4d5");
   household.close();
 
-  assert.equal(withDatabase(directory, (database) => database.prepare("PRAGMA user_version").get()?.user_version), 8);
+  assert.equal(withDatabase(directory, (database) => database.prepare("PRAGMA user_version").get()?.user_version), supportedSchemaVersion());
   assert.equal(opened(t, directory).store.integrationSecrets().read("test-integration.token"), "MARKER-SECRET-c4d5");
 });
 

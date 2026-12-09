@@ -181,7 +181,8 @@ export const sizes = {
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
   motion: 140,
-  frame: { margin: 24, gap: 16 },
+  // The navigation bar's height is DESIGN.md §3's, a proposed value to be checked on the reference hardware.
+  frame: { margin: 24, gap: 16, navigationBar: 72 },
 } as const;
 
 function customProperty(name: string) {
@@ -210,6 +211,7 @@ export function tokenDeclarations() {
     `--motion: ${sizes.motion}ms;`,
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
+    `--navigation-bar: ${sizes.frame.navigationBar}px;`,
   ];
   return `:root {\n  ${lines.join("\n  ")}\n}`;
 }

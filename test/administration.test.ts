@@ -1035,7 +1035,7 @@ test("each occurrence's month card carries the repeat marker with its accessible
     { title: "Dentist", repeats: false, link: "/wall/events/view?event=77777777-7777-4777-8777-777777777772&month=2027-06" });
   assert.equal(june.split(repeatMarker).length - 1, lessonDates.length);
   // Each occurrence's disclosure is named after its own title link.
-  const ids = Array.from(june.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
+  const ids = Array.from(june.slice(june.indexOf('<div class="calendar"')).matchAll(/ id="([^"]+)"/g), (match) => match[1]);
   assert.equal(new Set(ids).size, ids.length);
   assert.equal(ids.length, 2 * lessonDates.length);
 });

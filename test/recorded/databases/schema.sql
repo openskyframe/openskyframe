@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 8;
+PRAGMA user_version = 9;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -156,6 +156,12 @@ CREATE TABLE integration_secrets (
       live_credential TEXT,
       setting_to_keep TEXT,
       CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
+    ) STRICT;
+
+CREATE TABLE wall_layout (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
+      revision TEXT NOT NULL
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

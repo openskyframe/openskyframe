@@ -30,8 +30,22 @@ a, button, summary, input, select, textarea {
 
 /* The wall frame (wall-frame.ts), whose centre fills the frame, and the calendar in it on the month view and the disconnected
    calendar page: a toolbar of glass over a calendar. */
-.wall-calendar main { display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap);
-  min-height: calc(100dvh - 2 * var(--frame-margin)); }
+.wall-calendar { display: flex; flex-direction: column; gap: var(--frame-gap); }
+.wall-calendar main { flex: 1 0 auto; display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap); }
+/* The skip link to the centre, out of sight until it has the keyboard's focus. */
+.skip-link { position: absolute; top: var(--frame-margin); left: var(--frame-margin); z-index: 3; transform: translateY(calc(-100% - 2 * var(--frame-margin)));
+  display: inline-flex; align-items: center; min-height: var(--control); padding: 0 var(--space-32); border-radius: var(--radius-pill);
+  background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
+.skip-link:focus { transform: none; }
+/* The navigation bar, at the top or the bottom of the frame and never over the centre. The current destination is
+   filled and heavier, so it is told by more than its colour, and says so to assistive technology. */
+.navigation-bar { flex: none; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
+  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-panel);
+  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low); }
+.navigation-bar a { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.navigation-bar a:hover { background: var(--fill-accent); }
+.navigation-bar a:active { background: var(--fill-accent-pressed); }
+.navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
@@ -246,7 +260,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
+  .wall-calendar header, .navigation-bar, .brand { background: var(--glass-opaque); backdrop-filter: none; }
 }
 @media (forced-colors: active) {
   .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
