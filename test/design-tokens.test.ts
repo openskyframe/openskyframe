@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  colour, colourRoles, composite, contrast, materialExtremes, materials, mixes, pairingContrast, pairings, sizes, tokenDeclarations,
+  colour, colourRoles, composite, contrast, materialExtremes, materials, mixes, pairingContrast, pairings, profilePalette, sizes, tokenDeclarations,
 } from "../src/design-tokens.ts";
 import { stylesheet } from "../src/stylesheet.ts";
 
@@ -38,6 +38,17 @@ test("every declared pairing reaches its contrast: 4.5 for text and 3 for large 
   assert.ok(pairingContrast(glassText) < contrast(colourRoles["color.text.secondary"], colourRoles["color.surface.calendar"]));
 });
 
+test("the profile palette has the eight stable keys, each with its name in words, declared with a text pairing on every surface a profile label sits on, and none is the success, warning or error colour", () => {
+  assert.deepEqual(Object.keys(profilePalette), ["sky", "teal", "violet", "rose", "indigo", "moss", "clay", "slate"]);
+  assert.deepEqual(Object.values(profilePalette).map(({ name }) => name), ["Sky", "Teal", "Violet", "Rose", "Indigo", "Moss", "Clay", "Slate"]);
+  for (const key of Object.keys(profilePalette)) {
+    const surfaces = pairings.filter((pairing) => pairing.colour === `profile.${key}`).map(({ on, atLeast }) => [on, atLeast]);
+    assert.deepEqual(surfaces, [["color.surface.calendar", 4.5], ["color.background", 4.5], ["fill.accent", 4.5], ["fill.weekend", 4.5]], key);
+  }
+  const signals = [colourRoles["color.success"], colourRoles["color.warning"], colourRoles["color.error"]];
+  for (const { value } of Object.values(profilePalette)) assert.ok(!signals.includes(value as never), value);
+});
+
 test("the border role is used for dividers only: it cannot bound a control on any surface", () => {
   for (const surface of ["color.background", "color.surface.calendar"] as const) {
     assert.ok(contrast(colourRoles["color.border"], colourRoles[surface]) < 3);
@@ -67,6 +78,7 @@ test("the stylesheet as served opens with the token declaration and names no col
   for (const name of Object.keys(mixes)) {
     assert.ok(declaration.includes(`--${name.replaceAll(".", "-")}: ${colour(name as keyof typeof mixes)};`), name);
   }
+  for (const [key, { value }] of Object.entries(profilePalette)) assert.ok(declaration.includes(`--profile-${key}: ${value};`), key);
 
   const rest = stylesheet.slice(declaration.length);
   assert.deepEqual(rest.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|color-mix|color)\(/gi) ?? [], []);

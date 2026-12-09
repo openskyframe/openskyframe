@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -142,6 +142,13 @@ CREATE TABLE restored_household (
       restored_at INTEGER NOT NULL,
       settings_put_back_at INTEGER,
       dismissed_at INTEGER
+    ) STRICT;
+
+CREATE TABLE household_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      colour TEXT NOT NULL CHECK (colour IN ('sky', 'teal', 'violet', 'rose', 'indigo', 'moss', 'clay', 'slate')),
+      position INTEGER NOT NULL UNIQUE
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);
