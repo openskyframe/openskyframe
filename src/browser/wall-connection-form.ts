@@ -34,6 +34,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   let error = view.renderedError;
   // Whether that refusal arrived while the form could not be saved, as one does after the offline signal.
   let refusedWhileUnavailable = false;
+  // Whether the button offers a review of what another wall display changed, in place of the form's own change.
+  let offersReview = false;
   // Shows the form as it was last shown, with the error line as it is now.
   let showAgain = (): void => undefined;
 
@@ -48,6 +50,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     };
     canSubmit = state.canSubmit;
     showsDraft = state.showsDraft;
+    offersReview = state.buttonReads !== undefined;
     showAgain = () => view.show({ ...state, error });
     showAgain();
   }
@@ -107,11 +110,17 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     showForm();
   }
 
-  /** Sends the change once. Whatever becomes of it, the display never sends it again on its own. */
-  async function sendChange() {
+  /**
+   * Sends the change once, or with `review` asks the form's own address for the event as it is now and sends no
+   * change: the form is not read. Either is answered with a change reply. Whatever becomes of the request, the
+   * display never sends it again on its own.
+   */
+  async function sendChange({ review = false } = {}) {
     const requestFailed = live.sendingRequest();
     try {
-      const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read() });
+      const reply = await network.request({
+        url: view.address, timeout: serverAnswerTimeout, ...(review ? { asksForJson: true } : { form: view.read() }),
+      });
       const change = readChangeReply(await reply.text());
       // Acted on even after the offline signal, unlike a snapshot reply: the server has answered about this very change.
       if (change === undefined) {
@@ -131,12 +140,18 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         showRefusal(change.message);
       }
     } catch {
-      // The change may or may not have reached the server. The next snapshot reply tells the household.
+      // The change may or may not have reached the server, and a review was not answered. The next snapshot reply
+      // tells the household.
       requestFailed();
     }
   }
 
-  /** The household pressed the button: the change is sent only if the server says, now, that the display may make it. */
+  /**
+   * The household pressed the button: the change is sent only if the server says, now, that the display may make it.
+   * A press of "Review current event" sends no change. It makes one request, the review request, and asks for no
+   * snapshot first: the review reply says whether the event is there and may be changed. A form the browser sends
+   * has the browser post it for its review, as before.
+   */
   async function save() {
     if (!canSubmit || saving || live.isLeaving()) return;
     saving = true;
@@ -146,6 +161,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       showAgain();
     }
     try {
+      if (offersReview && !sentByBrowser) {
+        await sendChange({ review: true });
+        return;
+      }
       const reply = await live.askServer();
       if (reply?.canEdit !== true || !canSubmit || live.isLeaving()) return;
       if (sentByBrowser) view.submitNatively();
