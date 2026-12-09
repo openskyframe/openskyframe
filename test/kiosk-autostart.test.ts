@@ -4,7 +4,7 @@
 // The kiosk session itself, booted in Debian 13 under systemd, is checked in CI by test/client-package/check-kiosk-in-systemd.sh.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -166,4 +166,72 @@ wait`);
   const [nextClient] = await until("the next client starting", () => clients()[1]);
   assert.notEqual(nextClient, client);
   assert.equal(alive(firefox), false, "the Firefox of the killed client still runs beside the next client");
+});
+
+// Blank after idle (#237): the kiosk session's idle watcher (packaging/client/kiosk-idle), started by labwc's autostart,
+// and what it runs on a blank and on a wake (packaging/client/display-power), run from a copy of the package's layout
+// with the Node running this test, against stand-ins for swayidle and the compositor's tools that record what they are
+// asked. The real session, its display powered down and woken, is checked in CI by check-kiosk-in-systemd.sh.
+const packagedFiles = dirname(command);
+const repository = dirname(dirname(packagedFiles));
+
+/** The kiosk account's home with the idle time given saved on the setup screen, or none saved; and the package's files. */
+function kioskAccount(t: TestContext, idleMinutes?: number) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-idle-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const lib = join(directory, "lib");
+  const bin = join(directory, "bin");
+  const home = join(directory, "home");
+  for (const made of [join(lib, "node", "bin"), bin, home]) mkdirSync(made, { recursive: true });
+  for (const program of ["kiosk-idle", "display-power"]) {
+    writeFileSync(join(lib, program), readFileSync(join(packagedFiles, program)));
+    chmodSync(join(lib, program), 0o755);
+  }
+  symlinkSync(process.execPath, join(lib, "node", "bin", "node"));
+  cpSync(join(repository, "src"), join(lib, "app", "src"), { recursive: true });
+  if (idleMinutes !== undefined) {
+    mkdirSync(join(home, ".config", "openskyframe-client"), { recursive: true });
+    writeFileSync(join(home, ".config", "openskyframe-client", "client.json"), JSON.stringify({ serverAddress: "https://192.168.1.20:8443", idleMinutes }));
+  }
+  for (const tool of ["swayidle", "wlopm", "wlrctl"]) standIn(bin, tool, `echo "${tool} $*" >>"$MACHINE/asked"`);
+  const environment = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: home };
+  return {
+    lib,
+    run(program: string, ...args: string[]) {
+      const run = spawnSync(join(lib, program), args, { env: environment, encoding: "utf8", timeout: 30_000 });
+      return { status: run.status, output: run.stdout + run.stderr };
+    },
+    asked: () => existsSync(join(directory, "asked")) ? readFileSync(join(directory, "asked"), "utf8").trim().split("\n") : [],
+  };
+}
+
+test("when the kiosk session starts, it blanks the display after the idle time saved on the setup screen, 10 minutes unless another was saved, and wakes it on the next input", (t) => {
+  for (const [saved, seconds] of [[undefined, 600], [1, 60], [45, 2700]] as const) {
+    const session = kioskAccount(t, saved);
+    const started = session.run("kiosk-idle");
+    assert.equal(started.status, 0, started.output);
+    assert.deepEqual(session.asked(), [
+      `swayidle -w timeout ${seconds} ${session.lib}/display-power off resume ${session.lib}/display-power on`,
+    ], `idle minutes saved: ${saved}`);
+  }
+});
+
+test("with the idle time set to 0, the kiosk session never blanks the display", (t) => {
+  const session = kioskAccount(t, 0);
+  const started = session.run("kiosk-idle");
+  assert.equal(started.status, 0, started.output);
+  assert.deepEqual(session.asked(), []);
+});
+
+test("blanking hides the wall display's window before the display powers down, so that the waking touch reaches no page, and waking powers the display up before the window is shown again", (t) => {
+  const session = kioskAccount(t);
+  assert.equal(session.run("display-power", "off").status, 0);
+  assert.equal(session.run("display-power", "on").status, 0);
+  assert.deepEqual(session.asked(), [
+    "wlrctl toplevel minimize",
+    "wlopm --off *",
+    "wlopm --on *",
+    "wlrctl toplevel focus state:minimized",
+  ]);
+  assert.equal(session.run("display-power", "sideways").status, 2);
 });

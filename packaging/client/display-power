@@ -1,0 +1,22 @@
+#!/bin/sh
+# Blanks and wakes the kiosk session's display, run by kiosk-idle's swayidle (#237).
+#
+#   off   minimizes the wall display's window, then powers the display down. With no window shown, the touch that wakes
+#         the display reaches no page, so it activates nothing there.
+#   on    powers the display up, then shows the window again: the touch after it reaches the page.
+#
+# Usage: /usr/lib/openskyframe-client/display-power off|on
+case ${1-} in
+  off)
+    wlrctl toplevel minimize || true
+    wlopm --off '*'
+    ;;
+  on)
+    wlopm --on '*'
+    wlrctl toplevel focus state:minimized || true
+    ;;
+  *)
+    echo "Usage: display-power off|on" >&2
+    exit 2
+    ;;
+esac

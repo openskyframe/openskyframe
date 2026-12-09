@@ -1,2 +1,4 @@
-# Run by labwc when the kiosk session starts: the on-screen keyboard, which shows itself when a text field is focused.
+# Run by labwc when the kiosk session starts: the on-screen keyboard, which shows itself when a text field is focused,
+# and the idle watcher, which blanks the display after the idle time saved on the setup screen.
 squeekboard >/dev/null 2>&1 &
+/usr/lib/openskyframe-client/kiosk-idle &

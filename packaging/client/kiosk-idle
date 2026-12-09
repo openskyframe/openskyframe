@@ -1,0 +1,18 @@
+#!/bin/sh
+# Blank after idle (#237), started by labwc's autostart when the kiosk session starts: after the idle time saved on the
+# client's setup screen, 10 minutes unless another was saved, the display is powered down through labwc's output power
+# management (ADR-0017), and the next touch powers it up. The idle time is read once, here, so a change on the setup
+# screen takes effect when the session next starts. With the idle time 0 the display is never blanked.
+#
+# Usage: /usr/lib/openskyframe-client/kiosk-idle
+set -eu
+lib=$(dirname "$(readlink -f "$0")")
+seconds=$("$lib/node/bin/node" "$lib/app/src/client/display-blanking.ts")
+case $seconds in
+  '' | *[!0-9]*) echo "kiosk-idle: the idle time could not be read, so the display is never blanked." >&2; exit 1 ;;
+esac
+if [ "$seconds" -eq 0 ]; then
+  echo "kiosk-idle: the idle time is 0, so the display is never blanked."
+  exit 0
+fi
+exec swayidle -w timeout "$seconds" "$lib/display-power off" resume "$lib/display-power on"

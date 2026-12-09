@@ -74,7 +74,7 @@ test("the setup screen saves a reachable address whose certificate verifies agai
   const admin = await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
   await testAndSave(wall, server.origin, certificates.caPath);
   await wall.getByRole("heading", { name: "Connect this wall display", exact: true }).waitFor();
-  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin });
+  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin, idleMinutes: 10 });
   const code = await pairingCodeShown(wall, server.origin);
   // The code shown is the one administration approves.
   await admin.getByLabel("Pairing code").fill(code);
@@ -113,7 +113,7 @@ test("the setup screen says that a certificate cannot be verified and offers the
   await importField.setInputFiles(certificates.caPath);
   await wall.getByRole("button", { name: "Test and save" }).click();
   await wall.getByRole("heading", { name: "Connect this wall display", exact: true }).waitFor();
-  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin });
+  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin, idleMinutes: 10 });
   await connectAndApproveWall(admin, wall, server.origin);
 });
 

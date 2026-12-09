@@ -1,5 +1,5 @@
-// The packaged client's configuration: the server address it opens and the household's certificate authority it was
-// given. It holds no display pairing credential: that stays in the client's own browser profile (spec #90).
+// The packaged client's configuration: the server address it opens, the household's certificate authority it was
+// given, and the idle time after which the kiosk session blanks the display. It holds no display pairing credential: that stays in the client's own browser profile (spec #90).
 import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -23,18 +23,32 @@ export function clientDirectories(environment: Readonly<Record<string, string | 
 const configurationFile = "client.json";
 const certificateAuthorityFile = "certificate-authority.pem";
 
+/** The idle time after which the kiosk session blanks the display, unless another is saved. */
+export const defaultIdleMinutes = 10;
+/** The longest idle time the setup screen takes: a day. */
+export const longestIdleMinutes = 24 * 60;
+
+/** An idle time in minutes, as typed, or nothing when it is not a whole number of minutes from 0 (never) to a day. */
+export function readIdleMinutes(typed: string) {
+  if (!/^\d{1,4}$/.test(typed.trim())) return undefined;
+  const minutes = Number(typed.trim());
+  return minutes <= longestIdleMinutes ? minutes : undefined;
+}
+
 export interface ClientConfiguration {
   /** The server's HTTPS origin, such as https://192.168.1.20:8443. */
   serverAddress: string;
+  /** Minutes without a touch after which the kiosk session blanks the display; 0 never blanks it. */
+  idleMinutes: number;
 }
 
 /** The saved configuration, or nothing before the first address was saved. */
 export function readClientConfiguration(directory: string): ClientConfiguration | undefined {
   const file = join(directory, configurationFile);
   if (!existsSync(file)) return undefined;
-  const { serverAddress } = JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown };
+  const { serverAddress, idleMinutes } = JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown; idleMinutes?: unknown };
   if (typeof serverAddress !== "string") return undefined;
-  return { serverAddress };
+  return { serverAddress, idleMinutes: readIdleMinutes(String(idleMinutes ?? "")) ?? defaultIdleMinutes };
 }
 
 /** The saved certificate authority's file, when one was given. */
@@ -56,6 +70,6 @@ function writeWhole(file: string, contents: string) {
 export function saveClientConfiguration(directory: string, configuration: ClientConfiguration, certificateAuthority?: X509Certificate) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (certificateAuthority) writeWhole(join(directory, certificateAuthorityFile), certificateAuthority.toString());
-  writeWhole(join(directory, configurationFile), `${JSON.stringify({ serverAddress: configuration.serverAddress }, null, 2)}\n`);
+  writeWhole(join(directory, configurationFile), `${JSON.stringify({ serverAddress: configuration.serverAddress, idleMinutes: configuration.idleMinutes }, null, 2)}\n`);
   return savedCertificateAuthority(directory);
 }
