@@ -2,7 +2,6 @@
 // the published checksum before it is used, and the package's version and control file. CI builds the package
 // itself on each architecture and installs it (the "server package" jobs).
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -35,6 +34,7 @@ test("the package's version is the release's, with ~ for -, so that a pre-releas
   assert.equal(packageVersion("1.4.2"), "1.4.2");
   assert.equal(packageVersion("0.1.0-dev"), "0.1.0~dev");
   assert.equal(packageVersion("0.1.0-ci.2"), "0.1.0~ci.2");
+  assert.equal(packageVersion("0.1.0-ci.4-failing-migration"), "0.1.0~ci.4~failing~migration");
   assert.throws(() => packageVersion("1.4"), PackageRefused);
 });
 
@@ -44,10 +44,4 @@ test("the package depends on openssl, which the certificate setup command uses, 
   assert.match(control, /^Architecture: arm64$/m);
   assert.match(control, /^Version: 0\.1\.0~ci\.1$/m);
   assert.doesNotMatch(control, /\bnodejs\b|\bnpm\b/);
-});
-
-test("each test patch that injects a fault into a test build still applies to the source, so that the server package's CI check can build its faulty versions", () => {
-  for (const patch of ["failing-migration.patch", "failing-health-check.patch"]) {
-    execFileSync("git", ["apply", "--check", `test/server-package/${patch}`], { cwd: new URL("..", import.meta.url), stdio: "pipe" });
-  }
 });

@@ -106,7 +106,7 @@ const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped; `
   + `update --to <version> [--part <${installStepParts.join(" | ")}> --result <succeeded | failed>], with the installed version, `
   + "which prints the next part as its last line (next-part: stop | install <version> | start | check-health <version> <schema version>), "
-  + "or the outcome after \"finished: \" once the update is finished, or the reason after \"stopped: \" when it stopped with the update not finished; "
+  + "or the outcome after \"finished: \" once the update is finished, or the reason after \"stopped: \" when it stops with the update not finished; "
   + "set-up-certificates <address>, which issues the certificate authority and a server certificate for the server's LAN address "
   + "and changes nothing that exists; "
   + `renew-certificate [--address <address>] [${restartFlag} <program> [<argument>...]], which issues a new server certificate `

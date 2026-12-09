@@ -168,3 +168,24 @@ test("the install check is asked for the service adapter with --adapter service 
   assert.equal(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "container", "--through", "ssh x"]), undefined);
   assert.equal(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--through", " "]), undefined);
 });
+
+test("told to restart the container engine, the container adapter's restart restarts the engine, starts nothing itself, and resolves once the server's container reports itself healthy again", async () => {
+  const { commands, docker } = recordingDocker("starting", "healthy");
+  let engineRestarts = 0;
+  const adapter = containerAdapter("openskyframe", "openskyframe", {
+    docker, pause: async () => {}, restartEngine: async () => { engineRestarts += 1; },
+  });
+
+  await adapter.restart();
+
+  assert.equal(engineRestarts, 1);
+  assert.deepEqual(commands.filter((command) => !command.startsWith("ps ") && !command.startsWith("inspect ")), []);
+  assert.equal(commands.filter((command) => command.startsWith("inspect ")).length, 2);
+});
+
+test("the install check, run as a command, takes --restart engine and refuses any other way to restart", async () => {
+  const base = ["https://192.168.1.20:8443", "--certificate-authority", "ca.pem", "--adapter", "container", "--compose-project", "openskyframe"];
+  assert.ok(readInstallCheckArguments([...base, "--restart", "engine"]));
+  assert.ok(readInstallCheckArguments([...base, "--restart", "service"]));
+  assert.equal(readInstallCheckArguments([...base, "--restart", "machine"]), undefined);
+});

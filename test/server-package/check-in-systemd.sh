@@ -33,7 +33,7 @@ port=${OPENSKYFRAME_CHECK_PORT:-8443}
 origin=https://127.0.0.1:$port
 ca="$out/ca.pem"
 first=0.1.0-ci.1 second=0.1.0-ci.2 third=0.1.0-ci.3
-failing_migration=0.1.0-ci.4.failing-migration failing_health_check=0.1.0-ci.4.failing-health-check
+failing_migration=0.1.0-ci.4-failing-migration failing_health_check=0.1.0-ci.4-failing-health-check
 data=/var/lib/openskyframe
 cache=/var/cache/openskyframe/packages
 key_file="$data/integration-secret-store.key"
@@ -43,7 +43,7 @@ log() { printf '\n=== %s: %s\n' "$(date -u +%T)" "$*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
 # Each command in the container is given a limit, so that nothing waits for ever.
 inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@"; }
-installed_package() { echo "/packages/$(basename "$(ls "$packages"/openskyframe_"${1/-/\~}"_*.deb)")"; }
+installed_package() { echo "/packages/$(basename "$(ls "$packages"/openskyframe_"${1//-/\~}"_*.deb)")"; }
 administration() { node test/server-package/administration.ts "$origin" "$ca" "$@"; }
 
 cleanup() {

@@ -50,7 +50,7 @@ function machine(t: TestContext, answers: { status?: number; lines: string[] }[]
   });
   const packageFile = (version: string) => {
     const file = join(root, `openskyframe_${version}.deb`);
-    writeFileSync(file, version.replace("-", "~"));
+    writeFileSync(file, version.replaceAll("-", "~"));
     return file;
   };
   const previousPackage = packageFile(installedVersion);
@@ -102,7 +102,7 @@ test("the update script only relays: it performs exactly the parts the update co
     { lines: ["next-part: stop"] },
     { lines: ["next-part: start"] },
     { status: 1, lines: ["The last step.", "finished: The stand-in's update is finished."] },
-  ], { failing: [`install ${newVersion.replace("-", "~")}`] });
+  ], { failing: [`install ${newVersion.replaceAll("-", "~")}`] });
 
   const result = path.first();
 

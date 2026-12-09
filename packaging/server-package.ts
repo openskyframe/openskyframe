@@ -8,7 +8,7 @@
  * Usage: node packaging/server-package.ts <release tree> <Node archive> <SHASUMS256.txt> <output directory>
  *
  * The architecture is the one the Node archive is built for. The package's version is the release tree's, with "~"
- * where the version has "-", so that a pre-release sorts before its release. Building needs dpkg-deb and tar.
+ * wherever the version has "-", so that a pre-release sorts before its release. Building needs dpkg-deb and tar.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -49,10 +49,10 @@ export function verifiedNodeArchive(archive: Buffer, name: string, checksums: st
   return architectures[match[1] as keyof typeof architectures];
 }
 
-/** The version of the package that carries a release's version: "~" where the version has "-". */
+/** The version of the package that carries a release's version: "~" wherever the version has "-". */
 export function packageVersion(version: string) {
   if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw new PackageRefused(`${version} is not a release tree's version.`);
-  return version.replace("-", "~");
+  return version.replaceAll("-", "~");
 }
 
 /** The version a release tree carries, as its version file holds it. */

@@ -25,8 +25,8 @@ fi
 package=$1
 previous_package=${2-}
 
-# The application's version, from a package's version: a package version has "~" where the version has "-".
-application_version() { printf '%s\n' "$1" | sed 's/~/-/'; }
+# The application's version, from a package's version: a package version has "~" wherever the version has "-".
+application_version() { printf '%s\n' "$1" | sed 's/~/-/g'; }
 cached() { printf '%s/openskyframe_%s.deb' "$cache" "$1"; }
 
 if ! to=$(dpkg-deb --field "$package" Version) || [ -z "$to" ]; then

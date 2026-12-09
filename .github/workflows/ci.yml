@@ -226,14 +226,17 @@ jobs:
               "$scanner" docker-archive:/scan/image.tar
           done
 
-  # The install check (spec #90) against the Compose path, once per architecture, each on a native runner: the image
-  # built for the runner, its certificates issued by the image's own certificate setup command in a one-off container,
-  # the server started with Compose until the image's health check reports it healthy, and the check run from the
-  # runner with the container adapter, as a person runs it from another machine on the LAN.
+  # The Compose path (spec #90), once per architecture, each on a native runner, from the private-LAN Compose
+  # definition in packaging/compose, as an administrator installs and updates it: test/compose-path.sh says how. The
+  # images are built in CI from this checkout, under a test-only name and never published: the versions an
+  # installation is updated between, and two test builds with an injected fault, each built from a committed test
+  # patch (packaging/test-patches). The install check runs against the first version, its restart step restarting
+  # the container engine; the install step installs the second by hand, and the update script, run as root with no
+  # Node on its PATH, updates to the third and then, rolled back each time, to each test build.
   install-check:
     name: install check (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -242,9 +245,8 @@ jobs:
           - { architecture: arm64, runner: ubuntu-24.04-arm }
     env:
       SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
-      OPENSKYFRAME_ORIGIN: https://127.0.0.1:8443
       COMPOSE_PROJECT_NAME: openskyframe-install-check
-      IMAGE: openskyframe-install-check-openskyframe
+      IMAGE: localhost/openskyframe-ci
       ARCHITECTURE: ${{ matrix.architecture }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -278,36 +280,42 @@ jobs:
         run: |
           npx --no-install playwright-core install-deps firefox
           sudo apt-get install -y --no-install-recommends libnss3-tools
-      - name: Build the runtime image
-        timeout-minutes: 10
+      - name: Name the installation directory
+        run: echo "INSTALL=$RUNNER_TEMP/openskyframe" >> "$GITHUB_ENV"
+      - name: Build the images of three versions and two test builds with an injected fault
+        timeout-minutes: 15
         run: |
-          docker compose build --pull openskyframe
-          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/$ARCHITECTURE"
-      # The certificate directory the Compose definition mounts belongs to the server's account. The certificate
-      # authority's key is kept in a volume of its own, mounted only into the one-off setup container.
-      - name: Issue the certificates with the image's certificate setup command
-        run: |
-          sudo install -d -o 1000 -g 1000 -m 0755 /srv/openskyframe/tls
-          docker run --rm --user root --network none \
-            --env OPENSKYFRAME_TLS_CERT=/run/openskyframe-tls/server.pem \
-            --env OPENSKYFRAME_TLS_KEY=/run/openskyframe-tls/server.key \
-            --env OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=/var/lib/openskyframe-certificate-authority/authority \
-            --mount type=bind,src=/srv/openskyframe/tls,dst=/run/openskyframe-tls \
-            --mount type=volume,src=openskyframe-install-check-certificate-authority,dst=/var/lib/openskyframe-certificate-authority \
-            "$IMAGE" node src/command.ts set-up-certificates 127.0.0.1
-      - name: Start the server with Compose
-        timeout-minutes: 3
-        run: |
-          printf 'services:\n  openskyframe:\n    ports: ["127.0.0.1:8443:8443"]\n' >"$RUNNER_TEMP/published-port.yml"
-          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/published-port.yml" up --no-build --wait --wait-timeout 90 openskyframe
-      - name: Run the install check with the container adapter
+          for version in 0.1.0-ci.1 0.1.0-ci.2 0.1.0-ci.3; do test/compose-path.sh build "$version"; done
+          test/compose-path.sh build 0.1.0-ci.4-failing-migration packaging/test-patches/failing-migration.patch
+          test/compose-path.sh build 0.1.0-ci.4-failing-health-check packaging/test-patches/failing-health-check.patch
+          git diff --exit-code
+          for version in 0.1.0-ci.1 0.1.0-ci.2 0.1.0-ci.3 0.1.0-ci.4-failing-migration 0.1.0-ci.4-failing-health-check; do
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:$version")" = "linux/$ARCHITECTURE"
+          done
+      - name: Install the first version from the private-LAN Compose definition
+        timeout-minutes: 5
+        run: test/compose-path.sh install 0.1.0-ci.1
+      - name: Run the install check with the container adapter, restarting the container engine
         timeout-minutes: 12
-        run: |
-          npm run install-check -- "$OPENSKYFRAME_ORIGIN" --certificate-authority /srv/openskyframe/tls/ca.pem \
-            --adapter container --compose-project "$COMPOSE_PROJECT_NAME"
+        run: test/compose-path.sh install-check
+      - name: Set up backups
+        timeout-minutes: 2
+        run: test/compose-path.sh set-up-backups
+      - name: Install the second version with the install step
+        timeout-minutes: 4
+        run: test/compose-path.sh install-step 0.1.0-ci.2
+      - name: Update to the third version with the update script
+        timeout-minutes: 6
+        run: test/compose-path.sh update 0.1.0-ci.3 completed
+      - name: Update to a test build whose migration fails, which is rolled back
+        timeout-minutes: 8
+        run: test/compose-path.sh update 0.1.0-ci.4-failing-migration rolled-back
+      - name: Update to a test build whose health check fails, which is rolled back
+        timeout-minutes: 6
+        run: test/compose-path.sh update 0.1.0-ci.4-failing-health-check rolled-back
       - name: Show the server's log
         if: always()
-        run: docker compose logs openskyframe
+        run: if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
 
   # The native server package (ADR-0017, #233), once per architecture, each on a native runner: the packages built
   # from release trees of the checkout and the pinned Node, checked against its published checksum, and two test-only
