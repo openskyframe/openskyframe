@@ -51,14 +51,15 @@ export interface WallLayout {
 }
 
 /**
- * The regions of a household that has stored none: the right region at medium width holding the clock and, below
- * it, upcoming events, and the other three off at their middle size. The default ("Right rail") gains the agenda
- * with them.
+ * The regions of a household that has stored none, the default ("Right rail"): the right region at medium width
+ * holding the clock small, and below it upcoming events and the agenda, each medium, 7 of its 8 units; the other
+ * three off at their middle size.
  */
 export const defaultRegions: Readonly<Record<RegionName, RegionLayout>> = {
   top: { on: false, size: "medium", placements: [] },
   right: { on: true, size: "medium", placements: [
-    { type: "clock", size: "medium", options: {} }, { type: "upcoming", size: "medium", options: {} },
+    { type: "clock", size: "small", options: {} }, { type: "upcoming", size: "medium", options: {} },
+    { type: "agenda", size: "medium", options: {} },
   ] },
   bottom: { on: false, size: "medium", placements: [] },
   left: { on: false, size: "medium", placements: [] },
@@ -100,6 +101,15 @@ export function regionCapacity(draft: LayoutDraft, region: RegionName) {
   return Math.floor((height + frame.gap) / (frame.unit + frame.gap));
 }
 
+/** How many of a region's units its widgets take: a placement whose type is not registered, or that does not fit there, takes none. */
+export function regionUnitsUsed(draft: LayoutDraft, region: RegionName, registry: readonly WidgetType[]) {
+  const orientation = orientationOf(region);
+  return (draft.regions[region]?.placements ?? []).reduce((used, placement) => {
+    const type = registry.find(({ type: registered }) => registered === placement.type);
+    return used + ((type && widgetUnits(type, orientation, placement.size)) ?? 0);
+  }, 0);
+}
+
 /** One reason a layout does not fit, with the region it is about. */
 export interface LayoutProblem {
   region: string;
@@ -129,7 +139,6 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
     if (!(regionSizes as readonly string[]).includes(size)) {
       problems.push({ region, sentence: `The ${label} has no size named “${size}”: choose ${listed(regionSizes)}.` });
     }
-    let needed = 0;
     for (const placement of placements) {
       const type = registry.find(({ type: registered }) => registered === placement.type);
       if (!type) continue;
@@ -143,7 +152,6 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
       } else if (units === undefined) {
         problems.push({ region, sentence: `The ${title} widget cannot be ${placement.size} in the ${label}: it can be ${listed(declared)} there.` });
       }
-      needed += units ?? 0;
       for (const [option, value] of Object.entries(placement.options)) {
         const declaredOption = type.options.find(({ name: optionName }) => optionName === option);
         if (!declaredOption) {
@@ -166,6 +174,7 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
     }
     if (on) {
       const capacity = regionCapacity(draft, region);
+      const needed = regionUnitsUsed(draft, region, registry);
       if (needed > capacity) {
         problems.push({
           region, sentence: `The ${label} holds ${capacity} units and its widgets need ${needed}. `
@@ -261,8 +270,10 @@ export function wallRegions(
         rendering = { state: "error", content: `<p class="widget-error">${title} could not be shown.</p>` };
       }
       const heading = `widget-${region}-${index + 1}`;
+      const headingText = rendering.heading
+        ? `<a href="${escapeHtml(rendering.heading.href)}" aria-label="${escapeHtml(rendering.heading.name)}">${title}</a>` : title;
       return `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}" ${wallHooks.widgetUnits}="${units}" `
-        + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${heading}"><h2 id="${heading}">${title}</h2>${rendering.content}</section>`;
+        + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${heading}"><h2 id="${heading}">${headingText}</h2>${rendering.content}</section>`;
     });
     rendered[region] = `<aside class="region" ${wallHooks.region}="${region}" ${wallHooks.regionSize}="${size}" aria-label="${regionLabels[region]}">${widgets.join("")}</aside>`;
   }

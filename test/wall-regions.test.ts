@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  defaultLayout, layoutProblems, regionCapacity, wallRegions, type LayoutDraft, type RegionLayout, type RegionName,
+  defaultLayout, layoutProblems, regionCapacity, regionUnitsUsed, wallRegions, type LayoutDraft, type RegionLayout, type RegionName,
 } from "../src/wall-layout.ts";
 import { registeredWidgetTypes, type WidgetType } from "../src/wall-widgets.ts";
 
@@ -148,4 +148,28 @@ test("a region's size and a widget's units are names in the markup, with no styl
 
   assert.match(regions.top ?? "", /^<aside class="region" data-region="top" data-region-size="tall" aria-label="Top region"><section class="widget" data-widget="clock" data-widget-units="2"/);
   assert.doesNotMatch(regions.top ?? "", /style=/);
+});
+
+test("a layout placing the agenda in the top or the bottom region is refused, naming the widget and the region", () => {
+  const rows: [string, LayoutDraft, { region: string; sentence: string }[]][] = [];
+  for (const region of ["top", "bottom"]) {
+    for (const size of ["small", "medium", "large"]) {
+      rows.push([`${region} ${size}`, draft({ [region]: on("tall", [{ type: "agenda", size, options: {} }]) }), [
+        { region, sentence: `The Today widget cannot be placed in the ${region} region.` },
+      ]]);
+    }
+  }
+
+  for (const [about, layout, problems] of rows) assert.deepEqual(layoutProblems(layout, registeredWidgetTypes), problems, about);
+});
+
+test("the default layout, the clock small, Up next medium and the agenda medium in a medium right region, is valid and uses 7 of the region's 8 units", () => {
+  assert.deepEqual(defaultLayout.regions.right, {
+    on: true, size: "medium", placements: [
+      { type: "clock", size: "small", options: {} }, { type: "upcoming", size: "medium", options: {} }, { type: "agenda", size: "medium", options: {} },
+    ],
+  });
+  assert.deepEqual(layoutProblems(defaultLayout, registeredWidgetTypes), []);
+  assert.equal(regionUnitsUsed(defaultLayout, "right", registeredWidgetTypes), 7);
+  assert.equal(regionCapacity(defaultLayout, "right"), 8);
 });

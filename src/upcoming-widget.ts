@@ -3,12 +3,11 @@
 // rendered with every candidate entry to the end of the next household date, each carrying its instants, and the
 // entries shown are re-decided from the clock by the wall display's script (browser/widget-entries.ts).
 import { escapeHtml } from "./page-shell.ts";
-import { wallEventDetailsPath, wallEventUrl } from "./browser/wall-addresses.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import { dayOf, dateOf } from "./browser/calendar-date.ts";
-import { householdDateAt, lookAheadLastDate, upcomingChoices, type WidgetEntry } from "./browser/widget-entries.ts";
-import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
-import type { WallCalendarEvent } from "./native-calendar.ts";
+import { householdDateAt, lookAheadLastDate, upcomingChoices } from "./browser/widget-entries.ts";
+import { entryItem, entryOf } from "./calendar-widget-entries.ts";
+import { householdPeriod, occurrencesIn } from "./event-timing.ts";
 import type { Orientation, WidgetSize, WidgetType } from "./wall-widgets.ts";
 
 const lookAhead = "lookAhead";
@@ -40,23 +39,6 @@ function upcomingPeriod({ now, householdTimezone, options }: { now: number; hous
   const today = householdDateAt(now, householdTimezone);
   const lastDate = dateOf(Math.max(dayOf(lookAheadLastDate(today, lookAheadDays(options))), dayOf(today) + 1));
   return householdPeriod(today, lastDate, householdTimezone);
-}
-
-/** An occurrence as an entry: its instants, an all-day occurrence's from the household's midnights, and its first date in the period. */
-function entryOf(occurrence: Occurrence<WallCalendarEvent>, period: Period): WidgetEntry {
-  const { event, startsAt, endsAt, dates } = occurrence;
-  if (event.kind === "all-day") {
-    const days = householdPeriod(startsAt, dateOf(dayOf(endsAt) - 1), period.householdTimezone);
-    return { startsAt: Date.parse(days.startsAt), endsAt: Date.parse(days.endsAt), date: dates[0], allDay: true };
-  }
-  return { startsAt: Date.parse(startsAt), endsAt: Date.parse(endsAt), date: dates[0], allDay: false };
-}
-
-const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
-
-/** The month a calendar address shows, which an event's details return to; the entry's own month when it names none. */
-function returnMonth(returnTo: string, date: string) {
-  return new URLSearchParams(returnTo.split("?")[1] ?? "").get("month") ?? date.slice(0, 7);
 }
 
 export const upcomingWidget: WidgetType = {
@@ -106,27 +88,7 @@ export const upcomingWidget: WidgetType = {
       return true;
     });
     const anyShown = candidates.some(({ choice }) => choice.shown);
-    const entries = candidates.map(({ occurrence, entry, choice }) => {
-      const { event, clock, occurrenceDate, replacement } = occurrence;
-      const time = clock
-        ? `<time datetime="${escapeHtml(occurrence.startsAt)}">${clock.start}</time> – <time datetime="${escapeHtml(occurrence.endsAt)}">${clock.end}</time>`
-        : "All day";
-      // An all-day entry is never marked Now: it carries no mark, which tells the wall display's script it is all day.
-      const nowMark = entry.allDay ? "" : `<span class="entry-now" ${wallHooks.entryNow}${choice.now ? "" : " hidden"}>Now</span> `;
-      const when = `<span class="entry-when"><span ${wallHooks.entryDay}>${choice.day}</span> ${nowMark}<span class="entry-time">${time}</span></span>`;
-      let body: string;
-      if (event.visibility === "busy-only") {
-        // A busy-only calendar shows time and availability: no link, no title and not that the time is part of a series.
-        body = `<div class="entry">${when} <span class="entry-title">Busy</span></div>`;
-      } else {
-        // A changed occurrence is a complete replacement: its own title, not its series'.
-        const title = escapeHtml(replacement && "title" in replacement ? replacement.title : event.title);
-        const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, returnMonth(returnTo, entry.date), occurrenceDate));
-        body = `<a class="entry" href="${href}">${when} <span class="entry-title">${title}${occurrenceDate === undefined ? "" : ` ${repeatMarker}`}</span></a>`;
-      }
-      return `<li ${wallHooks.entry} ${wallHooks.entryStartsAt}="${entry.startsAt}" ${wallHooks.entryEndsAt}="${entry.endsAt}" `
-        + `${wallHooks.entryDate}="${entry.date}"${choice.shown ? "" : " hidden"}>${body}</li>`;
-    });
+    const entries = candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, day: true }));
     const list = entries.length === 0 ? ""
       : `<ol class="entries" ${wallHooks.entries}="${escapeHtml(householdTimezone)}" ${wallHooks.entriesLookAhead}="${days}" `
         + `${wallHooks.entriesShown}="${count}">${entries.join("")}</ol>`;

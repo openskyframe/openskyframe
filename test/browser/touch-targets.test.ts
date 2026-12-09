@@ -334,3 +334,36 @@ test("each entry of Up next is a touch-sized link, in the default right region a
   await entries(wall, 1);
   await assertEveryControlIsTouchSized(wall, "calendar with Up next in a short top region");
 });
+
+test("the agenda's heading, each of its four entries and its last line are touch-sized links inside the widget, in the default right region", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const hour = 60 * 60 * 1000;
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  // Six events, one starting each minute from now: today's, unless the household's midnight comes within those minutes.
+  withDatabase(dataDirectory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+    ${Array.from({ length: 6 }, (_, index) => `('agenda-${index}', 'timed', '${at(index * 60_000)}', '${at(index * 60_000 + hour)}',
+      'Agenda event ${index}', '', '', 'America/Chicago')`).join(",")};
+  `));
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar");
+  const agenda = wall.locator("[data-widget=agenda]");
+  await agenda.waitFor();
+  const widget = await target(agenda);
+  const inside = (box: Awaited<ReturnType<typeof target>>, name: string) => assert.ok(box.y >= widget.y && box.y + box.height <= widget.y + widget.height + 0.5,
+    `Expected the ${name} ${JSON.stringify(box)} inside the agenda ${JSON.stringify(widget)}`);
+
+  const shown = await agenda.locator("a.entry").filter({ visible: true }).all();
+  assert.ok(shown.length > 0 && shown.length <= 4);
+  const links: [string, Locator][] = [["heading", agenda.getByRole("link", { name: "Today in the calendar" })],
+    ...shown.map((link, index): [string, Locator] => [`entry ${index}`, link])];
+  if (shown.length === 4) links.push(["last line", agenda.getByRole("link", { name: /^\d+ more today$/ })]);
+  for (const [name, link] of links) {
+    const box = await target(link);
+    assertTouchSized(box);
+    inside(box, name);
+  }
+  await assertEveryControlIsTouchSized(wall, "calendar with the agenda");
+  await assertKeyboardFocusIsVisible(agenda.getByRole("link", { name: "Today in the calendar" }));
+});

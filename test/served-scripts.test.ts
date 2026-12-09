@@ -496,7 +496,7 @@ test("the wall script contains the clock's behaviour, and on a page with the clo
 
 test("the wall script contains the behaviour that moves calendar widgets' entries with the clock, and on a page with them shows those the server's clock gives", async (t) => {
   const { wallScript } = await servedToWallDisplay(t);
-  assert.match(wallScript, /^function runUpcomingEntries\(/m);
+  assert.match(wallScript, /^function runWidgetEntries\(/m);
 
   // Noon on June 10 in Chicago by the server's clock: the first entry, which ended at 11:00 AM, gives way.
   const serverTime = Date.UTC(2027, 5, 10, 17);
@@ -528,4 +528,44 @@ test("the wall script contains the behaviour that moves calendar widgets' entrie
   assert.deepEqual({ ended: ended.hidden, inProgress: inProgress.hidden, now: inProgress.now.hidden, empty: empty.hidden },
     { ended: true, inProgress: false, now: false, empty: true });
   assert.ok(timers.some(({ delay }) => delay === 60 * 1000), "Expected the entries to be decided again when the next minute begins");
+});
+
+test("on a page with the agenda, the wall script shows today's entries the server's clock gives and says in the last line how many more remain", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+
+  // Noon on June 10 in Chicago by the server's clock: the first entry ended at 11:00 AM, the agenda shows one entry,
+  // and of the two of today's that have not ended, one more remains. Tomorrow's is not today's.
+  const serverTime = Date.UTC(2027, 5, 10, 17);
+  const hour = 60 * 60 * 1000;
+  const entry = (startsAt: number, endsAt: number, date: string, hidden: boolean) => {
+    const now = { hidden: true };
+    return {
+      hidden, now,
+      dataset: { entryStartsAt: String(startsAt), entryEndsAt: String(endsAt), entryDate: date },
+      querySelector: (selector: string) => ({ "[data-entry-now]": now })[selector] ?? null,
+    };
+  };
+  const ended = entry(serverTime - 2 * hour, serverTime - hour, "2027-06-10", false);
+  const inProgress = entry(serverTime - hour / 2, serverTime + hour / 2, "2027-06-10", true);
+  const later = entry(serverTime + hour, serverTime + 2 * hour, "2027-06-10", true);
+  const tomorrow = entry(serverTime + 24 * hour, serverTime + 25 * hour, "2027-06-11", true);
+  const empty = { hidden: true };
+  const more = { hidden: true, textContent: "0 more today" };
+  const widget = { querySelector: (inner: string) => ({ "[data-entries-empty]": empty, "[data-entries-more]": more })[inner] ?? null };
+  const list = {
+    dataset: { entries: "America/Chicago", entriesShown: "1" },
+    querySelectorAll: (selector: string) => selector === "[data-entry]" ? [ended, inProgress, later, tomorrow] : [],
+    closest: (selector: string) => selector === "[data-widget]" ? widget : null,
+  };
+  openLiveWallPage(wallScript, {
+    elements: {
+      "[data-refreshed-at]": { dataset: { refreshedAt: String(serverTime) } },
+      body: { querySelectorAll: (selector: string) => selector === "[data-entries]" ? [list] : [] },
+    },
+    clock: { now: serverTime - 5 * hour },
+  });
+
+  assert.deepEqual({
+    shown: [ended, inProgress, later, tomorrow].map(({ hidden }) => !hidden), now: inProgress.now.hidden, empty: empty.hidden, more,
+  }, { shown: [false, true, false, false], now: false, empty: true, more: { hidden: false, textContent: "1 more today" } });
 });

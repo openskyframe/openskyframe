@@ -3,7 +3,7 @@
 // out. It runs each minute on a live page and on the disconnected page.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runUpcomingEntries, upcomingChoices, type EntryElements } from "../src/browser/widget-entries.ts";
+import { agendaChoices, runWidgetEntries, upcomingChoices, type EntryElements } from "../src/browser/widget-entries.ts";
 
 const chicago = "America/Chicago";
 const minute = 60_000;
@@ -76,12 +76,12 @@ test("nothing is shown once every entry has ended", () => {
 function fakeWidget() {
   const empty = { hidden: false };
   const widget: EntryElements = {
-    householdTimezone: chicago, lookAheadDays: 7, count: 2, empty,
+    householdTimezone: chicago, rule: { lookAheadDays: 7 }, count: 2, empty,
     entries: entries.map((entry) => ({ entry, element: { hidden: true }, day: { textContent: "" }, now: entry.allDay ? null : { hidden: true } })),
   };
   return { widget, view: () => ({
     empty: empty.hidden ? "hidden" : "shown",
-    entries: widget.entries.flatMap(({ element, day, now }, index) => element.hidden ? [] : [`${index} ${day.textContent}${now?.hidden === false ? " Now" : ""}`]),
+    entries: widget.entries.flatMap(({ element, day, now }, index) => element.hidden ? [] : [`${index} ${day?.textContent}${now?.hidden === false ? " Now" : ""}`]),
   }) };
 }
 
@@ -93,7 +93,7 @@ test("a running widget shows its entries from the server's clock at once, and ag
   const displayAtRefresh = at("2027-06-08T20:00:00Z");
   let displayTime = displayAtRefresh;
 
-  runUpcomingEntries({
+  runWidgetEntries({
     widgets: [widget], serverTime: at("2027-06-10T04:59:20Z"), displayTimeAtRefresh: displayAtRefresh,
     displayTime: () => displayTime, later: (action, delay) => { next = action; waits.push(delay); },
   });
@@ -108,4 +108,43 @@ test("a running widget shows its entries from the server's clock at once, and ag
   displayTime += 7 * 24 * hour;
   next?.();
   assert.deepEqual(view(), { empty: "shown", entries: [] });
+});
+
+// The agenda's candidates in the order it renders them, all-day first and then by start, over June 9 and June 10.
+const agendaEntries = [
+  // All day on June 9, and all day on June 10.
+  allDay("2027-06-09T05:00:00Z", "2027-06-10T05:00:00Z", "2027-06-09"),
+  allDay("2027-06-10T05:00:00Z", "2027-06-11T05:00:00Z", "2027-06-10"),
+  // 8:00 PM to 9:00 PM on June 9.
+  timed("2027-06-10T01:00:00Z", "2027-06-10T02:00:00Z", "2027-06-09"),
+  // 10:00 PM to 11:30 PM on June 9.
+  timed("2027-06-10T03:00:00Z", "2027-06-10T04:30:00Z", "2027-06-09"),
+  // 11:30 PM on June 9 to 12:30 AM on June 10: it crosses midnight.
+  timed("2027-06-10T04:30:00Z", "2027-06-10T05:30:00Z", "2027-06-09"),
+  // 9:00 AM and 10:00 AM on June 10.
+  timed("2027-06-10T14:00:00Z", "2027-06-10T15:00:00Z", "2027-06-10"),
+  timed("2027-06-10T15:00:00Z", "2027-06-10T16:00:00Z", "2027-06-10"),
+];
+
+const agendaShown = ({ choices, more }: ReturnType<typeof agendaChoices>) =>
+  ({ shown: choices.flatMap((choice, index) => choice.shown ? [`${index}${choice.now ? " Now" : ""}`] : []), more });
+
+test("the agenda shows today's entries that have not ended, up to the count, and says how many more of today's remain", () => {
+  // 10:30 PM on June 9: the entry at 8:00 PM has ended; tomorrow's are not today's.
+  const choices = agendaChoices(agendaEntries, { instant: at("2027-06-10T03:30:00Z"), householdTimezone: chicago, count: 2 });
+
+  assert.deepEqual(agendaShown(choices), { shown: ["0", "3 Now"], more: 1 });
+});
+
+test("after the clock passes a household midnight, the agenda shows the next date's entries, with one that crossed midnight while it lasts", () => {
+  const options = { householdTimezone: chicago, count: 4 };
+
+  // 11:59 PM on June 9.
+  assert.deepEqual(agendaShown(agendaChoices(agendaEntries, { ...options, instant: at("2027-06-10T04:59:00Z") })), { shown: ["0", "4 Now"], more: 0 });
+  // 12:00 AM on June 10: June 9's all-day entry has ended, and June 10's are today's.
+  assert.deepEqual(agendaShown(agendaChoices(agendaEntries, { ...options, instant: at("2027-06-10T05:00:00Z") })),
+    { shown: ["1", "4 Now", "5", "6"], more: 0 });
+  // 12:30 AM on June 10: the entry that crossed midnight has ended.
+  assert.deepEqual(agendaShown(agendaChoices(agendaEntries, { ...options, count: 2, instant: at("2027-06-10T05:30:00Z") })),
+    { shown: ["1", "5"], more: 1 });
 });
