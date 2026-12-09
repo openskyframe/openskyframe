@@ -114,6 +114,14 @@ Use a regular browser profile that keeps cookies and site data. When that profil
 
 Turn off password saving in the wall browser's profile. In Firefox, open **Settings → Privacy & Security → Passwords** and clear **Ask to save passwords**. Editing or deleting an entire series at the wall display asks for the administrator password, and a browser that saved it would fill it in for anyone standing at the wall display.
 
+### Use the packaged client as the wall display
+
+The packaged client (`openskyframe-client`, a `.deb` for Debian 13 on AMD64 and ARM64, provisional) makes the machine behind the touchscreen a wall display. It opens the server's wall page full-screen in Debian's Firefox ESR, which it installs as a dependency, in a Firefox profile of its own that keeps the display pairing and the disconnected calendar snapshot across restarts and never offers to save a password.
+
+On first launch, **OpenSkyframe wall display** (or `openskyframe-client`) opens the client's setup screen. Enter the server's HTTPS address and, when the server's certificate comes from the household's certificate authority, choose that authority's `ca.pem` file, which the server's certificate setup named. **Test and save** saves the address only when the server answers and its certificate verifies; otherwise it says whether the server could not be reached or its certificate could not be verified. There is no way to continue past a certificate that does not verify. The wall page then opens: connect and approve it as above. Later launches open the saved address directly.
+
+To change the server address, close the wall display and open **OpenSkyframe wall display setup** (or run `openskyframe-client --setup`). The setup screen shows the saved address; the address saved there is the one the next launch opens. `openskyframe-client --help` lists these options. The client keeps its configuration in `~/.config/openskyframe-client` and its profile in `~/.local/share/openskyframe-client/profile`, and serves its own start page and setup screen on `127.0.0.1:47380` while it runs; a second launch while one is running says so and exits.
+
 ## Check setup and pairing
 
 ```bash
@@ -138,6 +146,8 @@ npx playwright-core install firefox
 npm run test:browser
 ```
 
+The packaged client's setup screen has a Firefox file group of its own, which CI runs in the packaged client's job: `npm run test:browser:packaged-client`, also stopped after 10 minutes.
+
 The browser tests use loopback by default. CI runs the reconnect checkpoint on a private test address in an isolated network namespace without WAN access.
 
 For the native calendar checkpoint sign-off, use a separate wall device on the private LAN. Verify that it trusts the server's HTTPS certificate, that a native event survives a server restart, and that loss of the server shows the read-only snapshot. Record the separate-device result on [the native calendar checkpoint issue](https://github.com/openskyframe/openskyframe/issues/1).
@@ -153,7 +163,7 @@ DOCKER_HOST=ssh://<account>@<server> npm run install-check -- https://<server ad
   --certificate-authority ca.pem --adapter container --compose-project <Compose project name>
 ```
 
-`ca.pem` is the installation's certificate authority file. The container adapter restarts, stops and starts the server, and shows the setup code, with `docker compose` for the project named, whose service is `openskyframe` unless `--service` names another. Leave out `DOCKER_HOST` when the check runs on the server itself. The check exits with status 0 when every flow passed and 1 with a line naming the step that failed, and stops itself after 10 minutes.
+`ca.pem` is the installation's certificate authority file. The container adapter restarts, stops and starts the server, and shows the setup code, with `docker compose` for the project named, whose service is `openskyframe` unless `--service` names another. Leave out `DOCKER_HOST` when the check runs on the server itself. Add `--packaged-client <launcher>` to use the packaged client as the wall display: the check starts `<launcher>` (normally `/usr/bin/openskyframe-client`, run as the account that runs the wall display, with no address saved yet) headless as it would start a Firefox, gives it the address and `ca.pem` on its setup screen, and restarts it once with the server stopped and once with it running. CI runs it so on both architectures, with the client installed in Debian 13. The check exits with status 0 when every flow passed and 1 with a line naming the step that failed, and stops itself after 10 minutes.
 
 ## License
 
