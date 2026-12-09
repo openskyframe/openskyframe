@@ -7,6 +7,7 @@ import { mock } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { disconnectedMonthPage } from "../src/month-view.ts";
 import { updateHoldFile } from "../src/updates.ts";
+import { pressed } from "./layout-editor-form.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -113,6 +114,12 @@ export async function wallRenderings() {
     }
 
     await page("month-view", send("/wall/calendar?month=2027-06", wall));
+    // The layout editor in administration, as opened, and answered to a Save whose right region would need more
+    // units than the top and bottom regions leave it.
+    const editor = await send("/admin/layout", admin);
+    const opened = await editor.clone().text();
+    await page("layout-editor", editor);
+    await page("layout-editor-after-refused-save", post("/admin/layout", pressed(opened, "Save wall layout", { "top.on": "on", "bottom.on": "on" }), admin), 400);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

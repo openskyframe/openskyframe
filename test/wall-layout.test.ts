@@ -10,6 +10,7 @@ import { openAdministration } from "../src/administration.ts";
 import { defaultRegions, prepareWallLayout, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
 import { registeredWidgetTypes, type WidgetType } from "../src/wall-widgets.ts";
 import { recordedDatabase } from "./database-recording.ts";
+import { pressed } from "./layout-editor-form.ts";
 import { privateDataDirectory, recordedPasswordCost, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
 import { origin, password } from "./series-fixture.ts";
 
@@ -19,7 +20,7 @@ type Application = ReturnType<typeof openAdministration>;
 function requests(application: () => Application) {
   return {
     send: (path: string, cookie = "") => application().handle(new Request(origin + path, { headers: { Cookie: cookie } })),
-    post: (path: string, fields: Record<string, string>, cookie = "") => application().handle(new Request(origin + path, {
+    post: (path: string, fields: Record<string, string> | [string, string][], cookie = "") => application().handle(new Request(origin + path, {
       method: "POST", headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams(fields),
     })),
   };
@@ -52,8 +53,10 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
       assert.equal(response.status, 200);
       return response.json() as Promise<{ calendarHtml: string; revision: string }>;
     },
-    moveNavigationBar(position: string, cookie = admin) {
-      return post("/admin/layout/navigation", { position }, cookie);
+    /** Moves the navigation bar in the layout editor and saves, as the administrator does. */
+    async moveNavigationBar(position: string, cookie = admin) {
+      const editor = await (await send("/admin/layout", admin)).text();
+      return post("/admin/layout", pressed(editor, "Save wall layout", { navigation: position }), cookie);
     },
     restart() {
       app.close();
@@ -151,7 +154,7 @@ test("posting a position without an administrator session is answered 403, and a
   assert.equal((await home.moveNavigationBar("top", home.wall)).status, 403);
   const unknown = await home.moveNavigationBar("left");
   assert.equal(unknown.status, 400);
-  assert.match(await unknown.text(), /Choose top or bottom for the navigation bar\./);
+  assert.match(await unknown.text(), /There is no navigation bar position named “left”: choose top or bottom\./);
 
   assert.equal(navigationBarOf(await home.calendar()).place, "after the calendar");
   const before = await home.snapshot();
@@ -159,10 +162,10 @@ test("posting a position without an administrator session is answered 403, and a
   assert.equal((await home.snapshot()).revision, before.revision);
 });
 
-test("the household administration page offers the navigation bar's position with the stored one chosen", async (t) => {
+test("the layout editor offers the navigation bar's position with the stored one chosen", async (t) => {
   const home = await household(t);
-  const chosen = async () => (await (await home.send("/admin", home.admin)).text())
-    .match(/<select name="position">[\s\S]*?<option value="([^"]+)" selected>/)?.[1];
+  const chosen = async () => (await (await home.send("/admin/layout", home.admin)).text())
+    .match(/<select name="navigation">[\s\S]*?<option value="([^"]+)" selected>/)?.[1];
 
   assert.equal(await chosen(), "bottom");
   await home.moveNavigationBar("top");

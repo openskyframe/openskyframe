@@ -18,6 +18,22 @@ const region = (name?: string, size?: string) =>
 const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
 const frame = sizes.frame;
 
+// The layout editor's schematic draws the reference frame at the width of its figure: a length in the frame is that
+// share of the figure's inline size. A row's unit is the frame's width, less its margins and the 11 gaps, over 12.
+const inSchematic = (px: number) => `calc(${px} / ${frame.width} * 100cqi)`;
+const rowUnit = (frame.width - 2 * frame.margin - (frame.rowUnits - 1) * frame.gap) / frame.rowUnits;
+const schematicUnits = Array.from({ length: frame.rowUnits }, (_, index) => index + 1);
+function schematicRules() {
+  return [
+    ...Object.entries(frame.sideRegion).map(([size, width]) =>
+      `.schematic-left.schematic-size-${size}, .schematic-right.schematic-size-${size} { width: ${inSchematic(width)}; }`),
+    ...Object.entries(frame.endRegion).map(([size, height]) =>
+      `.schematic-top.schematic-size-${size}, .schematic-bottom.schematic-size-${size} { height: ${inSchematic(height)}; }`),
+    ...schematicUnits.map((count) => `:is(.schematic-left, .schematic-right) .schematic-units-${count} { height: ${inSchematic(count * frame.unit + (count - 1) * frame.gap)}; }`),
+    ...schematicUnits.map((count) => `:is(.schematic-top, .schematic-bottom) .schematic-units-${count} { width: ${inSchematic(Math.round((count * rowUnit + (count - 1) * frame.gap) * 100) / 100)}; }`),
+  ].join("\n");
+}
+
 // Where the viewport cannot hold the regions that are on and the calendar's least size together, the frame shows the
 // calendar and the navigation bar without regions, as calendar-only mode does. One rule for each combination of the
 // side regions' widths and one for each of the top and bottom regions' heights.
@@ -233,13 +249,13 @@ ${reviewed} { margin-bottom: var(--space-24); padding: var(--space-24); border-r
 ${reviewed} > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
 ${reviewed} > :last-child { margin-bottom: 0; }
 
-.error, .sheet p[role="status"]:not(.help), .unmatched li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
+.error, .sheet p[role="status"]:not(.help), .unmatched li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
 .error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
 .sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
 .sheet p[role="status"]${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
-.unmatched { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
-.unmatched li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
+.unmatched, .layout-problems { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
+.unmatched li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
 .help { color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 400; }
 
 /* Forms. */
@@ -288,10 +304,12 @@ button:active { background: var(--accent-pressed); }
 button.delete-event { background: var(--color-error); }
 button.delete-event:hover { background: var(--error-hover); }
 button.delete-event:active { background: var(--error-pressed); }
-button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button {
+button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, .layout-editor fieldset button {
   border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
-button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover { background: var(--fill-accent); }
-button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active { background: var(--fill-accent-pressed); }
+button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover,
+  .layout-editor fieldset button:hover { background: var(--fill-accent); }
+button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active,
+  .layout-editor fieldset button:active { background: var(--fill-accent-pressed); }
 .event-actions a.delete-event { color: var(--color-error); }
 .event-actions a.delete-event:hover, .event-actions a.delete-event:active { background: var(--fill-error); }
 button:disabled, button:disabled:hover { border-color: transparent; background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
@@ -335,6 +353,42 @@ fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
 
+/* The layout editor: the regions two by two under the navigation bar's position, each a field beside the button that
+   applies it, and a schematic of the frame drawn from the draft, with every length a share of the reference frame. */
+.sheet main:has(.layout-editor) { width: min(100%, 1120px); }
+.layout-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.layout-editor > fieldset { grid-column: auto; grid-template-columns: minmax(0, 1fr) auto; align-items: end; align-content: start; }
+.layout-editor > fieldset.layout-navigation { grid-column: 1 / -1; }
+.layout-editor > fieldset > :is(p, ol) { grid-column: 1 / -1; margin: 0; }
+.layout-editor > fieldset > p.layout-units { grid-column: 1; align-self: center; font-weight: 600; }
+.layout-editor button { padding: 0 var(--space-24); }
+.layout-widgets { display: grid; gap: var(--space-8); padding: 0; list-style: none; }
+.layout-widgets li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12);
+  padding-top: var(--space-8); border-top: 1px solid var(--color-border); }
+.sheet p.layout-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin: var(--space-8) 0 0; }
+.layout-schematic { container-type: inline-size; margin: 0 0 var(--space-24); }
+.layout-schematic figcaption { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.schematic-frame { display: grid; aspect-ratio: ${frame.width} / ${frame.height}; overflow: hidden;
+  grid-template: "bar-top bar-top bar-top" auto "top top top" auto "left calendar right" minmax(0, 1fr) "bottom bottom bottom" auto
+    "bar-bottom bar-bottom bar-bottom" auto / auto minmax(0, 1fr) auto;
+  gap: ${inSchematic(frame.gap)}; padding: ${inSchematic(frame.margin)};
+  border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--fill-weekend);
+  font-size: var(--type-secondary); font-weight: 600; }
+.schematic-bar, .schematic-calendar, .schematic-widget { display: grid; place-items: center; min-width: 0; overflow: hidden;
+  border: 1px solid var(--color-border); border-radius: var(--radius-compact); background: var(--color-surface-calendar); text-align: center; }
+.schematic-bar { height: ${inSchematic(frame.navigationBar)}; }
+.schematic-bar-top { grid-area: bar-top; }
+.schematic-bar-bottom { grid-area: bar-bottom; }
+.schematic-calendar { grid-area: calendar; }
+.schematic-region { display: flex; gap: ${inSchematic(frame.gap)}; min-width: 0; min-height: 0; overflow: hidden;
+  border: 1px dashed var(--color-accent); border-radius: var(--radius-compact); }
+.schematic-top { grid-area: top; }
+.schematic-bottom { grid-area: bottom; }
+.schematic-left { grid-area: left; flex-direction: column; }
+.schematic-right { grid-area: right; flex-direction: column; }
+.schematic-widget { flex: none; padding: 0 var(--space-4); border-color: var(--color-accent); color: var(--color-accent); }
+${schematicRules()}
+
 /* What a browser asks for is honoured: no motion, opaque surfaces, and boundaries that survive forced colours. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
@@ -343,7 +397,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
   .wall-calendar header, .navigation-bar, .brand { background: var(--glass-opaque); backdrop-filter: none; }
 }
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, .layout-problems li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
 }
 

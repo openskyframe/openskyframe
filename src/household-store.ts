@@ -19,7 +19,8 @@ import {
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
-import { prepareWallLayout, wallLayoutTables, type WallLayout } from "./wall-layout.ts";
+import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
+import type { WidgetType } from "./wall-widgets.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -198,6 +199,13 @@ export function openHouseholdStore(
       },
       /** The household's layout of the wall display, which administration changes. */
       wallLayout,
+      /**
+       * Saves a layout from the layout editor, held at the revision given: the comparison with the stored layout,
+       * the check that it fits and the write are one transaction.
+       */
+      saveWallLayout(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
+        return transaction("IMMEDIATE", () => wallLayout.save(layout, heldRevision, registry));
+      },
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**

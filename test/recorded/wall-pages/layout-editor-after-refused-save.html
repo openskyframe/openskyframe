@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wall layout · OpenSkyframe</title>
+  <link rel="stylesheet" href="/styles.css">
+  
+</head>
+<body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Wall layout</h1>
+    <p>Every paired wall display shows this layout. A change is a draft until it is saved.</p>
+    
+    
+    <p class="error">This layout does not fit the wall display. Fix each problem before saving:</p>
+    <ul class="layout-problems"><li>The right region holds 6 units and its widgets need 7. Removing or shrinking a widget, or turning off a region, will fix it.</li></ul>
+    
+    <figure class="layout-schematic">
+      <figcaption>The wall display with this draft</figcaption>
+      <div class="schematic-frame"><div class="schematic-region schematic-top schematic-size-medium"></div><div class="schematic-calendar">Calendar</div><div class="schematic-region schematic-right schematic-size-medium"><span class="schematic-widget schematic-units-1">Clock</span><span class="schematic-widget schematic-units-3">Up next</span><span class="schematic-widget schematic-units-3">Today</span></div><div class="schematic-region schematic-bottom schematic-size-medium"></div><div class="schematic-bar schematic-bar-bottom">Navigation bar</div></div>
+    </figure>
+    <form method="post" action="/admin/layout" class="layout-editor">
+      <input type="hidden" name="revision" value="default">
+      <fieldset class="layout-navigation">
+        <legend>Navigation bar</legend>
+        <label>Navigation bar position<select name="navigation"><option value="top">Top</option><option value="bottom" selected>Bottom</option></select></label>
+        <button type="submit" name="action" value="show" aria-label="Move the navigation bar">Move</button>
+      </fieldset>
+      <fieldset class="layout-region">
+        <legend>Top region</legend>
+        <input type="hidden" name="top.on" value="on">
+        <p class="layout-units">On: 0 of 12 units used</p>
+        <button type="submit" name="action" value="turn-off:top" aria-label="Turn off the top region">Turn off</button>
+        <label>Size of the top region<select name="top.size"><option value="short">Short</option><option value="medium" selected>Medium</option><option value="tall">Tall</option></select></label>
+        <button type="submit" name="action" value="show" aria-label="Set size of the top region">Set size</button>
+        <p class="help">The top region holds no widget.</p>
+        <p class="help">No widget is left to add to the top region.</p>
+      </fieldset>
+      <fieldset class="layout-region">
+        <legend>Right region</legend>
+        <input type="hidden" name="right.on" value="on">
+        <p class="layout-units">On: 7 of 6 units used</p>
+        <button type="submit" name="action" value="turn-off:right" aria-label="Turn off the right region">Turn off</button>
+        <label>Size of the right region<select name="right.size"><option value="narrow">Narrow</option><option value="medium" selected>Medium</option><option value="wide">Wide</option></select></label>
+        <button type="submit" name="action" value="show" aria-label="Set size of the right region">Set size</button>
+        <ol class="layout-widgets"><li><span>Clock, small, 1 unit</span><input type="hidden" name="right.1.type" value="clock"><input type="hidden" name="right.1.size" value="small"><button type="submit" name="action" value="remove:right:1" aria-label="Remove Clock from the right region">Remove</button></li><li><span>Up next, medium, 3 units</span><input type="hidden" name="right.2.type" value="upcoming"><input type="hidden" name="right.2.size" value="medium"><button type="submit" name="action" value="remove:right:2" aria-label="Remove Up next from the right region">Remove</button></li><li><span>Today, medium, 3 units</span><input type="hidden" name="right.3.type" value="agenda"><input type="hidden" name="right.3.size" value="medium"><button type="submit" name="action" value="remove:right:3" aria-label="Remove Today from the right region">Remove</button></li></ol>
+        <p class="help">No widget is left to add to the right region.</p>
+      </fieldset>
+      <fieldset class="layout-region">
+        <legend>Bottom region</legend>
+        <input type="hidden" name="bottom.on" value="on">
+        <p class="layout-units">On: 0 of 12 units used</p>
+        <button type="submit" name="action" value="turn-off:bottom" aria-label="Turn off the bottom region">Turn off</button>
+        <label>Size of the bottom region<select name="bottom.size"><option value="short">Short</option><option value="medium" selected>Medium</option><option value="tall">Tall</option></select></label>
+        <button type="submit" name="action" value="show" aria-label="Set size of the bottom region">Set size</button>
+        <p class="help">The bottom region holds no widget.</p>
+        <p class="help">No widget is left to add to the bottom region.</p>
+      </fieldset>
+      <fieldset class="layout-region">
+        <legend>Left region</legend>
+        <input type="hidden" name="left.on" value="off">
+        <p class="layout-units">Off: 0 of 6 units used</p>
+        <button type="submit" name="action" value="turn-on:left" aria-label="Turn on the left region">Turn on</button>
+        <label>Size of the left region<select name="left.size"><option value="narrow">Narrow</option><option value="medium" selected>Medium</option><option value="wide">Wide</option></select></label>
+        <button type="submit" name="action" value="show" aria-label="Set size of the left region">Set size</button>
+        <p class="help">The left region holds no widget.</p>
+        <p class="help">No widget is left to add to the left region.</p>
+      </fieldset>
+      <p class="layout-actions">
+        <button type="submit" name="action" value="save" aria-label="Save wall layout">Save wall layout</button>
+        <a class="cancel" href="/admin">Cancel</a>
+      </p>
+    </form></section></main></body>
+</html>

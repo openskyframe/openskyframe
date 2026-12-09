@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  defaultLayout, layoutProblems, regionCapacity, regionUnitsUsed, wallRegions, type LayoutDraft, type RegionLayout, type RegionName,
+  calendarRoom, defaultLayout, layoutProblems, regionCapacity, regionUnitsUsed, wallRegions, type LayoutDraft, type RegionLayout, type RegionName,
 } from "../src/wall-layout.ts";
+import { sizes } from "../src/design-tokens.ts";
 import { registeredWidgetTypes, type WidgetType } from "../src/wall-widgets.ts";
 
 type DraftRegion = LayoutDraft["regions"][string];
@@ -100,6 +101,22 @@ test("a layout that fits has no problems: the default, and every region on at it
     top: on("tall", [clock("small")]), bottom: on("tall"), right: on("wide"),
     left: on("wide", [{ type: "lists", size: "small", options: {} }, { type: "lists", size: "small", options: { list: "hardware" } }]),
   }), registry), []);
+});
+
+test("with DESIGN.md §3's values every region on at its largest leaves the calendar 1,200 by 624, and a frame with less room refuses regions that leave the calendar less than its least size", () => {
+  const largest = draft({ top: on("tall"), right: on("wide"), bottom: on("tall"), left: on("wide") });
+  assert.deepEqual(calendarRoom(largest), { width: 1200, height: 624 });
+  assert.deepEqual(layoutProblems(largest, registry), []);
+
+  // A frame of 1,600 by 900, with the same margins, gaps, bar and region sizes, and the same least calendar.
+  const smaller = { ...sizes.frame, width: 1600, height: 900 };
+  assert.deepEqual(layoutProblems(draft({ right: on("medium") }), registry, smaller), []);
+  assert.deepEqual(layoutProblems(draft({ right: on("wide"), left: on("narrow") }), registry, smaller), [{
+    region: "calendar", sentence: "The regions that are on leave the calendar 960 by 764 px, less than its least size of 1,120 by 620 px. "
+      + "Turning off a region or making one smaller will fix it.",
+  }]);
+  assert.deepEqual(layoutProblems(draft({ top: on("tall"), bottom: on("short") }), registry, smaller)[0]?.sentence.slice(0, 64),
+    "The regions that are on leave the calendar 1,552 by 488 px, less");
 });
 
 test("a placement whose type is not registered is no problem and takes no units", () => {

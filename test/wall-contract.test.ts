@@ -196,6 +196,8 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
+    "layout-editor": [],
+    "layout-editor-after-refused-save": [],
     "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
