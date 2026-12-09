@@ -26,7 +26,7 @@ sudo snap install --dangerous "$build"/*.snap
 snap services openskyframe-spike225
 systemctl show snap.openskyframe-spike225.server.service -p ActiveState -p SubState -p MainPID -p UnitFileState
 ca=/var/snap/openskyframe-spike225/common/tls/ca.pem
-for _ in $(seq 60); do sudo test -f "$ca" && break; sleep 1; done
+for _ in $(seq 60); do sudo test -s /var/snap/openskyframe-spike225/common/tls/address && break; sleep 1; done
 ip=$(sudo cat /var/snap/openskyframe-spike225/common/tls/address)
 sudo cp "$ca" "$out/ca.pem"; sudo chmod a+r "$out/ca.pem"
 for _ in $(seq 60); do
