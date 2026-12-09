@@ -51,6 +51,7 @@ import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
 import { restoredPaths, restoredSection } from "./restore-view.ts";
 import { systemClock } from "./system-clock.ts";
+import { noGoogleTransport, type GoogleSyncTimer, type GoogleTransport } from "./google-transport.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -270,12 +271,22 @@ interface AdministrationOptions {
   log?: OperationalLog;
   /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
   diagnosticsSections?: readonly DiagnosticsSectionSource[];
+  /**
+   * The function through which every request to Google goes. The server brings the built-in HTTP client; a test
+   * brings a fake Google. Without one no request reaches Google, and each is answered as if Google were unreachable.
+   */
+  googleTransport?: GoogleTransport;
+  /**
+   * Starts Google calendar sync cycles. The server brings the system timer; a test that drives the cycles brings its
+   * own. Without one no sync cycle runs on a timer.
+   */
+  googleSyncTimer?: GoogleSyncTimer;
 }
 
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [],
+  log = noOperationalLog, diagnosticsSections = [], googleTransport = noGoogleTransport, googleSyncTimer,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -361,6 +372,10 @@ export function openAdministration({
     if (run.outcome === "succeeded") await removeArchivesBeyondKept(store.backups, backupDestination.path);
     store.backups.pruneRuns(now() - runRecordsKeptFor);
   }
+
+  // What Google calendar sync reaches Google through and starts its cycles with. Opening the application sends no
+  // request to Google and starts no cycle.
+  const google = { transport: googleTransport, syncTimer: googleSyncTimer };
 
   const scheduler = backupScheduleTimer && startBackupScheduler({ source: store, now, timer: backupScheduleTimer, runScheduledBackup, log });
 
