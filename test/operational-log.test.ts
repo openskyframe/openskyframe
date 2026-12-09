@@ -156,7 +156,11 @@ test("a migration that fails writes a line naming it, and the start it stops wri
   for (const line of lines) assert.ok(!line.includes("MARKER"), line);
 });
 
-test("the server started from its entry point on an unclaimed household writes the one-time setup code to standard error, and no line of the operational log on standard output holds it", async (t) => {
+/**
+ * The server started from its entry point on an unclaimed household, and stopped with SIGTERM as soon as it says on
+ * standard output that it is available: what it wrote on each stream, and how its process ended.
+ */
+async function serverStoppedOnceAvailable(t: TestContext) {
   const directory = privateDataDirectory(t);
   const { certPath, keyPath } = serverCertificates();
   const port = await new Promise<number>((resolve) => {
@@ -177,7 +181,9 @@ test("the server started from its entry point on an unclaimed household writes t
   let errors = "";
   server.stderr.on("data", (chunk: Buffer) => { errors += chunk; });
   // Closed once the process has exited and both its streams have been read to the end.
-  const exited = new Promise((resolve) => server.on("close", resolve));
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    server.on("close", (code, signal) => resolve({ code, signal }));
+  });
   await new Promise<void>((resolve, reject) => {
     server.stdout.on("data", (chunk: Buffer) => {
       output += chunk;
@@ -186,13 +192,25 @@ test("the server started from its entry point on an unclaimed household writes t
     server.on("exit", () => reject(new Error(`The server stopped before it was available: ${errors}`)));
   });
   server.kill("SIGTERM");
-  await exited;
+  const ended = await exited;
+  return { output, errors, ...ended };
+}
+
+test("the server started from its entry point on an unclaimed household writes the one-time setup code to standard error, and no line of the operational log on standard output holds it", async (t) => {
+  const { output, errors } = await serverStoppedOnceAvailable(t);
 
   const setupCode = errors.match(/^One-time administrator setup code: (\S+)$/m)?.[1];
   assert.ok(setupCode, `Expected the setup code on standard error, which held: ${errors}`);
   assert.match(output, /step=start outcome=started /);
   assert.ok(!output.includes(setupCode), "The setup code is on standard output, with the operational log");
   assert.doesNotMatch(output, /setup code/i);
+});
+
+test("the server started from its entry point and sent SIGTERM as soon as it says it is available stops: it writes the stop line and exits zero", async (t) => {
+  const { output, code, signal } = await serverStoppedOnceAvailable(t);
+
+  assert.deepEqual({ code, signal }, { code: 0, signal: null }, "Expected the server to stop, not to be ended by the signal");
+  assert.match(output, /step=stop outcome=stopped/);
 });
 
 test("a start refused because another server holds the data directory writes that it failed, and why", async (t) => {
