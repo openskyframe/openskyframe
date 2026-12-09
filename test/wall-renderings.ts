@@ -202,6 +202,9 @@ export async function wallRenderings() {
     }, wall);
     assert.equal(cancellation.status, 303, "the cancelled occurrence");
     await page("month-view-with-recurrence-exceptions", send("/wall/calendar?month=2027-07", wall));
+    // The agenda of the four weeks from June 20: the holiday, the lesson's occurrences with the recital in place of
+    // July 7's, and the birthday. The lesson cancelled on July 19 is outside them.
+    await page("agenda-view", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence
@@ -233,6 +236,7 @@ export async function wallRenderings() {
       post("/wall/events/delete?" + seriesChange, { ...series, password }, wall), 429);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
+    await page("agenda-view-busy-only", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
     // The four changes the wall display's script sends, each refused because event details are restricted now, and
     // then each applied once the calendar may be edited again. They are sent last: every page and every other reply
     // above was rendered before any of them changed the calendar.

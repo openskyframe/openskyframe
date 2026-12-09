@@ -1,10 +1,13 @@
 // A calendar view of the wall display, described by its kind and its anchor date. From that description follow its
 // view period, its heading, the addresses of Previous, Today and Next, where Add event leads, its calendar markup and
 // its calendar revision. Request handling, the snapshot reply and the pages deal with the description and leave the
-// rest to the view's kind, so that they never ask which kind it is. The month view (month-view.ts) is the one kind so far.
+// rest to the view's kind, so that they never ask which kind it is. The kinds are the month view (month-view.ts) and
+// the agenda view (agenda-view.ts).
+import { escapeHtml } from "./admin-view.ts";
+import { agendaView } from "./agenda-view.ts";
 import {
-  calendarViewInQuery, calendarViewMark, calendarViewNamed, calendarViewParameters, calendarViewUrl, newWallEventPath,
-  wallCalendarPath, type CalendarViewAddress,
+  calendarViewInQuery, calendarViewMark, calendarViewNamed, calendarViewParameters, calendarViewTodayUrl, calendarViewUrl,
+  newWallEventUrl, wallCalendarPath, type CalendarViewAddress,
 } from "./browser/wall-addresses.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import type { Period } from "./event-timing.ts";
@@ -29,9 +32,17 @@ export type CalendarViewKind = {
   /** The view that Previous and Next open, and their names, which say what they move by. */
   previous(view: CalendarViewAddress): { view: CalendarViewAddress; name: string };
   next(view: CalendarViewAddress): { view: CalendarViewAddress; name: string };
+  /** The view of this kind that a person switching to it from another view lands on, carrying `date`. */
+  showing(date: string): CalendarViewAddress;
+  /** The date the add form opened from the view starts on. */
+  addFormDate(view: CalendarViewAddress, today: string): string;
 };
 
-const kinds: Record<CalendarViewAddress["kind"], CalendarViewKind> = { month: monthView };
+/** The kinds of calendar view, in the order the view selector names them, with the name it gives each. */
+const kinds: Record<CalendarViewAddress["kind"], CalendarViewKind & { name: string }> = {
+  month: { ...monthView, name: "Month" },
+  agenda: { ...agendaView, name: "Agenda" },
+};
 
 // What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
 const receipts = {
@@ -50,7 +61,16 @@ export type EventReceiptKind = keyof typeof receipts;
  * `today`, the household's current date: nothing is refused.
  */
 export function requestedCalendarView(query: string, today: string): CalendarViewAddress {
-  return calendarViewInQuery(query) ?? { kind: "month", date: today };
+  return calendarViewInQuery(query, today) ?? { kind: "month", date: today };
+}
+
+/**
+ * The date the add form starts on when it is opened from the calendar view its address names (`query` is its
+ * query, `?...`), or from the month view of `month` when it names none.
+ */
+export function addFormDate(query: string, month: string, today: string) {
+  const view = calendarViewInQuery(query) ?? { kind: "month", date: month + "-01" };
+  return kinds[view.kind].addFormDate(view, today);
 }
 
 /** The view period of a calendar view, for which the wall calendar is read. */
@@ -69,7 +89,21 @@ export function calendarViewSnapshot(view: CalendarViewAddress, period: Period, 
 
 /** A link to another view, or nothing when that view lies outside the dates a wall display can show. */
 function stepLink({ view, name }: { view: CalendarViewAddress; name: string }) {
-  return calendarViewNamed(calendarViewParameters(view)) ? `<a href="${calendarViewUrl(view)}">${name}</a>` : "";
+  return calendarViewNamed(calendarViewParameters(view)) ? `<a href="${escapeHtml(calendarViewUrl(view))}">${name}</a>` : "";
+}
+
+/**
+ * The view selector: a link to each kind of view, the open one marked as current. Switching carries the household's
+ * current date when the open view period contains it, and the period's first date otherwise.
+ */
+function viewSelector(view: CalendarViewAddress, period: Period, today: string) {
+  const carried = period.firstDate <= today && today <= period.lastDate ? today : period.firstDate;
+  const links = Object.entries(kinds).map(([kind, { name, showing }]) => kind === view.kind
+    ? `<a href="${escapeHtml(calendarViewUrl(view))}" aria-current="page">${name}</a>`
+    : `<a href="${escapeHtml(calendarViewUrl(showing(carried)))}">${name}</a>`);
+  return `<span class="view-selector" role="group" aria-label="Calendar view">
+        ${links.join("\n        ")}
+        </span>`;
 }
 
 /** The live page of a calendar view, drawn in the wall frame. */
@@ -78,7 +112,7 @@ export function calendarViewPage(
 ) {
   const kind = kinds[view.kind];
   const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, true);
-  const addEventUrl = `${newWallEventPath}?month=${calendarViewParameters(view).month}`;
+  const addEventUrl = escapeHtml(newWallEventUrl(view));
   return wallFramePage({ title: heading, guardLiveView: true, centre: `
     <header>
       <div>
@@ -87,9 +121,10 @@ export function calendarViewPage(
         ${receipt ? `<p class="receipt" role="status">${receipts[receipt]}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
+        ${viewSelector(view, period, today)}
         <span class="month-steps">
         ${stepLink(kind.previous(view))}
-        <a href="${wallCalendarPath}">Today</a>
+        <a href="${escapeHtml(calendarViewTodayUrl(view.kind))}">Today</a>
         ${stepLink(kind.next(view))}
         </span>
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}

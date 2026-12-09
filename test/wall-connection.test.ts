@@ -150,6 +150,27 @@ test("a live calendar view of kind month keeps itself as the snapshot, reloads o
   assert.equal(disconnecting.snapshots.lastKept()?.month, "2027-03");
 });
 
+test("a live agenda view sends its view and date with its snapshot request, stays on a reply with its own revision and reloads on another", async () => {
+  const agenda = "<ol class=\"agenda\"><li><h2>Thursday, June 10</h2></li></ol>";
+  const agendaReply = (revision: string) => ({
+    version: 1, title: "June 10 – July 7, 2027", view: "agenda", date: "2027-06-10", calendarHtml: agenda,
+    refreshedAt: noon, expiresAt: noon + day, canEdit: true, revision,
+  });
+  const display = wallDisplay();
+  const shown = display.openMonthView({ shows: { kind: "agenda", date: "2027-06-10" }, title: "June 10 – July 7, 2027", calendarHtml: agenda });
+  await settled();
+  assert.equal(shown.network.requests[0].url, "/wall/snapshot?view=agenda&date=2027-06-10");
+  shown.network.requests[0].reply(200, agendaReply("revision-1"));
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  assert.deepEqual(shown.moments.map((each) => each.told), ["reveal"]);
+  assert.equal(shown.network.requests[1].url, "/wall/snapshot?view=agenda&date=2027-06-10");
+  shown.network.requests[1].reply(200, agendaReply("revision-2"));
+  await settled();
+  assert.deepEqual(shown.moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+});
+
 test("a month view newer than the disconnection replaces the old snapshot and the disconnected mark before it is revealed", async () => {
   const display = wallDisplay(noon - 60_000);
   await display.snapshots.keep(snapshotReply(privateJune, noon - 60_000), noon - 60_000);

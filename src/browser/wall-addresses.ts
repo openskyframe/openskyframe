@@ -2,6 +2,7 @@
 // Browser source (ADR-0013): the wall scripts are linked with it, and the server's pages and request handling take
 // the addresses from here too, so neither side spells one of its own.
 import { calendarMonthPattern } from "./calendar-month.ts";
+import { isCalendarDate } from "./calendar-date.ts";
 
 /** The root every address of the wall display is under. */
 export const wallRootPath = "/wall";
@@ -27,50 +28,100 @@ export function wallCalendarUrl(month: string) {
 
 /**
  * A calendar view as the wall display and the server name it: its kind and its anchor date (YYYY-MM-DD), from which
- * its view period follows. The month view is the one kind so far; its anchor date is the first of its month.
+ * its view period follows. The month view's anchor date is the first of its month; the agenda view's is the first
+ * date it lists.
  */
-export type CalendarViewAddress = { kind: "month"; date: string };
+export type CalendarViewAddress = { kind: "month" | "agenda"; date: string };
+
+/** The value of `view` that names each calendar view other than the month view, which is named by its month alone. */
+export const calendarViewKinds = { agenda: "agenda" } as const;
+type NamedKind = keyof typeof calendarViewKinds;
 
 /**
  * How a calendar view is named in the calendar's address, in a snapshot request, in the snapshot reply and the kept
- * snapshot, and in the calendar's markup hook: the month view by its month alone, as before there were other kinds.
+ * snapshot: the month view by its month alone, as before there were other kinds, and every other view by `view`
+ * and `date`, its anchor date.
  */
-export type CalendarViewParameters = { month: string };
+export type CalendarViewParameters = { month: string } | { view: NamedKind; date: string };
 
 export function calendarViewParameters(view: CalendarViewAddress): CalendarViewParameters {
-  return { month: view.date.slice(0, 7) };
+  return view.kind === "month" ? { month: view.date.slice(0, 7) } : { view: view.kind, date: view.date };
 }
 
-/** The calendar view those parameters name, or undefined when they name none that a wall display can show. */
-export function calendarViewNamed(parameters: { [name in keyof CalendarViewParameters]?: string | null }): CalendarViewAddress | undefined {
-  const { month } = parameters;
+type NamingParameters = { month?: string | null; view?: string | null; date?: string | null };
+
+function namedKind(view: string | null | undefined): NamedKind | undefined {
+  return Object.hasOwn(calendarViewKinds, view ?? "") ? view as NamedKind : undefined;
+}
+
+/**
+ * The calendar view those parameters name, or undefined when they name none that a wall display can show. A `view`
+ * no wall display knows is no view, and the month view is then named by `month` as before there were other kinds.
+ */
+export function calendarViewNamed(parameters: NamingParameters): CalendarViewAddress | undefined {
+  const { month, date } = parameters;
+  const kind = namedKind(parameters.view);
+  if (kind) return typeof date === "string" && isCalendarDate(date) ? { kind, date } : undefined;
   return typeof month === "string" && calendarMonthPattern.test(month) ? { kind: "month", date: month + "-01" } : undefined;
 }
 
-/** The calendar view an address's query (`?...`) names, or undefined when it names none. */
-export function calendarViewInQuery(query: string) {
+function namingParameters(query: string): NamingParameters {
   const parameters = new URLSearchParams(query);
-  return calendarViewNamed({ month: parameters.get("month") });
+  return { month: parameters.get("month"), view: parameters.get("view"), date: parameters.get("date") };
 }
+
+/**
+ * The calendar view an address's query (`?...`) names, or undefined when it names none. With `today`, a query that
+ * names a kind of view and no date it can show names that view at `today`.
+ */
+export function calendarViewInQuery(query: string, today?: string) {
+  const parameters = namingParameters(query);
+  const kind = namedKind(parameters.view);
+  return calendarViewNamed(parameters) ?? (kind && today !== undefined ? { kind, date: today } : undefined);
+}
+
+// The value of the calendar's markup hook separates a view's kind from its anchor date with this.
+const markSeparator = ":";
 
 /** The value of the calendar's markup hook (`wallHooks.pairedCalendar`) that names the calendar view a live page shows. */
 export function calendarViewMark(view: CalendarViewAddress) {
-  return calendarViewParameters(view).month;
+  return view.kind === "month" ? view.date.slice(0, 7) : view.kind + markSeparator + view.date;
 }
 
 /** The calendar view a live page's markup hook names. The server writes it, always naming a view a wall display can show. */
 export function calendarViewMarked(mark: string): CalendarViewAddress {
-  return { kind: "month", date: mark + "-01" };
+  const [kind, date] = mark.split(markSeparator);
+  return date === undefined ? { kind: "month", date: mark + "-01" } : { kind: kind as NamedKind, date };
+}
+
+function calendarViewQuery(view: CalendarViewAddress) {
+  return new URLSearchParams(calendarViewParameters(view)).toString();
 }
 
 /** The live calendar view. */
 export function calendarViewUrl(view: CalendarViewAddress) {
-  return wallCalendarUrl(calendarViewParameters(view).month);
+  return wallCalendarPath + "?" + calendarViewQuery(view);
+}
+
+/**
+ * The live calendar view of a kind at the household's current date, whatever that is when it is opened: the
+ * calendar's own address for the month view, which the wall display opens at startup.
+ */
+export function calendarViewTodayUrl(kind: CalendarViewAddress["kind"]) {
+  return kind === "month" ? wallCalendarPath : wallCalendarPath + "?" + new URLSearchParams({ view: kind });
+}
+
+/**
+ * The add form opened from a calendar view. It names the month it returns to, as every add form does, and the
+ * view it was opened from, whose anchor date it starts on.
+ */
+export function newWallEventUrl(view: CalendarViewAddress) {
+  return newWallEventPath + "?" + new URLSearchParams({ month: view.date.slice(0, 7), ...calendarViewParameters(view) });
 }
 
 /** The disconnected calendar page that a calendar view drops to. */
 export function disconnectedCalendarViewUrl(view: CalendarViewAddress) {
-  return disconnectedCalendarUrl(calendarViewParameters(view).month);
+  return wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value + "&" + calendarViewQuery(view);
 }
 
 /** How the calendar's address says that the disconnected calendar page is wanted, whether or not the server answers. */

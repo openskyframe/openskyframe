@@ -72,5 +72,8 @@ export const monthView: CalendarViewKind = {
   },
   previous: (view) => ({ view: monthsFrom(view, -1), name: "Previous month" }),
   next: (view) => ({ view: monthsFrom(view, 1), name: "Next month" }),
+  showing: (date) => ({ kind: "month", date: date.slice(0, 7) + "-01" }),
+  // Today when the month contains it, and otherwise the first of the month.
+  addFormDate: ({ date }, today) => today.slice(0, 7) === date.slice(0, 7) ? today : date,
 };
 
