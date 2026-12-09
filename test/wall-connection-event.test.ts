@@ -277,18 +277,20 @@ test("a reply saying another wall display changed the event hides the reviewed e
   });
 });
 
-test("pressing \"Review current event\" shows the current event and the server's message, and the next deletion carries the new revision", async () => {
-  const { display, network, page, form, asked, deletionRequests } = await askingDeleteConfirmation();
+test("pressing \"Review current event\" on a delete confirmation makes exactly one request, a GET, and posts nothing; at the moment its reply is applied the confirmation shows the current event and the server's message, and the press after it sends the deletion with the revision the current-event reply carried (#105)", async () => {
+  const { display, network, page, form, asked, moments, deletionRequests } = await askingDeleteConfirmation();
   asked.reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
   await settled();
   assert.equal(form.shown?.buttonReads, "Review current event");
 
+  // The press makes one request, the request for the current event: a GET to the confirmation's own address that asks for JSON.
+  // No snapshot is asked for first, and no deletion is sent.
   page.pressSubmit();
   await settled();
-  network.requests[2].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
-  await settled();
-  assert.deepEqual(deletionRequests().map((request) => [request.url, request.form]), [[deleteAddress, deletionOf("revision-1")]]);
-  deletionRequests()[0].reply(409, changeReply({
+  assert.deepEqual(network.requests.slice(2).map(({ url, method, asksForJson, form: posted, timeout }) => [url, method, asksForJson, posted, timeout]),
+    [[deleteAddress, "GET", true, undefined, 4_000]]);
+  const toldBefore = moments.length;
+  network.requests[2].reply(409, changeReply({
     outcome: "stale",
     message: "Another wall display changed this event. Review it before deleting.",
     currentEventHtml: "<h2>Dentist at 4 pm</h2>",
@@ -296,19 +298,50 @@ test("pressing \"Review current event\" shows the current event and the server's
   }));
   await settled();
 
-  // The server's stale refusal has been read: the event as it is now, its message, and the button back to "Delete event".
+  // At the moment the current-event reply is applied: the event as it is now, the server's message, and the button back
+  // to "Delete event". That one GET is all that was sent, and nothing was posted.
+  assert.deepEqual(told(moments).slice(toldBefore), ["put current event", "show form"]);
+  const applied = moments[toldBefore + 1];
+  assert.deepEqual(applied.shown, { ...deletingAllowed, error: "Another wall display changed this event. Review it before deleting." });
+  assert.equal(applied.requests, 3);
+  assert.deepEqual(network.requests.map((request) => request.method), ["GET", "GET", "GET"]);
+  assert.deepEqual(deletionRequests(), []);
   assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
-  assert.deepEqual(form.shown, { ...deletingAllowed, error: "Another wall display changed this event. Review it before deleting." });
-  assert.equal(deletionRequests().length, 1);
+  assert.equal(form.revision, "revision-2");
+  assert.equal(form.nativeSubmissions, 0);
+
+  // The press after the current event is shown sends the deletion, with the revision the current-event reply carried.
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests[3].url, eventSnapshot + "revision-2");
+  network.requests[3].reply(200, snapshotReply({}, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(deletionRequests().map((request) => [request.url, request.method, request.form]), [[deleteAddress, "POST", deletionOf("revision-2")]]);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+});
+
+test("pressing \"Review current occurrence\" on an occurrence cancellation asks its own address for the occurrence as it is now and sends no cancellation", async () => {
+  const opened = openPage(wallDisplay(), {
+    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17", scope: "occurrence",
+  }, {});
+  const { network, page, form, deletionRequests } = opened;
+  await settled();
+  network.requests[0].reply(200, snapshotReply({ eventState: "changed" }));
+  await settled();
+  assert.equal(form.shown?.buttonReads, "Review current occurrence");
 
   page.pressSubmit();
   await settled();
-  assert.equal(network.requests[4].url, eventSnapshot + "revision-2");
-  network.requests[4].reply(200, snapshotReply({}, noon + 15_000));
+  assert.deepEqual(network.requests.slice(1).map(({ url, method, asksForJson }) => [url, method, asksForJson]), [[deleteAddress, "GET", true]]);
+  const message = "Another wall display changed this series. Review the current occurrence before confirming deletion.";
+  network.requests[1].reply(409, changeReply({ outcome: "stale", message, currentEventHtml: "<h2>Piano lesson</h2>", revision: "revision-2" }));
   await settled();
 
-  assert.deepEqual(deletionRequests().map((request) => request.form), [deletionOf("revision-1"), deletionOf("revision-2")]);
-  assert.equal(display.snapshots.wasDisconnected(), false);
+  assert.deepEqual(form.shown, { ...deletingAllowed, error: message });
+  assert.equal(form.currentEvent, "<h2>Piano lesson</h2>");
+  assert.equal(form.revision, "revision-2");
+  assert.deepEqual(deletionRequests(), []);
 });
 
 test("a reply saying the event is gone disables deleting, hides the reviewed event and offers the way back to the calendar", async () => {
@@ -1096,6 +1129,63 @@ test("a snapshot reply whose body is cancelled as the event details page is abou
   display.clock.advance(3_000);
   await settled();
   assert.equal(network.requests.length, 2);
+});
+
+// #59: a request in flight can also be answered between the browser saying the page is about to leave and its leaving.
+const juneWithSwimming = "<table><tr><td>Dentist</td><td>Swimming</td></tr></table>";
+/** A reply saying another wall display changed event-7, and with it the calendar and its revision. */
+const eventChangedReply = { ...snapshotReply({ eventState: "changed" }), calendarHtml: juneWithSwimming, revision: "calendar-2" };
+
+test("a snapshot reply saying the event changed that arrives as the event details page is about to leave neither reloads the page nor takes it anywhere", async () => {
+  const { page, asked, moments } = await askingEventDetails();
+
+  page.startLeaving();
+  asked.reply(200, eventChangedReply);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal"]);
+  assert.equal(page.revealed(), true);
+});
+
+test("a snapshot reply that arrives as the event details page is about to leave is kept, and the page asks again 3 seconds later and follows that reply", async () => {
+  const { display, network, page, asked, moments } = await askingEventDetails();
+  page.startLeaving();
+  asked.reply(200, eventChangedReply);
+  await settled();
+
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, juneWithSwimming);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 1);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  network.requests[1].reply(200, eventChangedReply);
+  await settled();
+  assert.deepEqual(told(moments), ["reveal", "hide", "reload"]);
+});
+
+test("a reply saying the event is restricted that arrives as the event details page is about to leave sends the display to the calendar at once", async () => {
+  const { page, asked, moments } = await askingEventDetails();
+
+  page.startLeaving();
+  asked.reply(200, snapshotReply({ eventState: "restricted" }));
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", monthViewOfJune]);
+});
+
+test("a reply saying the pairing is revoked that arrives as the event details page is about to leave sends the display to pairing at once", async () => {
+  const { display, page, asked, moments } = await askingEventDetails();
+
+  page.startLeaving();
+  asked.reply(403, accessRequired);
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", "go to /wall"]);
+  assert.equal(display.snapshots.lastKept(), undefined);
 });
 
 test("coming online makes an event details page ask at once instead of waiting for the interval", async () => {

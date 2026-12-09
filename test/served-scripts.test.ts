@@ -348,6 +348,36 @@ test("the wall script on the add form shows the recurrence controls that the cho
   assert.deepEqual(checkboxes.map(({ checked, disabled }) => checked && disabled), [false, false, false, true, false, false, false]);
 });
 
+test("the wall script contains the behaviour that keeps an all-day event's length, and on an event editor moves the last day with the first day", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  assert.match(wallScript, /^function keepAllDayLength\(/m);
+  assertJavaScript(wallScript, "The wall script route");
+
+  const heard: Record<string, (() => void)[]> = {};
+  const field = (name: string, value: string) => ({
+    value, addEventListener(_type: string, listener: () => void) { (heard[name] ??= []).push(listener); },
+  });
+  const fields: Record<string, ReturnType<typeof field>> = { date: field("date", "2027-06-18"), lastDate: field("lastDate", "2027-06-20") };
+  const editor = {
+    querySelector: (selector: string) => fields[selector.match(/^\[name="(\w+)"\]$/)?.[1] ?? ""] ?? null,
+    querySelectorAll: () => [],
+  };
+  const changeFirstDay = (date: string) => {
+    fields.date.value = date;
+    for (const listener of heard.date ?? []) listener();
+  };
+
+  const { happens } = openLiveWallPage(wallScript, { elements: { "[data-event-editor]": editor } });
+
+  changeFirstDay("2027-12-30");
+  assert.equal(fields.lastDate.value, "2028-01-01");
+  // The browser restores the page as a one-day event, and tells neither field that it changed.
+  fields.date.value = fields.lastDate.value = "2027-07-04";
+  happens("pageshow");
+  changeFirstDay("2027-07-09");
+  assert.equal(fields.lastDate.value, "2027-07-09");
+});
+
 test("the script served with the month view keeps the calendar that page shows, and the script of the disconnected calendar page reads it back", async (t) => {
   const served = await servedToWallDisplay(t);
   const [monthViewScript, ...otherMonthViewScripts] = inlineScripts(served.monthPage);

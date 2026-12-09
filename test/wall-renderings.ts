@@ -38,7 +38,7 @@ export function comparableChangeReply(reply: string) {
 }
 
 /**
- * Every wall page, every kind of snapshot reply and every change reply, for one fixed household on one fixed day,
+ * Every wall page, every kind of snapshot reply, every change reply and one current-event reply, for one fixed household on one fixed day,
  * each exactly as the server sends it apart from what `comparable` and `comparableChangeReply` remove.
  */
 export async function wallRenderings() {
@@ -67,6 +67,12 @@ export async function wallRenderings() {
         method: "POST", headers: { Origin: origin, Cookie: wall, Accept: "application/json" }, body: new URLSearchParams(fields),
       }));
       assert.equal(sent.status, status, name);
+      changeReplies[name] = comparableChangeReply(await sent.text());
+    };
+    // A request for the current event as the wall display's script sends it: a GET to a form's own address, asking for JSON.
+    const askForCurrentEvent = async (name: string, path: string) => {
+      const sent = await app.handle(new Request(origin + path, { headers: { Cookie: wall, Accept: "application/json" } }));
+      assert.equal(sent.status, 409, name);
       changeReplies[name] = comparableChangeReply(await sent.text());
     };
     const reply = async (name: string, query: string) => {
@@ -117,6 +123,8 @@ export async function wallRenderings() {
     // The same posts as the wall display's script sends them, each answered with a change reply: out of date,
     // invalid, and about an event there is none of.
     await change("edit-form-stale", "/wall/events/edit?" + eventQuery, moved, 409);
+    // The request for the current event to the same form's address, which sends no change: the event as it is now.
+    await askForCurrentEvent("edit-form-current-event", "/wall/events/edit?" + eventQuery);
     await change("edit-form-invalid", "/wall/events/edit?" + eventQuery, { ...moved, revision: "initial", endsAt: "2027-06-11T13:00" }, 400);
     await change("edit-form-missing", "/wall/events/edit?" + noEventQuery, { ...moved, event: noEvent }, 404);
     await page("delete-confirmation", send("/wall/events/delete?" + eventQuery, wall));

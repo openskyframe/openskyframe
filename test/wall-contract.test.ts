@@ -55,7 +55,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
   }
 });
 
-test("each change reply is byte for byte what is recorded, one for each outcome each kind of form can have, with the declared keys of its outcome, and a stale one carries what the recorded stale page shows", async () => {
+test("each change reply is byte for byte what is recorded, one for each outcome each kind of form can have and one current-event reply, with the declared keys of its outcome, and a stale one carries what the recorded stale page shows", async () => {
   const { changeReplies, pages } = await rendered();
 
   assertRecorded(recorded, "change-replies/", changeReplies);
@@ -73,7 +73,13 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     "occurrence-cancellation": { outcomes: outcomes.filter((outcome) => outcome !== "invalid"), stalePage: "occurrence-cancellation-after-stale-cancellation" },
   };
   const expected = Object.entries(forms).flatMap(([form, { outcomes: has }]) => has.map((outcome) => `${form}-${outcome}`));
-  assert.deepEqual(Object.keys(changeReplies).sort(), expected.sort());
+  // One current-event reply (#105): the answer to a GET that asks for JSON to the edit form's own address.
+  assert.deepEqual(Object.keys(changeReplies).sort(), [...expected, "edit-form-current-event"].sort());
+  // The event has not changed between the two, so the current-event reply is byte for byte the reply to the refused save:
+  // the stale page's message, the content of its current-event panel and the revision the form must carry next.
+  assert.equal(changeReplies["edit-form-current-event"], changeReplies["edit-form-stale"]);
+  assert.equal(JSON.parse(changeReplies["edit-form-current-event"]).outcome, "stale");
+  assert.deepEqual(readChangeReply(changeReplies["edit-form-current-event"]), JSON.parse(changeReplies["edit-form-current-event"]));
 
   const unescaped = (text: string) => text.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
   for (const [form, { outcomes: has, stalePage }] of Object.entries(forms)) {
@@ -142,7 +148,7 @@ test("no markup, request-handling or browser source spells a wall display addres
 // The names by which a script reaches the browser's storage, timers, network and connectivity signals.
 const browserReach = /\b(?:localStorage|sessionStorage|indexedDB|setTimeout|setInterval|clearTimeout|clearInterval|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|navigator|onLine)\b|["'`](?:online|offline|storage)["'`]/g;
 // The only source that may use them: the connection module's browser adapters, the service worker, and the
-// wiring that hands the small page behaviours (server address, pairing approval, event type fields) their page.
+// wiring that hands the small page behaviours (server address, pairing approval, event type fields, an all-day event's length) their page.
 const reachesBrowser = ["browser/wall-connection-browser.ts", "browser/disconnected-calendar.worker.ts", "browser/wall-page-behaviours.ts"];
 // Node's own use of one of the names: how long the HTTP server lets a socket stay idle, and how long a wall
 // display's password check waits its turn, the health command's pause before it asks the server again, and the

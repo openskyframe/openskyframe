@@ -6,7 +6,7 @@ import {
 import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { monthsWithoutOccurrenceMessage } from "./browser/recurrence-fields.ts";
 import {
-  eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, noSuchStartOrEnd, recurrenceRuleText, supportsEventEditing,
+  eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, noSuchStartOrEnd, recurrenceRuleText,
   weekdayNames, type OccurrenceTiming, type RecurrenceFields, type UnmatchedReason,
 } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
@@ -125,8 +125,9 @@ export function validateEvent(
   const { startsAt, endsAt } = fields;
   const recurrence = posted.form === "add" || posted.form === "series" ? fields.recurrence : undefined;
   const filledFrom = posted.form === "add" ? undefined : posted.filledFrom;
-  // Only the add form has a last day. Every other form has one date, and holds an all-day event on one day.
-  const lastDate = posted.form === "add" ? fields.lastDate : undefined;
+  // The occurrence form has one date: a changed occurrence of an all-day series is on one day (ADR-0012), whatever
+  // last day a post to it carries. Every other form has a first day and a last day.
+  const lastDate = posted.form === "occurrence" ? undefined : fields.lastDate;
   const stored = eventTimingFromFields({ kind, date, lastDate, startsAt, endsAt, timezone, recurrence }, householdTimezone, filledFrom);
   if ("error" in stored) {
     // The occurrence form selects no timezone: its times are in its series' event timezone, which it names.
@@ -200,8 +201,8 @@ function occurrenceActions(view: EventView) {
 export function wallEventDetailsPage(view: EventView, canEdit: boolean) {
   const { event, month, occurrence } = view;
   const actions = !canEdit ? "" : occurrence ? occurrenceActions(view)
-    : `<p class="event-actions">${supportsEventEditing(event) ? `<a href="${viewUrl(wallEventEditPath, view)}">Edit</a>
-        <a href="${viewUrl(wallEventEditPath, view, "series")}">Make this repeat</a>` : ""}
+    : `<p class="event-actions"><a href="${viewUrl(wallEventEditPath, view)}">Edit</a>
+        <a href="${viewUrl(wallEventEditPath, view, "series")}">Make this repeat</a>
         <a class="delete-event" href="${viewUrl(wallEventDeletePath, view)}">Delete</a></p>`;
   return adminPage(escapeHtml(shownDetails(view).title), `
     <div ${wallHooks.eventDetails} ${wallHooks.detailsEvent}="${escapeHtml(event.id)}" ${wallHooks.detailsRevision}="${escapeHtml(event.revision)}"
@@ -420,7 +421,7 @@ export function seriesReviewPage(
   const draft = [
     carried(wallFormFields.kind, fields.kind), carried("title", fields.title), carried("location", fields.location),
     carried("notes", fields.notes), carried("timezone", fields.timezone), carried(wallFormFields.date, fields.date),
-    carried(wallFormFields.startsAt, fields.startsAt), carried("endsAt", fields.endsAt),
+    carried(wallFormFields.lastDate, fields.lastDate), carried(wallFormFields.startsAt, fields.startsAt), carried("endsAt", fields.endsAt),
     carried(wallFormFields.repeats, recurrence.repeats), ...recurrence.weekdays.map((weekday) => carried(wallFormFields.weekdays, weekday)),
     carried(wallFormFields.ends, recurrence.ends), carried(wallFormFields.endDate, recurrence.endDate),
     carried(wallFormFields.count, recurrence.count),
@@ -631,9 +632,8 @@ function eventEditorPage(
       </fieldset>
       <fieldset ${wallHooks.eventKind}="all-day"${allDay ? "" : " hidden disabled"}>
         <legend>Event date</legend>
-        ${editing ? `<label>Date<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>`
-          : `<label>First day<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>
-        <label>Last day<input type="date" name="${wallFormFields.lastDate}" required value="${escapeHtml(fields.lastDate)}"></label>`}
+        <label>First day<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>
+        <label>Last day<input type="date" name="${wallFormFields.lastDate}" required value="${escapeHtml(fields.lastDate)}"></label>
       </fieldset>${editing && !entireSeries ? "" : `
       ${recurrenceControls(fields)}`}
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>

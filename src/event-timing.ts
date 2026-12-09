@@ -1,4 +1,7 @@
+import { dateOf, dayOf, isCalendarDate } from "./browser/calendar-date.ts";
 import { calendarDateFormat } from "./calendar-date.ts";
+
+export { isCalendarDate };
 
 export const weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 export type Weekday = (typeof weekdayNames)[number];
@@ -65,15 +68,7 @@ export interface RecurrenceException {
 type ReplacementOf<Event extends EventTiming> = NonNullable<NonNullable<Event["exceptions"]>[number]["replacement"]>;
 
 const hour = 60 * 60 * 1000;
-const datePattern = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 const localTimePattern = /^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}$/;
-
-/** Whether a value is a calendar date as an address or a form writes one: YYYY-MM-DD, on a day that exists. */
-export function isCalendarDate(value: string) {
-  if (!datePattern.test(value)) return false;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
 
 // The exclusive-end rule, in both directions. Nothing else adds to or subtracts from an end.
 /** The last moment an event occupies: a stored end is the first moment, or the first date, after the event. */
@@ -88,18 +83,8 @@ function exclusiveEndDate(lastDate: string) {
   return date.toISOString().split("T")[0];
 }
 
-// Calendar dates are counted as whole days when they are compared or stepped through. Written as text, a date
-// keeps its order only while its year has four digits, and a household date can fall outside the years 1000 to 9999.
+// Calendar dates are counted as whole days (dayOf and dateOf) when they are compared or stepped through.
 const day = 24 * hour;
-
-/** The day count of a calendar date written as an all-day event stores it. */
-function dayOf(date: string) {
-  return Math.floor(Date.parse(date) / day);
-}
-
-function dateOf(dayCount: number) {
-  return new Date(dayCount * day).toISOString().slice(0, 10);
-}
 
 /** The day count of the household's date at an instant. */
 function householdDayOf(instant: number | Date, householdDate: Intl.DateTimeFormat) {
@@ -689,7 +674,7 @@ interface EventTimingFields {
   kind: EventTiming["kind"];
   /** An all-day event's first day. */
   date: string;
-  /** The last day an all-day event occupies. Absent on a form that has one date, which holds an event on one day. */
+  /** The last day an all-day event occupies. Absent on the occurrence form, which has one date and holds an event on one day. */
   lastDate?: string;
   startsAt: string;
   endsAt: string;
@@ -820,11 +805,6 @@ export function eventTimingFromFields(
     timing: { kind, startsAt, endsAt, timezone, ...(repeating.rule ? { recurrence: repeating.rule } : {}) },
     firstDate: first,
   };
-}
-
-/** Whether an event editor's form can hold the timing: it has one date for an all-day event. */
-export function supportsEventEditing({ kind, startsAt, endsAt }: EventTiming) {
-  return kind === "timed" || exclusiveEndDate(startsAt) === endsAt;
 }
 
 function localTime(instant: string, timeZone: string) {

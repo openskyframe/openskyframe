@@ -487,6 +487,62 @@ test("the request a press of the button makes, cancelled as the form is about to
   assert.equal(snapshotRequests().length, 3);
 });
 
+// #59: a request in flight can also be answered between the browser saying the page is about to leave and its leaving.
+test("a snapshot reply with a changed calendar revision that arrives as a form is about to leave is kept, reloads nothing and takes the form nowhere, and the form asks again 3 seconds later and follows that reply", async () => {
+  const { display, network, page, form, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+  const instructed = told(moments).length;
+
+  page.startLeaving();
+  network.requests[1].reply(200, { ...snapshotReply({ eventState: "current" }, noon + 15_000), calendarHtml: privateJune, revision: "calendar-2" });
+  await settled();
+
+  // The form may be shown again; it is not replaced.
+  assert.deepEqual(told(moments).slice(instructed).filter((each) => each !== "show form"), []);
+  assert.equal(page.revealed(), true);
+  assert.deepEqual(form.shown, savingAllowed);
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, privateJune);
+  assert.equal(display.snapshots.wasDisconnected(), false);
+
+  // The browser did not leave after all: the form catches up.
+  display.clock.advance(2_999);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  display.clock.advance(1);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  network.requests[2].reply(200, snapshotReply({ eventState: "changed" }, noon + 18_000));
+  await settled();
+  assert.equal(form.shown?.message, "Another wall display changed this event.");
+});
+
+test("a reply saying the event is restricted that arrives as a form is about to leave sends the display to the calendar at once", async () => {
+  const { display, network, page, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+
+  page.startLeaving();
+  network.requests[1].reply(200, snapshotReply({ eventState: "restricted" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-06"]);
+});
+
+test("a reply saying the pairing is revoked that arrives as a form is about to leave clears the kept snapshot and sends the display to pairing at once", async () => {
+  const { display, network, page, moments } = await connectedForm();
+  display.clock.advance(15_000);
+  await settled();
+  assert.notEqual(display.snapshots.lastKept(), undefined);
+
+  page.startLeaving();
+  network.requests[1].reply(403, "<h1>Display access required</h1>");
+  await settled();
+
+  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall"]);
+  assert.equal(moments.at(-1)?.kept, undefined);
+});
+
 test("coming online makes a form ask at once", async () => {
   const { display, network, form } = await connectedForm();
   network.goOffline();
@@ -938,6 +994,204 @@ test("at the moment each change reply is applied the form shows what its outcome
   }
 });
 
+// --- Asking for the current event without sending the change (#105) ---
+
+const currentEventMessage = "Another wall display changed this event. Review the current event before saving your changes.";
+const currentEventOffered: FormState = {
+  ...savingAllowed, message: "Another wall display changed this event.", buttonReads: "Review current event",
+  checksRequiredFields: false, showsCurrentEvent: false,
+};
+
+/**
+ * An edit form that a snapshot reply has told another wall display changed the event, on which "Review current
+ * event" was then pressed: its request for the current event, the one request the press made, is waiting for its
+ * answer.
+ */
+async function askingForCurrentEvent() {
+  const opened = await connectedForm();
+  opened.display.clock.advance(15_000);
+  await settled();
+  opened.network.requests[1].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
+  await settled();
+  assert.deepEqual(opened.form.shown, currentEventOffered);
+  const toldBefore = opened.moments.length;
+  opened.page.pressSubmit();
+  await settled();
+  assert.equal(opened.network.requests.length, 3);
+  return { ...opened, currentEventRequest: opened.network.requests[2], sinceThePress: () => opened.moments.slice(toldBefore) };
+}
+
+test("pressing \"Review current event\" on an edit form makes exactly one request, a GET to the form's own address that asks for JSON, and posts nothing; at the moment its reply is applied the form shows the draft as typed, the current event and the message", async () => {
+  const { network, form, currentEventRequest, sinceThePress, changeRequests } = await askingForCurrentEvent();
+
+  // No snapshot is asked for first, and the draft is not sent.
+  assert.deepEqual([currentEventRequest.url, currentEventRequest.method, currentEventRequest.asksForJson, currentEventRequest.form, currentEventRequest.timeout], [editAddress, "GET", true, undefined, 4_000]);
+  assert.deepEqual(form.reads.filter((field) => field !== "revision"), []);
+
+  currentEventRequest.reply(409, changeReply({ outcome: "stale", message: currentEventMessage, currentEventHtml: "<h2>Current event</h2><p><strong>Dentist at 4 pm</strong></p>", revision: "revision-2" }));
+  await settled();
+
+  // The panel and the revision are in the form before it is told to show the panel.
+  assert.deepEqual(told(sinceThePress()), ["put current event", "show form"]);
+  const applied = sinceThePress()[1];
+  assert.equal(applied.requests, 3);
+  assert.deepEqual(network.requests.map((request) => request.method), ["GET", "GET", "GET"]);
+  assert.deepEqual(changeRequests(), []);
+  assert.equal(form.nativeSubmissions, 0);
+  assert.deepEqual(applied.fields, typed);
+  assert.equal(applied.currentEvent, "<h2>Current event</h2><p><strong>Dentist at 4 pm</strong></p>");
+  assert.equal(applied.revision, "revision-2");
+  // The draft and the current event side by side, the message on the error line, and the button back to "Save".
+  assert.deepEqual(applied.shown, { ...savingAllowed, error: currentEventMessage });
+  assert.equal(applied.shown.showsDraft, true);
+  assert.equal(applied.shown.showsCurrentEvent, true);
+  assert.equal(applied.shown.buttonReads, undefined);
+});
+
+test("the press after the current event is shown asks for a snapshot and then sends the change with the revision the current-event reply carried", async () => {
+  const { network, page, currentEventRequest, changeRequests } = await askingForCurrentEvent();
+  currentEventRequest.reply(409, changeReply({ outcome: "stale", message: currentEventMessage, currentEventHtml: "<h2>Dentist at 4 pm</h2>", revision: "revision-2" }));
+  await settled();
+
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests[3].url, editSnapshot + "revision-2");
+  assert.deepEqual(changeRequests(), []);
+  network.requests[3].reply(200, snapshotReply({ eventState: "current" }, noon + 15_000));
+  await settled();
+
+  assert.deepEqual(changeRequests().map((request) => [request.url, request.method, request.form]), [[editAddress, "POST", draftBody("revision-2")]]);
+});
+
+test("a second press while the request for the current event is on its way asks nothing more", async () => {
+  const { network, page } = await askingForCurrentEvent();
+
+  page.pressSubmit();
+  await settled();
+
+  assert.equal(network.requests.length, 3);
+});
+
+for (const [outcome, status, eventState, canEdit, shows] of [
+  ["missing", 404, "missing", true, { ...savingAllowed, message: "Event no longer available.", canSubmit: false, offersReturn: true, showsDraft: false, showsCurrentEvent: false }],
+  ["not-permitted", 403, "current", false, { ...savingAllowed, message: "Calendar is read-only. Saving is unavailable.", canSubmit: false }],
+] as const) {
+  test(`a current-event reply of ${outcome} is followed at once by a snapshot request, and the form then shows what that snapshot reply says`, async () => {
+    const { network, form, currentEventRequest, sinceThePress, changeRequests } = await askingForCurrentEvent();
+
+    currentEventRequest.reply(status, changeReply({ outcome }));
+    await settled();
+
+    // Nothing is shown for the current-event reply itself: the snapshot request goes out at once, and its reply decides.
+    assert.deepEqual(told(sinceThePress()), []);
+    assert.deepEqual(network.requests.slice(3).map((request) => [request.url, request.method, request.form, request.sentAt]),
+      [[editSnapshot + "revision-1", "GET", undefined, noon + 15_000]]);
+
+    network.requests[3].reply(200, snapshotReply({ eventState, canEdit }, noon + 15_000));
+    await settled();
+
+    assert.deepEqual(form.shown, shows);
+    assert.deepEqual(form.fields, typed);
+    assert.deepEqual(changeRequests(), []);
+  });
+}
+
+test("a current-event reply of not-permitted from a wall display whose pairing was revoked ends at pairing with the snapshot cleared", async () => {
+  const { display, network, currentEventRequest, moments } = await askingForCurrentEvent();
+
+  currentEventRequest.reply(403, changeReply({ outcome: "not-permitted" }));
+  await settled();
+  network.requests[3].reply(403);
+  await settled();
+
+  assert.equal(moments.at(-1)?.told, "go to /wall");
+  assert.equal(moments.at(-1)?.kept, undefined);
+  assert.equal(display.snapshots.lastKept(), undefined);
+});
+
+for (const [failure, fail, lostAt] of [
+  ["fails", (opened: Awaited<ReturnType<typeof askingForCurrentEvent>>) => opened.currentEventRequest.fail(), noon + 15_000],
+  ["has no reply after 4 seconds", (opened: Awaited<ReturnType<typeof askingForCurrentEvent>>) => opened.display.clock.advance(4_000), noon + 19_000],
+] as const) {
+  test(`a request for the current event that ${failure} shows the connection as lost at that moment, as a failed change request does, the draft stays as typed, and the current event is not asked for again by the display`, async () => {
+    const opened = await askingForCurrentEvent();
+    const { display, network, form, sinceThePress, changeRequests } = opened;
+
+    fail(opened);
+    await settled();
+
+    assert.deepEqual(told(sinceThePress()), ["show form"]);
+    const lost = sinceThePress()[0];
+    assert.deepEqual(lost.shown, connectionLost);
+    assert.equal(lost.at, lostAt);
+    assert.equal(lost.markedDisconnected, true);
+    assert.deepEqual(lost.fields, typed);
+    assert.equal(lost.revision, "revision-1");
+    assert.equal(lost.requests, 3);
+
+    // What a failed change request shows: the same state.
+    const saving = await savingForm();
+    saving.change.fail();
+    await settled();
+    assert.deepEqual(saving.form.shown, lost.shown);
+
+    // The display does not ask for the current event again. Its next periodic snapshot request goes out when it
+    // was due, 15 seconds after the reply before the press, and the reply offers "Review current event" again.
+    display.clock.advance(noon + 30_000 - display.clock.now());
+    await settled();
+    assert.deepEqual(network.requests.slice(3).map((request) => [request.url, request.asksForJson]), [[editSnapshot + "revision-1", false]]);
+    network.requests[3].reply(200, snapshotReply({ eventState: "changed" }, display.clock.now()));
+    await settled();
+    assert.deepEqual(form.shown, currentEventOffered);
+    assert.deepEqual(form.fields, typed);
+    assert.deepEqual(changeRequests(), []);
+  });
+}
+
+test("a current-event reply that is not the declared change reply is shown as a change answered so is: the calendar server did not accept this change for a status that is not 2xx, and the calendar server is unavailable for a form page answered 200", async () => {
+  const refused = await askingForCurrentEvent();
+  refused.currentEventRequest.reply(500, "<html>Server error</html>");
+  await settled();
+  assert.deepEqual(refused.form.shown, { ...currentEventOffered, error: "The calendar server did not accept this change." });
+  assert.equal(refused.form.currentEvent, undefined);
+  assert.equal(refused.form.revision, "revision-1");
+
+  // A server from before the request for the current event answers the GET with the form page.
+  const page = await askingForCurrentEvent();
+  page.currentEventRequest.reply(200, "<!doctype html><title>Edit event</title>");
+  await settled();
+  assert.deepEqual(page.form.shown, { ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false });
+  assert.deepEqual(page.form.fields, typed);
+  assert.equal(page.network.requests.length, 3);
+});
+
+test("pressing \"Review current occurrence\" on an occurrence form asks its own address for the occurrence as it is now, sends no change, and the next press saves at the series' new revision", async () => {
+  const { display, network, page, form, changeRequests } = await connectedOccurrenceForm();
+  display.clock.advance(15_000);
+  await settled();
+  network.requests[1].reply(200, snapshotReply({ eventState: "changed" }));
+  await settled();
+  assert.equal(form.shown?.buttonReads, "Review current occurrence");
+  assert.deepEqual(changeRequests(), []);
+
+  page.pressSubmit();
+  await settled();
+  assert.deepEqual(network.requests.slice(2).map(({ url, method, asksForJson, form: posted }) => [url, method, asksForJson, posted]), [[editAddress, "GET", true, undefined]]);
+  const message = "Another wall display changed this series. Review the current occurrence before saving your changes.";
+  network.requests[2].reply(409, changeReply({ outcome: "stale", message, currentEventHtml: "<h2>Current occurrence</h2>", revision: "revision-2" }));
+  await settled();
+  assert.deepEqual(form.shown, { ...savingAllowed, error: message });
+  assert.equal(form.currentEvent, "<h2>Current occurrence</h2>");
+  assert.deepEqual(form.fields, typed);
+
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests[3].url, occurrenceSnapshot("revision-2"));
+  network.requests[3].reply(200, snapshotReply({ eventState: "current" }));
+  await settled();
+  assert.deepEqual(changeRequests().map((request) => request.form), [occurrenceBody("revision-2")]);
+});
+
 test("the pages about an entire series send no change by fetch: the series form, the series review and the series deletion confirmation are each handed to the browser after a snapshot request, and the script reads their revision alone", async () => {
   const about = { kind: "form", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" } as const;
   for (const [name, view] of [
@@ -1075,6 +1329,17 @@ test("a change request cancelled as the form is about to leave shows no lost con
   await settled();
   assert.equal(snapshotRequests().length, asked + 1);
   assert.equal(changeRequests().length, 1);
+});
+
+// #59: the reply to a change the household pressed is about that very change, whenever it arrives.
+test("a change applied after the browser said the form was about to leave still takes the display to the receipt", async () => {
+  const { page, change, moments } = await savingForm();
+
+  page.startLeaving();
+  change.reply(200, changeReply({ outcome: "applied", location: "/wall/calendar?month=2027-07&saved=1" }));
+  await settled();
+
+  assert.deepEqual(told(moments).slice(-2), ["hide", "go to /wall/calendar?month=2027-07&saved=1"]);
 });
 
 test("a change refused after the browser said the form was about to leave, and did not leave, excuses nothing: the next request that fails is a lost connection", async () => {

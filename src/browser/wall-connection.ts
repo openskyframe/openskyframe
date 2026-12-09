@@ -51,8 +51,10 @@ export type WallNetwork = {
    * when the browser cancels the request because the page is about to leave.
    * With `form`, posts those fields, encoded as a form posts them, and asks for the reply as JSON: the server
    * then answers with a change reply (change-reply.ts).
+   * With `asksForJson` and no form, the request is a GET that asks for the reply as JSON: sent to a form's own
+   * address it asks for the current event, sends no change, and is answered with a change reply too.
    */
-  request(request: { url: string; timeout: number; form?: string }): Promise<WallReply>;
+  request(request: { url: string; timeout: number; form?: string; asksForJson?: boolean }): Promise<WallReply>;
   /** Calls the listener when the browser reports that it went offline (false) or came online (true). */
   onConnectivity(listener: (online: boolean) => void): void;
 };
@@ -110,7 +112,7 @@ export type FormView = {
    * it carries the administrator password, so of its fields the module reads `revision` alone.
    */
   scope?: string;
-  /** Where its change is posted. */
+  /** Where its change is posted, and where the current event it changes is asked for. */
   address: string;
   /**
    * The error line as the server rendered it: what it said when it refused the change that led to this page, such
@@ -132,7 +134,7 @@ export type FormView = {
   /**
    * Puts the event as it is now into the "Current event" panel, as the content the server rendered for that panel
    * (`html`), and its revision into the form, which the next press then carries. Both come from a stale change
-   * reply. Whether the panel is shown is left to the module.
+   * reply, to a change or to a request for the current event. Whether the panel is shown is left to the module.
    */
   putCurrentEvent(current: { html: string; revision: string }): void;
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */

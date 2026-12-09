@@ -51,8 +51,11 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   // How many times the browser has said it is about to leave the page. As it starts to, it cancels the requests in
   // flight, and each fails as one to an unreachable server does: while its reply has yet to arrive, or while the
   // reply's body is read. That explains the failure of a request sent before the browser said so, and of no other (#56).
+  // A request in flight just then can also be answered before the page is left: a reply that would replace the page
+  // must not replace the page the browser is leaving for (#59).
   let timesAboutToLeave = 0;
-  // The cancelled request said nothing about the connection, and the browser may not leave after all.
+  // The cancelled request said nothing about the connection, the reply that was not followed has yet to be, and the
+  // browser may not leave after all.
   let askAgainSoon = false;
   let stopWaiting = (): void => undefined;
 
@@ -80,21 +83,25 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     follow(live.afterConnectionLoss());
   }
 
+  /** The page stays as it is for the page the browser is leaving for, and asks again soon in case it does not leave. */
+  function stayAndAskAgainSoon() {
+    askAgainSoon = true;
+    if (!asking && !leaving) waitForNextRequest();
+  }
+
   /**
-   * Called as a request is sent, a snapshot request or a change. Returns what to call if the request fails: the
-   * connection is lost, unless the browser has said since the request was sent that it is about to leave the page.
+   * Called as a request is sent, a snapshot request or a change. Returns whether the browser has said since then
+   * that it is about to leave the page, and what to call if the request fails: the connection is lost, unless it has.
    */
   function sendingRequest() {
     const sentAfter = timesAboutToLeave;
-    return function requestFailed() {
-      if (timesAboutToLeave === sentAfter) {
-        loseConnection();
-        return;
-      }
-      // The page stays as it is: a lost connection would replace the page the browser is leaving for.
-      askAgainSoon = true;
-      if (!asking && !leaving) waitForNextRequest();
-    };
+    const aboutToLeaveSince = () => timesAboutToLeave !== sentAfter;
+    function requestFailed() {
+      // A lost connection would replace the page the browser is leaving for.
+      if (aboutToLeaveSince()) stayAndAskAgainSoon();
+      else loseConnection();
+    }
+    return { aboutToLeaveSince, requestFailed };
   }
 
   /** The pairing was revoked: nothing of the calendar may remain on screen or in storage when the pairing page opens. */
@@ -110,7 +117,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     const requestedAt = clock.now();
     const request = ++latestRequest;
     const isCurrent = () => request === latestRequest && !leaving;
-    const requestFailed = sendingRequest();
+    const { aboutToLeaveSince, requestFailed } = sendingRequest();
     try {
       const reply = await network.request({ url: wallSnapshotPath + "?" + query, timeout: serverAnswerTimeout });
       if (!isCurrent()) return undefined;
@@ -133,7 +140,11 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
         return undefined;
       }
       if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
-      follow(live.afterReply(snapshot));
+      const outcome = live.afterReply(snapshot);
+      // A reload or a move of the page's own would replace the navigation the household started; the next reply is
+      // followed. An event whose details may no longer be shown leaves the screen at once all the same.
+      if (aboutToLeaveSince() && snapshot.eventState !== "restricted") stayAndAskAgainSoon();
+      else follow(outcome);
       return snapshot;
     } catch {
       if (isCurrent()) requestFailed();
