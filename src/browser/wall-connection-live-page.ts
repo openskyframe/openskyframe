@@ -119,7 +119,9 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     const isCurrent = () => request === latestRequest && !leaving;
     const { aboutToLeaveSince, requestFailed } = sendingRequest();
     try {
-      const reply = await network.request({ url: wallSnapshotPath + "?" + query, timeout: serverAnswerTimeout });
+      // A query that names nothing is answered about the household's current month.
+      const url = String(query) === "" ? wallSnapshotPath : wallSnapshotPath + "?" + query;
+      const reply = await network.request({ url, timeout: serverAnswerTimeout });
       if (!isCurrent()) return undefined;
       if (reply.status === 403) {
         await returnToPairing();
