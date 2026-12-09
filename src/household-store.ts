@@ -59,6 +59,8 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
       VALUES (1, ?, ?, ?)
       ON CONFLICT (singleton) DO NOTHING
     `);
+    const readSchemaVersion = database.prepare("PRAGMA user_version");
+    const quickCheck = database.prepare("PRAGMA quick_check(1)");
 
     const displays = prepareDisplayPairing(database);
     const nativeCalendar = prepareNativeCalendar(database);
@@ -151,6 +153,17 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
        */
       editWallSeries(display: string, event: NativeEvent, revision: string, unmatchedDates: readonly string[]) {
         return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates));
+      },
+      /**
+       * The schema version, read from the database file now and given only when the database passes its quick
+       * check. It throws when the file cannot be read or the check finds a fault, which is what makes the
+       * server's health failing.
+       */
+      checkedSchemaVersion() {
+        const { user_version: schemaVersion } = readSchemaVersion.get() ?? {};
+        const { quick_check: found } = quickCheck.get() ?? {};
+        if (typeof schemaVersion !== "number" || found !== "ok") throw new Error("The household database failed its quick check.");
+        return schemaVersion;
       },
       household(): Household | undefined {
         const row = read.get();

@@ -40,5 +40,5 @@ A behaviour is tested at its seam:
 - Wall pages and snapshot replies, byte for byte: `test/recorded/`, compared by `test/wall-contract.test.ts`.
 - The household database's schema after all migrations, byte for byte, and a database at each past schema version: `test/recorded/databases/`, compared and migrated by `test/schema-version.test.ts`. A table, a column or a stored setting arrives as a migration in `src/household-migrations.ts`, and a merged migration does not change.
 - The backup archive format: `src/backup-archive.ts` against the age format's published test vectors (`test/recorded/age-vectors/`), one recorded archive (`test/recorded/archives/`) and by writing and reading back, in `test/backup-archive.test.ts`. It is the one module tested below the handler, because a stock tool opening an archive is a property of the bytes.
-- The command-line entry point: `runCommand` (`src/command.ts`) with arguments and an input stream, in `test/command.test.ts`.
+- The command-line entry point: `runCommand` (`src/command.ts`) with arguments, the settings read from the environment and an input stream, in `test/command.test.ts`.
 - What a browser alone proves: Firefox, in `test/browser/`.

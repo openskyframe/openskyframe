@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
@@ -16,7 +17,9 @@ import {
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
+import { lockDataDirectory } from "./directory-lock.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
+import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import type { Migration } from "./household-migrations.ts";
 import { openHouseholdStore } from "./household-store.ts";
@@ -213,12 +216,23 @@ interface AdministrationOptions {
    * whose migration fails.
    */
   migrations?: readonly Migration[];
+  /** The commit this build was made from, when the deployment supplied it. */
+  buildIdentity?: string;
 }
 
 export function openAdministration({
   directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
+  buildIdentity,
 }: AdministrationOptions) {
-  const store = openHouseholdStore(directory, { migrations });
+  // The server holds its data directory from start to stop: a second one is refused before it touches the database.
+  const releaseDataDirectory = lockDataDirectory(directory);
+  let store: ReturnType<typeof openHouseholdStore>;
+  try {
+    store = openHouseholdStore(directory, { migrations });
+  } catch (error) {
+    releaseDataDirectory();
+    throw error;
+  }
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display. Held in memory, as sessions are: a restart
@@ -958,6 +972,21 @@ export function openAdministration({
     return redirect("/admin?calendar=saved");
   }
 
+  /**
+   * Answers the health request, which needs no session and is answered before the household is claimed. The reply
+   * holds no household data, no path and no count, and it does not say why the database could not be read.
+   */
+  function health() {
+    const reply: HealthReply = { status: "failing", version: applicationVersion, buildIdentity, writes: "accepted", backups: "not-set-up" };
+    try {
+      reply.schemaVersion = store.checkedSchemaVersion();
+      reply.status = "working";
+    } catch {
+      // The reply says failing.
+    }
+    return Response.json(reply, { status: healthReplyStatus[reply.status], headers });
+  }
+
   return {
     get setupCode() { return setupCode; },
     async handle(request: Request) {
@@ -969,6 +998,7 @@ export function openAdministration({
         && request.headers.get("content-type")?.split(";")[0].trim() !== "application/x-www-form-urlencoded") {
         return html(adminPage("Form unavailable", "<p>Submit the form from OpenSkyframe.</p>"), 415);
       }
+      if (request.method === "GET" && url.pathname === healthPath) return health();
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
@@ -1007,6 +1037,9 @@ export function openAdministration({
       }
       return html(adminPage("Page unavailable", ""), 404);
     },
-    close: store.close,
+    close() {
+      store.close();
+      releaseDataDirectory();
+    },
   };
 }
