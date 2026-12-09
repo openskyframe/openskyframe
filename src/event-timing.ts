@@ -543,6 +543,60 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
   });
 }
 
+/** The order of a date's entries: all-day occurrences first, then timed ones by start, ties in the order given. */
+export function inDayOrder<Event extends EventTiming>(occurrences: readonly Occurrence<Event>[]) {
+  const startOf = ({ event, startsAt }: Occurrence<Event>) => event.kind === "all-day" ? -Infinity : Date.parse(startsAt);
+  return [...occurrences].sort((one, other) => {
+    const [a, b] = [startOf(one), startOf(other)];
+    return a === b ? 0 : a < b ? -1 : 1;
+  });
+}
+
+const minute = 60 * 1000;
+/** The minutes of a household date's clock, from its midnight to the next. */
+export const minutesInADay = 24 * 60;
+
+/**
+ * A timed occurrence's part on one household date it is shown on: the clock time at which it starts there and the
+ * one at which it ends there, in minutes from that date's midnight as the household's clock reads them. A part that
+ * continues from the day before starts at 0, midnight, and one that continues into the next ends at 1440, the next
+ * midnight. On a date the clocks change, the clock times are those the clock shows: a part through the hour the
+ * clocks skip spans it, and a part in the hour the clocks show twice can end at or before the time it starts.
+ */
+export interface ClockPart {
+  date: string;
+  start: number;
+  end: number;
+}
+
+/** The parts of a timed occurrence, one on each household date it is shown on, in the order of its dates. */
+export function clockParts({ startsAt, endsAt, dates }: Pick<Occurrence, "startsAt" | "endsAt" | "dates">, householdTimezone: string): ClockPart[] {
+  const household = zoneClock(householdTimezone);
+  const [start, end] = [startsAt, endsAt].map((instant) => localTimeAt(Date.parse(instant), household));
+  return dates.map((date) => {
+    const midnight = dayOf(date) * day;
+    return {
+      date,
+      start: start >= midnight ? (start - midnight) / minute : 0,
+      end: end < midnight + day ? (end - midnight) / minute : minutesInADay,
+    };
+  });
+}
+
+/**
+ * The labels of a household date's hours, as the household reads its clock: for each of the 24 clock hours from
+ * midnight, the hour as it is written ("7 AM"), or nothing for an hour whose start the clocks skip on that date.
+ * An hour the clocks show twice is labelled once.
+ */
+export function hourLabels(date: string, householdTimezone: string): (string | undefined)[] {
+  const household = zoneClock(householdTimezone);
+  const written = new Intl.DateTimeFormat("en-US", { timeZone: householdTimezone, hour: "numeric" });
+  return Array.from({ length: 24 }, (_, clockHour) => {
+    const instant = instantAt(dayOf(date) * day + clockHour * hour, household);
+    return instant === undefined ? undefined : written.format(instant);
+  });
+}
+
 /**
  * The occurrence of a series that its date identifies: the one that starts on that date in the event timezone, or
  * on that plain date for an all-day series. A changed occurrence is identified by its original date and is its

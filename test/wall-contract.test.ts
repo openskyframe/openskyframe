@@ -191,6 +191,8 @@ test("a wall page's only scripts are the wall script, inline on a calendar view 
     "agenda-view-busy-only": ["<script>"],
     "changed-occurrence-details": wallScriptAtItsAddress,
     "connect": wallScriptAtItsAddress,
+    "day-view": ["<script>"],
+    "day-view-busy-only": ["<script>"],
     "delete-confirmation": wallScriptAtItsAddress,
     "delete-confirmation-after-stale-delete": wallScriptAtItsAddress,
     "disconnected-calendar": ["<script>"],

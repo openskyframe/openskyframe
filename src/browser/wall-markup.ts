@@ -55,6 +55,15 @@ export const wallHooks = {
   clockTime: "data-clock-time",
   clockDate: "data-clock-date",
 
+  // The timed region of the day view, which the one stylesheet lays out as a grid of steps (timedRegion below) and
+  // no script reads. On the region: the first clock hour it shows. On a block, and on a "N more" entry: the step it
+  // starts on, the step it ends on, its column and its group's column count. On an hour's label: the step it starts on.
+  firstHour: "data-first-hour",
+  startStep: "data-start-step",
+  endStep: "data-end-step",
+  column: "data-column",
+  columns: "data-columns",
+
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
   detailsEvent: "data-event",
@@ -82,6 +91,26 @@ export const wallHooks = {
 } as const;
 
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
+
+/**
+ * The grid of the timed region: a household date's clock cut into steps of a quarter of an hour, numbered from 0 at
+ * midnight to 96 at the next. A block is drawn at least one hour, four steps, tall, and in at most six columns, the
+ * day view's limit. The hours shown run from 7:00 to 21:00, widened in whole hours to hold every block.
+ */
+export const timedRegion = { stepMinutes: 15, steps: 96, leastSteps: 4, mostColumns: 6, usualHours: { first: 7, last: 21 } } as const;
+
+function fromTo(first: number, last: number) {
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
+/** Every value the timed region's hooks can carry, for each of them. The stylesheet has a rule for each one. */
+export const timedRegionHookValues = {
+  [wallHooks.firstHour]: fromTo(0, timedRegion.usualHours.first),
+  [wallHooks.startStep]: fromTo(0, timedRegion.steps - 1),
+  [wallHooks.endStep]: fromTo(1, timedRegion.steps),
+  [wallHooks.column]: fromTo(0, timedRegion.mostColumns - 1),
+  [wallHooks.columns]: fromTo(1, timedRegion.mostColumns),
+} as const;
 
 /**
  * The form fields that the wall scripts find by name and the server reads back under the same name.

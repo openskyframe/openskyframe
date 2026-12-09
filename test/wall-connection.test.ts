@@ -1963,3 +1963,35 @@ for (const [name, action, address] of [
     assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000, noon + 26_000]);
   });
 }
+
+// #131: the day view keeps itself, drops to its own disconnected page and returns to itself, as every calendar view does.
+
+test("a live day view keeps its own calendar, goes to its own disconnected address when the connection is lost, and reconnects to its own live address", async () => {
+  const dayHtml = "<div class=\"day-view\"><h2><time datetime=\"2027-06-14\">Monday, June 14</time></h2></div>";
+  const dayShown = { kind: "day", date: "2027-06-14" } as const;
+  const dayTitle = "Monday, June 14, 2027";
+  const live = wallDisplay();
+  const { moments, moment, network } = live.openMonthView({ shows: dayShown, title: dayTitle, calendarHtml: dayHtml });
+  await settled();
+
+  const [revealed] = moment("reveal");
+  assert.deepEqual([revealed.kept?.view, revealed.kept?.date, revealed.kept?.month, revealed.kept?.calendarHtml], ["day", "2027-06-14", undefined, dayHtml]);
+  assert.equal(network.requests[0].url, "/wall/snapshot?view=day&date=2027-06-14");
+  network.requests[0].fail();
+  await settled();
+  const disconnectedDay = "go to /wall/calendar?disconnected=1&view=day&date=2027-06-14";
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedDay]);
+
+  const display = wallDisplay();
+  const reply = { version: 1, title: dayTitle, view: "day", date: "2027-06-14", calendarHtml: dayHtml, refreshedAt: noon - 5_000, expiresAt: noon - 5_000 + day, canEdit: true, revision: "revision-1" };
+  assert.equal(await display.snapshots.keep(reply, noon - 6_000), true);
+  const disconnected = display.openDisconnectedPage(dayShown);
+  await settled();
+  assert.deepEqual(disconnected.moments.map((each) => each.told), [`show ${dayTitle}: Disconnected · Read-only`]);
+
+  disconnected.network.requests[0].reply(200);
+  await settled();
+
+  assert.deepEqual(disconnected.moments.map((each) => each.told),
+    [`show ${dayTitle}: Disconnected · Read-only`, showReconnecting, "go to /wall/calendar?view=day&date=2027-06-14"]);
+});

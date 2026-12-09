@@ -23,13 +23,13 @@ export const wallEventDeletePath = wallEventsPath + "/delete";
 
 /**
  * A calendar view as the wall display and the server name it: its kind and its anchor date (YYYY-MM-DD), from which
- * its view period follows. The month view's anchor date is the first of its month; the agenda view's is the first
- * date it lists.
+ * its view period follows. The month view's anchor date is the first of its month; the day view's is its one date;
+ * the agenda view's is the first date it lists.
  */
-export type CalendarViewAddress = { kind: "month" | "agenda"; date: string };
+export type CalendarViewAddress = { kind: "month" | "day" | "agenda"; date: string };
 
 /** The value of `view` that names each calendar view other than the month view, which is named by its month alone. */
-export const calendarViewKinds = { agenda: "agenda" } as const;
+export const calendarViewKinds = { day: "day", agenda: "agenda" } as const;
 type NamedKind = keyof typeof calendarViewKinds;
 
 /**

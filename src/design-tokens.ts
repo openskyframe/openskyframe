@@ -181,6 +181,9 @@ export const sizes = {
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
   motion: 140,
+  // The timed region of the day view: the height of one hour, at least the touch size so that every block, drawn at
+  // least one hour tall, can be pressed, and the width of the column that labels the hours. Proposed values.
+  timedRegion: { hour: 64, hourAxis: 88 },
   // The reference frame of DESIGN.md §3, which a layout's fit is decided against: its outer margin and gaps, the
   // navigation bar's height, the calendar's least size, a side region's three widths and a top or bottom region's three
   // heights, a side region's unit (a top or bottom region has 12 across its width). All are proposed values, to be
@@ -218,6 +221,8 @@ export function tokenDeclarations() {
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,
+    `--hour-height: ${sizes.timedRegion.hour}px;`,
+    `--hour-axis: ${sizes.timedRegion.hourAxis}px;`,
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
     `--navigation-bar: ${sizes.frame.navigationBar}px;`,

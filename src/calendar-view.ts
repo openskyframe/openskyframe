@@ -1,8 +1,8 @@
 // A calendar view of the wall display, described by its kind and its anchor date. From that description follow its
 // view period, its heading, the addresses of Previous, Today and Next, where Add event leads, its calendar markup and
 // its calendar revision. Request handling, the snapshot reply and the pages deal with the description and leave the
-// rest to the view's kind, so that they never ask which kind it is. The kinds are the month view (month-view.ts) and
-// the agenda view (agenda-view.ts).
+// rest to the view's kind, so that they never ask which kind it is. The kinds are the month view (month-view.ts), the
+// day view (day-view.ts) and the agenda view (agenda-view.ts).
 import { escapeHtml } from "./admin-view.ts";
 import { agendaView } from "./agenda-view.ts";
 import {
@@ -10,6 +10,7 @@ import {
   newWallEventUrl, wallCalendarPath, type CalendarViewAddress,
 } from "./browser/wall-addresses.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
+import { dayView } from "./day-view.ts";
 import type { Period } from "./event-timing.ts";
 import { monthView } from "./month-view.ts";
 import type { WallCalendar } from "./native-calendar.ts";
@@ -42,6 +43,7 @@ export type CalendarViewKind = {
 /** The kinds of calendar view, in the order the view selector names them, with the name it gives each. */
 const kinds: Record<CalendarViewAddress["kind"], CalendarViewKind & { name: string }> = {
   month: { ...monthView, name: "Month" },
+  day: { ...dayView, name: "Day" },
   agenda: { ...agendaView, name: "Agenda" },
 };
 
