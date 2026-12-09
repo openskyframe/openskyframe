@@ -1,5 +1,7 @@
 # Merger brief
 
+> Local to this repository: reinstalling the upstream skill pack (`skills-lock.json`) would overwrite or remove this file.
+
 You merge one implementer's finished ticket into the integration branch. The orchestrator gives you the ticket number, the implementer's branch, the implementer's worktree and the integration branch.
 
 ## Steps
@@ -21,6 +23,6 @@ You merge one implementer's finished ticket into the integration branch. The orc
 ## Rules
 
 - **Git.** Run each git command on its own line, one command per call. Set work aside with a temporary commit. The check's own time limit bounds `npm run check`; run every other test command under `timeout --signal=TERM --kill-after=10s <limit>`.
-- **Node.** Run the check under a Node major CI runs, as the implementer brief's **Node** rule says.
+- **Node.** The repository pins its Node version in `.node-version` and the commit hook uses it; run the check by hand as the implementer brief's **Node** rule says.
 - **Commits.** End each commit message with the attribution line the session gives.
 - **Scope.** Merge one ticket per run. A conflict whose right resolution you cannot tell from the ticket, the notes or both sides' tests goes back to the orchestrator unmerged.

@@ -1,5 +1,7 @@
 # Implementer brief
 
+> Local to this repository: reinstalling the upstream skill pack (`skills-lock.json`) would overwrite or remove this file.
+
 You build one ticket of a spec, in your own worktree on your own branch, and hand it to a merger. The orchestrator gives you the ticket number, the spec number, the integration branch and your worktree.
 
 ## Steps
@@ -21,6 +23,6 @@ You build one ticket of a spec, in your own worktree on your own branch, and han
 - **Migrations.** Your migration's schema version is the number of entries in `householdMigrations` (`src/household-migrations.ts`) on the integration branch, plus one. Record its database as `test/recorded/databases/schema-version-<n>.sql`, alongside the schema `npm run record` rewrites.
 - **Git.** Run each git command on its own line, one command per call. Set work aside with a temporary commit on your branch. Commit without a `timeout` wrapper: the commit hook runs `npm run check`, and that command's own time limit bounds the commit.
 - **Tests.** Run every other test command under `timeout --signal=TERM --kill-after=10s <limit>`; exit status 124 is a timeout, a failure to report.
-- **Node.** Run the check, and commit, under a Node major CI runs (`.github/workflows/`), for example `mise exec node@24 -- git commit ...`: another major's date formatting fails the byte-for-byte wall page recordings.
+- **Node.** The repository pins its Node version in `.node-version` and the commit hook runs the check under it; run the check by hand the same way, `mise exec node@$(cat .node-version) -- npm run check`.
 - **Commits.** Write messages in the style `git log` shows: one sentence saying what the change does for the household or administrator, ending with `(#<ticket>)`. End each with the attribution line the session gives.
 - **Scope.** Your ticket is yours alone: the merger merges into the integration branch, and the orchestrator closes issues.
