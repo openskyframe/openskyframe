@@ -90,16 +90,19 @@ export type EventDetailsView = {
 };
 
 /**
- * An open form that changes the calendar, as the server rendered it, and what only a form can do: the add form,
- * the edit form, or the delete confirmation, which has no draft and shows the event it deletes in the
- * "Current event" panel. The occurrence form and the occurrence cancellation are the edit form and the delete
- * confirmation of one occurrence of a series; the series form, the review of the recurrence exceptions its edit
- * leaves unmatched and the series deletion confirmation are those of an entire series.
+ * What a form changes, as the form states it. The module builds the form's snapshot requests and the words of its
+ * messages from this, and from nothing else about the form.
  */
-export type FormView = {
-  kind: "form";
-  /** The word its status messages use for what it does: "Saving", "Deleting". */
-  action: string;
+export type FormSubject = EventFormSubject | StoredFormSubject;
+
+/**
+ * An event of the calendar: the add form, the edit form, or the delete confirmation, which has no draft and shows
+ * the event it deletes in the "Current event" panel. The occurrence form and the occurrence cancellation are the
+ * edit form and the delete confirmation of one occurrence of a series; the series form, the review of the
+ * recurrence exceptions its edit leaves unmatched and the series deletion confirmation are those of an entire series.
+ */
+export type EventFormSubject = {
+  about: "event";
   /** YYYY-MM: the month the household came from. */
   month: string;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
@@ -112,7 +115,27 @@ export type FormView = {
    * it carries the administrator password, so of its fields the module reads `revision` alone.
    */
   scope?: string;
-  /** Where its change is posted, and where the current event it changes is asked for. */
+};
+
+/**
+ * Anything else the server stores, such as a shared list. The snapshot reply says nothing about it and the
+ * calendar's permissions play no part in it: its snapshot requests name no month and no event, and tell only
+ * whether the server answers, so that saving pauses while it does not. Its change is always sent by this module,
+ * and the change reply alone says what became of it.
+ */
+export type StoredFormSubject = {
+  about: "stored";
+  /** What its messages call it at the start of a sentence: "List", "Item". */
+  name: string;
+};
+
+/** An open form, as the server rendered it, and what only a form can do. */
+export type FormView = {
+  kind: "form";
+  /** The word its status messages use for what it does: "Saving", "Deleting". */
+  action: string;
+  subject: FormSubject;
+  /** Where its change is posted, and where the current state of what it changes is asked for. */
   address: string;
   /**
    * The error line as the server rendered it: what it said when it refused the change that led to this page, such

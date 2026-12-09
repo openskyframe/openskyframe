@@ -18,6 +18,34 @@ export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
 export const wallEventEditPath = wallEventsPath + "/edit";
 export const wallEventDeletePath = wallEventsPath + "/delete";
+/** Lists: the index of the household's shared lists, which a new list is posted to, a list's page, and where an item is posted. */
+export const wallListsPath = wallRootPath + "/lists";
+export const wallListPath = wallListsPath + "/view";
+export const wallListItemsPath = wallListsPath + "/items";
+/** The query parameter of a list's page that names the list. */
+export const listParameter = "list";
+
+/** The page of one shared list. */
+export function wallListUrl(id: string) {
+  return wallListPath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+/** Meals: the meal plan one week at a time, and a meal slot's form, which is posted to its own address. */
+export const wallMealsPath = wallRootPath + "/meals";
+export const wallMealSlotPath = wallMealsPath + "/slot";
+/** The query parameters of the meals pages: any date of the week a plan shows, and a meal slot's date and slot name. */
+export const weekParameter = "week";
+export const mealDateParameter = "date";
+export const mealSlotParameter = "slot";
+
+/** The meal plan for the week that contains a date. */
+export function wallMealPlanUrl(date: string) {
+  return wallMealsPath + "?" + new URLSearchParams({ [weekParameter]: date });
+}
+
+/** The form of one meal slot. */
+export function wallMealSlotUrl(date: string, slot: string) {
+  return wallMealSlotPath + "?" + new URLSearchParams({ [mealDateParameter]: date, [mealSlotParameter]: slot });
+}
 
 /** The live month view of one month (YYYY-MM). */
 export function wallCalendarUrl(month: string) {

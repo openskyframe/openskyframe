@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Groceries &amp; &quot;essentials&quot; · OpenSkyframe</title>
+  <link rel="stylesheet" href="/styles.css">
+  
+</head>
+<body class="wall-calendar">
+  <a class="skip-link" href="#centre">Skip to main content</a><main id="centre">
+    <header>
+      <div>
+        <h1>Groceries &amp; &quot;essentials&quot;</h1>
+        <p class="access">2 unchecked items</p>
+      </div>
+      <nav aria-label="List navigation">
+        <a href="/wall/lists">All lists</a>
+      </nav>
+    </header>
+    <section class="lists">
+      <h2>Unchecked items</h2>
+      <ol class="list-items">
+        <li>Milk</li>
+        <li>Bread &lt;wholemeal&gt;</li>
+      </ol>
+      <h2>Add an item</h2>
+      
+      <form method="post" action="/wall/lists/items">
+        <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
+        <input type="hidden" name="requestId" value="random">
+        <label>Item<input name="text" required autocomplete="off" aria-describedby="item-text-help" value=""></label>
+        <div id="item-text-help" class="help">Up to 200 characters.</div>
+        <button type="submit">Add item</button>
+      </form>
+    </section></main><nav class="navigation-bar" aria-label="Navigation bar"><a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a></nav>
+  <script></script>
+</body>
+</html>

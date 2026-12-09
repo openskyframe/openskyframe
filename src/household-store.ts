@@ -8,6 +8,8 @@ import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.
 import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { householdProfileTables, prepareHouseholdProfiles } from "./household-profiles.ts";
+import { integrationSecretTables, prepareIntegrationSecretStore } from "./integration-secret-store.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
@@ -17,6 +19,9 @@ import {
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
+import { mealPlanTables, prepareMealPlan, type MealSlotName } from "./meal-plan.ts";
+import { prepareWallLayout, wallLayoutTables } from "./wall-layout.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -58,6 +63,11 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...recoveryKeyCheckTables,
   ...backupDestinationTables,
   ...restoredHouseholdTables,
+  ...householdProfileTables,
+  ...integrationSecretTables,
+  ...wallLayoutTables,
+  ...sharedListTables,
+  ...mealPlanTables,
 ];
 
 /**
@@ -125,7 +135,12 @@ export function openHouseholdStore(
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
-    restored.putSettingsBack(credentials, now());
+    const profiles = prepareHouseholdProfiles(database);
+    const integrationSecrets = prepareIntegrationSecretStore(database, directory);
+    const wallLayout = prepareWallLayout(database);
+    const sharedLists = prepareSharedLists(database);
+    const mealPlan = prepareMealPlan(database);
+    restored.putSettingsBack(credentials, directory, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -178,6 +193,17 @@ export function openHouseholdStore(
       updates,
       recoveryKeyChecks,
       backupDestinations,
+      /** The household profiles, which administration keeps. */
+      profiles,
+      /**
+       * The integration secret store, for server code alone: it refuses, in plain words, when its key file is there
+       * and any account but the server's may read it. Nothing else of the household store depends on it.
+       */
+      integrationSecrets() {
+        return integrationSecrets.open();
+      },
+      /** The household's layout of the wall display, which administration changes. */
+      wallLayout,
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
@@ -204,9 +230,44 @@ export function openHouseholdStore(
           if (!displays.paired(display)) return undefined;
           return {
             calendar: nativeCalendar.wallView(period),
+            layout: wallLayout.read(),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
+      },
+      /**
+       * The household's shared lists and the layout their pages are drawn in, as a paired wall display may see them,
+       * or nothing when the display is not paired. With a list's identity, that list too, which is absent when there
+       * is no such list.
+       */
+      readWallLists(display: string, listId?: string) {
+        return transaction("DEFERRED", () => {
+          if (!displays.paired(display)) return undefined;
+          return { lists: sharedLists.lists(), layout: wallLayout.read(), list: listId === undefined ? undefined : sharedLists.find(listId) };
+        });
+      },
+      /** Creates a shared list for a paired wall display: the pairing check and the change are one transaction. */
+      createWallList(display: string, id: string, name: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.create(id, name) : { status: "unpaired" } as const);
+      },
+      /** Adds an item to a shared list for a paired wall display: the pairing check and the change are one transaction. */
+      addWallListItem(display: string, listId: string, id: string, text: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.addItem(listId, id, text) : { status: "unpaired" } as const);
+      },
+      /**
+       * The week of the meal plan that contains a date and the layout its page is drawn in, as a paired wall display
+       * may see them, or nothing when the display is not paired.
+       */
+      readWallMealWeek(display: string, date: string) {
+        return transaction("DEFERRED", () => displays.paired(display) ? { week: mealPlan.week(date), layout: wallLayout.read() } : undefined);
+      },
+      /** One meal slot as it is stored now, as a paired wall display may see it, or nothing when the display is not paired. */
+      readWallMealSlot(display: string, date: string, slot: MealSlotName) {
+        return transaction("DEFERRED", () => displays.paired(display) ? mealPlan.slot(date, slot) : undefined);
+      },
+      /** Saves a meal slot for a paired wall display: the pairing check, the revision check and the change are one transaction. */
+      saveWallMealSlot(display: string, date: string, slot: MealSlotName, revision: string, typed: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.save(date, slot, revision, typed) : { status: "unpaired" } as const);
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));
