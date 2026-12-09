@@ -1,10 +1,10 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
-import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import { calendarViewInQuery, calendarViewMarked, wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormView, MonthView, WallClock, WallNetwork, WallPage, WallReply,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormView, WallClock, WallNetwork, WallPage, WallReply,
   WallStorage, WallView,
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
@@ -127,12 +127,12 @@ function unwrapLinks(calendar: PageElement) {
   for (const link of calendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
 }
 
-function monthView(browser: BrowserWindow, calendar: PageElement): MonthView {
+function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarView {
   const withoutLinks = calendar.cloneNode(true);
   unwrapLinks(withoutLinks);
   return {
-    kind: "month",
-    month: calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? "",
+    kind: "calendar",
+    shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
     title: browser.document.querySelector("h1")?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
     refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),
@@ -247,7 +247,7 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
 function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement): DisconnectedView {
   return {
     kind: "disconnected",
-    month: new URLSearchParams(browser.location.search).get("month"),
+    shows: calendarViewInQuery(browser.location.search),
     show: (screen) => drawDisconnected(browser, snapshotCalendar, screen),
   };
 }
@@ -261,12 +261,12 @@ function browserPage(browser: BrowserWindow): WallPage {
   const form = find(wallHooks.eventMutation);
   const eventDetails = find(wallHooks.eventDetails);
   let view: WallView | undefined;
-  if (calendar) view = monthView(browser, calendar);
+  if (calendar) view = calendarView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
   else if (withoutAccess) view = { kind: "without access" };
   else if (form) view = formView(browser, form as FormElement);
   else if (eventDetails) view = eventDetailsView(eventDetails);
-  // The month view and event details are served hidden as a whole. Of the disconnected calendar page only the
+  // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main");

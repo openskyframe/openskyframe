@@ -2,7 +2,7 @@
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, MonthView, WallClock, WallNetwork,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, WallClock, WallNetwork,
   WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
@@ -192,10 +192,10 @@ type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "event" | "addr
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
-  | MonthView
+  | CalendarView
   | EventDetailsView
   | RenderedForm
-  | Pick<DisconnectedView, "kind" | "month">
+  | Pick<DisconnectedView, "kind" | "shows">
   | WithoutAccessView;
 
 /**
@@ -264,7 +264,7 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "month">): DisconnectedView {
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows">): DisconnectedView {
     return {
       ...view,
       show(shown) {

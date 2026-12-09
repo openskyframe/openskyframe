@@ -11,7 +11,8 @@ import { snapshotStore } from "./calendar-snapshot.ts";
 import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
-import { connectMonthView } from "./wall-connection-month.ts";
+import { connectCalendarView } from "./wall-connection-calendar.ts";
+import type { CalendarViewAddress } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -59,13 +60,13 @@ export type WallNetwork = {
   onConnectivity(listener: (online: boolean) => void): void;
 };
 
-/** The live month view as the server rendered it. */
-export type MonthView = {
-  kind: "month";
-  /** YYYY-MM. */
-  month: string;
+/** A live calendar view as the server rendered it, of whichever kind. */
+export type CalendarView = {
+  kind: "calendar";
+  /** The view's kind and anchor date. */
+  shows: CalendarViewAddress;
   title: string;
-  /** The month's calendar without its event links: a snapshot is read-only. */
+  /** The view's calendar without its event links: a snapshot is read-only. */
   calendarHtml: string;
   /** The server's clock when it rendered the page. */
   refreshedAt: number;
@@ -165,8 +166,8 @@ export type FormState = {
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
-  /** The month in the page's address, as written there. Null when the address names none. */
-  month: string | null;
+  /** The calendar view the page's address names. Undefined when it names none that a wall display can show. */
+  shows: CalendarViewAddress | undefined;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -190,7 +191,7 @@ export type DisconnectedScreen = {
 export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
-export type WallView = MonthView | EventDetailsView | FormView | DisconnectedView | WithoutAccessView;
+export type WallView = CalendarView | EventDetailsView | FormView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
@@ -234,7 +235,7 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
     now: () => clock.now(),
   });
 
-  if (view.kind === "month") connectMonthView(adapters, snapshots, view);
+  if (view.kind === "calendar") connectCalendarView(adapters, snapshots, view);
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);

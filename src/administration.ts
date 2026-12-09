@@ -39,7 +39,9 @@ import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import type { Migration } from "./household-migrations.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
-import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
+import {
+  calendarViewPage, calendarViewPeriod, calendarViewSnapshot, disconnectedCalendarPage, requestedCalendarView, type EventReceiptKind,
+} from "./calendar-view.ts";
 import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
 import { pageStyleSources } from "./page-shell.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
@@ -52,7 +54,7 @@ import { updatesSection } from "./update-view.ts";
 import { restoredPaths, restoredSection } from "./restore-view.ts";
 import { systemClock } from "./system-clock.ts";
 
-const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
+const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
 ]);
 
@@ -1200,11 +1202,12 @@ export function openAdministration({
       }
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
-      // The clock is read once for the request: the month it shows, the date it marks as today and the revision
-      // of what it shows must not come from either side of a household midnight.
+      // The clock is read once for the request: the view period it shows, the date it marks as today and the
+      // revision of what it shows must not come from either side of a household midnight.
       const refreshedAt = now();
       const today = calendarDateFormat(household.timezone).format(refreshedAt);
-      const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), household.timezone);
+      const calendarView = requestedCalendarView(url.search, today);
+      const period = calendarViewPeriod(calendarView, household.timezone);
       const occurrenceDate = url.searchParams.get(occurrenceParameter);
       const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
       if (!view) {
@@ -1224,9 +1227,9 @@ export function openAdministration({
         const eventState: SnapshotEventState | undefined = event?.status === "visible"
           ? event.event.revision === heldRevision ? "current" : "changed"
           : event?.status;
-        const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar);
+        const { title, parameters, calendarHtml, calendarRevision } = calendarViewSnapshot(calendarView, period, today, calendar);
         const reply: SnapshotReply = {
-          version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
+          version: 1, title, ...parameters, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
           revision: calendarRevision, eventState,
         };
@@ -1237,7 +1240,7 @@ export function openAdministration({
       const matches = receipt?.display === display;
       if (matches) eventReceipts.delete(token);
       const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
-      return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
+      return wallHtml(calendarViewPage(calendarView, period, today, calendar, refreshedAt, shownReceipt));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);

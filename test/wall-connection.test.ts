@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { invalidationKey, snapshotKey, snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
-import { connectWallDisplay, type DisconnectedScreen, type MonthView, type WallClock } from "../src/browser/wall-connection.ts";
+import { calendarViewNamed } from "../src/browser/wall-addresses.ts";
+import { connectWallDisplay, type CalendarView, type DisconnectedScreen, type WallClock } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const day = 24 * 60 * 60 * 1000;
@@ -42,14 +43,14 @@ function wallDisplay(now = noon) {
 
   /** Opens the June 2027 month view the server rendered a moment ago, unless the test says otherwise. */
   function openMonthView(
-    rendered: Partial<MonthView> = {},
+    rendered: Partial<CalendarView> = {},
     browser: { disconnectedPage?: "ready" | "installing" | "unsupported" } = {},
   ) {
     const network = inMemoryNetwork(clock, browser);
     const moments: Moment[] = [];
     const page = inMemoryPage({
-      kind: "month",
-      month: "2027-06",
+      kind: "calendar",
+      shows: { kind: "month", date: "2027-06-01" },
       title: "June 2027",
       calendarHtml: june,
       refreshedAt: clock.now() - 20,
@@ -73,7 +74,7 @@ function wallDisplay(now = noon) {
   function openDisconnectedPage(month: string | null = "2027-06", clock: WallClock = displayClock) {
     const network = inMemoryNetwork(clock);
     const moments: (Moment & { screen: DisconnectedScreen | undefined })[] = [];
-    const page = inMemoryPage({ kind: "disconnected", month }, (told) => moments.push({
+    const page = inMemoryPage({ kind: "disconnected", shows: calendarViewNamed({ month }) }, (told) => moments.push({
       told,
       at: clock.now(),
       kept: snapshots.lastKept(),
@@ -119,6 +120,34 @@ test("an opened month view has kept its own calendar, without links, by the time
   assert.equal(revealed.kept.requestedAt, noon - 30);
   assert.equal(revealed.kept.expiresAt, noon - 20 + day);
   assert.equal(page.revealed(), true);
+});
+
+test("a live calendar view of kind month keeps itself as the snapshot, reloads on a changed revision, and goes to the disconnected page of its month", async () => {
+  const march = "<table><tr><td>Recital</td></tr></table>";
+  const marchReply = (revision: string) => ({ ...snapshotReply(march, noon, revision), title: "March 2027", month: "2027-03" });
+
+  const reloading = wallDisplay();
+  const shown = reloading.openMonthView({ shows: { kind: "month", date: "2027-03-01" }, title: "March 2027", calendarHtml: march });
+  await settled();
+  const [revealed] = shown.moment("reveal");
+  assert.deepEqual([revealed.kept?.month, revealed.kept?.title, revealed.kept?.calendarHtml], ["2027-03", "March 2027", march]);
+  assert.equal(shown.network.requests[0].url, "/wall/snapshot?month=2027-03");
+  shown.network.requests[0].reply(200, marchReply("revision-1"));
+  await settled();
+  reloading.clock.advance(15_000);
+  await settled();
+  assert.equal(shown.network.requests[1].url, "/wall/snapshot?month=2027-03");
+  shown.network.requests[1].reply(200, marchReply("revision-2"));
+  await settled();
+  assert.deepEqual(shown.moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+
+  const disconnecting = wallDisplay();
+  const lost = disconnecting.openMonthView({ shows: { kind: "month", date: "2027-03-01" }, title: "March 2027", calendarHtml: march });
+  await settled();
+  lost.network.requests[0].fail();
+  await settled();
+  assert.deepEqual(lost.moments.map((each) => each.told), ["reveal", "hide", "go to /wall/calendar?disconnected=1&month=2027-03"]);
+  assert.equal(disconnecting.snapshots.lastKept()?.month, "2027-03");
 });
 
 test("a month view newer than the disconnection replaces the old snapshot and the disconnected mark before it is revealed", async () => {
@@ -1573,7 +1602,7 @@ test("a disconnected calendar page put away while it clears the snapshot for a s
 // first request is answered and the one 15 seconds later is not.
 const everyView: { view: object; told: string[]; requests: string[] }[] = [
   {
-    view: { kind: "month", month: "2027-06", title: "June 2027", calendarHtml: june, refreshedAt: noon - 20, revision: "revision-1", requestedAt: noon - 30 },
+    view: { kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: june, refreshedAt: noon - 20, revision: "revision-1", requestedAt: noon - 30 },
     told: ["reveal", "hide", disconnectedJune],
     requests: ["/wall/snapshot?month=2027-06", "/wall/snapshot?month=2027-06"],
   },
@@ -1588,7 +1617,7 @@ const everyView: { view: object; told: string[]; requests: string[] }[] = [
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
   {
-    view: { kind: "disconnected", month: "2027-06" },
+    view: { kind: "disconnected", shows: { kind: "month", date: "2027-06-01" } },
     told: [showConnectionLost, showReconnecting, "go to /wall/calendar?month=2027-06"],
     requests: ["/wall/pairing-status"],
   },
