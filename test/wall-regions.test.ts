@@ -135,7 +135,7 @@ test("a widget whose rendering throws is shown in its error state with visible t
   }), [...registeredWidgetTypes, broken], page, (entry) => logged.push(entry));
 
   const left = regions.left ?? "";
-  assert.match(left, /<section class="widget" data-widget="broken" data-widget-units="2" data-widget-state="error"[^>]*><h2[^>]*>Broken<\/h2><p class="widget-error">Broken could not be shown\.<\/p><\/section>/);
+  assert.match(left, /<section class="widget" data-widget="broken" data-widget-units="2" data-widget-state="error"[^>]*><p class="widget-title"[^>]*>Broken<\/p><p class="widget-error">Broken could not be shown\.<\/p><\/section>/);
   assert.match(left, /data-widget="clock"[^>]*data-widget-state="ready"/);
   assert.deepEqual(logged, [{ step: "widget", outcome: "failed", type: "broken" }]);
   assert.doesNotMatch(JSON.stringify(logged), /Secret/);

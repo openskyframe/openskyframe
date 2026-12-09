@@ -37,7 +37,7 @@ export function wallAgenda(period: Period, today: string, calendar: WallCalendar
     const isToday = date === today;
     if (!listed.length && !isToday) continue;
     const cards = listed.map((occurrence) =>
-      eventCard(occurrence, linksBackTo && { returnView: linksBackTo, date }, { allDayDates: true }));
+      eventCard(occurrence, { date, returnView: linksBackTo }, { allDayDates: true }));
     sections.push(`<li><h2><time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateHeading.format(new Date(date))}</time></h2>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : '<p class="nothing-scheduled">Nothing scheduled today.</p>'}</li>`);
   }

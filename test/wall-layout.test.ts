@@ -79,7 +79,7 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
 function regionsOf(page: string) {
   return Array.from(page.matchAll(/<aside class="region" data-region="([^"]+)"[^>]*aria-label="([^"]+)">([\s\S]*?)<\/aside>/g), ([, region, name, content]) => ({
     region, name,
-    widgets: Array.from(content.matchAll(/<section class="widget" data-widget="([^"]+)"[^>]*data-widget-state="([^"]+)" aria-labelledby="([^"]+)"><h2 id="\3">([^<]*)<\/h2>([\s\S]*?)<\/section>/g),
+    widgets: Array.from(content.matchAll(/<section class="widget" data-widget="([^"]+)"[^>]*data-widget-state="([^"]+)" aria-labelledby="([^"]+)"><p class="widget-title" id="\3">([^<]*)<\/p>([\s\S]*?)<\/section>/g),
       ([, type, state, , heading, body]) => ({ type, state, heading, body })),
   }));
 }

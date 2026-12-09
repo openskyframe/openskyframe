@@ -396,7 +396,8 @@ export function openAdministration({
   function administrationPage(
     household: { timezone: string },
     { backupNotice, layoutSaved = false, ...options }: {
-      error?: string; approved?: boolean; calendarSaved?: boolean; layoutSaved?: boolean; backupNotice?: BackupNotice;
+      error?: string; inError?: "visibility" | "code"; approved?: boolean; calendarSaved?: boolean; layoutSaved?: boolean;
+      backupNotice?: BackupNotice;
     } = {},
     status = 200,
   ) {
@@ -543,11 +544,11 @@ export function openAdministration({
     const paused = refusedWhilePaused({ page: setupPage });
     if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
-      return html(setupPage("Enter the one-time setup code shown on the server console."), 400);
+      return html(setupPage("Enter the one-time setup code shown on the server console.", "setupCode"), 400);
     }
     if (!validAdministratorPasswordLength(password) || !householdTimezones.includes(timezone)) {
       const { min, max } = administratorPasswordLength;
-      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`), 400);
+      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`, "password"), 400);
     }
     if (!passwordTurn.takeIfFree()) return html(setupPage("Another setup request is in progress. Try again."), 429);
 
@@ -592,7 +593,7 @@ export function openAdministration({
     if (!store.household()) return redirect("/setup");
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
     const administrator = checkableAgainst(password);
-    if (!administrator) return html(signInPage("The password is incorrect."), 401);
+    if (!administrator) return html(signInPage("The password is incorrect.", true), 401);
     if (!passwordTurn.takeIfFree()) return html(signInPage("Another request is in progress. Try again."), 429);
     let correct;
     try {
@@ -600,7 +601,7 @@ export function openAdministration({
     } finally {
       passwordTurn.pass();
     }
-    if (!correct) return html(signInPage("The password is incorrect."), 401);
+    if (!correct) return html(signInPage("The password is incorrect.", true), 401);
     const signedInAt = now();
     for (const [id, expiry] of sessions) {
       if (expiry <= signedInAt) sessions.delete(id);
@@ -1089,7 +1090,7 @@ export function openAdministration({
     if (paused) return paused;
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
-      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status, authorized.headers);
+      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal, passwordRefused: true }), authorized.status, authorized.headers);
     }
     const result = store.deleteWallEvent(display, id, revision);
     return refusedChange(result, current, staleRevision, false) ?? respondWithReceipt("series deleted");
@@ -1143,7 +1144,7 @@ export function openAdministration({
     // review page says which it listed when it is posted.
     const unmatched = unmatchedExceptions(event, validated.event, store.nativeCalendar.findExceptions(event.id));
     const unmatchedDates = unmatched.map(({ occurrenceDate }) => occurrenceDate);
-    const review = (error?: string) => seriesReviewPage(fields, current, unmatched, { error });
+    const review = (error?: string, passwordRefused = false) => seriesReviewPage(fields, current, unmatched, { error, passwordRefused });
     if (unmatched.length > 0 && form.get(seriesFormFields.reviewed) !== unmatchedDates.join(",")) return wallHtml(review(), 428);
     // Nothing would be stored, so the password is neither checked nor counted.
     const paused = refusedChangeWhilePaused(opened, (error) => unmatched.length > 0 ? review(error) : editSeriesPage(fields, current, { error }));
@@ -1152,7 +1153,9 @@ export function openAdministration({
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
       const { refusal, status } = authorized;
-      return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status, authorized.headers);
+      return wallHtml(
+        unmatched.length > 0 ? review(refusal, true) : editSeriesPage(fields, current, { error: refusal, passwordRefused: true }), status, authorized.headers,
+      );
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
     return refusedChange(result, current, staleRevision, false) ?? receipt();
@@ -1294,7 +1297,7 @@ export function openAdministration({
     if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
       if (!matchesServerAddress(form.get(wallFormFields.serverUrl) ?? "", origin)) {
-        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
+        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser.", true), 400);
       }
       if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
       const paused = refusedWhilePaused({ wall: true, page: connectDisplayPage });
@@ -1314,7 +1317,7 @@ export function openAdministration({
     if (paused) return paused;
     if (path === "/admin/displays") {
       if (!store.displays.approve(form.get("code") ?? "")) {
-        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used." }, 400);
+        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used.", inError: "code" }, 400);
       }
       return redirect("/admin?display=approved");
     }
@@ -1368,7 +1371,7 @@ export function openAdministration({
     const visibility = form.get("visibility");
     const wallEditing = form.get("wallEditing");
     if (!isCalendarVisibility(visibility) || (wallEditing !== null && wallEditing !== "on")) {
-      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting." }, 400);
+      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting.", inError: "visibility" }, 400);
     }
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;

@@ -68,7 +68,7 @@ test("a day view with a date is headed by that date and its weekday and holds ex
   assert.deepEqual(blocksOf(june14).map(({ text }) => text), ["Piano lesson 4:00 PM – 5:00 PM"]);
   assert.match(june14, /<title>Monday, June 14, 2027 · OpenSkyframe<\/title>/);
   // The lesson's occurrence of June 10 and the picnic of May 14 are on other dates.
-  assert.equal(june14.match(/Piano lesson/g)?.length, 1);
+  assert.equal(june14.match(/<span class="event-title">Piano lesson</g)?.length, 1);
   assert.doesNotMatch(june14, /Family picnic/);
 
   // The household date is January 4, 2027.
@@ -89,7 +89,7 @@ test("the markup reads in order: the all-day entries, then the timed entries by 
 
   const page = await dayPage(household, "2027-03-10");
 
-  const titles = Array.from(calendarOf(page).matchAll(/<strong>(?:<a [^>]*>)?([^<]+)/g), ([, title]) => title);
+  const titles = Array.from(calendarOf(page).matchAll(/<span class="event-title">([^<]+)/g), ([, title]) => title);
   assert.deepEqual(titles, ["Bin day", "Morning swim", "Afternoon walk"]);
   assert.deepEqual(allDayEntries(page), ["Bin day All day"]);
   assert.deepEqual(blocksOf(page).map(({ text }) => text), ["Morning swim 9:00 AM – 10:00 AM", "Afternoon walk 3:00 PM – 4:00 PM"]);

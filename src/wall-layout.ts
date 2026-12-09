@@ -172,7 +172,7 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
   return problems;
 }
 
-/** The heading of a placed widget: its type's title, and for a repeatable type the option value that tells it apart. */
+/** The title of a placed widget, the label that names its section: its type's title, and for a repeatable type the option value that tells it apart. */
 function widgetTitle(type: WidgetType, options: Readonly<Record<string, string>>) {
   if (type.repeatableBy === undefined) return type.title;
   const option = type.options.find(({ name }) => name === type.repeatableBy);
@@ -214,9 +214,10 @@ export function wallRegions(
         log({ step: "widget", outcome: "failed", type: type.type });
         rendering = { state: "error", content: `<p class="widget-error">${title} could not be shown.</p>` };
       }
-      const heading = `widget-${region}-${index + 1}`;
+      // The title is a label, not a heading of the page: it names the widget's section, which is its landmark.
+      const label = `widget-${region}-${index + 1}`;
       return `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}" ${wallHooks.widgetUnits}="${units}" `
-        + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${heading}"><h2 id="${heading}">${title}</h2>${rendering.content}</section>`;
+        + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${label}"><p class="widget-title" id="${label}">${title}</p>${rendering.content}</section>`;
     });
     rendered[region] = `<aside class="region" ${wallHooks.region}="${region}" ${wallHooks.regionSize}="${size}" aria-label="${regionLabels[region]}">${widgets.join("")}</aside>`;
   }

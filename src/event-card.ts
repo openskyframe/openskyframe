@@ -23,16 +23,21 @@ function continues({ continues }: Block) {
   return continues ? `<p class="continues">${continues}</p>` : "";
 }
 
+// The date an entry is shown on, in the words a screen reader says it in.
+const dayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+
 /**
- * One occurrence's card, as a list item. With `link`, a card of a full-detail occurrence links to its details,
- * which lead back to the calendar view `link.returnView`. A card is rendered once for each day its occurrence is shown on, so a linked
- * card takes that day (`link.date`) to keep its ids unique. With `allDayDates`, the card of an all-day occurrence
- * that occupies several dates names its first and last, as a timed one crossing midnight names its dated start and end.
- * With `block`, the card is a block of a timed region: its title, its timing, the repeat marker and its location,
- * with no disclosure and no notes.
+ * One occurrence's card, as a list item, on the date `shown.date`. A card is rendered once for each date its
+ * occurrence is shown on, and an occurrence of a series on each date of the series, so its link and its disclosure are
+ * named, for a screen reader, with its title, the date it is shown on and the time it starts: that is what tells the
+ * entries of one event apart. With `shown.returnView`, a card of a full-detail occurrence links to its details, which
+ * lead back to that calendar view. With `allDayDates`, the card of an all-day occurrence that occupies several dates
+ * names its first and last, as a timed one crossing midnight names its dated start and end. With `block`, the card is
+ * a block of a timed region: its title, its timing, the repeat marker and its location, with no disclosure and no notes.
  */
 export function eventCard(
-  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { returnView: CalendarViewAddress; date: string },
+  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>,
+  shown: { date: string; returnView?: CalendarViewAddress },
   { allDayDates = false, block }: { allDayDates?: boolean; block?: Block } = {},
 ) {
   const lastDate = allDayLastDate({ endsAt });
@@ -43,38 +48,30 @@ export function eventCard(
     <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : allDay;
   if (event.visibility === "busy-only") {
     // A busy-only calendar shows time and availability: not that the time is part of a series.
-    return block
-      ? `<li${block.hooks}><strong>Busy</strong><div class="event-timing">${clockTimes}</div>${continues(block)}</li>`
-      : `<li><strong>Busy</strong><div class="event-timing">${clockTimes}</div></li>`;
+    const busy = `<strong><span class="event-title">Busy</span></strong><div class="event-timing">${clockTimes}</div>`;
+    return block ? `<li${block.hooks}>${busy}${continues(block)}</li>` : `<li>${busy}</li>`;
   }
   // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
   const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
   // A changed occurrence is a complete replacement: the card shows its own title, location and notes, not its series'.
-  const shown = replacement && "title" in replacement ? replacement : event;
-  const title = escapeHtml(shown.title);
-  const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  const href = link && escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.returnView, occurrenceDate));
+  const { title: shownTitle, location, notes } = replacement && "title" in replacement ? replacement : event;
+  const shownOn = `${dayLabel.format(new Date(`${shown.date}T00:00:00Z`))}${clock ? `, starting ${clock.start}` : ""}`;
+  // The name is given whole as a label: Firefox reads a space into a name between a title and text hidden after it.
+  const name = escapeHtml(`${shownTitle}, ${shownOn}`);
+  const title = `<span class="event-title">${escapeHtml(shownTitle)}</span>`;
+  const linked = shown.returnView === undefined ? title
+    : `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, shown.returnView, occurrenceDate))}" aria-label="${name}">${title}</a>`;
   if (block) {
     // A block has no room for a disclosure: it writes its location, and leaves the notes to the event's details.
-    const location = shown.location ? `<p class="location">${escapeHtml(shown.location)}</p>` : "";
-    return `<li${block.hooks}><strong>${href ? `<a href="${href}">${title}</a>` : title}</strong>
-    <div class="event-timing">${timing}</div>${continues(block)}${location}</li>`;
+    const where = location ? `<p class="location">${escapeHtml(location)}</p>` : "";
+    return `<li${block.hooks}><strong>${linked}</strong>
+    <div class="event-timing">${timing}</div>${continues(block)}${where}</li>`;
   }
-  if (!link) {
-    return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
-    <div class="event-timing">${timing}</div></li>`;
-  }
-  if (!details) {
-    return `<li><strong><a href="${href}">${title}</a></strong>
-    <div class="event-timing">${timing}</div></li>`;
-  }
+  const details = [location, notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
   // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
-  // The disclosure is named after its event by reference, so the title is written once.
-  // Two occurrences of one series can be shown on the same day, so an occurrence's ids take its own date too.
-  const card = occurrenceDate === undefined ? `${event.id}-${link.date}` : `${event.id}-${occurrenceDate}-${link.date}`;
-  const titleId = escapeHtml(`event-title-${card}`);
-  const disclosureId = escapeHtml(`event-disclosure-${card}`);
-  return `<li><strong><a id="${titleId}" href="${href}">${title}</a></strong>
+  if (!details) return `<li><strong>${linked}</strong>
+    <div class="event-timing">${timing}</div></li>`;
+  return `<li><strong>${linked}</strong>
     <div class="event-timing">${timing}</div>
-    <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;
+    <details><summary aria-label="${name} Details">Details</summary>${details}</details></li>`;
 }
