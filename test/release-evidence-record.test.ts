@@ -1,0 +1,180 @@
+// The release evidence record for v0.1 (docs/release/v0.1-evidence-record.md), read against the PRD it accounts for:
+// every release acceptance checklist item, non-functional target and architecture gate of the PRD has its row.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const prd = readFileSync(new URL("../docs/product/PRD.md", import.meta.url), "utf8");
+const record = readFileSync(new URL("../docs/release/v0.1-evidence-record.md", import.meta.url), "utf8");
+
+/** The lines of a document's section, from its heading to the next heading of the same or a higher level. */
+function section(document: string, heading: string): string {
+  const lines = document.split("\n");
+  const start = lines.findIndex((line) => line.replace(/^#+ /, "") === heading && line.startsWith("#"));
+  assert.notEqual(start, -1, `no section headed "${heading}"`);
+  const level = lines[start]!.indexOf(" ");
+  const end = lines.findIndex((line, index) => index > start && /^#+ /.test(line) && line.indexOf(" ") <= level);
+  return lines.slice(start + 1, end === -1 ? undefined : end).join("\n");
+}
+
+/** A markdown table's body rows, each as its cells keyed by the header's column names. */
+function tableRows(text: string): Record<string, string>[] {
+  const lines = text.split("\n").filter((line) => line.startsWith("|"));
+  const cells = (line: string) => line.slice(1, -1).split(" | ").map((cell) => cell.trim());
+  const [header, , ...body] = lines;
+  assert.ok(header, "no table");
+  const columns = cells(header);
+  return body.map((line) => {
+    const row = cells(line);
+    assert.equal(row.length, columns.length, `a row with ${row.length} cells under ${columns.length} columns: ${line}`);
+    return Object.fromEntries(columns.map((column, index) => [column, row[index]!]));
+  });
+}
+
+const checklistRows = tableRows(section(record, "Acceptance checklist"));
+const targetRows = tableRows(section(record, "Non-functional targets"));
+const gateRows = tableRows(section(record, "Architecture gates"));
+
+/** The PRD's checklist items, in the PRD's words, that no row of the record's checklist table carries. */
+function checklistItemsWithoutARow(prdText: string, rows: Record<string, string>[]): string[] {
+  const items = [...section(prdText, "8. Release acceptance checklist").matchAll(/^- \[[ x]\] (.+)$/gm)].map(([, item]) => item!);
+  assert.ok(items.length > 0, "the PRD's checklist has no items");
+  return items.filter((item) => !rows.some((row) => row["Item"] === item));
+}
+
+test("every item of the PRD's release acceptance checklist has a row in the record, in the PRD's words", () => {
+  assert.deepEqual(checklistItemsWithoutARow(prd, checklistRows), []);
+});
+
+test("a checklist item added to the PRD without a row in the record is named as missing", () => {
+  const added = "Verify a checklist item nobody has given a row.";
+  const longerPrd = prd.replace("## 9. Architecture gates", `- [ ] ${added}\n\n## 9. Architecture gates`);
+  assert.deepEqual(checklistItemsWithoutARow(longerPrd, checklistRows), [added]);
+});
+
+test("every row of the PRD's non-functional table has a row in the record, with its area and target in the PRD's words", () => {
+  const targets = tableRows(section(prd, "7. Nonfunctional requirements (initial targets, unvalidated)"));
+  assert.equal(targets.length, 8);
+  assert.deepEqual(
+    targetRows.map((row) => [row["ID"], row["Area"], row["Target"]]),
+    targets.map((row) => [row["ID"], row["Area"], row["Proposed target / verification"]]),
+  );
+});
+
+test("every open gate of the PRD's gate table has a row in the record, with its name in the PRD's words", () => {
+  // No gate in the PRD's table is closed yet: each still asks for evidence.
+  const gates = tableRows(section(prd, "9. Architecture gates and remaining blockers"));
+  assert.equal(gates.length, 14);
+  assert.deepEqual(
+    gateRows.map((row) => [row["ID"], row["Gate"]]),
+    gates.map((row) => [row["ID"], row["Gate / unresolved detail"]]),
+  );
+});
+
+/** The owning components a row names, by their slugs. */
+const owners = (row: Record<string, string>) => [...row["Owning component"]!.matchAll(/`([a-z-]+)`/g)].map(([, slug]) => slug);
+
+test("every checklist row names its owning components as the spec's ownership table assigns them", () => {
+  // Spec #91, "Ownership of the checklist items", by each item's opening words.
+  const assigned: [string, string[]][] = [
+    ["Approve MVP scope", ["release-validation"]],
+    ["Close technical architecture gates", ["release-validation"]],
+    ["Verify native Linux touchscreen input", ["packaging"]],
+    ["Verify calendar view", ["native-calendar-completion", "calendar-views", "household-profiles"]],
+    ["Verify Google create/edit/delete", ["google-oauth-trial", "google-calendar-sync"]],
+    ["Verify no-provider startup", ["packaging", "home-assistant"]],
+    ["Verify first administrator setup", ["sign-in-attempt-limit", "packaging"]],
+    ["Verify four-region constrained layout", ["layout-widgets", "design-system-themes"]],
+    ["Verify chores/recurrence, lists and meals", ["chores", "shared-lists", "meals"]],
+    ["Verify HA connected", ["home-assistant", "cameras-doorbell"]],
+    ["Verify privacy rules", ["google-calendar-sync", "layout-widgets", "household-profiles"]],
+    ["Install and verify Compose/browser", ["packaging"]],
+    ["Verify unauthorized requests", ["sign-in-attempt-limit"]],
+    ["Verify automatic scheduled backup", ["backups-updates"]],
+    ["Verify local-server loss", ["calendar-views", "layout-widgets", "meals", "release-validation"]],
+    ["Document setup, license notices", ["release-validation"]],
+  ];
+  for (const [opening, slugs] of assigned) {
+    const rows = checklistRows.filter((row) => row["Item"]!.startsWith(opening));
+    assert.equal(rows.length, 1, opening);
+    assert.deepEqual(owners(rows[0]!), slugs, opening);
+  }
+});
+
+test("every row of the three tables names at least one owning component by a known slug", () => {
+  const slugs = new Set([
+    "backups-updates", "native-calendar-completion", "sign-in-attempt-limit", "household-profiles", "design-system-themes",
+    "calendar-views", "layout-widgets", "google-oauth-trial", "google-calendar-sync", "chores", "shared-lists", "meals",
+    "home-assistant", "cameras-doorbell", "packaging", "release-validation",
+  ]);
+  for (const row of [...checklistRows, ...targetRows, ...gateRows]) {
+    assert.ok(owners(row).length > 0, `${row["ID"]} names no owning component`);
+    for (const slug of owners(row)) assert.ok(slugs.has(slug), `${row["ID"]} names ${slug}, which is no component's slug`);
+  }
+});
+
+test("every row says what kind of evidence closes it, and has a result, an evidence, a configuration and an issue cell", () => {
+  const kinds = new Set(["named test", "CI run", "measurement record", "hardware session record", "document"]);
+  const results = new Set(["pass", "fail", "accepted limitation", "not yet"]);
+  for (const row of [...checklistRows, ...targetRows, ...gateRows]) {
+    const named = row["Evidence kind"]!.split(", ");
+    assert.ok(named.length > 0 && named.every((kind) => kinds.has(kind)), `${row["ID"]}: evidence kind "${row["Evidence kind"]}"`);
+    assert.ok(results.has(row["Result"]!), `${row["ID"]}: result "${row["Result"]}"`);
+    for (const column of ["Evidence", "Configuration", "Issue"]) assert.ok(row[column], `${row["ID"]} has no ${column} cell`);
+  }
+});
+
+test("the record has a place for the release candidate's tag, the pinned Node version and the owner's sign-off", () => {
+  const candidate = section(record, "Release candidate");
+  for (const place of ["Release candidate tag", "Pinned Node version", "Owner's sign-off"]) {
+    assert.match(candidate, new RegExp(`^- \\*\\*${place}\\*\\*: .+`, "m"), place);
+  }
+  // Once recorded, the pinned version is the one .node-version holds.
+  const pinned = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
+  const recorded = /^- \*\*Pinned Node version\*\*: (\S+)/m.exec(candidate)![1];
+  assert.ok(recorded === "not" || recorded === pinned, `the record's pinned Node version is ${recorded}, .node-version holds ${pinned}`);
+});
+
+test("the record states that a change after the release candidate lists the rows it reopens", () => {
+  assert.match(record, /A change merged after the release candidate's tag lists the rows it reopens\./);
+});
+
+/** The checklist row with the given ID. */
+function checklistRow(id: string): Record<string, string> {
+  const row = checklistRows.find((candidate) => candidate["ID"] === id);
+  assert.ok(row, `no checklist row ${id}`);
+  return row;
+}
+
+test("the local-server loss row passes only when the calendar is kept and everything else says it is unavailable", () => {
+  const row = checklistRow("C-15");
+  assert.match(row["Item"]!, /^Verify local-server loss/);
+  const pass = row["Pass when"]!;
+  for (const kept of ["Only the calendar is kept", "disconnected calendar snapshot", "calendar-derived widgets", "the meal overlay"]) {
+    assert.ok(pass.includes(kept), kept);
+  }
+  assert.ok(pass.includes(`chores, shared lists, the meals widget and Home Assistant content, cameras included, say "Unavailable while disconnected"`));
+  assert.ok(pass.includes("The row passes on that behaviour and on nothing more."));
+});
+
+test("the clean restore row passes when no live credential nor the secret store's key is archived and each integration asks again", () => {
+  const row = checklistRow("C-14.1");
+  assert.deepEqual(owners(row), ["backups-updates"]);
+  assert.match(row["Pass when"]!, /A backup archive carries no live integration credentials and not the integration secret store's key/);
+  assert.match(row["Pass when"]!, /after a restore into a clean environment each integration asks for fresh authorization/);
+});
+
+test("the migration recovery row names backups-updates as the owner of its evidence: numbered migrations run at start", () => {
+  const row = checklistRow("C-14.2");
+  assert.deepEqual(owners(row), ["backups-updates"]);
+  assert.match(row["Pass when"]!, /Every stored-data change arrives as a numbered migration run at start, and `backups-updates`' evidence/);
+});
+
+test("every checklist row has a procedure outline naming the installation paths and the architectures it is shown on", () => {
+  for (const { ID: id } of checklistRows) {
+    const outline = section(record, id!);
+    for (const part of ["Installation paths", "Architectures", "Steps"]) {
+      assert.match(outline, new RegExp(`^- \\*\\*${part}\\*\\*: .+`, "m"), `${id}: ${part}`);
+    }
+  }
+});

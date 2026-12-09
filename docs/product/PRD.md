@@ -121,6 +121,8 @@ Benchmark with a synthetic household of six profiles and at least 2,000 events i
 
 ## 8. Release acceptance checklist
 
+An item is ticked only from the signed [release evidence record](../release/v0.1-evidence-record.md), which holds every item's owning component, evidence and result.
+
 - [x] Approve MVP scope and all three rounds of product decisions (VISION.md).
 - [ ] Close technical architecture gates below; approved product scope is not reopened by default.
 - [ ] Verify native Linux touchscreen input, coordinate accuracy, multitouch, reboot and sleep/wake on actual NUC/display; record controller and OS.
