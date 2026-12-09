@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import nodeCrypto, { createHash } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createWriteStream, existsSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
@@ -200,7 +202,7 @@ test("a backup archive's payload is a gzip stream inside the age format", async 
 test("a backup archive read with a recovery key other than its own reports a wrong recovery key and leaves no file", async (t) => {
   const { archive, to } = await writtenArchive(t, content(5000));
   await assert.rejects(openBackupArchive({ archive, recoveryKey: generateRecoveryKey(), to }), WrongRecoveryKey);
-  assert.equal(existsSync(to), false);
+  assert.deepEqual(readdirSync(dirname(to)).sort(), ["copy.sqlite3", "household.age"]);
 });
 
 test("a file that is already there is not written over by opening a backup archive", async (t) => {
@@ -208,6 +210,100 @@ test("a file that is already there is not written over by opening a backup archi
   writeFileSync(to, "kept");
   await assert.rejects(openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to }), { code: "EEXIST" });
   assert.equal(readFileSync(to, "utf8"), "kept");
+});
+
+test("a name that is a link, to a file or to nothing, is not written through by opening a backup archive", async (t) => {
+  const { archive, to } = await writtenArchive(t, content(5000));
+  const directory = dirname(to);
+  writeFileSync(join(directory, "kept"), "kept");
+  symlinkSync(join(directory, "kept"), to);
+  await assert.rejects(openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to }), { code: "EEXIST" });
+  assert.equal(readFileSync(join(directory, "kept"), "utf8"), "kept");
+  const dangling = join(directory, "dangling");
+  symlinkSync(join(directory, "nowhere"), dangling);
+  await assert.rejects(openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to: dangling }), { code: "EEXIST" });
+  assert.equal(existsSync(join(directory, "nowhere")), false);
+  assert.deepEqual(readdirSync(directory).sort(), ["copy.sqlite3", "dangling", "household.age", "kept", "opened.sqlite3"]);
+});
+
+/**
+ * A named pipe in place of a file, which the test fills at its own pace, so that the directory can be looked at while
+ * a backup archive is being read or written. `feed` writes some bytes into it; `end` closes it.
+ */
+function namedPipe(t: TestContext, path: string) {
+  execFileSync("mkfifo", ["-m", "600", path]);
+  const writer = createWriteStream(path);
+  // A reader left waiting on the pipe would keep the tests from ending.
+  t.after(() => new Promise<void>((resolve) => writer.end(resolve)));
+  return {
+    feed: (bytes: Uint8Array) => new Promise<void>((resolve, reject) => writer.write(bytes, (error) => (error ? reject(error) : resolve()))),
+    end: () => new Promise<void>((resolve) => writer.end(resolve)),
+  };
+}
+
+/** The files in a directory other than the ones named, once one of them holds bytes. */
+async function filesBeingWritten(directory: string, known: readonly string[]) {
+  for (let tries = 0; tries < 500; tries += 1) {
+    const others = readdirSync(directory).filter((name) => !known.includes(name));
+    if (others.some((name) => statSync(join(directory, name)).size > 0)) return others;
+    await delay(10);
+  }
+  throw new Error("No file was being written.");
+}
+
+test("the opened content is under the name asked for only once all of it is checked, and it is never readable by others", async (t) => {
+  const original = content(3 * chunk + 100);
+  const { archive, to } = await writtenArchive(t, original);
+  const directory = dirname(to);
+  const whole = readFileSync(archive);
+  const pipe = namedPipe(t, join(directory, "arriving.age"));
+  const opening = openBackupArchive({ archive: join(directory, "arriving.age"), recoveryKey: specificationRecoveryKey, to });
+  opening.catch(() => {});
+  await pipe.feed(whole.subarray(0, 2 * chunk));
+  const partial = await filesBeingWritten(directory, ["copy.sqlite3", "household.age", "arriving.age"]);
+  assert.equal(existsSync(to), false, "the name asked for does not exist while the archive is read");
+  assert.equal(partial.length, 1);
+  assert.equal(permissions(join(directory, partial[0]!)), 0o600);
+  await pipe.feed(whole.subarray(2 * chunk));
+  await pipe.end();
+  await opening;
+  assert.ok(readFileSync(to).equals(original));
+  assert.equal(permissions(to), 0o600);
+  assert.deepEqual(readdirSync(directory).sort(), ["arriving.age", "copy.sqlite3", "household.age", "opened.sqlite3"]);
+});
+
+test("a backup archive is under the name asked for only once all of it is written, and it is never readable by others", async (t) => {
+  const directory = privateDataDirectory(t);
+  const original = content(3 * chunk + 100);
+  const pipe = namedPipe(t, join(directory, "copy.sqlite3"));
+  const archive = join(directory, "household.age");
+  const writing = writeBackupArchive({ from: join(directory, "copy.sqlite3"), archive, publicKey: specificationPublicKey });
+  writing.catch(() => {});
+  await pipe.feed(original.subarray(0, 2 * chunk));
+  const partial = await filesBeingWritten(directory, ["copy.sqlite3"]);
+  assert.equal(existsSync(archive), false, "the name asked for does not exist while the archive is written");
+  assert.equal(partial.length, 1);
+  assert.equal(permissions(join(directory, partial[0]!)), 0o600);
+  await pipe.feed(original.subarray(2 * chunk));
+  await pipe.end();
+  await writing;
+  assert.equal(permissions(archive), 0o600);
+  assert.deepEqual(readdirSync(directory).sort(), ["copy.sqlite3", "household.age"]);
+  assert.ok(gunzipSync(await decrypted(readFileSync(archive), specificationRecoveryKey)).equals(original));
+});
+
+test("a part-written file left by an earlier run neither stops a backup archive opening nor is taken for what it holds", async (t) => {
+  const original = content(5000);
+  const { archive, to } = await writtenArchive(t, original);
+  const directory = dirname(to);
+  const leftovers = ["opened.sqlite3.partial", "opened.sqlite3.0000000000000000.partial", ".opened.sqlite3.partial"];
+  for (const name of leftovers) writeFileSync(join(directory, name), "left by an earlier run");
+  await assert.rejects(openBackupArchive({ archive, recoveryKey: generateRecoveryKey(), to }), WrongRecoveryKey);
+  assert.equal(existsSync(to), false);
+  await openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to });
+  assert.ok(readFileSync(to).equals(original));
+  for (const name of leftovers) assert.equal(readFileSync(join(directory, name), "utf8"), "left by an earlier run");
+  assert.deepEqual(readdirSync(directory).sort(), ["copy.sqlite3", "household.age", "opened.sqlite3", ...leftovers].sort());
 });
 
 /** Where the parts of a backup archive's header are, by the offsets of their first bytes. */
@@ -226,6 +322,7 @@ type Place = (parts: ReturnType<typeof headerParts>) => number;
 /** Opens a changed copy of an archive and gives the error, having checked that no file was left. */
 async function openingChanged(archive: string, to: string, change: (file: Buffer) => Buffer) {
   writeFileSync(archive, change(Buffer.from(readFileSync(archive))));
+  const before = readdirSync(dirname(to)).sort();
   let failure: unknown;
   try {
     await openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to });
@@ -233,6 +330,7 @@ async function openingChanged(archive: string, to: string, change: (file: Buffer
     failure = error;
   }
   assert.equal(existsSync(to), false, "no output file is left");
+  assert.deepEqual(readdirSync(dirname(to)).sort(), before, "no part-written file is left");
   return failure;
 }
 
@@ -318,7 +416,7 @@ test("a backup archive whose gzip stream is cut short or absent inside intact en
   for (const payload of [zipped.subarray(0, zipped.length - 9), zipped.subarray(0, 5), Buffer.from("not a gzip stream"), Buffer.alloc(0)]) {
     writeFileSync(archive, await encrypted(payload, specificationPublicKey));
     await assert.rejects(openBackupArchive({ archive, recoveryKey: specificationRecoveryKey, to }), DamagedBackupArchive);
-    assert.equal(existsSync(to), false);
+    assert.deepEqual(readdirSync(directory), ["household.age"]);
   }
 });
 

@@ -5,7 +5,8 @@ import {
   createCipheriv, createDecipheriv, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
   hkdfSync, randomBytes, timingSafeEqual, type KeyObject,
 } from "node:crypto";
-import { createReadStream, createWriteStream, rmSync } from "node:fs";
+import { createReadStream, type WriteStream } from "node:fs";
+import { link, lstat, open, rm } from "node:fs/promises";
 import { Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
@@ -407,21 +408,34 @@ function isMissingFile(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-/** A new file that only its owner reads and writes. It refuses a name that is taken. */
-function ownerOnlyFile(path: string) {
-  return createWriteStream(path, { flags: "wx", mode: 0o600 });
+/** Refuses a name that is taken, by a file, a directory or a link, as creating a file there would. */
+async function refuseTaken(path: string) {
+  try {
+    await lstat(path);
+  } catch (error) {
+    if (isMissingFile(error)) return;
+    throw error;
+  }
+  throw Object.assign(new Error(`${path} is already there.`), { code: "EEXIST" });
 }
 
-/** Runs the writing of a new file, and removes the file when the writing fails after the file was created. */
-async function writingNewFile(path: string, write: (file: ReturnType<typeof ownerOnlyFile>) => Promise<void>) {
-  const file = ownerOnlyFile(path);
-  let created = false;
-  file.once("open", () => { created = true; });
+/**
+ * Runs the writing of a new file that only its owner reads and writes. The file is written under a part-written
+ * name beside the one asked for, made new for this run and owner-only from its creation, and is given the name asked
+ * for only once all of it is written and on disk. A link to that name refuses a name taken by then, so nothing is
+ * written over. The part-written name is removed whether the writing succeeds or fails.
+ */
+async function writingNewFile(path: string, write: (file: WriteStream) => Promise<void>) {
+  await refuseTaken(path);
+  const partWritten = `${path}.${randomBytes(8).toString("hex")}.partial`;
+  const handle = await open(partWritten, "wx", 0o600);
   try {
-    await write(file);
-  } catch (error) {
-    if (created) rmSync(path, { force: true });
-    throw error;
+    // The stream puts what it wrote on disk, and closes the file, before it finishes.
+    await write(handle.createWriteStream({ flush: true }));
+    await link(partWritten, path);
+  } finally {
+    await handle.close().catch(() => {});
+    await rm(partWritten, { force: true });
   }
 }
 
