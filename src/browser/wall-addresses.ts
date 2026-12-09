@@ -21,11 +21,6 @@ export const wallEventDetailsPath = wallEventsPath + "/view";
 export const wallEventEditPath = wallEventsPath + "/edit";
 export const wallEventDeletePath = wallEventsPath + "/delete";
 
-/** The live month view of one month (YYYY-MM). */
-export function wallCalendarUrl(month: string) {
-  return wallCalendarPath + "?month=" + month;
-}
-
 /**
  * A calendar view as the wall display and the server name it: its kind and its anchor date (YYYY-MM-DD), from which
  * its view period follows. The month view's anchor date is the first of its month; the agenda view's is the first
@@ -112,11 +107,34 @@ export function calendarViewTodayUrl(kind: CalendarViewAddress["kind"]) {
 }
 
 /**
- * The add form opened from a calendar view. It names the month it returns to, as every add form does, and the
- * view it was opened from, whose anchor date it starts on.
+ * How the address of an event page, and of the add form, names its return view: the calendar view it leads back to.
+ * `month` is always there, the month that contains the view's anchor date, so that a reader of `month` alone keeps
+ * working; a view other than the month view adds its `view` and `date`.
  */
+export function returnViewParameters(view: CalendarViewAddress): Record<string, string> {
+  return { month: view.date.slice(0, 7), ...calendarViewParameters(view) };
+}
+
+/**
+ * The return view an event page's address, or an add form's fields, name: the view `view` and `date` name, or the
+ * month view of `month` when they name none that a wall display can show, as before there were other views.
+ * `month` is a month the caller has already read (YYYY-MM).
+ */
+export function returnViewNamed(month: string, { view, date }: { view?: string | null; date?: string | null }): CalendarViewAddress {
+  return calendarViewNamed({ view, date }) ?? { kind: "month", date: month + "-01" };
+}
+
+/**
+ * The return view of an event page as the wall display's script reads it: the view the page names, or else the
+ * month view of the month it names.
+ */
+export function returnViewOf({ month, returnView }: { month: string; returnView?: CalendarViewAddress }): CalendarViewAddress {
+  return returnView ?? { kind: "month", date: month + "-01" };
+}
+
+/** The add form opened from a calendar view, which it returns to and whose anchor date it starts on. */
 export function newWallEventUrl(view: CalendarViewAddress) {
-  return newWallEventPath + "?" + new URLSearchParams({ month: view.date.slice(0, 7), ...calendarViewParameters(view) });
+  return newWallEventPath + "?" + new URLSearchParams(returnViewParameters(view));
 }
 
 /** The disconnected calendar page that a calendar view drops to. */
@@ -127,19 +145,15 @@ export function disconnectedCalendarViewUrl(view: CalendarViewAddress) {
 /** How the calendar's address says that the disconnected calendar page is wanted, whether or not the server answers. */
 export const disconnectedCalendarMark = { parameter: "disconnected", value: "1" };
 
-/** The disconnected calendar page for one month (YYYY-MM). */
-export function disconnectedCalendarUrl(month: string) {
-  return wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value + "&month=" + month;
-}
-
 /**
- * A page about one saved event, reached from one month (YYYY-MM). A page about an occurrence of a series also
- * carries the date that identifies the occurrence (YYYY-MM-DD): its original start date in the event timezone,
- * wherever the occurrence has since been moved. A page that changes or deletes carries the scope of the change too.
+ * A page about one saved event, reached from a calendar view, its return view. A page about an occurrence of a
+ * series also carries the date that identifies the occurrence (YYYY-MM-DD): its original start date in the event
+ * timezone, wherever the occurrence has since been moved. A page that changes or deletes carries the scope of the
+ * change too.
  */
-export function wallEventUrl(path: string, id: string, month: string, occurrence?: string, scope?: ChangeScope) {
+export function wallEventUrl(path: string, id: string, returnView: CalendarViewAddress, occurrence?: string, scope?: ChangeScope) {
   return path + "?" + new URLSearchParams({
-    event: id, month,
+    event: id, ...returnViewParameters(returnView),
     ...(occurrence === undefined ? {} : { [occurrenceParameter]: occurrence }),
     ...(scope === undefined ? {} : { [scopeParameter]: scope }),
   });

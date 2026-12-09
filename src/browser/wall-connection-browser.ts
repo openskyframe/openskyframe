@@ -1,6 +1,6 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
-import { calendarViewInQuery, calendarViewMarked, wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import { calendarViewInQuery, calendarViewMarked, calendarViewNamed, wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type {
@@ -145,6 +145,9 @@ function eventDetailsView(details: PageElement): EventDetailsView {
   return {
     kind: "event details",
     month: details.dataset[hookDataKey(wallHooks.detailsMonth)] ?? "",
+    returnView: calendarViewNamed({
+      view: details.dataset[hookDataKey(wallHooks.detailsView)], date: details.dataset[hookDataKey(wallHooks.detailsViewDate)],
+    }),
     event: details.dataset[hookDataKey(wallHooks.detailsEvent)] ?? "",
     revision: details.dataset[hookDataKey(wallHooks.detailsRevision)] ?? "",
     canEdit: details.dataset[hookDataKey(wallHooks.detailsCanEdit)] === "true",
@@ -167,6 +170,7 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
     kind: "form",
     action: form.dataset[hookDataKey(wallHooks.eventMutation)] ?? "",
     month: form.elements[wallFormFields.month]?.value ?? "",
+    returnView: calendarViewNamed({ view: form.elements[wallFormFields.view]?.value, date: form.elements[wallFormFields.viewDate]?.value }),
     event: form.elements[wallFormFields.event]?.value,
     occurrence: form.elements[wallFormFields.occurrence]?.value,
     scope: form.elements[wallFormFields.scope]?.value,

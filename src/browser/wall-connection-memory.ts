@@ -187,7 +187,7 @@ export function inMemoryNetwork(
 export type PageInstruction = string;
 
 /** A form as the server rendered it. Without `renderedError` it rendered no error line. */
-type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">
+type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "returnView" | "event" | "address" | "occurrence" | "scope">
   & Partial<Pick<FormView, "renderedError">>;
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
@@ -246,6 +246,8 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
       },
       read() {
         const fields: Record<string, string> = { month: view.month };
+        // A form reached from a view other than the month view posts that view's kind and anchor date too.
+        if (view.returnView !== undefined) Object.assign(fields, { view: view.returnView.kind, viewDate: view.returnView.date });
         if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
         // A form about a series posts the occurrence it was reached from and the scope of its change.
         if (view.occurrence !== undefined) Object.assign(fields, { occurrence: view.occurrence });

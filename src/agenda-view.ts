@@ -37,7 +37,7 @@ function inDayOrder(occurrences: Occurrence<WallCalendarEvent>[]) {
  * The agenda of a calendar that was read for the agenda's view period: a section for each date in it with an
  * occurrence, and for today when the period contains it. Today is the household date the request read.
  */
-export function wallAgenda(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
+export function wallAgenda(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const occurrences = occurrencesIn(calendar.events, period);
   const sections: string[] = [];
   for (let day = dayOf(period.firstDate); day <= dayOf(period.lastDate); day++) {
@@ -46,7 +46,7 @@ export function wallAgenda(period: Period, today: string, calendar: WallCalendar
     const isToday = date === today;
     if (!listed.length && !isToday) continue;
     const cards = listed.map((occurrence) =>
-      eventCard(occurrence, linkEvents ? { month: date.slice(0, 7), date } : undefined, { allDayDates: true }));
+      eventCard(occurrence, linksBackTo && { returnView: linksBackTo, date }, { allDayDates: true }));
     sections.push(`<li><h2><time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateHeading.format(new Date(date))}</time></h2>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : '<p class="nothing-scheduled">Nothing scheduled today.</p>'}</li>`);
   }
