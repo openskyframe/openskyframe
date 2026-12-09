@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { applicationVersion } from "./application-version.ts";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
 import { healthPath, type HealthReply } from "./health.ts";
+import { nodeVersionRefusal } from "./node-runtime.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 import type { Migration } from "./household-migrations.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
@@ -24,6 +25,11 @@ import {
 export type { InstallStep } from "./update-sequence.ts";
 
 export interface CommandOptions {
+  /**
+   * The running Node version, checked against the supported range before anything else: `process.versions.node`
+   * when run from a shell. A test brings its own to stand in for an unsupported runtime; without it nothing is checked.
+   */
+  nodeVersion?: string;
   /**
    * Where a command reads what must not be an argument, such as the recovery key: standard input when run from a
    * shell. Without it there is nothing to read.
@@ -603,8 +609,16 @@ const commands: Record<string, Command> = {
   [updateEndingCommands.rollBack]: rollBackUpdateCommand,
 };
 
-/** Runs one subcommand: its name first among the arguments, then its own arguments. */
+/** The name of every subcommand the release carries. */
+export const commandNames: readonly string[] = Object.keys(commands);
+
+/**
+ * Runs one subcommand: its name first among the arguments, then its own arguments. On a Node version outside the
+ * supported range it refuses before anything else, whatever was asked.
+ */
 export async function runCommand(args: readonly string[], options: CommandOptions): Promise<CommandResult> {
+  const refusal = nodeVersionRefusal(options.nodeVersion, options.version);
+  if (refusal) return { status: 1, output: refusal };
   const [name, ...rest] = args;
   const command = name === undefined ? undefined : Object.hasOwn(commands, name) ? commands[name] : undefined;
   if (!command) return { status: 2, output: usage };
@@ -613,7 +627,7 @@ export async function runCommand(args: readonly string[], options: CommandOption
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { status, output } = await runCommand(process.argv.slice(2), {
-    input: process.stdin, prompt: process.stderr, environment: process.env, log: standardOutputLog,
+    nodeVersion: process.versions.node, input: process.stdin, prompt: process.stderr, environment: process.env, log: standardOutputLog,
   });
   (status === 0 ? process.stdout : process.stderr).write(output + "\n");
   process.exitCode = status;

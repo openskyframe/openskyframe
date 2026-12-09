@@ -20,14 +20,17 @@ jobs:
       SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
     strategy:
       matrix:
-        node: ["22", "24"]
+        # "pinned" is the exact Node 24 version in .node-version, the one supported installations run (ADR-0016).
+        # Node 22 is a development configuration: running from source on Node 22.18 or later stays possible.
+        node: ["22", "pinned"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: ${{ matrix.node != 'pinned' && matrix.node || '' }}
+          node-version-file: ${{ matrix.node == 'pinned' && '.node-version' || '' }}
       - name: Install Node dependencies
         run: npm ci
       - name: Typecheck and application tests
@@ -68,6 +71,32 @@ jobs:
             exec runuser -u "$SUDO_USER" -- env "PATH=$1" "HOME=$2" OPENSKYFRAME_TEST_LAN_HOST=192.168.50.20 npm run test:browser
           ' _ "$PATH" "$HOME"
 
+  # The fast suite on Node releases nobody has pinned yet: the newest Node 24 and the current release line, where a
+  # change to an experimental feature the server relies on (ADR-0013, ADR-0016) is seen before the pin is raised. It
+  # reports and never blocks a merge: a failure shows on the pull request while the workflow still succeeds. On a Node
+  # outside the supported range the tests that start the server or a command as a program are skipped, since both
+  # refuse to run there.
+  newer-node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "current"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Typecheck and application tests
+        run: npm run check
+
   container:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -81,7 +110,9 @@ jobs:
       - name: Build and check the runtime image
         run: |
           docker compose build --pull openskyframe
-          docker run --rm --network none -i --entrypoint /bin/sh openskyframe-ci-openskyframe -es <<'SH'
+          # The image must run exactly the Node version pinned in .node-version, not only its major.
+          docker run --rm --network none -i --env "PINNED_NODE_VERSION=$(tr -d '[:space:]' <.node-version)" \
+            --entrypoint /bin/sh openskyframe-ci-openskyframe -es <<'SH'
           test "$(id -u)" = 1000
           for tool in npm npx corepack yarn; do
             if command -v "$tool"; then
@@ -92,7 +123,8 @@ jobs:
           node --input-type=module <<'JS'
           import assert from "node:assert/strict";
           import { openAdministration } from "./src/administration.ts";
-          assert.equal(process.versions.node.split(".")[0], "24");
+          assert.match(process.env.PINNED_NODE_VERSION ?? "", /^\d+\.\d+\.\d+$/);
+          assert.equal(process.versions.node, process.env.PINNED_NODE_VERSION);
           const origin = "https://127.0.0.1:8443";
           const app = openAdministration({ directory: "/var/lib/openskyframe/household", origin });
           try {

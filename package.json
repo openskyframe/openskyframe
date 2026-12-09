@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
-  "engines": { "node": ">=22.18.0" },
+  "engines": { "node": ">=22.18.0 <25" },
   "scripts": {
     "start": "node src/server.ts",
     "prepare": "git config core.hooksPath .githooks || exit 0",
