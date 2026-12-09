@@ -25,6 +25,12 @@
         <label>Navigation bar position<select name="navigation"><option value="top">Top</option><option value="bottom" selected>Bottom</option></select></label>
         <button type="submit" name="action" value="show" aria-label="Move the navigation bar">Move</button>
       </fieldset>
+      <fieldset class="layout-presets">
+        <legend>Layout presets</legend>
+        <p class="help">A preset replaces the regions and widgets of the draft, and leaves the navigation bar where it is. Restore default also puts the navigation bar at the bottom.</p>
+        <button type="submit" name="action" value="preset:right-rail" aria-label="Apply the Right rail preset">Right rail</button><button type="submit" name="action" value="preset:top-strip" aria-label="Apply the Top strip preset">Top strip</button><button type="submit" name="action" value="preset:left-agenda" aria-label="Apply the Left agenda preset">Left agenda</button>
+        <button type="submit" name="action" value="restore-default" aria-label="Restore the default layout">Restore default</button>
+      </fieldset>
       <fieldset class="layout-region">
         <legend>Top region</legend>
         <input type="hidden" name="top.on" value="on">

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  calendarRoom, defaultLayout, layoutProblems, regionCapacity, regionUnitsUsed, wallRegions, type LayoutDraft, type RegionLayout, type RegionName,
+  calendarRoom, defaultLayout, layoutPresets, layoutProblems, regionCapacity, regionUnitsUsed, wallRegions, type LayoutDraft, type RegionLayout, type RegionName,
 } from "../src/wall-layout.ts";
 import { sizes } from "../src/design-tokens.ts";
 import { registeredWidgetTypes, type WidgetType } from "../src/wall-widgets.ts";
@@ -189,6 +189,31 @@ test("the default layout, the clock small, Up next medium and the agenda medium 
   assert.deepEqual(layoutProblems(defaultLayout, registeredWidgetTypes), []);
   assert.equal(regionUnitsUsed(defaultLayout, "right", registeredWidgetTypes), 7);
   assert.equal(regionCapacity(defaultLayout, "right"), 8);
+});
+
+test("each of the three layout presets is a valid layout with the regions, sizes and widgets the spec lists, and “Right rail” is the default's", () => {
+  const rows: [string, string, Record<string, { size: string; widgets: string[]; used: number; capacity: number }>][] = [
+    ["right-rail", "Right rail", { right: { size: "medium", widgets: ["clock small", "upcoming medium", "agenda medium"], used: 7, capacity: 8 } }],
+    ["top-strip", "Top strip", { top: { size: "medium", widgets: ["clock small", "upcoming medium"], used: 6, capacity: 12 } }],
+    ["left-agenda", "Left agenda", { left: { size: "wide", widgets: ["clock medium", "agenda large"], used: 7, capacity: 8 } }],
+  ];
+  assert.deepEqual(layoutPresets.map(({ name, label }) => [name, label]), rows.map(([name, label]) => [name, label]));
+
+  for (const [name, label, expected] of rows) {
+    const preset = layoutPresets.find((each) => each.name === name);
+    assert.ok(preset, name);
+    const layout = { regions: preset.regions };
+    const shown = Object.fromEntries((["top", "right", "bottom", "left"] as const).filter((region) => preset.regions[region].on).map((region) => {
+      const { size, placements } = preset.regions[region];
+      return [region, {
+        size, widgets: placements.map(({ type, size: widgetSize }) => `${type} ${widgetSize}`),
+        used: regionUnitsUsed(layout, region, registeredWidgetTypes), capacity: regionCapacity(layout, region),
+      }];
+    }));
+    assert.deepEqual(shown, expected, label);
+    assert.deepEqual(layoutProblems(layout, registeredWidgetTypes), [], label);
+  }
+  assert.deepEqual(layoutPresets[0].regions, defaultLayout.regions);
 });
 
 test("an option whose values come from a component's data is checked against the values the component has when the layout is checked, as at Save", () => {
