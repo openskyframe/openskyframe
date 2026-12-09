@@ -295,7 +295,7 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByLabel("Item", { exact: true }).fill("Bread");
   await wall.getByRole("button", { name: "Add item" }).click();
   await wall.getByRole("button", { name: "Check off Bread" }).click();
-  await wall.getByRole("heading", { name: "Checked items" }).waitFor();
+  await wall.getByRole("heading", { name: "Checked items", exact: true }).waitFor();
   await wall.getByRole("button", { name: "Uncheck Bread" }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "list page with a checked item");
   await wall.getByRole("link", { name: "All lists" }).click();
