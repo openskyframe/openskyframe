@@ -219,3 +219,11 @@ _Avoid_: Test rig, target device
 **Support matrix**
 The published list of the Linux release, runtime, package format and browser that the project has verified, and on which **Reference hardware**.
 _Avoid_: Compatibility list
+
+**Release candidate**
+A tagged build on which release evidence is gathered and the final walk through the release acceptance checklist is done.
+_Avoid_: Beta, pre-release
+
+**Release evidence record**
+The per-release document listing every acceptance checklist item, non-functional target and architecture gate with its owning component, its evidence and its result, which the owner signs for one **Release candidate**.
+_Avoid_: Sign-off sheet, QA report
