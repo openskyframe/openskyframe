@@ -151,16 +151,16 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .meal-entry.empty { color: var(--color-text-secondary); font-weight: 400; }
 
 nav { display: flex; align-items: center; gap: var(--space-16); }
-.month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+:is(.month-steps, .week-steps) { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
   min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-24);
   border: 1.5px solid var(--color-text-secondary); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.month-steps a { margin-left: -1.5px; background: var(--color-surface-calendar); }
-.month-steps a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
-.month-steps a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
-.month-steps a:hover { background: var(--fill-accent); }
-.month-steps a:active { background: var(--fill-accent-pressed); }
-.month-steps a:focus-visible { position: relative; z-index: 1; }
+:is(.month-steps, .week-steps) a { margin-left: -1.5px; background: var(--color-surface-calendar); }
+:is(.month-steps, .week-steps) a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+:is(.month-steps, .week-steps) a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+:is(.month-steps, .week-steps) a:hover { background: var(--fill-accent); }
+:is(.month-steps, .week-steps) a:active { background: var(--fill-accent-pressed); }
+:is(.month-steps, .week-steps) a:focus-visible { position: relative; z-index: 1; }
 nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; border-radius: var(--radius-pill);
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }

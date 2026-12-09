@@ -132,7 +132,7 @@ test("Meals from a paired wall display is the week that contains the current hou
 
   assert.equal(response.status, 200);
   assert.match(page, /<h1>Meals<\/h1>/);
-  assert.match(page, /Week of Sunday, June 6, 2027/);
+  assert.match(page, /<p class="access">June 6 to 12, 2027<\/p>/);
   const plan = planShown(page);
   assert.deepEqual(plan.map(({ date }) => date), june6Week);
   assert.deepEqual(plan.map(({ label }) => label), [
@@ -471,4 +471,128 @@ test("a slot's form names its slot and date, holds its entry and revision, and C
   assert.deepEqual(fields.map(([name]) => name), ["revision", "entry"]);
   assert.equal(fieldValue(page, "entry"), "Tacos");
   assert.deepEqual(linksOf(page), [{ name: "Cancel", href: "/wall/meals?week=2027-06-13" }]);
+});
+
+/** The plan page's Previous week, This week and Next week, in order, each with where it leads. */
+function weekStepsOf(page: string) {
+  const steps = page.match(/<nav aria-label="Meal plan navigation">([\s\S]*?)<\/nav>/)?.[1];
+  assert.ok(steps, "Expected the meal plan navigation");
+  return linksOf(steps);
+}
+
+/** Follows one of the plan page's week steps and reads the dates of the week it leads to. */
+async function step(home: { page(path?: string): Promise<string> }, from: string, name: string) {
+  const link = weekStepsOf(await home.page(from)).find((shown) => shown.name === name);
+  assert.ok(link, `Expected ${name} on ${from}`);
+  return { href: link.href, dates: planShown(await home.page(link.href)).map(({ date }) => date) };
+}
+
+function consecutiveDates(first: string) {
+  return Array.from({ length: 7 }, (_, offset) => new Date(Date.parse(first) + offset * 86_400_000).toISOString().slice(0, 10));
+}
+
+function titleOf(page: string) {
+  return page.match(/<title>([^<]*)<\/title>/)?.[1];
+}
+
+test("a plan address naming any date of a week is answered with that week, Sunday first", async (t) => {
+  const home = await mealsHousehold(t);
+
+  for (const date of june13Week) {
+    assert.deepEqual(planShown(await home.page(`/wall/meals?week=${date}`)).map(({ date: shown }) => shown), june13Week, date);
+  }
+});
+
+test("Previous week and Next week lead to the adjacent weeks across a month boundary, a year boundary and the weeks the household's clocks change, each of seven consecutive dates", async (t) => {
+  const home = await mealsHousehold(t);
+
+  assert.deepEqual(weekStepsOf(await home.page("/wall/meals?week=2027-06-10")).map(({ name }) => name), ["Previous week", "This week", "Next week"]);
+  for (const [from, name, sunday] of [
+    // Across the end of May.
+    ["/wall/meals?week=2027-06-09", "Previous week", "2027-05-30"],
+    ["/wall/meals?week=2027-05-31", "Next week", "2027-06-06"],
+    // Across the end of 2027.
+    ["/wall/meals?week=2027-12-24", "Next week", "2027-12-26"],
+    ["/wall/meals?week=2028-01-01", "Next week", "2028-01-02"],
+    ["/wall/meals?week=2028-01-03", "Previous week", "2027-12-26"],
+    // America/Chicago moves its clocks forward on Sunday, March 14 and back on Sunday, November 7, 2027.
+    ["/wall/meals?week=2027-03-10", "Next week", "2027-03-14"],
+    ["/wall/meals?week=2027-03-20", "Next week", "2027-03-21"],
+    ["/wall/meals?week=2027-03-21", "Previous week", "2027-03-14"],
+    ["/wall/meals?week=2027-11-13", "Next week", "2027-11-14"],
+    ["/wall/meals?week=2027-11-14", "Previous week", "2027-11-07"],
+  ]) {
+    assert.deepEqual(await step(home, from, name), { href: `/wall/meals?week=${sunday}`, dates: consecutiveDates(sunday) }, `${name} from ${from}`);
+  }
+});
+
+test("This week leads to the week containing the current household date, which is also the answer to an address with no date or one that is not a calendar date", async (t) => {
+  // Sunday, March 14, 2027 at 3:30 AM in America/Chicago, an hour after its clocks moved forward.
+  const home = await mealsHousehold(t, { now: Date.UTC(2027, 2, 14, 8, 30) });
+  const thisWeek = consecutiveDates("2027-03-14");
+
+  for (const from of ["/wall/meals?week=2027-01-01", "/wall/meals?week=2028-06-10", meals]) {
+    assert.deepEqual(await step(home, from, "This week"), { href: meals, dates: thisWeek }, from);
+  }
+  for (const asked of ["", "2027-02-30", "2027-3-1", "next", "20270301", "2027-03-01T00:00"]) {
+    const plan = planShown(await home.page(`/wall/meals?week=${encodeURIComponent(asked)}`));
+    assert.deepEqual(plan.map(({ date }) => date), thisWeek, asked);
+    assert.deepEqual(plan.filter(({ today }) => today).map(({ date }) => date), ["2027-03-14"], asked);
+  }
+});
+
+test("today is marked only in the week that contains it", async (t) => {
+  const home = await mealsHousehold(t);
+
+  for (const [week, marked] of [["2027-05-30", []], ["2027-06-06", ["2027-06-10"]], ["2027-06-13", []], ["2026-06-10", []], ["2028-06-10", []]] as const) {
+    const page = await home.page(`/wall/meals?week=${week}`);
+    assert.deepEqual(planShown(page).filter(({ today }) => today).map(({ date }) => date), marked, week);
+    assert.equal(page.match(/aria-current="date"/g)?.length ?? 0, marked.length, week);
+    assert.equal(page.match(/class="today-label"/g)?.length ?? 0, marked.length, week);
+  }
+});
+
+test("saving a slot of another week redirects to that week, and Cancel on its form returns to that week with nothing stored", async (t) => {
+  const home = await mealsHousehold(t);
+
+  for (const [date, sunday] of [["2027-05-31", "2027-05-30"], ["2027-06-19", "2027-06-13"], ["2028-01-01", "2027-12-26"]]) {
+    const form = await home.openSlot(date, "dinner");
+    const cancel = linksOf(form.page).find(({ name }) => name === "Cancel");
+    assert.equal(cancel?.href, `/wall/meals?week=${sunday}`, date);
+    assert.deepEqual(planShown(await home.page(cancel.href)).map(({ date: shown }) => shown), consecutiveDates(sunday), date);
+    assert.deepEqual(storedSlots(home.directory), [], date);
+  }
+  for (const [date, sunday] of [["2027-05-31", "2027-05-30"], ["2027-06-19", "2027-06-13"], ["2028-01-01", "2027-12-26"]]) {
+    const saved = await home.plan(date, "dinner", `Dinner of ${date}`);
+    assert.equal(saved.status, 303, date);
+    assert.equal(saved.headers.get("location"), `/wall/meals?week=${sunday}`, date);
+    assert.equal(entryShown(await home.page(`/wall/meals?week=${sunday}`), date, "dinner"), `Dinner of ${date}`, date);
+  }
+});
+
+test("a slot of a past date can be saved and cleared", async (t) => {
+  const home = await mealsHousehold(t);
+
+  const saved = await home.plan("2027-06-01", "lunch", "Leftover curry");
+  assert.equal(saved.status, 303);
+  assert.equal(entryShown(await home.page(saved.headers.get("location") ?? ""), "2027-06-01", "lunch"), "Leftover curry");
+
+  const cleared = await home.plan("2027-06-01", "lunch", "");
+  assert.equal(cleared.status, 303);
+  assert.equal(entryShown(await home.page(cleared.headers.get("location") ?? ""), "2027-06-01", "lunch"), undefined);
+  assert.deepEqual(storedSlots(home.directory).map(({ date, slot, entry }) => ({ date, slot, entry })), [{ date: "2027-06-01", slot: "lunch", entry: null }]);
+});
+
+test("the plan's title and heading state the dates its week covers", async (t) => {
+  const home = await mealsHousehold(t);
+
+  for (const [week, dates] of [
+    ["2027-06-10", "June 6 to 12, 2027"],
+    ["2027-06-01", "May 30 to June 5, 2027"],
+    ["2027-12-30", "December 26, 2027 to January 1, 2028"],
+  ]) {
+    const page = await home.page(`/wall/meals?week=${week}`);
+    assert.equal(titleOf(page), `Meals, ${dates} · OpenSkyframe`, week);
+    assert.match(page, new RegExp(`<h1>Meals</h1>\\s*<p class="access">${dates}</p>`), week);
+  }
 });
