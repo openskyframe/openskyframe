@@ -36,7 +36,7 @@ OPENSKYFRAME_TLS_KEY=.openskyframe/tls/server.key \
 npm start
 ```
 
-On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Enter the one-time setup code from the server console, choose an administrator password and household timezone, and sign in. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
+On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Enter the one-time setup code from the server console, choose an administrator password and household timezone, and sign in. The server writes the setup code to standard error, never to standard output, which carries the operational log: a service manager or container runtime that collects the log does not keep the code. Under Docker Compose, `docker compose logs` shows both streams. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 

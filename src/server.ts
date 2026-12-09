@@ -132,7 +132,8 @@ async function main() {
   const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination, log: standardOutputLog,
   });
   console.log(`OpenSkyframe is available at ${running.origin}/`);
-  if (running.setupCode) console.log(`One-time administrator setup code: ${running.setupCode}`);
+  // Standard output carries the operational log, which is collected and kept: the setup code is written apart from it.
+  if (running.setupCode) console.error(`One-time administrator setup code: ${running.setupCode}`);
   const stop = () => {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);

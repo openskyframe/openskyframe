@@ -2,9 +2,12 @@
 // backup destination confirmation and update step, written through one function that takes named fields. Requests to
 // the application's handler and runs of the command-line entry point, with the lines captured by the test.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { openAdministration } from "../src/administration.ts";
 import { runCommand } from "../src/command.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
@@ -12,6 +15,7 @@ import { operationalLog } from "../src/operational-log.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, withDatabase, writeDatabase } from "./recorded-household.ts";
 import { origin, password } from "./series-fixture.ts";
+import { serverCertificates } from "./update-household.ts";
 
 type Options = Partial<Parameters<typeof openAdministration>[0]>;
 
@@ -150,6 +154,45 @@ test("a migration that fails writes a line naming it, and the start it stops wri
     "step=start outcome=failed reason=household-database-not-opened",
   ]);
   for (const line of lines) assert.ok(!line.includes("MARKER"), line);
+});
+
+test("the server started from its entry point on an unclaimed household writes the one-time setup code to standard error, and no line of the operational log on standard output holds it", async (t) => {
+  const directory = privateDataDirectory(t);
+  const { certPath, keyPath } = serverCertificates();
+  const port = await new Promise<number>((resolve) => {
+    const listener = createServer().listen(0, "127.0.0.1", () => {
+      const address = listener.address();
+      listener.close(() => resolve(typeof address === "object" && address ? address.port : 0));
+    });
+  });
+  const server = spawn(process.execPath, [fileURLToPath(new URL("../src/server.ts", import.meta.url))], {
+    env: {
+      ...process.env, OPENSKYFRAME_DATA_DIR: directory, OPENSKYFRAME_HOST: "127.0.0.1", OPENSKYFRAME_PORT: String(port),
+      OPENSKYFRAME_TLS_CERT: certPath, OPENSKYFRAME_TLS_KEY: keyPath,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => server.kill("SIGKILL"));
+  let output = "";
+  let errors = "";
+  server.stderr.on("data", (chunk: Buffer) => { errors += chunk; });
+  // Closed once the process has exited and both its streams have been read to the end.
+  const exited = new Promise((resolve) => server.on("close", resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.stdout.on("data", (chunk: Buffer) => {
+      output += chunk;
+      if (output.includes("OpenSkyframe is available at")) resolve();
+    });
+    server.on("exit", () => reject(new Error(`The server stopped before it was available: ${errors}`)));
+  });
+  server.kill("SIGTERM");
+  await exited;
+
+  const setupCode = errors.match(/^One-time administrator setup code: (\S+)$/m)?.[1];
+  assert.ok(setupCode, `Expected the setup code on standard error, which held: ${errors}`);
+  assert.match(output, /step=start outcome=started /);
+  assert.ok(!output.includes(setupCode), "The setup code is on standard output, with the operational log");
+  assert.doesNotMatch(output, /setup code/i);
 });
 
 test("a start refused because another server holds the data directory writes that it failed, and why", async (t) => {
