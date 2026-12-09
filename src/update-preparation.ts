@@ -6,7 +6,8 @@ import { closeSync, existsSync, fsyncSync, openSync, renameSync, rmSync, statfsS
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applicationVersion } from "./application-version.ts";
-import { backUp, defaultBackupDestination, type BackupFailureReason } from "./backups.ts";
+import { backupDestinationOf } from "./backup-destination.ts";
+import { backUp, type BackupFailureReason } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
@@ -20,6 +21,8 @@ export function freeSpaceAt(path: string) {
 
 export interface UpdatePreparationOptions {
   directory: string;
+  /** The backup destination the deployment configured, if any, as the server reads it from its settings. */
+  backupDestination?: string;
   /** The free space at a path, in bytes. A test brings its own to stand in for a full disk. */
   freeSpace?: (path: string) => number;
   now?: () => number;
@@ -102,7 +105,7 @@ async function writeHold(directory: string, hold: UpdateHold) {
  * Prepares an update of the household in a data directory that no server holds. It refuses, changing nothing, when
  * there is no household database, when a server holds the directory, and when an update is unfinished.
  */
-export async function prepareUpdate({ directory, freeSpace = freeSpaceAt, now = Date.now, credentials = [] }: UpdatePreparationOptions): Promise<UpdatePreparation> {
+export async function prepareUpdate({ directory, backupDestination, freeSpace = freeSpaceAt, now = Date.now, credentials = [] }: UpdatePreparationOptions): Promise<UpdatePreparation> {
   if (!existsSync(join(directory, "household.sqlite3"))) return { outcome: "refused", why: "no-household" };
   let release;
   try {
@@ -121,8 +124,8 @@ export async function prepareUpdate({ directory, freeSpace = freeSpaceAt, now = 
         store.updates.recordNotStarted(left, now(), reason, backupFailureReason);
         return { outcome: "not-started", reason, ...(backupFailureReason ? { backupFailureReason } : {}) };
       };
-      const destination = defaultBackupDestination(directory);
-      if (!enoughFreeSpace(directory, destination, freeSpace)) return notStarted("not-enough-free-space");
+      const destination = backupDestinationOf(directory, backupDestination);
+      if (!enoughFreeSpace(directory, destination.path, freeSpace)) return notStarted("not-enough-free-space");
       if (!store.passesIntegrityCheck()) return notStarted("database-failed-integrity-check");
       const run = await backUp({
         source: store, directory, destination, kind: "pre-update", credentials: [...credentialRegistry, ...credentials], now,

@@ -19,11 +19,12 @@ import {
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
-import { backupPaths, backupsSection, recoveryKeyCheckPage, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
+import { backupPaths, backupsSection, type BackupNotice, recoveryKeyCheckPage, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
 import { backupPublicKey, generateRecoveryKey, MalformedKey } from "./backup-archive.ts";
+import { backupDestinationOf, confirmDestination, destinationAvailability } from "./backup-destination.ts";
 import { startBackupScheduler, type BackupScheduleTimer } from "./backup-schedule.ts";
 import {
-  backUp, defaultBackupDestination, keyFingerprint, removeArchivesBeyondKept, runRecordsKeptFor, type BackupKind,
+  backUp, keyFingerprint, removeArchivesBeyondKept, runRecordsKeptFor, type BackupKind,
 } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { lockDataDirectory } from "./directory-lock.ts";
@@ -245,11 +246,16 @@ interface AdministrationOptions {
    * migration that adds them, to stand in for a component that stores a credential.
    */
   credentials?: readonly TableDeclaration[];
+  /**
+   * The backup destination the deployment configured, a directory on a mounted drive or share. Without one, backups
+   * go to the default destination inside the data directory.
+   */
+  backupDestination?: string;
 }
 
 export function openAdministration({
   directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
-  buildIdentity, credentials = [], backupScheduleTimer,
+  buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   const releaseDataDirectory = lockDataDirectory(directory);
@@ -290,8 +296,8 @@ export function openAdministration({
     return sessionOf(request) !== undefined;
   }
 
-  // Backups are written to the default backup destination, a directory inside the data directory.
-  const backupDestination = defaultBackupDestination(directory);
+  // Backups, retention, the archive listing and the recovery key check all use this one backup destination.
+  const backupDestination = backupDestinationOf(directory, configuredDestination);
   const backupCredentials = [...credentialRegistry, ...credentials];
   /**
    * The backup public key of the recovery key last shown to each administrator session, until it is typed back.
@@ -319,7 +325,7 @@ export function openAdministration({
   async function runScheduledBackup() {
     const run = await runBackup("scheduled");
     if (!run || closed) return;
-    if (run.outcome === "succeeded") await removeArchivesBeyondKept(store.backups, backupDestination);
+    if (run.outcome === "succeeded") await removeArchivesBeyondKept(store.backups, backupDestination.path);
     store.backups.pruneRuns(now() - runRecordsKeptFor);
   }
 
@@ -330,15 +336,16 @@ export function openAdministration({
     const recorded = store.backups.archives();
     return {
       keyFingerprint: store.backups.publicKey()?.fingerprint,
-      archives: recorded.filter((archive) => existsSync(join(backupDestination, archive.name))),
+      archives: recorded.filter((archive) => existsSync(join(backupDestination.path, archive.name))),
       lastSucceededAt: recorded[0]?.madeAt,
       latestRun: store.backups.latestRun(),
+      destination: { ...backupDestination, availability: destinationAvailability(store.backupDestinations, backupDestination) },
     };
   }
 
   function administrationPage(
     household: { timezone: string },
-    { backupNotice, ...options }: { error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: "set-up" | "made" } = {},
+    { backupNotice, ...options }: { error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice } = {},
     status = 200,
   ) {
     return html(householdPage(household.timezone, store.displays.list(), store.nativeCalendar.settings(), {
@@ -402,7 +409,7 @@ export function openAdministration({
     try {
       check = await checkRecoveryKey({
         recoveryKey: new URLSearchParams(await request.text()).get("recoveryKey") ?? "",
-        archives: store.backups.archives(), destination: backupDestination, directory,
+        archives: store.backups.archives(), destination: backupDestination.path, directory,
       });
     } catch (error) {
       if (!(error instanceof MalformedKey)) throw error;
@@ -414,6 +421,21 @@ export function openAdministration({
     return html(recoveryKeyCheckPage(household.timezone, { check }));
   }
 
+  /**
+   * Confirms the configured backup destination, as "Use this destination" does: writes its marker there while it is
+   * mounted, so that backups to it run from now on and wait while it is not.
+   */
+  function useThisDestination(household: { timezone: string }) {
+    const confirmed = confirmDestination(store.backupDestinations, backupDestination, Date.now());
+    if (confirmed === "confirmed") return redirect("/admin?backups=destination-confirmed");
+    const error = {
+      default: "The default backup destination needs no confirmation.",
+      missing: "The backup destination does not exist. Mount the drive or share, then use this destination again. Nothing was written.",
+      "not-writable": "The backup destination cannot be written to. Nothing was confirmed.",
+    }[confirmed];
+    return administrationPage(household, { error }, 409);
+  }
+
   async function manageBackups(request: Request, path: string) {
     const household = store.household();
     const session = sessionOf(request);
@@ -422,6 +444,7 @@ export function openAdministration({
     if (path === backupPaths.recoveryKey) return showRecoveryKey(session);
     if (path === backupPaths.confirmRecoveryKey) return confirmRecoveryKey(request, session);
     if (path === backupPaths.checkRecoveryKey) return checkTypedRecoveryKey(request, household);
+    if (path === backupPaths.useDestination) return useThisDestination(household);
     return backUpNow(household);
   }
 
@@ -1254,6 +1277,7 @@ export function openAdministration({
         const household = store.household();
         if (!household) return redirect("/setup");
         const backupNotice = url.searchParams.get("backups") === "set-up" ? "set-up" as const
+          : url.searchParams.get("backups") === "destination-confirmed" ? "destination-confirmed" as const
           : url.searchParams.get("backup") === "made" ? "made" as const : undefined;
         return activeSession(request)
           ? administrationPage(household, {

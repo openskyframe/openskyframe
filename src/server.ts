@@ -15,6 +15,8 @@ interface ServerOptions {
   origin?: string;
   /** The commit this build was made from, when the deployment supplied it. */
   buildIdentity?: string;
+  /** The backup destination the deployment configured, if any. */
+  backupDestination?: string;
 }
 
 const maxFormBytes = 8 * 1024;
@@ -65,6 +67,7 @@ export async function startAdministrationServer(options: ServerOptions) {
     const origin = parsed.origin;
     const application = openAdministration({
       directory: options.directory, origin, buildIdentity: options.buildIdentity, backupScheduleTimer: systemBackupScheduleTimer,
+      backupDestination: options.backupDestination,
     });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
@@ -113,11 +116,11 @@ export async function startAdministrationServer(options: ServerOptions) {
 }
 
 async function main() {
-  const { directory, host, port, certPath, keyPath, origin, buildIdentity } = readServerSettings(process.env);
+  const { directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination } = readServerSettings(process.env);
   if (!certPath || !keyPath || port === undefined) {
     throw new Error("Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY and use a valid OPENSKYFRAME_PORT.");
   }
-  const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin, buildIdentity });
+  const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination });
   console.log(`OpenSkyframe is available at ${running.origin}/`);
   if (running.setupCode) console.log(`One-time administrator setup code: ${running.setupCode}`);
   const stop = () => {
