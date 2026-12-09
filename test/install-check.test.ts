@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { startAdministrationServer } from "../src/server.ts";
-import { InstallCheckFailure, runInstallCheck, type InstallationAdapter } from "./install-check.ts";
+import { containerAdapter, InstallCheckFailure, runInstallCheck, type InstallationAdapter } from "./install-check.ts";
 import { testCertificates } from "./test-certificates.ts";
 
 const run = promisify(execFile);
@@ -78,4 +78,48 @@ test("the install check, run as a command, answers a misuse with its usage", asy
     assert.equal(failure.code, 2, JSON.stringify(args));
     assert.match(failure.stderr, /^Usage: npm run install-check -- <address>/, JSON.stringify(args));
   }
+});
+
+/** A Docker stand-in that records each command and answers the health reads, in turn, with the statuses given. */
+function recordingDocker(...statuses: string[]) {
+  const commands: string[] = [];
+  const docker = async (args: string[]) => {
+    commands.push(args.join(" "));
+    if (args[0] === "ps") return "c0ffee\n";
+    if (args[0] === "inspect") return `${statuses.shift() ?? assert.fail("The adapter read the health once too often")}\n`;
+    return args.includes("setup-code") ? "123456\n" : "";
+  };
+  return { commands, docker };
+}
+
+test("the container adapter drives the server through Compose commands and flags that the hosted CI runners' Compose has", async () => {
+  const { commands, docker } = recordingDocker("healthy");
+  const adapter = containerAdapter("openskyframe-install-check", "openskyframe", { docker, pause: async () => {} });
+  assert.equal(await adapter.setupCode(), "123456");
+  await adapter.restart();
+  await adapter.stop();
+  await adapter.start();
+  const compose = "compose --project-name openskyframe-install-check";
+  assert.deepEqual(commands, [
+    `${compose} exec -T openskyframe node src/command.ts setup-code`,
+    `${compose} restart openskyframe`,
+    `${compose} stop openskyframe`,
+    `${compose} start openskyframe`,
+    "ps --all --quiet --filter label=com.docker.compose.project=openskyframe-install-check --filter label=com.docker.compose.service=openskyframe",
+    "inspect --format {{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} c0ffee",
+  ]);
+});
+
+test("the container adapter's start resolves only once the started container reports itself healthy", async () => {
+  const { commands, docker } = recordingDocker("starting", "starting", "healthy");
+  let pauses = 0;
+  await containerAdapter("openskyframe", undefined, { docker, pause: async () => { pauses += 1; } }).start();
+  assert.equal(pauses, 2);
+  assert.equal(commands.filter((command) => command.startsWith("inspect ")).length, 3);
+});
+
+test("the container adapter's start fails when the started container reports itself unhealthy", async () => {
+  const { docker } = recordingDocker("starting", "unhealthy");
+  await assert.rejects(containerAdapter("openskyframe", undefined, { docker, pause: async () => {} }).start(),
+    /service openskyframe of Compose project openskyframe is unhealthy after starting/);
 });
