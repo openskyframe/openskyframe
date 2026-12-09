@@ -172,7 +172,8 @@ inside systemctl is-active openskyframe.service
 
 log "the server process killed: systemd starts it again"
 pid=$(inside systemctl show --property MainPID --value openskyframe.service)
-inside kill -KILL "$pid"
+# Through the shell's kill: the slim image has no kill program, as it holds no procps.
+inside sh -c 'kill -KILL "$1"' kill "$pid"
 sleep 3
 test "$(answering_version 90)" = "$first"
 test "$(inside systemctl show --property MainPID --value openskyframe.service)" != "$pid"
