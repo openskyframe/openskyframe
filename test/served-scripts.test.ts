@@ -493,3 +493,39 @@ test("the wall script contains the clock's behaviour, and on a page with the clo
   assert.equal(String(time.textContent).replace(/\s/g, " "), "12:05 PM");
   assert.ok(timers.some(({ delay }) => delay === 60 * 1000), "Expected the clock to show the next minute when it begins");
 });
+
+test("the wall script contains the behaviour that moves calendar widgets' entries with the clock, and on a page with them shows those the server's clock gives", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  assert.match(wallScript, /^function runUpcomingEntries\(/m);
+
+  // Noon on June 10 in Chicago by the server's clock: the first entry, which ended at 11:00 AM, gives way.
+  const serverTime = Date.UTC(2027, 5, 10, 17);
+  const entry = (startsAt: number, endsAt: number, hidden: boolean) => {
+    const day = { textContent: "Today" };
+    const now = { hidden: true };
+    return {
+      hidden, day, now,
+      dataset: { entryStartsAt: String(startsAt), entryEndsAt: String(endsAt), entryDate: "2027-06-10" },
+      querySelector: (selector: string) => ({ "[data-entry-day]": day, "[data-entry-now]": now })[selector] ?? null,
+    };
+  };
+  const ended = entry(serverTime - 2 * 60 * 60 * 1000, serverTime - 60 * 60 * 1000, false);
+  const inProgress = entry(serverTime - 30 * 60 * 1000, serverTime + 30 * 60 * 1000, true);
+  const empty = { hidden: true };
+  const list = {
+    dataset: { entries: "America/Chicago", entriesLookAhead: "7", entriesShown: "1" },
+    querySelectorAll: (selector: string) => selector === "[data-entry]" ? [ended, inProgress] : [],
+    closest: (selector: string) => selector === "[data-widget]" ? { querySelector: (inner: string) => inner === "[data-entries-empty]" ? empty : null } : null,
+  };
+  const { timers } = openLiveWallPage(wallScript, {
+    elements: {
+      "[data-refreshed-at]": { dataset: { refreshedAt: String(serverTime) } },
+      body: { querySelectorAll: (selector: string) => selector === "[data-entries]" ? [list] : [] },
+    },
+    clock: { now: serverTime - 5 * 60 * 60 * 1000 },
+  });
+
+  assert.deepEqual({ ended: ended.hidden, inProgress: inProgress.hidden, now: inProgress.now.hidden, empty: empty.hidden },
+    { ended: true, inProgress: false, now: false, empty: true });
+  assert.ok(timers.some(({ delay }) => delay === 60 * 1000), "Expected the entries to be decided again when the next minute begins");
+});

@@ -47,8 +47,8 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
       assert.equal(response.status, 200);
       return response.text();
     },
-    async snapshot() {
-      const response = await send("/wall/snapshot?month=2027-06", wall);
+    async snapshot(month = "2027-06") {
+      const response = await send(`/wall/snapshot?month=${month}`, wall);
       assert.equal(response.status, 200);
       return response.json() as Promise<{ calendarHtml: string; revision: string }>;
     },
@@ -64,6 +64,13 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
       app.close();
       withDatabase(directory, (database) => prepareWallLayout(database).storeRegions({ ...defaultRegions, ...regions }));
       app = open();
+    },
+    /** Stores events directly in the household's native calendar, as another writer of the household database would. */
+    storeEvents(statements: string) {
+      withDatabase(directory, (database) => database.exec(statements));
+    },
+    setVisibility(visibility: string) {
+      return post("/admin/calendar", { visibility }, admin);
     },
     /** The layout as it is stored, read while the server is stopped. */
     storedLayout() {
@@ -212,13 +219,13 @@ test("a database at the schema version before the layout is brought forward at s
   assert.equal(navigationBarOf(await response.text()).place, "after the calendar");
 });
 
-test("the default calendar page has one right region, named as a landmark, holding one widget headed by the clock's display title, and no other region", async (t) => {
+test("the default calendar page has one right region, named as a landmark, holding the clock and below it Up next, each headed by its display title, and no other region", async (t) => {
   const home = await household(t);
 
   const regions = regionsOf(await home.calendar());
 
   assert.deepEqual(regions.map(({ region, name, widgets }) => ({ region, name, widgets: widgets.map(({ type, heading }) => ({ type, heading })) })), [
-    { region: "right", name: "Right region", widgets: [{ type: "clock", heading: "Clock" }] },
+    { region: "right", name: "Right region", widgets: [{ type: "clock", heading: "Clock" }, { type: "upcoming", heading: "Up next" }] },
   ]);
 });
 
@@ -302,5 +309,110 @@ test("a household database from before the regions is brought forward at start, 
   assert.equal(response.status, 200);
   const page = await response.text();
   assert.equal(navigationBarOf(page).place, "before the calendar");
-  assert.deepEqual(regionsOf(page).map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "right", types: ["clock"] }]);
+  assert.deepEqual(regionsOf(page).map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "right", types: ["clock", "upcoming"] }]);
+});
+
+// Noon on Thursday, June 10, 2027, in Chicago.
+const noon = () => Date.UTC(2027, 5, 10, 17);
+const dentistId = "3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b";
+const pianoId = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
+// A dentist's appointment at 9:00 AM tomorrow, and a piano lesson every day at 4:00 PM from yesterday.
+const dentistAndPiano = `
+  INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+  VALUES ('${dentistId}', 'timed', '2027-06-11T14:00:00.000Z', '2027-06-11T15:00:00.000Z', 'Dentist', 'Bring forms', 'Main Street', 'America/Chicago');
+  INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
+    recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count)
+  VALUES ('${pianoId}', 'timed', '2027-06-09T21:00:00.000Z', '2027-06-09T22:00:00.000Z', 'Piano lesson', '', '', 'America/Chicago',
+    'daily', NULL, NULL, NULL);`;
+
+/** A page's markup without its script, which is the same on every wall page. */
+const markupOf = (page: string) => page.replace(/<script>[\s\S]*?<\/script>/g, "");
+
+/** The Up next widget of a page: its entries, each with whether it is shown, its link, its text and whether it carries the repeat marker. */
+function upNextOf(page: string) {
+  const widget = regionsOf(page).flatMap(({ widgets }) => widgets).find(({ type }) => type === "upcoming");
+  assert.ok(widget, "Expected the Up next widget");
+  const entries = Array.from(widget.body.matchAll(/<li ([^>]*)>([\s\S]*?)<\/li>/g), ([, attributes, entry]) => ({
+    shown: !/\shidden(?=[\s>]|$)/.test(` ${attributes}`),
+    link: entry.match(/<a [^>]*href="([^"]*)"/)?.[1]?.replaceAll("&amp;", "&"),
+    text: entry.replace(/<span[^>]*\shidden[^>]*>[^<]*<\/span>/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
+    repeats: entry.includes('aria-label="Repeats"'),
+  }));
+  return { ...widget, entries, shown: entries.filter(({ shown }) => shown) };
+}
+
+test("on a public calendar each shown entry of Up next links to its occurrence's details, with the occurrence's date for a series, and a series carries the repeat marker", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+
+  const { shown } = upNextOf(await home.calendar());
+
+  assert.deepEqual(shown.map(({ link, text, repeats }) => ({ link, text: text.replace(/\s/g, " "), repeats })), [
+    { link: `/wall/events/view?event=${pianoId}&month=2027-06&occurrence=2027-06-10`, text: "Today 4:00 PM – 5:00 PM Piano lesson ↻", repeats: true },
+    { link: `/wall/events/view?event=${dentistId}&month=2027-06`, text: "Tomorrow 9:00 AM – 10:00 AM Dentist", repeats: false },
+    { link: `/wall/events/view?event=${pianoId}&month=2027-06&occurrence=2027-06-11`, text: "Tomorrow 4:00 PM – 5:00 PM Piano lesson ↻", repeats: true },
+    { link: `/wall/events/view?event=${pianoId}&month=2027-06&occurrence=2027-06-12`, text: "Saturday, June 12 4:00 PM – 5:00 PM Piano lesson ↻", repeats: true },
+  ]);
+  for (const { link } of shown) assert.equal((await home.send(link ?? "", home.wall)).status, 200, link);
+});
+
+test("on a busy-only calendar each entry of Up next says Busy with its time, and has no link, and the page has no title and no repeat marker anywhere", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  assert.equal((await home.setVisibility("busy-only")).status, 303);
+
+  const page = await home.calendar();
+  const { entries, shown } = upNextOf(page);
+
+  assert.deepEqual(shown.map(({ text }) => text.replace(/\s/g, " ")), [
+    "Today 4:00 PM – 5:00 PM Busy", "Tomorrow 9:00 AM – 10:00 AM Busy", "Tomorrow 4:00 PM – 5:00 PM Busy", "Saturday, June 12 4:00 PM – 5:00 PM Busy",
+  ]);
+  assert.ok(entries.every(({ link }) => link === undefined));
+  // The markup, without the script every wall page carries.
+  assert.doesNotMatch(markupOf(page), /Dentist|Piano lesson|Repeats|↻|events\/view/);
+});
+
+test("on a hidden calendar Up next says Nothing coming up, and the page holds no title, time or count of the hidden events", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  assert.equal((await home.setVisibility("hidden")).status, 303);
+
+  const page = await home.calendar();
+  const widget = upNextOf(page);
+
+  assert.equal(widget.state, "empty");
+  assert.deepEqual(widget.entries, []);
+  assert.equal(widget.body.replace(/<[^>]*>/g, ""), "Nothing coming up.");
+  assert.doesNotMatch(markupOf(page), /Dentist|Piano lesson|Busy|4:00|9:00|2027-06-11T|data-entry/);
+});
+
+test("after an administrator changes visibility from public to hidden, the next snapshot reply has a different revision, though the month it shows has no event", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  const before = await home.snapshot("2027-05");
+
+  assert.equal((await home.setVisibility("hidden")).status, 303);
+  const after = await home.snapshot("2027-05");
+
+  assert.equal(after.calendarHtml, before.calendarHtml);
+  assert.notEqual(after.revision, before.revision);
+});
+
+test("Up next shows 2, 4 or 6 entries in a column at small, medium and large, and keeps the further candidates to the end of the next household date, marked not shown", async (t) => {
+  const home = await household(t, { now: noon });
+  // Every hour from 1:00 PM today to 10:00 PM tomorrow, and one at 9:00 AM on Saturday.
+  const hours = Array.from({ length: 34 }, (_, index) => Date.UTC(2027, 5, 10, 18 + index));
+  home.storeEvents(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+    ${[...hours, Date.UTC(2027, 5, 12, 14)].map((start, index) => `('hour-${index}', 'timed', '${new Date(start).toISOString()}',
+      '${new Date(start + 30 * 60_000).toISOString()}', 'Event ${index}', '', '', 'America/Chicago')`).join(",")};`);
+
+  for (const [size, count] of [["small", 2], ["medium", 4], ["large", 6]] as const) {
+    home.storeRegions({ right: { on: true, size: "medium", placements: [{ type: "upcoming", size, options: {} }] } });
+    const { entries, shown } = upNextOf(await home.calendar());
+
+    assert.deepEqual(shown.map(({ text }) => text.replace(/^.* /, "")), Array.from({ length: count }, (_, index) => `${index}`), size);
+    // The rest of today and tomorrow, up to 20 beyond those shown; Saturday's is not kept.
+    assert.equal(entries.length, count + 20, size);
+    assert.ok(entries.every(({ text }) => /^(Today|Tomorrow) /.test(text)), size);
+  }
 });

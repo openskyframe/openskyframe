@@ -53,6 +53,21 @@ export const wallHooks = {
   clock: "data-clock",
   clockTime: "data-clock-time",
   clockDate: "data-clock-date",
+  // A calendar widget's list of entries that move with the clock (widget-entries.ts): its value is the household
+  // timezone. The number of days it looks ahead, and how many entries it shows.
+  entries: "data-entries",
+  entriesLookAhead: "data-entries-look-ahead",
+  entriesShown: "data-entries-shown",
+  // An entry, which is hidden when not shown: its start and end instants in milliseconds and its first household
+  // date. Inside it, the label of its day and, but for an all-day entry, the "Now" mark, hidden unless it is in progress.
+  entry: "data-entry",
+  entryStartsAt: "data-entry-starts-at",
+  entryEndsAt: "data-entry-ends-at",
+  entryDate: "data-entry-date",
+  entryDay: "data-entry-day",
+  entryNow: "data-entry-now",
+  // Beside the list: the widget's empty state, hidden while an entry is shown.
+  entriesEmpty: "data-entries-empty",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",

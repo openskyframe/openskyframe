@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
+import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
+import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
@@ -292,4 +294,43 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await assertEveryControlIsTouchSized(unpaired, "pairing code");
 
   assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
+});
+
+test("each entry of Up next is a touch-sized link, in the default right region and in a top region at its shortest", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const hour = 60 * 60 * 1000;
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  // An event in progress, one later today or tomorrow, and a daily series: Up next shows them by the server's clock.
+  withDatabase(dataDirectory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+    VALUES ('swim', 'timed', '${at(-hour)}', '${at(hour)}', 'Swim practice', '', '', 'America/Chicago'),
+           ('dentist', 'timed', '${at(3 * hour)}', '${at(4 * hour)}', 'Dentist', 'Bring forms', '', 'America/Chicago');
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
+      recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count)
+    VALUES ('reading', 'timed', '${at(2 * hour)}', '${at(2 * hour + hour / 2)}', 'Reading time', '', '', 'America/Chicago', 'daily', NULL, NULL, NULL);
+  `));
+  const entries = async (wall: Page, count: number) => {
+    const links = wall.locator("[data-widget=upcoming] a.entry");
+    await links.first().waitFor();
+    const visible = await links.filter({ visible: true }).all();
+    assert.equal(visible.length, count);
+    for (const link of visible) assertTouchSized(await target(link));
+  };
+
+  let wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar");
+  await entries(wall, 4);
+  await assertEveryControlIsTouchSized(wall, "calendar with Up next");
+  await assertKeyboardFocusIsVisible(wall.locator("[data-widget=upcoming] a.entry").first());
+
+  withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
+    ...defaultRegions,
+    top: { on: true, size: "short", placements: [{ type: "upcoming", size: "small", options: {} }] },
+    right: { on: false, size: "medium", placements: [] },
+  }));
+  wall = await replaceWithNewPage(wall, origin + "/wall/calendar");
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await entries(wall, 1);
+  await assertEveryControlIsTouchSized(wall, "calendar with Up next in a short top region");
 });

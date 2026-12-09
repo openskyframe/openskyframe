@@ -6,19 +6,21 @@ import { test } from "node:test";
 import { monthPage, monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
-import { registeredWidgetTypes, widgetSizes, type Orientation, type WidgetSize, type WidgetType } from "../src/wall-widgets.ts";
+import { registeredWidgetTypes, widgetSizes, type Orientation, type WidgetExample, type WidgetSize, type WidgetType } from "../src/wall-widgets.ts";
 
 const timezone = "America/Chicago";
 const now = Date.UTC(2027, 5, 10, 17);
 const regionFor: Record<Orientation, RegionName> = { column: "right", row: "top" };
 
 /** The calendar page of an empty month with one region on, holding one widget of the type at the size given. */
-function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, options: Readonly<Record<string, string>>) {
+function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, options: Readonly<Record<string, string>>, calendar?: WidgetExample["calendar"]) {
   const region = regionFor[orientation];
   const regions: Record<RegionName, RegionLayout> = { ...defaultLayout.regions, right: { on: false, size: "medium", placements: [] } };
   regions[region] = { on: true, size: orientation === "column" ? "wide" : "tall", placements: [{ type: type.type, size, options }] };
   const layout = { ...defaultLayout, regions };
-  const rendered = wallRegions(layout, [type], { householdTimezone: timezone, now, canEdit: false, returnTo: "/wall/calendar?month=2027-06" });
+  const rendered = wallRegions(layout, [type], { householdTimezone: timezone, now, canEdit: false, returnTo: "/wall/calendar?month=2027-06",
+    calendarOf: () => calendar?.(now) ?? { canEdit: false, events: [] },
+  });
   const page = monthPage(monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, now, undefined, {
     layout, regions: rendered, navigation: navigationBar([], calendarDestination.name, layout.navigation),
   });
@@ -46,7 +48,7 @@ for (const type of registeredWidgetTypes) {
         const thrown: WidgetType = { ...type, render: () => { throw new Error("rendering failed"); } };
         for (const [example, subject] of [...type.examples.map((example) => [example, type] as const), [{ state: "error" as const }, thrown] as const]) {
           const about = `${orientation} ${size} ${example.state} ${JSON.stringify(example.options ?? {})}`;
-          const { page, region } = pageWith(subject, orientation, size, example.options ?? {});
+          const { page, region } = pageWith(subject, orientation, size, example.options ?? {}, "calendar" in example ? example.calendar : undefined);
           const widget = region.match(/<section class="widget"[^>]*>([\s\S]*)<\/section>/);
           assert.ok(widget, about);
           assert.match(widget[0], new RegExp(`data-widget-state="${example.state}"`), about);
