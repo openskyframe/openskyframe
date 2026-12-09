@@ -1,6 +1,8 @@
 // In an event editor, moves an all-day event's last day with its first day, so that the event keeps its length.
 // Browser source (ADR-0013).
 
+import { dateOf, dayOf, isCalendarDate } from "./calendar-date.ts";
+
 type DayField = { value: string; addEventListener(type: "change" | "input", listener: () => void): void };
 
 export type AllDayDays = {
@@ -12,13 +14,9 @@ export type AllDayDays = {
   whenPageShown(listener: () => void): void;
 };
 
-const millisecondsInADay = 24 * 60 * 60 * 1000;
-
-/** The count of days to a calendar date, or undefined for anything that is not one. */
+/** The day count of a calendar date, or undefined for anything the server does not accept as one. */
 function dayCountOfCalendarDate(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
-  const instant = Date.parse(value);
-  return Number.isFinite(instant) && new Date(instant).toISOString().slice(0, 10) === value ? instant / millisecondsInADay : undefined;
+  return isCalendarDate(value) ? dayOf(value) : undefined;
 }
 
 export function keepAllDayLength({ firstDay, lastDay, whenPageShown }: AllDayDays) {
@@ -36,9 +34,9 @@ export function keepAllDayLength({ firstDay, lastDay, whenPageShown }: AllDayDay
     knownFirstDay = to;
     const last = dayCountOfCalendarDate(lastDay.value);
     if (from === undefined || last === undefined || to === from) return;
-    const moved = new Date((last + to - from) * millisecondsInADay).toISOString().slice(0, 10);
-    // A date outside the years a date field holds is not written: the server then says what is wrong with the days.
-    if (dayCountOfCalendarDate(moved) !== undefined) lastDay.value = moved;
+    const moved = dateOf(last + to - from);
+    // A date the server does not accept is not written: the server then says what is wrong with the days.
+    if (isCalendarDate(moved)) lastDay.value = moved;
   }
 
   // A date field tells of a change by either event, depending on how the date was entered. Hearing the second

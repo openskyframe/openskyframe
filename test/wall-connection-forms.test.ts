@@ -980,40 +980,41 @@ test("at the moment each change reply is applied the form shows what its outcome
   }
 });
 
-// --- Reviewing a changed event without sending the change (#105) ---
+// --- Asking for the current event without sending the change (#105) ---
 
-const reviewMessage = "Another wall display changed this event. Review the current event before saving your changes.";
-const reviewOffered: FormState = {
+const currentEventMessage = "Another wall display changed this event. Review the current event before saving your changes.";
+const currentEventOffered: FormState = {
   ...savingAllowed, message: "Another wall display changed this event.", buttonReads: "Review current event",
   checksRequiredFields: false, showsCurrentEvent: false,
 };
 
 /**
  * An edit form that a snapshot reply has told another wall display changed the event, on which "Review current
- * event" was then pressed: its review request, the one request the press made, is waiting for its answer.
+ * event" was then pressed: its request for the current event, the one request the press made, is waiting for its
+ * answer.
  */
-async function reviewingForm() {
+async function askingForCurrentEvent() {
   const opened = await connectedForm();
   opened.display.clock.advance(15_000);
   await settled();
   opened.network.requests[1].reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
   await settled();
-  assert.deepEqual(opened.form.shown, reviewOffered);
+  assert.deepEqual(opened.form.shown, currentEventOffered);
   const toldBefore = opened.moments.length;
   opened.page.pressSubmit();
   await settled();
   assert.equal(opened.network.requests.length, 3);
-  return { ...opened, review: opened.network.requests[2], sinceThePress: () => opened.moments.slice(toldBefore) };
+  return { ...opened, currentEventRequest: opened.network.requests[2], sinceThePress: () => opened.moments.slice(toldBefore) };
 }
 
 test("pressing \"Review current event\" on an edit form makes exactly one request, a GET to the form's own address that asks for JSON, and posts nothing; at the moment its reply is applied the form shows the draft as typed, the current event and the message", async () => {
-  const { network, form, review, sinceThePress, changeRequests } = await reviewingForm();
+  const { network, form, currentEventRequest, sinceThePress, changeRequests } = await askingForCurrentEvent();
 
   // No snapshot is asked for first, and the draft is not sent.
-  assert.deepEqual([review.url, review.method, review.asksForJson, review.form, review.timeout], [editAddress, "GET", true, undefined, 4_000]);
+  assert.deepEqual([currentEventRequest.url, currentEventRequest.method, currentEventRequest.asksForJson, currentEventRequest.form, currentEventRequest.timeout], [editAddress, "GET", true, undefined, 4_000]);
   assert.deepEqual(form.reads.filter((field) => field !== "revision"), []);
 
-  review.reply(409, changeReply({ outcome: "stale", message: reviewMessage, currentEventHtml: "<h2>Current event</h2><p><strong>Dentist at 4 pm</strong></p>", revision: "revision-2" }));
+  currentEventRequest.reply(409, changeReply({ outcome: "stale", message: currentEventMessage, currentEventHtml: "<h2>Current event</h2><p><strong>Dentist at 4 pm</strong></p>", revision: "revision-2" }));
   await settled();
 
   // The panel and the revision are in the form before it is told to show the panel.
@@ -1027,15 +1028,15 @@ test("pressing \"Review current event\" on an edit form makes exactly one reques
   assert.equal(applied.currentEvent, "<h2>Current event</h2><p><strong>Dentist at 4 pm</strong></p>");
   assert.equal(applied.revision, "revision-2");
   // The draft and the current event side by side, the message on the error line, and the button back to "Save".
-  assert.deepEqual(applied.shown, { ...savingAllowed, error: reviewMessage });
+  assert.deepEqual(applied.shown, { ...savingAllowed, error: currentEventMessage });
   assert.equal(applied.shown.showsDraft, true);
   assert.equal(applied.shown.showsCurrentEvent, true);
   assert.equal(applied.shown.buttonReads, undefined);
 });
 
-test("the press after a review asks for a snapshot and then sends the change with the revision the review reply carried", async () => {
-  const { network, page, review, changeRequests } = await reviewingForm();
-  review.reply(409, changeReply({ outcome: "stale", message: reviewMessage, currentEventHtml: "<h2>Dentist at 4 pm</h2>", revision: "revision-2" }));
+test("the press after the current event is shown asks for a snapshot and then sends the change with the revision the current-event reply carried", async () => {
+  const { network, page, currentEventRequest, changeRequests } = await askingForCurrentEvent();
+  currentEventRequest.reply(409, changeReply({ outcome: "stale", message: currentEventMessage, currentEventHtml: "<h2>Dentist at 4 pm</h2>", revision: "revision-2" }));
   await settled();
 
   page.pressSubmit();
@@ -1048,8 +1049,8 @@ test("the press after a review asks for a snapshot and then sends the change wit
   assert.deepEqual(changeRequests().map((request) => [request.url, request.method, request.form]), [[editAddress, "POST", draftBody("revision-2")]]);
 });
 
-test("a second press while the review request is on its way asks nothing more", async () => {
-  const { network, page } = await reviewingForm();
+test("a second press while the request for the current event is on its way asks nothing more", async () => {
+  const { network, page } = await askingForCurrentEvent();
 
   page.pressSubmit();
   await settled();
@@ -1061,13 +1062,13 @@ for (const [outcome, status, eventState, canEdit, shows] of [
   ["missing", 404, "missing", true, { ...savingAllowed, message: "Event no longer available.", canSubmit: false, offersReturn: true, showsDraft: false, showsCurrentEvent: false }],
   ["not-permitted", 403, "current", false, { ...savingAllowed, message: "Calendar is read-only. Saving is unavailable.", canSubmit: false }],
 ] as const) {
-  test(`a review reply of ${outcome} is followed at once by a snapshot request, and the form then shows what that snapshot reply says`, async () => {
-    const { network, form, review, sinceThePress, changeRequests } = await reviewingForm();
+  test(`a current-event reply of ${outcome} is followed at once by a snapshot request, and the form then shows what that snapshot reply says`, async () => {
+    const { network, form, currentEventRequest, sinceThePress, changeRequests } = await askingForCurrentEvent();
 
-    review.reply(status, changeReply({ outcome }));
+    currentEventRequest.reply(status, changeReply({ outcome }));
     await settled();
 
-    // Nothing is shown for the review reply itself: the snapshot request goes out at once, and its reply decides.
+    // Nothing is shown for the current-event reply itself: the snapshot request goes out at once, and its reply decides.
     assert.deepEqual(told(sinceThePress()), []);
     assert.deepEqual(network.requests.slice(3).map((request) => [request.url, request.method, request.form, request.sentAt]),
       [[editSnapshot + "revision-1", "GET", undefined, noon + 15_000]]);
@@ -1081,10 +1082,10 @@ for (const [outcome, status, eventState, canEdit, shows] of [
   });
 }
 
-test("a review reply of not-permitted from a wall display whose pairing was revoked ends at pairing with the snapshot cleared", async () => {
-  const { display, network, review, moments } = await reviewingForm();
+test("a current-event reply of not-permitted from a wall display whose pairing was revoked ends at pairing with the snapshot cleared", async () => {
+  const { display, network, currentEventRequest, moments } = await askingForCurrentEvent();
 
-  review.reply(403, changeReply({ outcome: "not-permitted" }));
+  currentEventRequest.reply(403, changeReply({ outcome: "not-permitted" }));
   await settled();
   network.requests[3].reply(403);
   await settled();
@@ -1095,11 +1096,11 @@ test("a review reply of not-permitted from a wall display whose pairing was revo
 });
 
 for (const [failure, fail, lostAt] of [
-  ["fails", (opened: Awaited<ReturnType<typeof reviewingForm>>) => opened.review.fail(), noon + 15_000],
-  ["has no reply after 4 seconds", (opened: Awaited<ReturnType<typeof reviewingForm>>) => opened.display.clock.advance(4_000), noon + 19_000],
+  ["fails", (opened: Awaited<ReturnType<typeof askingForCurrentEvent>>) => opened.currentEventRequest.fail(), noon + 15_000],
+  ["has no reply after 4 seconds", (opened: Awaited<ReturnType<typeof askingForCurrentEvent>>) => opened.display.clock.advance(4_000), noon + 19_000],
 ] as const) {
-  test(`a review request that ${failure} shows the connection as lost at that moment, as a failed change request does, the draft stays as typed, and the review is not asked for again by the display`, async () => {
-    const opened = await reviewingForm();
+  test(`a request for the current event that ${failure} shows the connection as lost at that moment, as a failed change request does, the draft stays as typed, and the current event is not asked for again by the display`, async () => {
+    const opened = await askingForCurrentEvent();
     const { display, network, form, sinceThePress, changeRequests } = opened;
 
     fail(opened);
@@ -1120,30 +1121,30 @@ for (const [failure, fail, lostAt] of [
     await settled();
     assert.deepEqual(saving.form.shown, lost.shown);
 
-    // The display does not ask for the review again. Its next periodic snapshot request goes out when it was due,
-    // 15 seconds after the reply before the press, and the reply offers the review again.
+    // The display does not ask for the current event again. Its next periodic snapshot request goes out when it
+    // was due, 15 seconds after the reply before the press, and the reply offers "Review current event" again.
     display.clock.advance(noon + 30_000 - display.clock.now());
     await settled();
     assert.deepEqual(network.requests.slice(3).map((request) => [request.url, request.asksForJson]), [[editSnapshot + "revision-1", false]]);
     network.requests[3].reply(200, snapshotReply({ eventState: "changed" }, display.clock.now()));
     await settled();
-    assert.deepEqual(form.shown, reviewOffered);
+    assert.deepEqual(form.shown, currentEventOffered);
     assert.deepEqual(form.fields, typed);
     assert.deepEqual(changeRequests(), []);
   });
 }
 
-test("a review reply that is not the declared change reply is shown as a change answered so is: the calendar server did not accept this change for a status that is not 2xx, and the calendar server is unavailable for a form page answered 200", async () => {
-  const refused = await reviewingForm();
-  refused.review.reply(500, "<html>Server error</html>");
+test("a current-event reply that is not the declared change reply is shown as a change answered so is: the calendar server did not accept this change for a status that is not 2xx, and the calendar server is unavailable for a form page answered 200", async () => {
+  const refused = await askingForCurrentEvent();
+  refused.currentEventRequest.reply(500, "<html>Server error</html>");
   await settled();
-  assert.deepEqual(refused.form.shown, { ...reviewOffered, error: "The calendar server did not accept this change." });
+  assert.deepEqual(refused.form.shown, { ...currentEventOffered, error: "The calendar server did not accept this change." });
   assert.equal(refused.form.currentEvent, undefined);
   assert.equal(refused.form.revision, "revision-1");
 
-  // A server from before the review request answers the GET with the form page.
-  const page = await reviewingForm();
-  page.review.reply(200, "<!doctype html><title>Edit event</title>");
+  // A server from before the request for the current event answers the GET with the form page.
+  const page = await askingForCurrentEvent();
+  page.currentEventRequest.reply(200, "<!doctype html><title>Edit event</title>");
   await settled();
   assert.deepEqual(page.form.shown, { ...savingAllowed, message: "The calendar server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false });
   assert.deepEqual(page.form.fields, typed);

@@ -1,4 +1,4 @@
-// Reviewing a changed event without sending the change (#105), in a real browser: what only Firefox proves is that
+// Asking for the current event without sending the change (#105), in a real browser: what only Firefox proves is that
 // the press sends a GET that asks for JSON and no post, and that the current-event panel is filled from its reply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -38,7 +38,7 @@ test("pressing \"Review current event\" after a second wall display changed the 
   await other.getByRole("button", { name: "Save event" }).click();
   await other.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
 
-  // The first display's next snapshot reply says so, and its button offers the review.
+  // The first display's next snapshot reply says so, and its button offers "Review current event".
   await wall.getByText("Another wall display changed this event.", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.getByRole("button", { name: "Review current event" }).waitFor();
   assert.equal(await panel.isVisible(), false);
@@ -53,14 +53,14 @@ test("pressing \"Review current event\" after a second wall display changed the 
   assert.equal(reply.request().headers().accept, "application/json");
   assert.equal(reply.status(), 409);
   assert.match(reply.headers()["content-type"], /^application\/json\b/);
-  const review = await reply.json();
+  const currentEvent = await reply.json();
   const message = "Another wall display changed this event. Review the current event before saving your changes.";
-  assert.deepEqual(Object.keys(review), ["outcome", "message", "currentEventHtml", "revision"]);
-  assert.equal(review.outcome, "stale");
-  assert.equal(review.message, message);
-  assert.notEqual(review.revision, heldRevision);
+  assert.deepEqual(Object.keys(currentEvent), ["outcome", "message", "currentEventHtml", "revision"]);
+  assert.equal(currentEvent.outcome, "stale");
+  assert.equal(currentEvent.message, message);
+  assert.notEqual(currentEvent.revision, heldRevision);
 
-  // The current event is shown beside the draft, filled from the review reply, with the message, and the button
+  // The current event is shown beside the draft, filled from the current-event reply, with the message, and the button
   // reads "Save event" again.
   await wall.getByRole("alert").filter({ hasText: message }).waitFor();
   await panel.getByRole("heading", { name: "Current event" }).waitFor();
@@ -70,13 +70,13 @@ test("pressing \"Review current event\" after a second wall display changed the 
     const reviewed = document.createElement("div");
     reviewed.innerHTML = html;
     return element.innerHTML === reviewed.innerHTML;
-  }, review.currentEventHtml), true, "The panel does not hold the reply's current event");
+  }, currentEvent.currentEventHtml), true, "The panel does not hold the reply's current event");
   await wall.getByRole("button", { name: "Save event" }).waitFor();
   assert.equal(await title.isVisible(), true);
   assert.equal(await title.inputValue(), "Dentist, moved");
   assert.equal(await wall.getByLabel("Notes").inputValue(), "Bring the referral");
   assert.equal(await wall.getByLabel("Location").inputValue(), "");
-  assert.equal(await wall.locator("input[name=revision]").inputValue(), review.revision);
+  assert.equal(await wall.locator("input[name=revision]").inputValue(), currentEvent.revision);
 
   // The press sent that one request to the form's address, and the first display posted nothing.
   assert.deepEqual(sent.filter((request) => request.method() !== "GET").map((request) => request.method() + " " + request.url()), []);
@@ -90,5 +90,5 @@ test("pressing \"Review current event\" after a second wall display changed the 
   await stored.getByRole("heading", { name: "Dentist", exact: true }).waitFor();
   await stored.getByText("Location: Main Street", { exact: true }).waitFor();
   assert.equal(await stored.getByText("Bring the referral").count(), 0);
-  assert.equal(await stored.locator("[data-revision]").getAttribute("data-revision"), review.revision);
+  assert.equal(await stored.locator("[data-revision]").getAttribute("data-revision"), currentEvent.revision);
 });

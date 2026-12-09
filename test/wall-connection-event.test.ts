@@ -277,13 +277,13 @@ test("a reply saying another wall display changed the event hides the reviewed e
   });
 });
 
-test("pressing \"Review current event\" on a delete confirmation makes exactly one request, a GET, and posts nothing; at the moment its reply is applied the confirmation shows the current event and the server's message, and the press after it sends the deletion with the revision the review reply carried (#105)", async () => {
+test("pressing \"Review current event\" on a delete confirmation makes exactly one request, a GET, and posts nothing; at the moment its reply is applied the confirmation shows the current event and the server's message, and the press after it sends the deletion with the revision the current-event reply carried (#105)", async () => {
   const { display, network, page, form, asked, moments, deletionRequests } = await askingDeleteConfirmation();
   asked.reply(200, snapshotReply({ eventState: "changed" }, noon + 15_000));
   await settled();
   assert.equal(form.shown?.buttonReads, "Review current event");
 
-  // The press makes one request, the review request: a GET to the confirmation's own address that asks for JSON.
+  // The press makes one request, the request for the current event: a GET to the confirmation's own address that asks for JSON.
   // No snapshot is asked for first, and no deletion is sent.
   page.pressSubmit();
   await settled();
@@ -298,7 +298,7 @@ test("pressing \"Review current event\" on a delete confirmation makes exactly o
   }));
   await settled();
 
-  // At the moment the review reply is applied: the event as it is now, the server's message, and the button back
+  // At the moment the current-event reply is applied: the event as it is now, the server's message, and the button back
   // to "Delete event". That one GET is all that was sent, and nothing was posted.
   assert.deepEqual(told(moments).slice(toldBefore), ["put current event", "show form"]);
   const applied = moments[toldBefore + 1];
@@ -310,7 +310,7 @@ test("pressing \"Review current event\" on a delete confirmation makes exactly o
   assert.equal(form.revision, "revision-2");
   assert.equal(form.nativeSubmissions, 0);
 
-  // The press after the review sends the deletion, with the revision the review reply carried.
+  // The press after the current event is shown sends the deletion, with the revision the current-event reply carried.
   page.pressSubmit();
   await settled();
   assert.equal(network.requests[3].url, eventSnapshot + "revision-2");

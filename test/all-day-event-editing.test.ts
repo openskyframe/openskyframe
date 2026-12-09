@@ -283,7 +283,7 @@ test("a save from one wall display after a second wall display changed the all-d
 
 });
 
-test("the wall display's review request to the edit form of an all-day event over several days, a GET that asks for JSON, is answered stale (409) once a second wall display changed it, with the stale page's message, a current-event panel that shows the date range now and the revision now, and nothing is stored", async (t) => {
+test("the wall display's request for the current event to the edit form of an all-day event over several days, a GET that asks for JSON, is answered stale (409) once a second wall display changed it, with the stale page's message, a current-event panel that shows the date range now and the revision now, and nothing is stored", async (t) => {
   const fixture = await household(t);
   const { send, post, wall, pairWall, editForm, addresses, directory } = fixture;
   const second = await pairWall();
@@ -293,13 +293,13 @@ test("the wall display's review request to the edit form of an all-day event ove
   assert.ok(revision);
   const before = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
 
-  const review = await fixture.app.handle(new Request(`${origin}/wall/events/edit?event=${trip}&month=2027-06`, {
+  const answered = await fixture.app.handle(new Request(`${origin}/wall/events/edit?event=${trip}&month=2027-06`, {
     headers: { Cookie: wall, Accept: "application/json" },
   }));
 
-  assert.equal(review.status, 409);
-  assert.match(review.headers.get("content-type") ?? "", /^application\/json\b/);
-  const reply = JSON.parse(await review.text());
+  assert.equal(answered.status, 409);
+  assert.match(answered.headers.get("content-type") ?? "", /^application\/json\b/);
+  const reply = JSON.parse(await answered.text());
   assert.deepEqual(Object.keys(reply).sort(), ["currentEventHtml", "message", "outcome", "revision"]);
   assert.equal(reply.outcome, "stale");
   assert.equal(reply.message, "Another wall display changed this event. Review the current event before saving your changes.");
