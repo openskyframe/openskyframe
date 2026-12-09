@@ -50,6 +50,8 @@ import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
 import { restoredPaths, restoredSection } from "./restore-view.ts";
+import { firstUnusedPaletteKey, profilesPaths } from "./household-profiles.ts";
+import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPage, type ProfileDraft } from "./profiles-view.ts";
 import { systemClock } from "./system-clock.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
@@ -1280,6 +1282,43 @@ export function openAdministration({
     return redirect("/admin");
   }
 
+  function showProfiles(options: { draft?: ProfileDraft; error?: string } = {}, status = 200) {
+    const profiles = store.profiles.list();
+    return html(profilesPage(profiles, { offered: firstUnusedPaletteKey(profiles), ...options }), status);
+  }
+
+  /**
+   * The profiles page, the edit form of one profile, and the posts that add a profile and change one. Every request
+   * needs the administrator session and is refused without one as calendar settings are.
+   */
+  async function manageProfiles(request: Request, url: URL) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    if (request.method === "GET" && url.pathname === profilesPaths.page) return showProfiles();
+    if (request.method === "GET") {
+      const profile = store.profiles.find(url.searchParams.get("profile") ?? "");
+      return profile ? html(profileEditPage(profile)) : html(missingProfilePage(), 404);
+    }
+    const form = new URLSearchParams(await request.text());
+    const draft = { name: form.get("name") ?? "", colour: form.get("colour") ?? "" };
+    if (url.pathname === profilesPaths.page) {
+      const paused = refusedWhilePaused({ page: (error) => profilesPage(store.profiles.list(), { offered: firstUnusedPaletteKey(store.profiles.list()), draft, error }) });
+      if (paused) return paused;
+      const added = store.profiles.add(draft.name, draft.colour);
+      if (added.status === "refused") return showProfiles({ draft, error: profileRefusalMessage(added.refusal) }, 400);
+      return redirect(profilesPaths.page);
+    }
+    const id = form.get("profile") ?? "";
+    const profile = store.profiles.find(id);
+    if (!profile) return html(missingProfilePage(), 404);
+    const paused = refusedWhilePaused({ page: (error) => profileEditPage(profile, { draft, error }) });
+    if (paused) return paused;
+    const changed = store.profiles.change(id, draft.name, draft.colour);
+    if (changed.status === "missing") return html(missingProfilePage(), 404);
+    if (changed.status === "refused") return html(profileEditPage(profile, { draft, error: profileRefusalMessage(changed.refusal) }), 400);
+    return redirect(profilesPaths.page);
+  }
+
   async function updateCalendarSettings(request: Request) {
     const form = new URLSearchParams(await request.text());
     const household = store.household();
@@ -1327,6 +1366,9 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
+      if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
+        return manageProfiles(request, url);
+      }
       if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
         return manageDisplay(request, url.pathname);
       }

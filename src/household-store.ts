@@ -8,6 +8,7 @@ import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.
 import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { householdProfileTables, prepareHouseholdProfiles } from "./household-profiles.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
@@ -58,6 +59,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...recoveryKeyCheckTables,
   ...backupDestinationTables,
   ...restoredHouseholdTables,
+  ...householdProfileTables,
 ];
 
 /**
@@ -125,6 +127,7 @@ export function openHouseholdStore(
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
+    const profiles = prepareHouseholdProfiles(database);
     restored.putSettingsBack(credentials, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
@@ -178,6 +181,8 @@ export function openHouseholdStore(
       updates,
       recoveryKeyChecks,
       backupDestinations,
+      /** The household profiles, which administration keeps. */
+      profiles,
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
