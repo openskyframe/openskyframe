@@ -19,8 +19,9 @@ import { privateDataDirectory } from "./recorded-household.ts";
 /**
  * The age format's published test vectors (https://age-encryption.org/testkit), copied unchanged from the directory
  * age/testdata of https://github.com/C2SP/CCTV at commit b88c4b206254ac543df240097e0f1fcc6a664821: every vector whose
- * identities are X25519 recovery keys and which is not ASCII armored. Vectors for passphrases, for the hybrid
- * recipient and for the armor test features a backup archive does not use.
+ * identities are X25519 recovery keys and which is not ASCII armored, scrypt_and_x25519 among them, whose header holds
+ * a passphrase's stanza beside an X25519 one. Vectors for passphrases alone, for the hybrid recipient and for the
+ * armor test features a backup archive does not use.
  */
 const vectors = new URL("./recorded/age-vectors/", import.meta.url);
 
@@ -45,13 +46,35 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 
 const vectorNames = readdirSync(vectors).sort();
 
-test("the published X25519 vectors are all recorded", () => {
-  const counts: Record<string, number> = {};
-  for (const name of vectorNames) {
-    const expect = vector(name).expect ?? "";
-    counts[expect] = (counts[expect] ?? 0) + 1;
-  }
-  assert.deepEqual(counts, { "HMAC failure": 1, "header failure": 30, "no match": 3, "payload failure": 18, success: 14 });
+/** Every vector recorded, by what decrypting it is expected to do. A vector file that goes missing is a failure. */
+const recordedVectors = {
+  success: [
+    "stanza_empty_body", "stanza_empty_last_line", "stanza_valid_characters", "stream_257_chunks", "stream_257_chunks_full",
+    "stream_258_chunks", "stream_empty_payload", "stream_last_chunk_full", "stream_last_chunk_full_second", "stream_three_chunks",
+    "stream_two_chunks", "x25519", "x25519_grease", "x25519_multiple_recipients",
+  ],
+  "no match": ["x25519_bad_tag", "x25519_lowercase", "x25519_no_match"],
+  "HMAC failure": ["hmac_bad"],
+  "header failure": [
+    "header_crlf", "hmac_extra_space", "hmac_garbage", "hmac_missing", "hmac_no_space", "hmac_not_canonical", "hmac_trailing_space",
+    "hmac_truncated", "scrypt_and_x25519", "stanza_bad_start", "stanza_base64_padding", "stanza_empty_argument",
+    "stanza_invalid_character", "stanza_long_line", "stanza_missing_body", "stanza_missing_final_line", "stanza_multiple_short_lines",
+    "stanza_no_arguments", "stanza_not_canonical", "stanza_spurious_cr", "stream_no_nonce", "stream_short_nonce", "version_unsupported",
+    "x25519_extra_argument", "x25519_identity", "x25519_long_file_key", "x25519_long_share", "x25519_low_order",
+    "x25519_not_canonical_body", "x25519_not_canonical_share", "x25519_short_share",
+  ],
+  "payload failure": [
+    "stream_bad_tag", "stream_bad_tag_second_chunk", "stream_bad_tag_second_chunk_full", "stream_last_chunk_empty", "stream_missing_tag",
+    "stream_no_chunks", "stream_no_final", "stream_no_final_full", "stream_no_final_two_chunks", "stream_no_final_two_chunks_full",
+    "stream_short_chunk", "stream_short_second_chunk", "stream_trailing_garbage_long", "stream_trailing_garbage_short",
+    "stream_two_final_chunks", "stream_two_final_chunks_full", "stream_two_final_chunks_second", "stream_two_final_chunks_short",
+  ],
+};
+
+test("the published vectors are all recorded, each with the outcome expected of it", () => {
+  const found: Record<string, string[]> = {};
+  for (const name of vectorNames) (found[vector(name).expect ?? ""] ??= []).push(name);
+  assert.deepEqual(found, recordedVectors);
 });
 
 for (const name of vectorNames) {

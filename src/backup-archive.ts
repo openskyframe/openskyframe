@@ -244,6 +244,8 @@ function readHeader(held: Buffer) {
       const mac = /^--- ([A-Za-z0-9+/]{43})$/.exec(first)?.[1];
       const macBytes = mac === undefined ? undefined : fromBase64(mac);
       if (macBytes === undefined || stanzas.length === 0) throw new DamagedBackupArchive();
+      // The format allows a passphrase's scrypt stanza only as the one stanza of its header.
+      if (stanzas.length > 1 && stanzas.some((stanza) => stanza.arguments[0] === "scrypt")) throw new DamagedBackupArchive();
       return { stanzas, mac: macBytes, upToMark: held.subarray(0, position - first.length - 1 + 3), payloadStart: position };
     }
     if (!/^-> [\x21-\x7e]+( [\x21-\x7e]+)*$/.test(first)) throw new DamagedBackupArchive();
