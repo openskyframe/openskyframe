@@ -1,0 +1,21 @@
+diff --git i/src/household-migrations.ts w/src/household-migrations.ts
+index dd78553..ac39740 100644
+--- i/src/household-migrations.ts
++++ w/src/household-migrations.ts
+@@ -270,3 +270,3 @@ function restoredHousehold(database: DatabaseSync) {
+  */
+-export const householdMigrations: readonly Migration[] = [
++const releasedMigrations: readonly Migration[] = [
+   { number: 1, name: "baseline", change: baseline },
+@@ -279,2 +279,11 @@ export const householdMigrations: readonly Migration[] = [
+ 
++// A test build's injected fault (spec #90): one more migration, which fails, so that the build does not start.
++export const householdMigrations: readonly Migration[] = [...releasedMigrations, {
++  number: releasedMigrations.length + 1,
++  name: "failing test migration",
++  change: () => {
++    throw new Error("The test build's injected migration failed.");
++  },
++}];
++
+ /**
