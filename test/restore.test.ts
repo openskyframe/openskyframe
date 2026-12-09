@@ -447,6 +447,82 @@ test("while an application holds the data directory, the command refuses and cha
   running.close();
 });
 
+test("with the flag, the files SQLite keeps beside the household database that is set aside are set aside with it, owner-only", async (t) => {
+  const original = await backedUpHousehold(t);
+  const directory = householdDirectory(t);
+  for (const beside of ["-journal", "-wal", "-shm"]) writeFileSync(databaseFile(directory) + beside, `left beside the database${beside}`, { mode: 0o644 });
+
+  const restored = await restore(directory, original.archive, original.recoveryKey, { flags: ["--replace-household"] });
+
+  assert.equal(restored.status, 0, restored.output);
+  const setAside = readdirSync(directory).filter((name) => name.startsWith("household-set-aside-")).sort();
+  assert.equal(setAside.length, 4);
+  for (const name of setAside) assert.equal(statSync(join(directory, name)).mode & 0o777, 0o600, `${name} is not owner-only`);
+});
+
+test("with a wrong recovery key, a damaged archive or an archive at a newer schema version, the data directory is unchanged byte for byte, leftovers of an interrupted opening of an archive included", async (t) => {
+  const original = await backedUpHousehold(t);
+  const damaged = join(privateDataDirectory(t), "damaged.sqlite3.gz.age");
+  const bytes = readFileSync(original.archive);
+  bytes[bytes.length - 40] ^= 0x01;
+  writeFileSync(damaged, bytes);
+  const newer = await changedArchive(t, original.archive, original.recoveryKey, (database) => database.exec(`PRAGMA user_version = ${currentSchemaVersion + 1}`));
+  for (const [archive, recoveryKey, says] of [
+    [original.archive, generateRecoveryKey(), /does not open this backup archive/],
+    [damaged, original.recoveryKey, /damaged or incomplete/],
+    [newer, original.recoveryKey, /newer|schema version/],
+  ] as const) {
+    const directory = householdDirectory(t);
+    for (const leftover of ["restore-0123456789abcdef.sqlite3", "restore-0123456789abcdef.sqlite3.fedcba9876543210.partial"]) {
+      writeFileSync(join(directory, leftover), "left by an interrupted restore", { mode: 0o600 });
+      olderThanAnHour(join(directory, leftover));
+    }
+    const before = filesIn(directory);
+
+    const refused = await restore(directory, archive, recoveryKey, { flags: ["--replace-household"] });
+
+    assert.equal(refused.status, 1);
+    assert.match(refused.output, says);
+    assert.deepEqual(filesIn(directory), before);
+  }
+});
+
+test("with a wrong recovery key, a data directory that is not there, nor the directory it would be in, is not made; with the right one both are, the data directory owner-only", async (t) => {
+  const original = await backedUpHousehold(t);
+  const parent = join(privateDataDirectory(t), "not-there-yet");
+  const directory = join(parent, "data");
+
+  const refused = await restore(directory, original.archive, generateRecoveryKey());
+
+  assert.equal(refused.status, 1);
+  assert.equal(existsSync(parent), false, "The restore made the directory the data directory would be in");
+
+  const restored = await restore(directory, original.archive, original.recoveryKey);
+
+  assert.equal(restored.status, 0, restored.output);
+  assert.equal(statSync(directory).mode & 0o777, 0o700);
+  assert.equal(statSync(databaseFile(directory)).mode & 0o777, 0o600);
+});
+
+test("a household database that a server made in the data directory while the restore was opening the archive, the server stopped again, is refused without the flag and left as it was", async (t) => {
+  const original = await backedUpHousehold(t);
+  const directory = privateDataDirectory(t);
+  let made: Buffer | undefined;
+  // The recovery key is read before the archive is opened: a server starts and stops while it is being typed.
+  const input = Readable.from((async function* () {
+    opened(t, directory).close();
+    made = readFileSync(databaseFile(directory));
+    yield original.recoveryKey + "\n";
+  })());
+
+  const refused = await restore(directory, original.archive, original.recoveryKey, { input });
+
+  assert.equal(refused.status, 1, refused.output);
+  assert.match(refused.output, /There is a household database in the data directory\. .*--replace-household/);
+  assert.ok(made && readFileSync(databaseFile(directory)).equals(made), "The household database the server made was changed");
+  assert.deepEqual(readdirSync(directory).filter((name) => name.startsWith("household-set-aside-")), []);
+});
+
 test("the recovery key given as an argument is refused, and the key appears in no output, no log line and no file", async (t) => {
   const original = await backedUpHousehold(t);
   const directory = privateDataDirectory(t);

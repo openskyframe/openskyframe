@@ -1,5 +1,6 @@
 // Restoring a backup archive onto a data directory that no server holds: the archive is opened with the recovery key
-// into a temporary owner-only file in the data directory and checked whole (it opens, it passes its integrity check,
+// into a temporary owner-only file in the data directory (in a private temporary directory when there is no data
+// directory yet) and checked whole (it opens, it passes its integrity check,
 // it is a household database with its manifest, at a schema version this version supports) before anything else in
 // the data directory changes. The temporary file is then migrated, its credentials removed again, the old
 // installation's backup and update records cleared, and the restored record written, and only then does it take
@@ -7,7 +8,8 @@
 // of the integration secret store is neither read nor written: the settings to keep the archive carries are put back
 // into the store at the first start, under that installation's own key file.
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
@@ -211,8 +213,11 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
  * Restores a backup archive onto the data directory, which no server may hold. It refuses, changing nothing, while
  * an update is unfinished, while a server holds the directory, when a household database is there and replacing it
  * was not confirmed, and when the archive does not open with the recovery key, is damaged, holds no household
- * database or holds one at a newer schema version than this version supports. Leftovers of an interrupted opening of
- * an archive are removed first, and are never taken for the restored database.
+ * database or holds one at a newer schema version than this version supports. Until the whole archive has been
+ * checked nothing in the data directory changes: it is not made when it is not there, the archive is opened into it
+ * under a temporary name that is removed again, or into a private temporary directory when there is no data
+ * directory yet, and leftovers of an interrupted opening of an archive are removed only after that, and are never
+ * taken for the restored database.
  */
 export async function restoreHousehold(options: RestoreOptions): Promise<Restore> {
   const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now } = options;
@@ -232,20 +237,18 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
   if (lockedBefore && !release) return { outcome: "refused", why: "server-running" };
   const path = join(directory, householdFile);
   let opened: string | undefined;
+  let temporaryDirectory: string | undefined;
   let restored = false;
   try {
     if (existsSync(path) && !replaceHousehold) return { outcome: "refused", why: "household-exists" };
     if (!isFile(archive)) return { outcome: "refused", why: "archive-missing" };
     const recoveryKey = await askRecoveryKey();
     if (!recoveryKey) return { outcome: "refused", why: "no-recovery-key" };
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    for (const name of readdirSync(directory)) {
-      const leftover = join(directory, name);
-      // A part-written file written to within the hour may be one a recovery key check is writing now.
-      if (leftoverPattern.test(name) && (!partWrittenName.test(name) || abandonedPartWrittenFile(leftover))) rmSync(leftover, { force: true });
-    }
 
-    opened = join(directory, `restore-${randomBytes(8).toString("hex")}.sqlite3`);
+    // Made owner-only, as the data directory is.
+    if (!existed) temporaryDirectory = mkdtempSync(join(tmpdir(), "openskyframe-restore-"));
+    const openedName = `restore-${randomBytes(8).toString("hex")}.sqlite3`;
+    opened = join(temporaryDirectory ?? directory, openedName);
     try {
       await openBackupArchive({ archive, recoveryKey, to: opened });
     } catch (error) {
@@ -259,12 +262,33 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
     const ready = readyRestoredDatabase(opened, options, { archiveName, restoredAt });
     if (ready.outcome === "refused") return ready;
 
+    // Every check of the archive has passed: from here on the data directory changes, made if it is not there.
     release ??= lockOrRefuse(directory);
     if (!release) return { outcome: "refused", why: "server-running" };
+    // A server may have started, made a household database and stopped while the archive was being opened.
+    if (existsSync(path) && !replaceHousehold) return { outcome: "refused", why: "household-exists" };
+    for (const name of readdirSync(directory)) {
+      const leftover = join(directory, name);
+      // A part-written file written to within the hour may be one a recovery key check is writing now.
+      if (name !== openedName && leftoverPattern.test(name) && (!partWrittenName.test(name) || abandonedPartWrittenFile(leftover))) {
+        rmSync(leftover, { force: true });
+      }
+    }
+    if (temporaryDirectory) {
+      const inDirectory = join(directory, openedName);
+      opened = inDirectory;
+      copyFileSync(join(temporaryDirectory, openedName), inDirectory, constants.COPYFILE_EXCL);
+      chmodSync(inDirectory, 0o600);
+    }
     let setAside: string | undefined;
     if (existsSync(path)) {
       setAside = `household-set-aside-${dated(restoredAt)}.sqlite3`;
-      for (const beside of besideDatabase) if (existsSync(path + beside)) renameSync(path + beside, join(directory, setAside + beside));
+      // The files SQLite keeps beside the database go with it, owner-only as it is.
+      for (const beside of besideDatabase) {
+        if (!existsSync(path + beside)) continue;
+        renameSync(path + beside, join(directory, setAside + beside));
+        chmodSync(join(directory, setAside + beside), 0o600);
+      }
       renameSync(path, join(directory, setAside));
       chmodSync(join(directory, setAside), 0o600);
       // One set-aside database is kept: the one set aside now.
@@ -285,6 +309,7 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
       rmSync(opened, { force: true });
       rmSync(opened + "-journal", { force: true });
     }
+    if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true });
     release?.();
     // A data directory the restore made, and left empty, is not left behind.
     if (!existed && !restored) {
