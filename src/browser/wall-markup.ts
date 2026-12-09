@@ -130,6 +130,18 @@ export const seriesFormFields = {
   back: "back",
 } as const;
 
+/**
+ * The form fields of the lists pages, which only the server reads so far: the list a form is about, hidden; the
+ * request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
+ * form store nothing more; a new list's name; and an item's text.
+ */
+export const listFormFields = {
+  list: "list",
+  requestId: "requestId",
+  name: "name",
+  text: "text",
+} as const;
+
 /** The selector that finds the element carrying a hook. */
 export function hookSelector(hook: WallHook) {
   return "[" + hook + "]";

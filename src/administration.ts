@@ -10,9 +10,9 @@ import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply
 import {
   changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
-  wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
+  wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath, listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
 } from "./browser/wall-addresses.ts";
-import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
   occurrenceFields, readEventFields, readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, staleDeletionMessage,
@@ -58,9 +58,14 @@ import {
   calendarPageRevision, isNavigationPosition, navigationPositionField, wallLayoutPaths, wallLayoutSection, wallRegions,
 } from "./wall-layout.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
+import {
+  invalidListRequestMessage, itemConflictMessage, listConflictMessage, listPage, listRefusalMessage, listsDestination, listsIndexPage,
+  missingListPage, type ListDraft,
+} from "./lists-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
+  wallListsPath, wallListPath,
 ]);
 
 const headers = {
@@ -289,7 +294,7 @@ interface AdministrationOptions {
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [], widgetTypes = registeredWidgetTypes,
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination], widgetTypes = registeredWidgetTypes,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -1172,6 +1177,49 @@ export function openAdministration({
     return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
   }, editWallOccurrence, editWallSeries, { makesSeries: true });
 
+  function displayAccessRequired() {
+    return wallHtml(adminPage("Display access required",
+      `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
+  }
+
+  /**
+   * The lists pages and their changes, for a household that is claimed and a wall display that was paired when the
+   * request arrived. Each reads or changes the lists in a transaction that finds the display paired first.
+   */
+  async function manageLists(request: Request, url: URL, display: string) {
+    const path = url.pathname;
+    const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
+    const aboutOneList = path === wallListPath || path === wallListItemsPath;
+    const listId = !aboutOneList ? undefined : (form ? form.get(listFormFields.list) : url.searchParams.get(listParameter)) ?? "";
+    const view = store.readWallLists(display, listId);
+    if (!view) return form ? displayAccessRequired() : redirect(wallPairingPath);
+    const navigation = navigationBar(navigationDestinations, listsDestination.name, view.layout.navigation);
+    const { lists, list } = view;
+    if (aboutOneList && !list) return wallHtml(missingListPage(), 404);
+    const page = (draft: ListDraft, error?: string) =>
+      list ? listPage(list, navigation, { draft, error }) : listsIndexPage(lists, navigation, { draft, error });
+    if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
+
+    const typed = form.get(list ? listFormFields.text : listFormFields.name) ?? "";
+    const requestId = form.get(listFormFields.requestId) ?? "";
+    // A refused draft is shown again as typed. Its request identifier is kept, as nothing was stored under it,
+    // unless it is not one or something else was stored under it.
+    const refused = (error: string, status: number, sameRequest = true) =>
+      wallHtml(page({ requestId: sameRequest && isEventRequestId(requestId) ? requestId : randomUUID(), typed }, error), status);
+    if (!isEventRequestId(requestId)) return refused(invalidListRequestMessage, 400);
+    const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId, typed }, error) });
+    if (paused) return paused;
+    const result = list ? store.addWallListItem(display, list.id, requestId, typed) : store.createWallList(display, requestId, typed);
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "missing": return wallHtml(missingListPage(), 404);
+      case "refused": return refused(listRefusalMessage(result.refusal), 400);
+      case "conflict": return refused(list ? itemConflictMessage : listConflictMessage, 409, false);
+      case "created": return redirect(wallListUrl(requestId));
+      case "added": return redirect(wallListUrl(list?.id ?? ""));
+    }
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -1203,7 +1251,9 @@ export function openAdministration({
       : undefined;
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler) {
+    const aboutLists = (request.method === "GET" && (path === wallListsPath || path === wallListPath))
+      || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath));
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -1212,9 +1262,9 @@ export function openAdministration({
         }
         if (household && display && !store.displays.pendingCode(display)
           && request.method === "GET" && !refreshingSnapshot) return redirect(wallPairingPath);
-        return wallHtml(adminPage("Display access required",
-          `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
+        return displayAccessRequired();
       }
+      if (aboutLists) return manageLists(request, url, display);
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       // The clock is read once for the request: the month it shows, the date it marks as today and the revision

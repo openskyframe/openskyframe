@@ -179,7 +179,7 @@ test("each page shown to a wall display without access carries the hook that cle
   assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
 });
 
-test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, and the disconnected calendar page's own", async () => {
+test("a wall page's only scripts are the wall script, inline on the month view and the lists pages and at its address elsewhere, and the disconnected calendar page's own", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
@@ -197,6 +197,9 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
+    "list-page": ["<script>"],
+    "lists-index": ["<script>"],
+    "lists-index-empty": ["<script>"],
     "month-view": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],

@@ -334,6 +334,30 @@ function wallLayoutRegions(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 11: the household's shared lists. Each list holds the identity it was created with, its name and the
+ * one revision that every change to it or to any of its items replaces. Each item belongs to one list, which takes
+ * its items with it when it is deleted, and holds its identity, its text, its place in the list's manual order and,
+ * when it is checked, the time it was checked. A household from before has no lists.
+ */
+function sharedLists(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE shared_lists (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      revision TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE shared_list_items (
+      id TEXT PRIMARY KEY,
+      list_id TEXT NOT NULL REFERENCES shared_lists (id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      checked_at INTEGER
+    ) STRICT;
+    CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -349,6 +373,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 8, name: "integration secrets", change: integrationSecrets },
   { number: 9, name: "wall layout", change: wallLayout },
   { number: 10, name: "wall layout regions", change: wallLayoutRegions },
+  { number: 11, name: "shared lists", change: sharedLists },
 ];
 
 /**

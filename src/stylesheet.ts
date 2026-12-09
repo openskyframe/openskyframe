@@ -117,6 +117,21 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .receipt { background: var(--fill-success); color: var(--color-success); }
 .connection${connectionMessage} { background: var(--fill-warning); color: var(--color-warning); }
 
+/* Lists (lists-view.ts): under the toolbar, one panel with the lists or a list's items and the form that adds to them.
+   A list's link fills its row, and its count of unchecked items is written beside its name. */
+.wall-calendar main > .lists { align-self: start; display: grid; gap: var(--space-16); }
+.wall-calendar h1 { overflow-wrap: anywhere; }
+.lists h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
+.shared-lists, .list-items { margin: 0; padding: 0; list-style: none; }
+.shared-lists li + li, .list-items li + li { border-top: 1px solid var(--color-border); }
+.shared-lists a { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4) var(--space-16);
+  min-height: var(--touch); padding: var(--space-12) var(--space-16); border-radius: var(--radius-compact);
+  font-size: var(--type-event); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.shared-lists a:hover { background: var(--fill-accent); }
+.shared-lists a:active { background: var(--fill-accent-pressed); }
+.unchecked-count { color: var(--color-text-secondary); font-size: var(--type-label); }
+.list-items li { padding: var(--space-12) var(--space-16); font-size: var(--type-event); overflow-wrap: anywhere; }
+
 nav { display: flex; align-items: center; gap: var(--space-16); }
 .month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
