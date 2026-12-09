@@ -105,6 +105,20 @@ test("with too little free space, preparing exits non-zero before writing an arc
   assert.ok(await acceptsAnEvent(household));
 });
 
+test("the part-written rollback copy and update hold that an interrupted preparing left are removed when preparing runs again, and no part-written file is left", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const leftovers = [
+    "rollback-copy.sqlite3.0123456789abcdef.partial", "rollback-copy.sqlite3.0123456789abcdef.partial-journal",
+    "update-hold.json.fedcba9876543210.partial",
+  ];
+  for (const name of leftovers) writeFileSync(join(directory, name), "left by an interrupted preparing", { mode: 0o600 });
+
+  const result = await prepare(directory);
+
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readdirSync(directory).filter((file) => file.includes(".partial")), []);
+});
+
 test("while an application holds the data directory, preparing refuses and changes nothing", async (t) => {
   const { directory } = await stoppedHousehold(t);
   const household = opened(t, directory);

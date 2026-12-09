@@ -5,11 +5,11 @@ import {
   createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
   hkdfSync, randomBytes, timingSafeEqual, type KeyObject,
 } from "node:crypto";
-import { createReadStream, type WriteStream } from "node:fs";
-import { link, lstat, open, rm } from "node:fs/promises";
-import { Transform, type TransformCallback } from "node:stream";
+import { createReadStream } from "node:fs";
+import { Transform, type TransformCallback, type Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
+import { writeWhole } from "./part-written-file.ts";
 
 /** The recovery key given is well formed and is not the one the backup archive was encrypted to. */
 export class WrongRecoveryKey extends Error {
@@ -418,35 +418,12 @@ function isMissingFile(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-/** Refuses a name that is taken, by a file, a directory or a link, as creating a file there would. */
-async function refuseTaken(path: string) {
-  try {
-    await lstat(path);
-  } catch (error) {
-    if (isMissingFile(error)) return;
-    throw error;
-  }
-  throw Object.assign(new Error(`${path} is already there.`), { code: "EEXIST" });
-}
-
 /**
- * Runs the writing of a new file that only its owner reads and writes. The file is written under a part-written
- * name beside the one asked for, made new for this run and owner-only from its creation, and is given the name asked
- * for only once all of it is written and on disk. A link to that name refuses a name taken by then, so nothing is
- * written over. The part-written name is removed whether the writing succeeds or fails.
+ * Runs the writing of a new file that only its owner reads and writes, under a part-written name, never written
+ * over. The stream puts what it wrote on disk before the file is given the name asked for.
  */
-async function writingNewFile(path: string, write: (file: WriteStream, partWritten: string) => Promise<void>) {
-  await refuseTaken(path);
-  const partWritten = `${path}.${randomBytes(8).toString("hex")}.partial`;
-  const handle = await open(partWritten, "wx", 0o600);
-  try {
-    // The stream puts what it wrote on disk, and closes the file, before it finishes.
-    await write(handle.createWriteStream({ flush: true }), partWritten);
-    await link(partWritten, path);
-  } finally {
-    await handle.close().catch(() => {});
-    await rm(partWritten, { force: true });
-  }
+function writingNewFile(path: string, write: (file: Writable, partWritten: string) => Promise<void>) {
+  return writeWhole(path, { replacing: false }, (file, partWritten) => write(file.createWriteStream({ flush: true }), partWritten));
 }
 
 /**

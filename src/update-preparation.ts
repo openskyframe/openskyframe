@@ -2,7 +2,7 @@
 // update sequence. It checks free space and the database's integrity, writes the pre-update backup by the same path
 // as every backup, keeps the rollback copy and places the update hold, in that order. When a part fails nothing is
 // left behind but the record of why the update was not started.
-import { closeSync, existsSync, fsyncSync, openSync, renameSync, rmSync, statfsSync, statSync, writeSync } from "node:fs";
+import { existsSync, rmSync, statfsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applicationVersion } from "./application-version.ts";
@@ -13,6 +13,7 @@ import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import type { Migration } from "./household-migrations.ts";
 import type { OperationalLog } from "./operational-log.ts";
+import { writeWhole } from "./part-written-file.ts";
 import { rollbackCopyFile, updateHeld, updateHoldFile, type UpdateHold, type UpdateNotStartedReason } from "./updates.ts";
 
 /** The bytes free for this account on the file system that holds a path. */
@@ -60,34 +61,11 @@ function enoughFreeSpace(directory: string, destination: string, freeSpace: (pat
   return [...needs.values()].every(({ path, bytes }) => freeSpace(path) >= bytes);
 }
 
-/** Writes a file owner-only under a part-written name, puts it on disk and only then gives it its name. */
-function writeInPlace(path: string, write: (partial: string) => void | Promise<void>) {
-  const partial = path + ".partial";
-  rmSync(partial, { force: true });
-  closeSync(openSync(partial, "wx", 0o600));
-  return (async () => {
-    try {
-      await write(partial);
-      const handle = openSync(partial, "r+");
-      try {
-        fsyncSync(handle);
-      } finally {
-        closeSync(handle);
-      }
-      renameSync(partial, path);
-    } catch (error) {
-      rmSync(partial, { force: true });
-      rmSync(partial + "-journal", { force: true });
-      throw error;
-    }
-  })();
-}
-
 /** The rollback copy: the whole household database, credentials included, checked for integrity. */
 async function writeRollbackCopy(store: ReturnType<typeof openHouseholdStore>, directory: string) {
-  await writeInPlace(join(directory, rollbackCopyFile), async (partial) => {
-    await store.copyDatabase(partial);
-    const copy = new DatabaseSync(partial, { readOnly: true });
+  await writeWhole(join(directory, rollbackCopyFile), { replacing: true }, async (_file, partWritten) => {
+    await store.copyDatabase(partWritten);
+    const copy = new DatabaseSync(partWritten, { readOnly: true });
     try {
       if (copy.prepare("PRAGMA integrity_check(1)").get()?.integrity_check !== "ok") throw new Error("The rollback copy failed its integrity check.");
     } finally {
@@ -97,14 +75,7 @@ async function writeRollbackCopy(store: ReturnType<typeof openHouseholdStore>, d
 }
 
 async function writeHold(directory: string, hold: UpdateHold) {
-  await writeInPlace(join(directory, updateHoldFile), (partial) => {
-    const handle = openSync(partial, "w");
-    try {
-      writeSync(handle, JSON.stringify(hold) + "\n");
-    } finally {
-      closeSync(handle);
-    }
-  });
+  await writeWhole(join(directory, updateHoldFile), { replacing: true }, (file) => file.writeFile(JSON.stringify(hold) + "\n"));
 }
 
 /**

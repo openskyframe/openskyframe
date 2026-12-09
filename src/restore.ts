@@ -13,11 +13,11 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
-import { abandonedPartWrittenFile } from "./backups.ts";
 import { putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
 import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
+import { abandonedPartWrittenFile, partWrittenFor } from "./part-written-file.ts";
 import { updateHeld } from "./updates.ts";
 import { updateInProgress } from "./update-sequence.ts";
 
@@ -120,14 +120,18 @@ const householdFile = "household.sqlite3";
 const besideDatabase = ["-journal", "-wal", "-shm"];
 /** A household database a restore set aside, with the files SQLite keeps beside it. */
 const setAsidePattern = /^household-set-aside-[0-9TZ.-]+\.sqlite3(-journal|-wal|-shm)?$/;
-/**
- * What an interrupted opening of a backup archive into the data directory leaves: the part-written file of a
- * restore or a recovery key check, and a restore's opened database.
- */
-const leftoverPattern = /^(restore-[0-9a-f]{16}\.sqlite3(\.[0-9a-f]{16}\.partial)?|recovery-key-check-[0-9a-f]{16}\.sqlite3\.[0-9a-f]{16}\.partial)$/;
+/** The database a restore opens an archive into, under a temporary name, and that a recovery key check opens one into. */
+const openedRestore = /^restore-[0-9a-f]{16}\.sqlite3$/;
+const openedForCheck = /^recovery-key-check-[0-9a-f]{16}\.sqlite3$/;
 
-/** A file name as a part-written file has it, which is never a backup archive. */
-export const partWrittenName = /\.partial$/;
+/**
+ * Whether a file is what an interrupted opening of a backup archive into the data directory leaves: a restore's
+ * opened database, and the part-written file of a restore or a recovery key check.
+ */
+function openingLeftover(name: string) {
+  const written = partWrittenFor(name);
+  return openedRestore.test(name) || (written !== undefined && (openedRestore.test(written) || openedForCheck.test(written)));
+}
 
 function isFile(path: string) {
   try {
@@ -221,7 +225,7 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
  */
 export async function restoreHousehold(options: RestoreOptions): Promise<Restore> {
   const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now } = options;
-  if (partWrittenName.test(basename(archive))) return { outcome: "refused", why: "archive-part-written" };
+  if (partWrittenFor(basename(archive)) !== undefined) return { outcome: "refused", why: "archive-part-written" };
   if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
   const progress = updateInProgress(directory);
   if (progress !== undefined) return { outcome: "refused", why: "update-in-progress", ...(progress === "unreadable" ? {} : { to: progress.to }) };
@@ -270,7 +274,7 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
     for (const name of readdirSync(directory)) {
       const leftover = join(directory, name);
       // A part-written file written to within the hour may be one a recovery key check is writing now.
-      if (name !== openedName && leftoverPattern.test(name) && (!partWrittenName.test(name) || abandonedPartWrittenFile(leftover))) {
+      if (name !== openedName && openingLeftover(name) && (partWrittenFor(name) === undefined || abandonedPartWrittenFile(leftover))) {
         rmSync(leftover, { force: true });
       }
     }

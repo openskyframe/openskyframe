@@ -1,7 +1,7 @@
 // Backups of the household database: the backup public key the server keeps in place of the recovery key, the record
 // of each backup run, and the run itself, which writes a backup archive to the backup destination.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, openSync, readdirSync, rmSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, rmSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,6 +10,7 @@ import { UnverifiedBackupArchive, writeBackupArchive } from "./backup-archive.ts
 import { destinationAvailability, type BackupDestination, type prepareBackupDestinations } from "./backup-destination.ts";
 import { removeCredentials, type TableDeclaration } from "./credential-registry.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
+import { abandonedPartWrittenFile, partWrittenFor } from "./part-written-file.ts";
 
 export type BackupKind = "scheduled" | "on-demand" | "pre-update";
 
@@ -216,23 +217,13 @@ export function removeTemporaryCopies(directory: string) {
   for (const name of names) if (temporaryCopy.test(name)) rmSync(join(directory, name), { force: true });
 }
 
-/** The part-written file of an archive that a run left when it was interrupted: never a backup archive. */
-const partWrittenArchive = /^openskyframe-(scheduled|on-demand|pre-update)-[0-9TZ.-]+\.sqlite3\.gz\.age\.[0-9a-f]{16}\.partial$/;
+/** The name of a backup archive a run writes. */
+const archiveNamePattern = /^openskyframe-(scheduled|on-demand|pre-update)-[0-9TZ.-]+\.sqlite3\.gz\.age$/;
 
-/** How long ago a part-written file was last written before it is taken for one an interrupted run left: an hour. */
-const partWrittenAbandonedAfter = 60 * 60 * 1000;
-
-/**
- * Whether a part-written file was last written more than an hour ago, so that nothing is writing it now. Another
- * installation may share a backup destination, and its file in progress is written to all the time. Compared with
- * the system clock, which gave the file its time.
- */
-export function abandonedPartWrittenFile(path: string) {
-  try {
-    return Date.now() - statSync(path).mtimeMs > partWrittenAbandonedAfter;
-  } catch {
-    return false;
-  }
+/** Whether a file is the part-written file of an archive that a run left when it was interrupted: never a backup archive. */
+function partWrittenArchive(name: string) {
+  const written = partWrittenFor(name);
+  return written !== undefined && archiveNamePattern.test(written);
 }
 
 /**
@@ -248,7 +239,7 @@ async function removePartWrittenArchives(destination: string) {
   }
   for (const name of names) {
     const path = join(destination, name);
-    if (partWrittenArchive.test(name) && abandonedPartWrittenFile(path)) await rm(path, { force: true });
+    if (partWrittenArchive(name) && abandonedPartWrittenFile(path)) await rm(path, { force: true });
   }
 }
 
