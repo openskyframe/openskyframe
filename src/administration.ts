@@ -309,9 +309,11 @@ export function openAdministration({
   const startedAt = now();
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
-  // Wrong passwords at each wall display are counted for the display. Held in memory, as sessions are: a restart
-  // clears the counts.
+  // Wrong passwords at each wall display are counted for the display, under the hash of its token, and those at
+  // sign-in in the one count every browser shares, under a name no hash can have. Held in memory, as sessions are:
+  // a restart clears the counts.
   const wrongPasswords = wrongPasswordLimit(now);
+  const sharedSignInCount = "sign-in:shared";
   const sessions = new Map<string, number>();
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind }>();
   const sessionCookie = "__Host-openskyframe-admin";
@@ -567,13 +569,32 @@ export function openAdministration({
 
   /**
    * Signs the administrator in. Its password is checked only when no other is being checked and none waits to be:
-   * otherwise the sign-in is told at once to try again, and nothing was checked.
+   * otherwise the sign-in is told at once to try again, and nothing was checked, so nothing is counted.
+   *
+   * Wrong passwords at sign-in are counted in one count that every browser shares, apart from every wall display's.
+   * The fifth consecutive one starts a refusal period, and each one after it the next, longer period. During a
+   * period a sign-in is refused before its password or the turn is looked at, and neither counts nor extends the
+   * period: it is told how long is left. An empty password and one of a length no administrator password has count
+   * as wrong without a check. A correct one clears the count. Nothing about the connection is read, the client's
+   * address and any forwarded-address header included.
    */
   async function signIn(request: Request) {
     if (!store.household()) return redirect("/setup");
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
+    // Asked after the form is read and with nothing awaited before the turn is taken, so that a period that began
+    // while the form was read refuses this sign-in.
+    const remaining = wrongPasswords.refusalPeriodLeft(sharedSignInCount);
+    if (remaining > 0) {
+      const minutes = Math.ceil(remaining / 60_000);
+      const refusal = `Too many wrong passwords were entered. Sign-in is refused for ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+      return html(signInPage(refusal), 429, retryAfter(Math.ceil(remaining / 1000)));
+    }
+    const wrongPassword = () => {
+      wrongPasswords.countWrongPassword(sharedSignInCount);
+      return html(signInPage("The password is incorrect."), 401);
+    };
     const administrator = checkableAgainst(password);
-    if (!administrator) return html(signInPage("The password is incorrect."), 401);
+    if (!administrator) return wrongPassword();
     if (!passwordTurn.takeIfFree()) return html(signInPage("Another request is in progress. Try again."), 429);
     let correct;
     try {
@@ -581,7 +602,8 @@ export function openAdministration({
     } finally {
       passwordTurn.pass();
     }
-    if (!correct) return html(signInPage("The password is incorrect."), 401);
+    if (!correct) return wrongPassword();
+    wrongPasswords.clear(sharedSignInCount);
     const signedInAt = now();
     for (const [id, expiry] of sessions) {
       if (expiry <= signedInAt) sessions.delete(id);
