@@ -67,6 +67,11 @@ export type MonthView = {
   title: string;
   /** The month's calendar without its event links: a snapshot is read-only. */
   calendarHtml: string;
+  /**
+   * The regions around the calendar as the disconnected calendar page shows them (kept-regions.ts): kept widgets
+   * without links or forms, every other widget's title and "Unavailable while disconnected". Empty with no region.
+   */
+  perimeterHtml: string;
   /** The server's clock when it rendered the page. */
   refreshedAt: number;
   /** What the server calls this state of the calendar. A snapshot reply that names another means the view is stale. */
@@ -177,8 +182,13 @@ export type DisconnectedScreen = {
   /** The browser tab's title. Undefined leaves it as it is. */
   tabTitle: string | undefined;
   message: string;
-  /** The snapshot's calendar and the server's clock at its last refresh. Undefined shows no calendar and no refresh time. */
-  calendar: { refreshedAt: number; html: string } | undefined;
+  /**
+   * The snapshot's calendar and the regions around it, which are empty for a snapshot kept without them, and the
+   * server's clock at its last refresh with the wall display's clock at that refresh: the clock and the calendar
+   * widgets' entries follow the server's clock by the difference last learned between the two. Undefined shows no
+   * calendar, no region and no refresh time.
+   */
+  calendar: { refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string } | undefined;
   /** Whether "Try again" can be pressed. */
   canRetry: boolean;
 };

@@ -35,9 +35,11 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
-    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "perimeterHtml"]);
+  // The regions come after every key the reply had before them, the event state among them (#142).
   for (const state of ["current", "changed", "missing", "restricted"]) {
-    assert.ok(replies[`event-${state}`].endsWith(`,"eventState":"${state}"}`), state);
+    assert.deepEqual(Object.keys(JSON.parse(replies[`event-${state}`])).slice(-2), ["eventState", "perimeterHtml"], state);
+    assert.equal(JSON.parse(replies[`event-${state}`]).eventState, state, state);
   }
   // A request that names an occurrence of a series is answered with the same keys and the same version.
   const eventReplyKeys = Object.keys(JSON.parse(replies["event-current"]));

@@ -401,7 +401,8 @@ test("the script served with the month view keeps the calendar that page shows, 
   await settled();
 
   // The keep: the served month view script stored the page's own calendar, then left for the disconnected calendar.
-  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_500, checkedAt: noon + 1_500 });
+  // A page whose body has no region keeps no region.
+  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, perimeterHtml: "", requestedAt: noon + 1_500, checkedAt: noon + 1_500 });
   assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1&month=2027-06"]);
 
   clock.now = noon + 2_000;
@@ -413,7 +414,7 @@ test("the script served with the month view keeps the calendar that page shows, 
   assert.equal(element("[data-snapshot-calendar]").innerHTML, "<table>Dentist</table>");
   assert.equal(element("[data-snapshot-calendar]").hidden, false);
   assert.equal(element("[data-refresh] time").dateTime, new Date(noon + 1_000).toISOString());
-  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_500, checkedAt: noon + 2_000 });
+  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, perimeterHtml: "", requestedAt: noon + 1_500, checkedAt: noon + 2_000 });
 });
 
 test("the script of the disconnected calendar page the service worker delivers shows the kept snapshot and records that it looked", async (t) => {

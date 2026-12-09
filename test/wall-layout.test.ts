@@ -50,7 +50,7 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
     async snapshot(month = "2027-06") {
       const response = await send(`/wall/snapshot?month=${month}`, wall);
       assert.equal(response.status, 200);
-      return response.json() as Promise<{ calendarHtml: string; revision: string }>;
+      return response.json() as Promise<{ version: number; calendarHtml: string; revision: string; perimeterHtml: string }>;
     },
     moveNavigationBar(position: string, cookie = admin) {
       return post("/admin/layout/navigation", { position }, cookie);
@@ -481,4 +481,80 @@ test("on a hidden calendar the agenda says Nothing more today, and the page hold
   assert.equal(agenda.more, null);
   assert.equal(agenda.body.replace(/<[^>]*>/g, ""), "Nothing more today.");
   assert.doesNotMatch(markupOf(page), /Dentist|Piano lesson|Busy|4:00|9:00|2027-06-11T|data-entry|\d more today/);
+});
+
+// #142: the regions in the disconnected calendar snapshot.
+
+/** Each widget of some regions by its type, with its state and its text as the household reads it. */
+const widgetTexts = (markup: string) => regionsOf(markup).flatMap(({ region, widgets }) => widgets.map(({ type, state, heading, body }) => ({
+  region, type, state, heading,
+  text: body.replace(/<[^>]*\shidden[^>]*>[^<]*<\/[a-z]+>/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
+})));
+
+test("the snapshot reply ends with perimeterHtml at version 1, holding the regions with each widget's text as the page has it, no link and no form, and the agenda's last line", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  // Nine more events today, so that the agenda has a last line.
+  home.storeEvents(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+    ${Array.from({ length: 9 }, (_, index) => `('hour-${index}', 'timed', '${new Date(Date.UTC(2027, 5, 10, 18 + index)).toISOString()}',
+      '${new Date(Date.UTC(2027, 5, 10, 18 + index, 30)).toISOString()}', 'Event ${index}', '', '', 'America/Chicago')`).join(",")};`);
+
+  const reply = await home.snapshot();
+  const page = await home.calendar();
+
+  assert.equal(Object.keys(reply).at(-1), "perimeterHtml");
+  assert.equal(reply.version, 1);
+  assert.deepEqual(widgetTexts(reply.perimeterHtml), widgetTexts(page));
+  assert.deepEqual(widgetTexts(reply.perimeterHtml).map(({ type }) => type), ["clock", "upcoming", "agenda"]);
+  assert.match(reply.perimeterHtml, /<span class="entries-more" data-entries-more>6 more today<\/span>/);
+  assert.match(reply.perimeterHtml, /<li data-entry [^>]*><span class="entry">/);
+  assert.doesNotMatch(reply.perimeterHtml, /<a\b|href=|<form|<button|<input/);
+});
+
+test("on a busy-only calendar the snapshot reply's perimeterHtml holds no title, and on a hidden calendar no entry", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+
+  assert.equal((await home.setVisibility("busy-only")).status, 303);
+  const busy = (await home.snapshot()).perimeterHtml;
+  assert.match(busy, /Busy/);
+  assert.doesNotMatch(busy, /Dentist|Piano lesson|Repeats|↻/);
+
+  assert.equal((await home.setVisibility("hidden")).status, 303);
+  const hidden = (await home.snapshot()).perimeterHtml;
+  assert.deepEqual(widgetTexts(hidden).map(({ type, text }) => ({ type, text })), [
+    { type: "clock", text: "Thursday, June 10" },
+    { type: "upcoming", text: "Nothing coming up." },
+    { type: "agenda", text: "Nothing more today." },
+  ]);
+  assert.doesNotMatch(hidden, /data-entry\b|Busy|Dentist|Piano lesson|4:00|9:00/);
+});
+
+test("a registered widget type that declares no kept content is its title and Unavailable while disconnected in the snapshot reply's perimeterHtml", async (t) => {
+  const chores: WidgetType = {
+    type: "chores", title: "Chores", fits: { column: { small: 1 } }, options: [], available: () => true, keptWhileDisconnected: false,
+    examples: [],
+    render: () => ({ state: "ready", content: '<form method="post" action="/chores"><button>Mark the dishes done</button></form>' }),
+  };
+  const home = await household(t, { widgetTypes: [...registeredWidgetTypes, chores], now: noon });
+  home.storeRegions({ right: { on: true, size: "medium", placements: [
+    { type: "chores", size: "small", options: {} }, { type: "clock", size: "small", options: {} },
+  ] } });
+
+  const page = await home.calendar();
+  const { perimeterHtml } = await home.snapshot();
+
+  assert.match(page, /Mark the dishes done/);
+  assert.deepEqual(widgetTexts(perimeterHtml), [
+    { region: "right", type: "chores", state: "disconnected", heading: "Chores", text: "Unavailable while disconnected" },
+    { region: "right", type: "clock", state: "ready", heading: "Clock", text: "Thursday, June 10" },
+  ]);
+  assert.doesNotMatch(perimeterHtml, /dishes|<form|<button/);
+});
+
+test("with every region off the snapshot reply's perimeterHtml is empty", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeRegions({ right: { on: false, size: "medium", placements: [] } });
+
+  assert.equal((await home.snapshot()).perimeterHtml, "");
 });
