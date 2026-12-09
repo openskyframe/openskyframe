@@ -175,7 +175,9 @@ kill -TERM "$server"; wait "$server" || true
 stop_kiosk
 if curl -s --max-time 3 --cacert tls/ca.pem "$origin/health"; then echo "server still answers"; exit 1; fi
 start_kiosk second
-see 05-disconnected-after-restart 90 "Disconnected" "Planning"
+# OCR misreads the small "Disconnected" badge on some engines; "Read-only" and "Try again" appear only on the
+# disconnected calendar page, and the event title only when the snapshot holds it.
+see 05-disconnected-after-restart 90 "Read-only" "Try again" "Planning"
 log "PASS: $client showed the disconnected calendar snapshot after the server stopped and the client restarted"
 ps -o rss=,comm= -u wall | sort -n | tail -8 > "$out/memory-rss-kib.txt" || true
 cat "$out/memory-rss-kib.txt"
