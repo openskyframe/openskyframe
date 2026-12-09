@@ -109,7 +109,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
 
   /** Sends the change once. Whatever becomes of it, the display never sends it again on its own. */
   async function sendChange() {
-    const requestFailed = live.sendingRequest();
+    const { requestFailed } = live.sendingRequest();
     try {
       const reply = await network.request({ url: view.address, timeout: serverAnswerTimeout, form: view.read() });
       const change = readChangeReply(await reply.text());
