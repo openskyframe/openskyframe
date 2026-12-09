@@ -1,0 +1,29 @@
+diff --git c/src/injected-fault.ts i/src/injected-fault.ts
+new file mode 100644
+index 0000000..4e57b57
+--- /dev/null
++++ i/src/injected-fault.ts
+@@ -0,0 +1,11 @@
++// A test-only fault, never in a release: one more migration, which fails. Applied by the server package's CI check
++// from test/server-package/failing-migration.patch.
++import { householdMigrations, type Migration } from "./household-migrations.ts";
++
++(householdMigrations as Migration[]).push({
++  number: householdMigrations.length + 1,
++  name: "injected failing migration",
++  change: () => {
++    throw new Error("The injected migration failed.");
++  },
++});
+diff --git c/src/server.ts i/src/server.ts
+index 3206f64..80ead48 100644
+--- c/src/server.ts
++++ i/src/server.ts
+@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
+ import type { IncomingMessage, ServerResponse } from "node:http";
+ import { createServer } from "node:https";
+ import { pathToFileURL } from "node:url";
++import "./injected-fault.ts";
+ import { openAdministration } from "./administration.ts";
+ import { applicationVersion } from "./application-version.ts";
+ import { nodeVersionRefusal } from "./node-runtime.ts";

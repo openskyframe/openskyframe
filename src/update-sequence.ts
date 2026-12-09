@@ -386,6 +386,9 @@ export function nextPartLine(part: InstallStepPart) {
 /** The line that says the update is finished, before its outcome. */
 export const finishedPrefix = "finished: ";
 
+/** The line that says the command stopped with the update not finished, before the reason and what to run next. */
+export const stoppedPrefix = "stopped: ";
+
 function readNextPartLine(line: string): InstallStepPart | undefined {
   const named = line.match(/^next-part: (stop|start|install (\S+)|check-health (\S+) (\d+))$/);
   if (!named) return undefined;
@@ -429,7 +432,8 @@ export async function updateThrough(step: InstallStep, to: string): Promise<{ st
     const next = readNextPartLine(last);
     if (!next) {
       const finished = last.startsWith(finishedPrefix);
-      return { status: finished && answer.status === 0 ? 0 : answer.status || 1, output: [...lines, finished ? last.slice(finishedPrefix.length) : last].join("\n") };
+      const said = finished ? last.slice(finishedPrefix.length) : last.startsWith(stoppedPrefix) ? last.slice(stoppedPrefix.length) : last;
+      return { status: finished && answer.status === 0 ? 0 : answer.status || 1, output: [...lines, said].join("\n") };
     }
     told = ["--part", next.part, "--result", await perform(step, next) ? "succeeded" : "failed"];
   }

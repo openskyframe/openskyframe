@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { startAdministrationServer } from "../src/server.ts";
-import { containerAdapter, InstallCheckFailure, runInstallCheck, type InstallationAdapter } from "./install-check.ts";
+import {
+  containerAdapter, InstallCheckFailure, readInstallCheckArguments, runInstallCheck, serviceAdapter, type InstallationAdapter,
+} from "./install-check.ts";
 import { testCertificates } from "./test-certificates.ts";
 
 const run = promisify(execFile);
@@ -122,4 +124,47 @@ test("the container adapter's start fails when the started container reports its
   const { docker } = recordingDocker("starting", "unhealthy");
   await assert.rejects(containerAdapter("openskyframe", undefined, { docker, pause: async () => {} }).start(),
     /service openskyframe of Compose project openskyframe is unhealthy after starting/);
+});
+
+/** A stand-in for the programs the service adapter runs, which records each command line and shows a setup code. */
+function recordingPrograms() {
+  const commands: string[] = [];
+  const run = async (program: string, args: string[]) => {
+    commands.push([program, ...args].join(" "));
+    return args.includes("setup-code") ? "654321\n" : "";
+  };
+  return { commands, run };
+}
+
+test("the service adapter drives the native server package through systemctl and shows the setup code with the package's own command, each through the command given to reach the server", async () => {
+  const { commands, run } = recordingPrograms();
+  const adapter = serviceAdapter(["docker", "exec", "openskyframe-target"], { run });
+  assert.equal(await adapter.setupCode(), "654321");
+  await adapter.restart();
+  await adapter.stop();
+  await adapter.start();
+  const through = "docker exec openskyframe-target";
+  assert.deepEqual(commands, [
+    `${through} openskyframe setup-code`,
+    `${through} systemctl restart openskyframe.service`,
+    `${through} systemctl stop openskyframe.service`,
+    `${through} systemctl start openskyframe.service`,
+  ]);
+});
+
+test("the service adapter runs systemctl and the package's command on the machine the check runs on when it is given no command to reach the server", async () => {
+  const { commands, run } = recordingPrograms();
+  const adapter = serviceAdapter([], { run });
+  await adapter.setupCode();
+  await adapter.start();
+  assert.deepEqual(commands, ["openskyframe setup-code", "systemctl start openskyframe.service"]);
+});
+
+test("the install check is asked for the service adapter with --adapter service and, optionally, the command that reaches the server", () => {
+  const asked = readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--through", "ssh admin@192.168.50.20"]);
+  assert.equal(asked?.address, "https://127.0.0.1:8443");
+  assert.ok(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service"]));
+  assert.equal(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--compose-project", "x"]), undefined);
+  assert.equal(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "container", "--through", "ssh x"]), undefined);
+  assert.equal(readInstallCheckArguments(["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--through", " "]), undefined);
 });

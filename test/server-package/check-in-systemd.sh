@@ -1,0 +1,266 @@
+#!/bin/bash
+# The server package's CI check (spec #90, #233): installs the native server package in a Debian 13 container whose
+# init is systemd, as on a machine of its own, and checks every path from outside: the setup command, the install
+# check with the service adapter, start at boot, restart after a failure, the service account and its confinement,
+# the certificate authority's key, a removal and reinstallation, a purge, the install step, and updates with the
+# update script, one completed and two rolled back. It is run from the checkout, with Node, the Node dependencies and
+# Playwright's Firefox installed, against the packages test/server-package/build-packages.sh built.
+#
+# Usage: test/server-package/check-in-systemd.sh <packages directory> <output directory>
+#
+# The server listens on port 8443, published on this machine's 127.0.0.1, unless OPENSKYFRAME_CHECK_PORT names another.
+set -euo pipefail
+if [ $# -ne 2 ]; then
+  echo "Usage: test/server-package/check-in-systemd.sh <packages directory> <output directory>" >&2
+  exit 2
+fi
+packages=$(cd "$1" && pwd)
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$repo"
+
+name=openskyframe-package-check
+image=openskyframe-package-check-debian
+port=${OPENSKYFRAME_CHECK_PORT:-8443}
+origin=https://127.0.0.1:$port
+ca="$out/ca.pem"
+first=0.1.0-ci.1 second=0.1.0-ci.2 third=0.1.0-ci.3
+failing_migration=0.1.0-ci.4.failing-migration failing_health_check=0.1.0-ci.4.failing-health-check
+data=/var/lib/openskyframe
+cache=/var/cache/openskyframe/packages
+key_file="$data/integration-secret-store.key"
+destination=/srv/openskyframe-backups
+
+log() { printf '\n=== %s: %s\n' "$(date -u +%T)" "$*"; }
+fail() { echo "FAILED: $*" >&2; exit 1; }
+# Each command in the container is given a limit, so that nothing waits for ever.
+inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@"; }
+installed_package() { echo "/packages/$(basename "$(ls "$packages"/openskyframe_"${1/-/\~}"_*.deb)")"; }
+administration() { node test/server-package/administration.ts "$origin" "$ca" "$@"; }
+
+cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then inside journalctl --unit openskyframe.service --no-pager --lines 80 || true; fi
+  docker rm --force --volumes "$name" >/dev/null 2>&1 || true
+  docker image rm "$image" >/dev/null 2>&1 || true
+  exit "$status"
+}
+trap cleanup EXIT
+
+wait_for_systemd() {
+  for _ in $(seq 90); do
+    # Degraded is enough: a container cannot load kernel modules, and nothing of the server needs it to.
+    state=$(timeout --signal=TERM --kill-after=5s 10s docker exec "$name" systemctl is-system-running 2>/dev/null) || true
+    case $state in running | degraded) return 0 ;; esac
+    sleep 1
+  done
+  fail "systemd did not finish starting in the container"
+}
+
+# The health reply's version, read from outside over HTTPS that trusts only the household's certificate authority,
+# once the server answers, within the seconds given.
+answering_version() {
+  local within=$1 reply
+  for _ in $(seq "$within"); do
+    if reply=$(curl --silent --fail --cacert "$ca" --max-time 5 "$origin/health" 2>/dev/null); then
+      jq --raw-output .version <<<"$reply"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+# Every event of the household as the database holds it, read as the service account with the bundled Node.
+events() {
+  inside runuser -u openskyframe -- /usr/lib/openskyframe/node/bin/node --input-type=module --eval '
+    import { DatabaseSync } from "node:sqlite";
+    const database = new DatabaseSync("/var/lib/openskyframe/household.sqlite3", { readOnly: true });
+    console.log(JSON.stringify(database.prepare("SELECT * FROM native_calendar_events ORDER BY id").all()));'
+}
+
+key_file_state() { inside stat --format '%a %U %G %s' "$key_file"; inside sha256sum "$key_file"; }
+
+no_npm_and_no_container_runtime() {
+  inside sh -ec '
+    for tool in npm npx corepack yarn node nodejs docker podman containerd runc crun; do
+      if command -v "$tool"; then echo "Unexpected on the target: $tool"; exit 1; fi
+    done
+    if dpkg-query --show --showformat "\${Package} \${Status}\n" nodejs npm docker.io docker-ce podman containerd runc 2>/dev/null | grep "install ok installed"; then exit 1; fi
+    if find / -xdev -name node_modules -print -quit | grep .; then echo "Unexpected node_modules on the target"; exit 1; fi'
+}
+
+log "a Debian 13 container with systemd as its init"
+docker build --quiet --tag "$image" - <<'DOCKERFILE'
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install --yes --no-install-recommends systemd systemd-sysv dbus ca-certificates
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+DOCKERFILE
+docker run --detach --name "$name" --privileged --cgroupns=host --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  --tmpfs /run --tmpfs /run/lock --publish "127.0.0.1:$port:$port" "$image" >/dev/null
+wait_for_systemd
+inside sh -c '. /etc/os-release; echo "$PRETTY_NAME $(uname -m)"; systemctl --version | head -1'
+docker cp "$packages" "$name:/packages"
+
+log "the packages: built from the release tree, holding nothing of a household and no npm"
+for file in $(inside sh -c 'ls /packages/*.deb'); do
+  inside dpkg-deb --field "$file" Package Version Architecture Depends
+  listing=$(inside dpkg-deb --contents "$file")
+  if grep -E '\./var/|integration-secret|household\.sqlite3|/npm|node_modules' <<<"$listing"; then fail "$file holds what no package may"; fi
+  grep -q '\./usr/lib/openskyframe/app/src/server\.ts$' <<<"$listing" || fail "$file does not hold the release tree"
+done
+
+
+log "install version $first"
+inside apt-get install --yes --no-install-recommends "$(installed_package "$first")"
+no_npm_and_no_container_runtime
+if [ "$port" != 8443 ]; then inside sed -i "s/^OPENSKYFRAME_PORT=.*/OPENSKYFRAME_PORT=$port/" /etc/openskyframe/openskyframe.env; fi
+
+log "the setup command prints the HTTPS address and the command that shows the setup code, not the code"
+inside openskyframe-setup 127.0.0.1 | tee "$out/setup.txt"
+grep -F "OpenSkyframe is running at $origin/ and starts at boot." "$out/setup.txt"
+grep -F "openskyframe setup-code" "$out/setup.txt"
+code=$(inside openskyframe setup-code)
+if grep -qF "$code" "$out/setup.txt"; then fail "the setup command printed the setup code"; fi
+if inside journalctl --unit openskyframe.service --no-pager | grep -qF "$code"; then fail "the server's log holds the setup code"; fi
+docker cp "$name:/etc/openskyframe/tls/ca.pem" "$ca"
+test "$(answering_version 30)" = "$first"
+
+log "the install check with the service adapter"
+npm run install-check -- "$origin" --certificate-authority "$ca" --adapter service --through "docker exec $name"
+if inside test -e "$data/setup-code.txt"; then fail "the setup code file is still there after the first administrator was claimed"; fi
+if inside openskyframe setup-code; then fail "the setup-code command still shows a code"; fi
+installed_events=$(events)
+grep -qF '"title":"Install check appointment"' <<<"$installed_events" || fail "the install check's event is not in the household database"
+
+log "the server runs as the unprivileged service account, and no other account reads the data directory"
+pid=$(inside systemctl show --property MainPID --value openskyframe.service)
+test "$(inside stat --format %U "/proc/$pid")" = openskyframe
+inside id openskyframe
+test "$(inside id -u openskyframe)" -ne 0
+test "$(inside stat --format '%a %U' "$data")" = "700 openskyframe"
+if inside runuser -u nobody -- ls "$data"; then fail "another unprivileged account lists the data directory"; fi
+if inside runuser -u nobody -- cat "$data/household.sqlite3" >/dev/null; then fail "another unprivileged account reads the household database"; fi
+
+log "the certificate authority's key is root's alone"
+test "$(inside stat --format '%a %U' /etc/openskyframe/certificate-authority/ca.key)" = "600 root"
+if inside runuser -u openskyframe -- cat /etc/openskyframe/certificate-authority/ca.key >/dev/null; then fail "the service account reads the certificate authority's key"; fi
+if inside nsenter --target "$pid" --mount -- runuser -u openskyframe -- ls /etc/openskyframe/certificate-authority; then fail "the certificate authority's directory is visible to the server"; fi
+
+log "an owner-only file in the data directory, as the integration secret store's key file is, stays the service account's"
+inside nsenter --target "$pid" --mount -- runuser -u openskyframe -- sh -c "umask 077 && head -c 32 /dev/urandom >$key_file"
+key_state=$(key_file_state)
+echo "$key_state"
+grep -q '^600 openskyframe openskyframe 32$' <<<"$key_state"
+if inside runuser -u nobody -- cat "$key_file" >/dev/null; then fail "another unprivileged account reads the key file"; fi
+
+log "a restart of the container: the server answers again without a manual start"
+docker restart "$name" >/dev/null
+wait_for_systemd
+test "$(answering_version 90)" = "$first"
+inside systemctl is-active openskyframe.service
+
+log "the server process killed: systemd starts it again"
+pid=$(inside systemctl show --property MainPID --value openskyframe.service)
+inside kill -KILL "$pid"
+sleep 3
+test "$(answering_version 90)" = "$first"
+test "$(inside systemctl show --property MainPID --value openskyframe.service)" != "$pid"
+inside systemctl show --property NRestarts openskyframe.service
+
+log "without a backup destination, the unit lets the server write to the data directory and nowhere else"
+test "$(inside systemctl show --property ReadWritePaths --value openskyframe.service)" = "$data"
+test "$(inside systemctl show --property ProtectSystem --value openskyframe.service)" = strict
+inside install -d -m 0700 -o openskyframe -g openskyframe "$destination"
+pid=$(inside systemctl show --property MainPID --value openskyframe.service)
+for probe in "$destination/probe" /etc/openskyframe/tls/probe; do
+  if inside nsenter --target "$pid" --mount -- runuser -u openskyframe -- touch "$probe"; then fail "the server can write $probe"; fi
+done
+inside nsenter --target "$pid" --mount -- runuser -u openskyframe -- touch "$data/probe"
+inside rm "$data/probe"
+
+log "with the backup destination set, the server writes to it under the unit's confinement"
+administration set-up-backups
+inside sh -c "echo OPENSKYFRAME_BACKUP_DESTINATION=$destination >>/etc/openskyframe/openskyframe.env"
+# Restarted with the setting but without the setup command, the unit still keeps the server from writing there.
+inside systemctl restart openskyframe.service
+if administration use-destination; then fail "the server wrote to the backup destination without the setup command's drop-in"; fi
+inside openskyframe-setup 127.0.0.1
+inside systemctl show --property ReadWritePaths --value openskyframe.service
+administration use-destination
+administration back-up-now
+inside find "$destination" -name '*.age' -user openskyframe | grep .
+
+log "removed, the package leaves the data; installed again and set up, the server holds the event"
+inside apt-get remove --yes openskyframe
+inside test -d "$data"
+test "$(key_file_state)" = "$key_state"
+inside apt-get install --yes --no-install-recommends "$(installed_package "$first")"
+test "$(key_file_state)" = "$key_state"
+inside openskyframe-setup 127.0.0.1
+test "$(answering_version 30)" = "$first"
+test "$(events)" = "$installed_events"
+
+log "the install step: stop the server, install version $second, start it"
+inside /usr/lib/openskyframe/install-step stop
+if answering_version 3; then fail "the server answers after the install step's stop"; fi
+inside /usr/lib/openskyframe/install-step install "$(installed_package "$second")"
+if answering_version 3; then fail "the server answers after the install step's install, before its start"; fi
+inside /usr/lib/openskyframe/install-step start
+test "$(answering_version 5)" = "$second"
+test "$(events)" = "$installed_events"
+
+# The update command, as the update script runs it, recorded with whether the cache held the package of the version
+# installed when the update started, at the moment of each question.
+record_cache_at_each_question() {
+  inside sh -c "cat >/usr/local/bin/openskyframe" <<SH
+#!/bin/sh
+if [ "\$1" = update ]; then
+  if [ -f "$cache/openskyframe_$1.deb" ]; then echo kept; else echo missing; fi >>/run/cache-at-each-question
+fi
+exec /usr/bin/openskyframe "\$@"
+SH
+  inside chmod 0755 /usr/local/bin/openskyframe
+  inside rm -f /run/cache-at-each-question
+}
+cache_kept_at_each_question() {
+  inside cat /run/cache-at-each-question
+  test "$(inside sort -u /run/cache-at-each-question)" = kept
+}
+
+log "the update script: version $second to version $third"
+record_cache_at_each_question "$second"
+inside openskyframe-update "$(installed_package "$third")" "$(installed_package "$second")" | tee "$out/update.txt"
+cache_kept_at_each_question
+test "$(answering_version 5)" = "$third"
+administration updates | tee "$out/updates.txt"
+grep -F "from version $second" "$out/updates.txt" | grep -F "to version $third" | grep -F "was completed"
+test "$(events)" = "$installed_events"
+test "$(inside stat --format '%a %U' "$cache")" = "700 root"
+test "$(inside ls "$cache")" = "openskyframe_$third.deb"
+
+# rolled_back <version> <reason text>: an update to a test build with an injected fault ends rolled back.
+rolled_back() {
+  record_cache_at_each_question "$third"
+  if inside openskyframe-update "$(installed_package "$1")" | tee "$out/update-$1.txt"; then fail "the update to $1 was completed"; fi
+  cache_kept_at_each_question
+  test "$(answering_version 5)" = "$third"
+  administration updates | tee "$out/updates-$1.txt"
+  grep -F "from version $third" "$out/updates-$1.txt" | grep -F "was rolled back" | grep -F "$2"
+  test "$(events)" = "$installed_events"
+  test "$(inside ls "$cache")" = "openskyframe_$third.deb"
+}
+
+log "an update to a build whose migration fails: the new version does not start, and the update is rolled back"
+rolled_back "$failing_migration" "The new version did not start, or one of its migrations failed."
+log "an update to a build that fails its health check: the update is rolled back"
+rolled_back "$failing_health_check" "The new version failed its health check."
+no_npm_and_no_container_runtime
+
+log "purged, the package removes the data directory"
+inside apt-get purge --yes openskyframe
+if inside test -e "$data"; then fail "the data directory is still there after the purge"; fi
+log "PASS"

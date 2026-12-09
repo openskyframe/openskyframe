@@ -519,7 +519,7 @@ async function askedByCaller(path: ReturnType<typeof standIn>, { askTwice = fals
     const last = answered.pop() ?? "";
     const part = last.match(/^next-part: (.*)$/)?.[1];
     lines.push(...answered);
-    if (!part) return { named, status: answer.status, output: [...lines, last.replace(/^finished: /, "")].join("\n"), last };
+    if (!part) return { named, status: answer.status, output: [...lines, last.replace(/^(finished|stopped): /, "")].join("\n"), last };
     if (askTwice) {
       const again = await path.installStep.command(["update", "--to", newVersion]);
       assert.equal(again.status, 0);
@@ -632,4 +632,15 @@ test("what the command prints holds one line for the start and one for the end o
   ]);
   assert.equal(lines.at(-1), `The update from version ${previousVersion} to version ${newVersion} is completed.`);
   for (const marker of [markers.title, markers.notes, password]) assert.ok(!result.output.includes(marker), `Expected no ${marker}`);
+});
+
+test("asked by a caller, an update that the command stops with the update not finished ends with a line that starts with stopped:, the reason after it, so that the caller reads that the update command stopped it", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+
+  const result = await runCommand(["update", "--to", newVersion, "--part", "stop", "--result", "succeeded"], {
+    environment: { OPENSKYFRAME_DATA_DIR: directory },
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(lastLine(result.output), "stopped: No update is under way to take the result of the part stop. Nothing was changed.");
 });
