@@ -26,4 +26,8 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=release-tree /release /app
 WORKDIR /app
 USER node
+# The image's health check is the health command, which reads the same settings as the server and asks its listener
+# for the health reply: healthy only when the server answers and is working. While the server starts, it is asked
+# every second; the limit is longer than the five seconds the command waits for an answer.
+HEALTHCHECK --start-period=60s --start-interval=1s --interval=30s --timeout=10s --retries=3 CMD ["node", "src/command.ts", "health", "--wait", "5"]
 CMD ["node", "src/server.ts"]
