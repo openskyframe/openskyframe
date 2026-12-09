@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import { pathToFileURL } from "node:url";
 import { openAdministration } from "./administration.ts";
+import { systemBackupScheduleTimer } from "./backup-schedule.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 
 interface ServerOptions {
@@ -62,7 +63,9 @@ export async function startAdministrationServer(options: ServerOptions) {
       throw new Error("Set OPENSKYFRAME_ORIGIN to the HTTPS address that browsers use to reach this server.");
     }
     const origin = parsed.origin;
-    const application = openAdministration({ directory: options.directory, origin, buildIdentity: options.buildIdentity });
+    const application = openAdministration({
+      directory: options.directory, origin, buildIdentity: options.buildIdentity, backupScheduleTimer: systemBackupScheduleTimer,
+    });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
       if (request.headers.host?.toLowerCase() !== parsed.host || !request.url?.startsWith("/") || request.url.startsWith("//")) {

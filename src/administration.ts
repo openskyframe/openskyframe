@@ -1,4 +1,6 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
@@ -19,7 +21,10 @@ import {
 } from "./event-editor.ts";
 import { backupPaths, backupsSection, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
 import { backupPublicKey, generateRecoveryKey } from "./backup-archive.ts";
-import { backUp, defaultBackupDestination, keyFingerprint } from "./backups.ts";
+import { startBackupScheduler, type BackupScheduleTimer } from "./backup-schedule.ts";
+import {
+  backUp, defaultBackupDestination, keyFingerprint, removeArchivesBeyondKept, runRecordsKeptFor, type BackupKind,
+} from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { lockDataDirectory } from "./directory-lock.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
@@ -207,10 +212,16 @@ interface AdministrationOptions {
   directory: string;
   origin: string;
   /**
-   * The clock that the limit on wrong passwords at a wall display runs on, in milliseconds. A test drives it.
-   * Sessions, receipts and the calendar read the system clock.
+   * The clock, in milliseconds, that the limit on wrong passwords at a wall display and the backup scheduler run on,
+   * and that backup runs are recorded by. A test drives it. Sessions, receipts and the calendar read the system clock.
    */
   now?: () => number;
+  /**
+   * Runs the backup scheduler's checks. The server brings the system timer; a test that drives the scheduler brings
+   * its own, and runs each check when it chooses. Without one no scheduled backup runs, so a test that opens a
+   * household with backups set up has no backup written behind its back.
+   */
+  backupScheduleTimer?: BackupScheduleTimer;
   /**
    * The work scrypt does for the administrator password. A hash is only ever checked at the cost it was made
    * with, so this is for a test's own household, which then spends its time on what it tests.
@@ -237,7 +248,7 @@ interface AdministrationOptions {
 
 export function openAdministration({
   directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
-  buildIdentity, credentials = [],
+  buildIdentity, credentials = [], backupScheduleTimer,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   const releaseDataDirectory = lockDataDirectory(directory);
@@ -287,9 +298,41 @@ export function openAdministration({
    */
   const shownRecoveryKeys = new Map<string, string>();
   let backupRunning = false;
+  let closed = false;
+
+  /** Runs one backup of the kind given, unless a backup is being written now. */
+  async function runBackup(kind: BackupKind) {
+    if (backupRunning) return undefined;
+    backupRunning = true;
+    try {
+      return await backUp({ source: store, directory, destination: backupDestination, kind, credentials: backupCredentials, now });
+    } finally {
+      backupRunning = false;
+    }
+  }
+
+  /**
+   * Runs a scheduled backup. Retention follows a successful one and only that; the records of runs older than ninety
+   * days are pruned after either outcome.
+   */
+  async function runScheduledBackup() {
+    const run = await runBackup("scheduled");
+    if (!run || closed) return;
+    if (run.outcome === "succeeded") await removeArchivesBeyondKept(store.backups, backupDestination);
+    store.backups.pruneRuns(now() - runRecordsKeptFor);
+  }
+
+  const scheduler = backupScheduleTimer && startBackupScheduler({ source: store, now, timer: backupScheduleTimer, runScheduledBackup });
 
   function backupsState() {
-    return { keyFingerprint: store.backups.publicKey()?.fingerprint, archives: store.backups.archives(), latestRun: store.backups.latestRun() };
+    // The archives listed are those of successful runs still in the destination: retention removes the others.
+    const recorded = store.backups.archives();
+    return {
+      keyFingerprint: store.backups.publicKey()?.fingerprint,
+      archives: recorded.filter((archive) => existsSync(join(backupDestination, archive.name))),
+      lastSucceededAt: recorded[0]?.madeAt,
+      latestRun: store.backups.latestRun(),
+    };
   }
 
   function administrationPage(
@@ -343,14 +386,8 @@ export function openAdministration({
 
   /** Writes a backup archive now, on the administrator's request, and shows the Backups section with the outcome. */
   async function backUpNow(household: { timezone: string }) {
-    if (backupRunning) return administrationPage(household, { error: "A backup is being written now. Try again when it has finished." }, 409);
-    backupRunning = true;
-    let run;
-    try {
-      run = await backUp({ source: store, directory, destination: backupDestination, kind: "on-demand", credentials: backupCredentials });
-    } finally {
-      backupRunning = false;
-    }
+    const run = await runBackup("on-demand");
+    if (!run) return administrationPage(household, { error: "A backup is being written now. Try again when it has finished." }, 409);
     if (run.outcome === "succeeded") return redirect("/admin?backup=made");
     return administrationPage(household, {}, run.reason === "not-set-up" ? 409 : 500);
   }
@@ -1185,6 +1222,8 @@ export function openAdministration({
       return html(adminPage("Page unavailable", ""), 404);
     },
     close() {
+      closed = true;
+      scheduler?.stop();
       store.close();
       releaseDataDirectory();
     },

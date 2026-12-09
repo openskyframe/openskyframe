@@ -15,6 +15,8 @@ export interface BackupsState {
   /** The fingerprint of the backup public key, or nothing when backups are not set up. */
   keyFingerprint?: string;
   archives: readonly BackupArchiveRecord[];
+  /** When the last successful backup was written, of any kind, if one has been. */
+  lastSucceededAt?: number;
   latestRun?: BackupRunRecord;
 }
 
@@ -62,6 +64,7 @@ export function backupsSection(state: BackupsState, timezone: string, notice?: "
     ${shownNotice}
     ${failure}
     <p>Backups are set up. Recovery key fingerprint: <code>${escapeHtml(state.keyFingerprint)}</code></p>
+    ${state.lastSucceededAt === undefined ? "" : `<p class="last-backup">The last successful backup was written at ${time(state.lastSucceededAt, timezone)}.</p>`}
     <form method="post" action="${backupPaths.backUpNow}">
       <button type="submit">Back up now</button>
     </form>

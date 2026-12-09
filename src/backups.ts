@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applicationVersion } from "./application-version.ts";
 import { UnverifiedBackupArchive, writeBackupArchive } from "./backup-archive.ts";
@@ -40,6 +40,12 @@ export const backupTables: readonly TableDeclaration[] = [
   { table: "backup_runs", holds: "no-secret" },
   { table: "backup_manifest", holds: "no-secret" },
 ];
+
+/** How many archives of successful runs retention keeps: scheduled ones, and on-demand and pre-update ones counted apart. */
+export const archivesKept = { scheduled: 7, others: 3 } as const;
+
+/** How long the record of a backup run is kept, in milliseconds: ninety days. */
+export const runRecordsKeptFor = 90 * 24 * 60 * 60 * 1000;
 
 /** The default backup destination: a directory inside the data directory. */
 export function defaultBackupDestination(directory: string) {
@@ -90,6 +96,24 @@ export function prepareBackups(database: DatabaseSync) {
     SELECT kind, started_at, ended_at, outcome, failure_reason FROM backup_runs
     WHERE outcome <> 'running' ORDER BY ended_at DESC, id DESC LIMIT 1
   `);
+  const latestScheduled = database.prepare(`
+    SELECT kind, started_at, ended_at, outcome, failure_reason FROM backup_runs
+    WHERE outcome <> 'running' AND kind = 'scheduled' ORDER BY started_at DESC, id DESC LIMIT 1
+  `);
+  // Each successful run's place among those of its group, newest first: scheduled ones, and the others counted apart.
+  const placed = `
+    SELECT id, archive_name, ROW_NUMBER() OVER (PARTITION BY kind = 'scheduled' ORDER BY ended_at DESC, id DESC) AS place,
+      CASE WHEN kind = 'scheduled' THEN ${archivesKept.scheduled} ELSE ${archivesKept.others} END AS kept
+    FROM backup_runs WHERE outcome = 'succeeded'
+  `;
+  const beyondKept = database.prepare(`SELECT archive_name FROM (${placed}) WHERE place > kept ORDER BY id`);
+  const prune = database.prepare(`
+    DELETE FROM backup_runs WHERE ended_at < ? AND id NOT IN (SELECT id FROM (${placed}) WHERE place <= kept)
+  `);
+  const toRecord = (row: Record<string, unknown>): BackupRunRecord => ({
+    kind: row.kind as BackupKind, startedAt: Number(row.started_at), endedAt: Number(row.ended_at),
+    outcome: row.outcome as BackupRunRecord["outcome"], failureReason: (row.failure_reason ?? undefined) as BackupFailureReason | undefined,
+  });
 
   return {
     /** The backup public key archives are encrypted to, with its fingerprint, or nothing when backups are not set up. */
@@ -128,13 +152,39 @@ export function prepareBackups(database: DatabaseSync) {
     /** The most recent run, if any has been recorded. */
     latestRun(): BackupRunRecord | undefined {
       const row = latest.get();
-      if (!row) return undefined;
-      return {
-        kind: row.kind as BackupKind, startedAt: Number(row.started_at), endedAt: Number(row.ended_at),
-        outcome: row.outcome as BackupRunRecord["outcome"], failureReason: (row.failure_reason ?? undefined) as BackupFailureReason | undefined,
-      };
+      return row ? toRecord(row) : undefined;
+    },
+    /** The scheduled run started most recently, of those that have ended. */
+    latestScheduledRun(): BackupRunRecord | undefined {
+      const row = latestScheduled.get();
+      return row ? toRecord(row) : undefined;
+    },
+    /**
+     * The names of the archives of successful runs beyond those retention keeps: the seven most recent scheduled ones
+     * and, counted apart, the three most recent on-demand and pre-update ones.
+     */
+    archivesBeyondKept() {
+      return beyondKept.all().map((row) => String(row.archive_name));
+    },
+    /**
+     * Removes the records of runs that ended before the moment given, except those of the archives retention keeps,
+     * which stay recorded so that the server still knows it wrote them.
+     */
+    pruneRuns(endedBefore: number) {
+      prune.run(endedBefore);
     },
   };
+}
+
+/**
+ * Retention, which applies after a successful scheduled backup and only then: removes from the destination the
+ * archives of successful runs beyond those kept. It removes only files the server recorded writing, by the names it
+ * recorded, and leaves every other file in the destination where it is.
+ */
+export async function removeArchivesBeyondKept(backups: ReturnType<typeof prepareBackups>, destination: string) {
+  for (const name of backups.archivesBeyondKept()) {
+    if (basename(name) === name) await rm(join(destination, name), { force: true });
+  }
 }
 
 /** What a backup run needs of the household store. */

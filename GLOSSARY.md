@@ -122,6 +122,14 @@ _Avoid_: Backup password, passphrase, encryption key
 The directory, on the server or on a mounted drive or share, where **Backup archives** are written.
 _Avoid_: Backup location, target
 
+**Scheduled backup**
+The **Backup archive** the server writes by itself once for each date in the **Household timezone**.
+_Avoid_: Nightly job, automatic backup
+
+**Catch-up backup**
+The single **Scheduled backup** the server runs at start when it was off at the scheduled time.
+_Avoid_: Missed backup
+
 **Pre-update backup**
 The **Backup archive** that must be written successfully before an update changes anything.
 _Avoid_: Safety backup
