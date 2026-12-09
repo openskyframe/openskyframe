@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openAdministration } from "../src/administration.ts";
+import { householdMigrations, migrateHouseholdDatabase, supportedSchemaVersion } from "../src/household-migrations.ts";
 
 /** Where the household database is recorded: its schema after every migration, and a database at each past schema version. */
 export const recordedDatabases = new URL("./recorded/databases/", import.meta.url);
@@ -63,4 +64,59 @@ export function databaseDump(database: DatabaseSync) {
       `INSERT INTO ${name} (${columns.join(", ")}) VALUES (${columns.map((column) => literal(row[column])).join(", ")});`);
   });
   return [...header, "", ...created.map(({ sql }) => `${sql};\n`), ...rows].join("\n").trimEnd() + "\n";
+}
+
+/**
+ * What the recording at each schema version from 11 holds beyond the recording before it, brought forward by that
+ * version's migration: the sentences that say so, which open the recording, and the rows that give the migration's
+ * tables something to carry forward. A new migration adds its entry here, and the recording command writes it once.
+ */
+const versionRecordings: Record<number, { says: string; rows: string }> = {
+  11: {
+    says: "11 (shared lists), with two lists: Groceries, whose items in the manual order are Milk, Eggs, which is checked, and\n"
+      + "-- Bread, and Packing, which has no items.",
+    rows: `
+      INSERT INTO shared_lists (id, name, revision) VALUES
+        ('4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Groceries', '8c2d4e6f-1a3b-4c5d-8e7f-9a0b1c2d3e4f'),
+        ('b5c6d7e8-9f0a-4b1c-8d2e-3f4a5b6c7d8e', 'Packing', 'e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b');
+      INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES
+        ('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Milk', 1, NULL),
+        ('1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Eggs', 2, 1796000800000),
+        ('2c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Bread', 3, NULL);
+    `,
+  },
+};
+
+/** A recorded database without the comment that says what it is: the statements that write it. */
+export function recordedStatements(recording: string) {
+  return recording.replace(/^(?:--.*\n)+/, "");
+}
+
+/**
+ * The recording of a database at a schema version from 11: the recording at the version before, brought forward by
+ * the migration to this one, with the rows `versionRecordings` gives it.
+ */
+export function versionRecording(version: number) {
+  const recording = versionRecordings[version];
+  if (!recording) throw new Error(`Say in versionRecordings what the recording at schema version ${version} holds.`);
+  const database = new DatabaseSync(":memory:");
+  try {
+    database.exec(recordedStatements(recordedDatabase(`schema-version-${version - 1}`)));
+    migrateHouseholdDatabase(database, householdMigrations.slice(0, version));
+    database.exec(recording.rows);
+    return `-- A household database at schema version ${version}: the recorded database at schema version ${version - 1}, brought forward by migration\n`
+      + `-- ${recording.says} Recorded once, and never recorded again: every later migration is tried on it.\n`
+      + databaseDump(database);
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Writes the recording at the current schema version when there is none. A recording that is there is never written
+ * again: a migration that has been merged never changes, and every later one is tried on what was recorded.
+ */
+export function writeVersionRecording(version = supportedSchemaVersion()) {
+  const file = new URL(`schema-version-${version}.sql`, recordedDatabases);
+  if (!existsSync(file)) writeFileSync(file, versionRecording(version));
 }

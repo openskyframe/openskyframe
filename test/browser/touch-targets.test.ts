@@ -53,6 +53,19 @@ async function assertEveryControlIsTouchSized(page: Page, screen: string) {
   assert.deepEqual(tooSmall, [], `Expected every control at least ${minimumTarget} x ${minimumTarget} CSS px`);
 }
 
+// Every control showing on the page has an accessible name that no other control showing there has.
+async function assertDistinctNames(page: Page, screen: string) {
+  const names = await page.evaluate(() => {
+    const pressable = "a[href], button, summary, select, textarea, input:not([type=hidden]), [role=button], [role=link]";
+    return [...document.querySelectorAll<HTMLElement>(pressable)].filter((element) => element.checkVisibility()).map((element) => {
+      const label = "labels" in element ? (element as HTMLInputElement).labels?.[0] : undefined;
+      return (element.getAttribute("aria-label") ?? label?.firstChild?.textContent ?? element.textContent ?? "").replace(/\s+/g, " ").trim();
+    });
+  });
+  assert.ok(names.every(Boolean), `${screen}: expected every control to have a name, got ${JSON.stringify(names)}`);
+  assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), [], `${screen}: expected distinct names, got ${JSON.stringify(names)}`);
+}
+
 async function assertKeyboardFocusIsVisible(control: Locator) {
   await control.focus();
   const focus = await control.evaluate((element) => {
@@ -149,6 +162,10 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
   assert.equal(await notes.isVisible(), false);
   await assertEveryControlIsTouchSized(wall, "month view");
+  // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it.
+  const barControls = await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link").all();
+  assert.ok(barControls.length > 0, "Expected the navigation bar's controls on the month view");
+  for (const control of barControls) assertTouchSized(await target(control));
   // The month's name takes the 36-48 px size; event text is at least 16 px and weekday headings at least 14 px.
   await assertReadableAndStill(wall, "month view", { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 });
   await assertKeyboardFocusIsVisible(eventLink);
@@ -259,6 +276,24 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("heading", { name: "Chess club" }).waitFor();
   await back.press("Enter");
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+
+  // Lists, from the navigation bar: the index with no list, the index with one, and the list's page with an item.
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Lists" }).click();
+  await wall.getByText("The household has no lists yet.").waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "lists index without lists");
+  await wall.getByLabel("List name").fill("Groceries");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+  await wall.getByLabel("Item", { exact: true }).fill("Milk");
+  await wall.getByRole("button", { name: "Add item" }).click();
+  await wall.getByRole("listitem").filter({ hasText: "Milk" }).waitFor();
+  assert.equal(await wall.getByLabel("Item", { exact: true }).inputValue(), "");
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "list page");
+  await wall.getByRole("link", { name: "All lists" }).click();
+  await wall.getByRole("link", { name: "Groceries 1 unchecked item" }).waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "lists index");
+  await wall.goto(june);
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 
   await display.setOffline(true);

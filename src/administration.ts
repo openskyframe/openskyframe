@@ -10,9 +10,9 @@ import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply
 import {
   changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
-  wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
+  wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath, listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
 } from "./browser/wall-addresses.ts";
-import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
   occurrenceFields, readEventFields, readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, staleDeletionMessage,
@@ -50,10 +50,22 @@ import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
 import { restoredPaths, restoredSection } from "./restore-view.ts";
+import { firstUnusedPaletteKey, profilesPaths } from "./household-profiles.ts";
+import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPage, type ProfileDraft } from "./profiles-view.ts";
 import { systemClock } from "./system-clock.ts";
+import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
+import {
+  calendarPageRevision, isNavigationPosition, navigationPositionField, wallLayoutPaths, wallLayoutSection, wallRegions,
+} from "./wall-layout.ts";
+import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
+import {
+  invalidListRequestMessage, itemConflictMessage, listConflictMessage, listPage, listRefusalMessage, listsDestination, listsIndexPage,
+  missingListPage, type ListDraft,
+} from "./lists-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
+  wallListsPath, wallListPath,
 ]);
 
 const headers = {
@@ -270,12 +282,19 @@ interface AdministrationOptions {
   log?: OperationalLog;
   /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
   diagnosticsSections?: readonly DiagnosticsSectionSource[];
+  /**
+   * The navigation destinations registered beside the calendar's own, one for each other component's main screen. A
+   * test brings its own to stand in for the components'.
+   */
+  navigationDestinations?: readonly NavigationDestination[];
+  /** The widget types the regions are rendered with: the registered ones. A test brings its own to stand in for a component's. */
+  widgetTypes?: readonly WidgetType[];
 }
 
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [],
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination], widgetTypes = registeredWidgetTypes,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -379,7 +398,9 @@ export function openAdministration({
 
   function administrationPage(
     household: { timezone: string },
-    { backupNotice, ...options }: { error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice } = {},
+    { backupNotice, layoutSaved = false, ...options }: {
+      error?: string; approved?: boolean; calendarSaved?: boolean; layoutSaved?: boolean; backupNotice?: BackupNotice;
+    } = {},
     status = 200,
   ) {
     const backups = backupsState();
@@ -390,6 +411,7 @@ export function openAdministration({
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
       restored: restoredSection(store.restored.latest(), household.timezone),
+      wallLayout: wallLayoutSection(store.wallLayout.read(), layoutSaved),
     }), status);
   }
 
@@ -1155,6 +1177,49 @@ export function openAdministration({
     return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
   }, editWallOccurrence, editWallSeries, { makesSeries: true });
 
+  function displayAccessRequired() {
+    return wallHtml(adminPage("Display access required",
+      `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
+  }
+
+  /**
+   * The lists pages and their changes, for a household that is claimed and a wall display that was paired when the
+   * request arrived. Each reads or changes the lists in a transaction that finds the display paired first.
+   */
+  async function manageLists(request: Request, url: URL, display: string) {
+    const path = url.pathname;
+    const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
+    const aboutOneList = path === wallListPath || path === wallListItemsPath;
+    const listId = !aboutOneList ? undefined : (form ? form.get(listFormFields.list) : url.searchParams.get(listParameter)) ?? "";
+    const view = store.readWallLists(display, listId);
+    if (!view) return form ? displayAccessRequired() : redirect(wallPairingPath);
+    const navigation = navigationBar(navigationDestinations, listsDestination.name, view.layout.navigation);
+    const { lists, list } = view;
+    if (aboutOneList && !list) return wallHtml(missingListPage(), 404);
+    const page = (draft: ListDraft, error?: string) =>
+      list ? listPage(list, navigation, { draft, error }) : listsIndexPage(lists, navigation, { draft, error });
+    if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
+
+    const typed = form.get(list ? listFormFields.text : listFormFields.name) ?? "";
+    const requestId = form.get(listFormFields.requestId) ?? "";
+    // A refused draft is shown again as typed. Its request identifier is kept, as nothing was stored under it,
+    // unless it is not one or something else was stored under it.
+    const refused = (error: string, status: number, sameRequest = true) =>
+      wallHtml(page({ requestId: sameRequest && isEventRequestId(requestId) ? requestId : randomUUID(), typed }, error), status);
+    if (!isEventRequestId(requestId)) return refused(invalidListRequestMessage, 400);
+    const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId, typed }, error) });
+    if (paused) return paused;
+    const result = list ? store.addWallListItem(display, list.id, requestId, typed) : store.createWallList(display, requestId, typed);
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "missing": return wallHtml(missingListPage(), 404);
+      case "refused": return refused(listRefusalMessage(result.refusal), 400);
+      case "conflict": return refused(list ? itemConflictMessage : listConflictMessage, 409, false);
+      case "created": return redirect(wallListUrl(requestId));
+      case "added": return redirect(wallListUrl(list?.id ?? ""));
+    }
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -1186,7 +1251,9 @@ export function openAdministration({
       : undefined;
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler) {
+    const aboutLists = (request.method === "GET" && (path === wallListsPath || path === wallListPath))
+      || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath));
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -1195,9 +1262,9 @@ export function openAdministration({
         }
         if (household && display && !store.displays.pendingCode(display)
           && request.method === "GET" && !refreshingSnapshot) return redirect(wallPairingPath);
-        return wallHtml(adminPage("Display access required",
-          `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
+        return displayAccessRequired();
       }
+      if (aboutLists) return manageLists(request, url, display);
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       // The clock is read once for the request: the month it shows, the date it marks as today and the revision
@@ -1210,7 +1277,11 @@ export function openAdministration({
       if (!view) {
         return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
       }
-      const { calendar } = view;
+      const { calendar, layout } = view;
+      // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
+      const regions = wallRegions(layout, widgetTypes, {
+        householdTimezone: household.timezone, now: refreshedAt, canEdit: calendar.canEdit, returnTo: wallCalendarUrl(period.firstDate.slice(0, 7)),
+      }, log);
       if (refreshingSnapshot) {
         // A page about an entire series says so, and is told about the series: the occurrence it was reached from
         // may be gone. Every other page about a series is told about its occurrence.
@@ -1228,7 +1299,7 @@ export function openAdministration({
         const reply: SnapshotReply = {
           version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-          revision: calendarRevision, eventState,
+          revision: calendarPageRevision(calendarRevision, layout, regions), eventState,
         };
         return Response.json(reply, { headers });
       }
@@ -1237,7 +1308,9 @@ export function openAdministration({
       const matches = receipt?.display === display;
       if (matches) eventReceipts.delete(token);
       const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
-      return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
+      return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt, {
+        layout, regions, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation),
+      }));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
@@ -1280,6 +1353,43 @@ export function openAdministration({
     return redirect("/admin");
   }
 
+  function showProfiles(options: { draft?: ProfileDraft; error?: string } = {}, status = 200) {
+    const profiles = store.profiles.list();
+    return html(profilesPage(profiles, { offered: firstUnusedPaletteKey(profiles), ...options }), status);
+  }
+
+  /**
+   * The profiles page, the edit form of one profile, and the posts that add a profile and change one. Every request
+   * needs the administrator session and is refused without one as calendar settings are.
+   */
+  async function manageProfiles(request: Request, url: URL) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    if (request.method === "GET" && url.pathname === profilesPaths.page) return showProfiles();
+    if (request.method === "GET") {
+      const profile = store.profiles.find(url.searchParams.get("profile") ?? "");
+      return profile ? html(profileEditPage(profile)) : html(missingProfilePage(), 404);
+    }
+    const form = new URLSearchParams(await request.text());
+    const draft = { name: form.get("name") ?? "", colour: form.get("colour") ?? "" };
+    if (url.pathname === profilesPaths.page) {
+      const paused = refusedWhilePaused({ page: (error) => profilesPage(store.profiles.list(), { offered: firstUnusedPaletteKey(store.profiles.list()), draft, error }) });
+      if (paused) return paused;
+      const added = store.profiles.add(draft.name, draft.colour);
+      if (added.status === "refused") return showProfiles({ draft, error: profileRefusalMessage(added.refusal) }, 400);
+      return redirect(profilesPaths.page);
+    }
+    const id = form.get("profile") ?? "";
+    const profile = store.profiles.find(id);
+    if (!profile) return html(missingProfilePage(), 404);
+    const paused = refusedWhilePaused({ page: (error) => profileEditPage(profile, { draft, error }) });
+    if (paused) return paused;
+    const changed = store.profiles.change(id, draft.name, draft.colour);
+    if (changed.status === "missing") return html(missingProfilePage(), 404);
+    if (changed.status === "refused") return html(profileEditPage(profile, { draft, error: profileRefusalMessage(changed.refusal) }), 400);
+    return redirect(profilesPaths.page);
+  }
+
   async function updateCalendarSettings(request: Request) {
     const form = new URLSearchParams(await request.text());
     const household = store.household();
@@ -1293,6 +1403,21 @@ export function openAdministration({
     if (paused) return paused;
     store.nativeCalendar.saveSettings({ visibility, wallEditing: wallEditing === "on" });
     return redirect("/admin?calendar=saved");
+  }
+
+  /** Moves the navigation bar of every paired wall display to the top or the bottom. */
+  async function moveNavigationBar(request: Request) {
+    const form = new URLSearchParams(await request.text());
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const position = form.get(navigationPositionField);
+    if (!isNavigationPosition(position)) {
+      return administrationPage(household, { error: "Choose top or bottom for the navigation bar." }, 400);
+    }
+    const paused = refusedWhilePaused({ administration: household });
+    if (paused) return paused;
+    store.wallLayout.moveNavigationBar(position);
+    return redirect("/admin?layout=saved");
   }
 
   /**
@@ -1327,6 +1452,10 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
+      if (request.method === "POST" && url.pathname === wallLayoutPaths.navigation) return moveNavigationBar(request);
+      if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
+        return manageProfiles(request, url);
+      }
       if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
         return manageDisplay(request, url.pathname);
       }
@@ -1371,6 +1500,7 @@ export function openAdministration({
           ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
+            layoutSaved: url.searchParams.get("layout") === "saved",
             backupNotice,
           })
           : redirect("/sign-in");

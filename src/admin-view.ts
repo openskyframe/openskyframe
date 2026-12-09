@@ -2,12 +2,11 @@ import { applicationVersion } from "./application-version.ts";
 import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
-import { pageDocument } from "./page-shell.ts";
+import { profilesPaths } from "./household-profiles.ts";
+import { escapeHtml, pageDocument } from "./page-shell.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
 
-export function escapeHtml(value: string) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-}
+export { escapeHtml };
 
 /** A moment as administration shows it, in the household timezone. */
 export function time(at: number, timezone: string) {
@@ -57,9 +56,11 @@ export function householdPage(
   timezone: string,
   displays: number[],
   calendar: CalendarSettings,
-  { error, approved, calendarSaved, backups = "", backupFailure = "", updates = "", restored = "", version = applicationVersion }: {
+  {
+    error, approved, calendarSaved, backups = "", backupFailure = "", updates = "", restored = "", wallLayout = "", version = applicationVersion,
+  }: {
     error?: string; approved?: boolean; calendarSaved?: boolean; backups?: string; backupFailure?: string; updates?: string; restored?: string;
-    version?: string;
+    wallLayout?: string; version?: string;
   } = {},
 ) {
   return adminPage("Household administration", `
@@ -93,8 +94,10 @@ export function householdPage(
           <button type="submit" aria-label="Revoke wall display ${id}">Revoke</button>
         </form>
       </li>`).join("")}</ul>` : ""}
+    ${wallLayout}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
+    <p><a href="${profilesPaths.page}">Household profiles</a></p>
     <p><a href="${diagnosticsPaths.page}">Diagnostics</a></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }

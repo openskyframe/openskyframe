@@ -7,8 +7,8 @@ import { wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
-import { wallScript } from "./wall-view.ts";
+import { wallFramePage, type WallFrame } from "./wall-frame.ts";
+import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
 
 // What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
 const receipts = {
@@ -117,22 +117,14 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }
 
-function calendarDocument(title: string, content: string, script: string, { guardLiveView = false, styles }: { guardLiveView?: boolean; styles?: string } = {}) {
-  return pageDocument({
-    title, layout: "wall-calendar", styles,
-    head: guardLiveView ? revealedWithoutScripts("page") : "",
-    body: `
-  <main${guardLiveView ? " hidden" : ""}>${content}</main>
-  ${script}
-`,
-  });
-}
-
+/** The month view in the wall frame, arranged as the layout says, with the navigation bar and the regions given. */
 export function monthPage(
-  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
+  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt: EventReceiptKind | undefined,
+  { layout, navigation, regions }: { layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>> },
 ) {
   const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
-  return calendarDocument(title, `
+  const revision = calendarPageRevision(calendarRevision, layout, regions);
+  return wallFramePage({ title, guardLiveView: true, navigation, regions, centre: `
     <header>
       <div>
         <h1>${title}</h1>
@@ -148,13 +140,12 @@ export function monthPage(
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${shownMonth}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
-    `<script>${wallScript}</script>`, { guardLiveView: true });
+    <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
 }
 
 /** The disconnected calendar page: it carries its script and the stylesheet whole, since it is shown when the server cannot be asked for either. */
 export function disconnectedMonthPage(script: string, styles: string) {
-  return calendarDocument("Connection lost", `
+  return wallFramePage({ title: "Connection lost", script, styles, centre: `
     <header>
       <div>
         <h1>Connection lost</h1>
@@ -163,6 +154,5 @@ export function disconnectedMonthPage(script: string, styles: string) {
       </div>
       <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
     </header>
-    <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>`,
-    `<script>${script}</script>`, { styles });
+    <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>` });
 }

@@ -264,6 +264,100 @@ function restoredHousehold(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 7: household profiles. Each holds the identity the server drew for it, its name, the key of its
+ * colour in the palette and its position in the household's order, which no two share. A household from before has
+ * none. The palette keys are stable wire names, written here as they are stored.
+ */
+function householdProfiles(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE household_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      colour TEXT NOT NULL CHECK (colour IN ('sky', 'teal', 'violet', 'rose', 'indigo', 'moss', 'clay', 'slate')),
+      position INTEGER NOT NULL UNIQUE
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 8: the integration secret store. Each secret is kept under its name, encrypted, in the column that
+ * says what it is: a live credential or a setting to keep, never both. The key it is encrypted under is not here.
+ */
+function integrationSecrets(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE integration_secrets (
+      name TEXT PRIMARY KEY,
+      live_credential TEXT,
+      setting_to_keep TEXT,
+      CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 9: the household's layout of the wall display, one record beside the household record. So far it
+ * holds the navigation bar's position, and the revision every stored change of the layout draws anew. A household
+ * from before has none stored, and is shown the default layout.
+ */
+function wallLayout(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_layout (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
+      revision TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 10: the regions of the household's layout. A region record for each of the four regions, on or off
+ * with its size, and the widget placements of each region in order, each with its type, its size and its type's
+ * options. A household with no region records is shown the default regions, which is how a household from before is
+ * shown them, with its navigation bar where it was.
+ */
+function wallLayoutRegions(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_layout_region (
+      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
+      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
+      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
+    ) STRICT;
+    CREATE TABLE wall_widget_placement (
+      region TEXT NOT NULL REFERENCES wall_layout_region (region),
+      position INTEGER NOT NULL CHECK (position >= 0),
+      type TEXT NOT NULL,
+      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
+      options TEXT NOT NULL,
+      PRIMARY KEY (region, position)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 11: the household's shared lists. Each list holds the identity it was created with, its name and the
+ * one revision that every change to it or to any of its items replaces. Each item belongs to one list, which takes
+ * its items with it when it is deleted, and holds its identity, its text, its place in the list's manual order and,
+ * when it is checked, the time it was checked. A household from before has no lists.
+ */
+function sharedLists(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE shared_lists (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      revision TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE shared_list_items (
+      id TEXT PRIMARY KEY,
+      list_id TEXT NOT NULL REFERENCES shared_lists (id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      checked_at INTEGER
+    ) STRICT;
+    CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -275,6 +369,11 @@ export const householdMigrations: readonly Migration[] = [
   { number: 4, name: "recovery key checks", change: recoveryKeyChecks },
   { number: 5, name: "backup destination confirmations", change: backupDestinationConfirmations },
   { number: 6, name: "restored household", change: restoredHousehold },
+  { number: 7, name: "household profiles", change: householdProfiles },
+  { number: 8, name: "integration secrets", change: integrationSecrets },
+  { number: 9, name: "wall layout", change: wallLayout },
+  { number: 10, name: "wall layout regions", change: wallLayoutRegions },
+  { number: 11, name: "shared lists", change: sharedLists },
 ];
 
 /**

@@ -470,3 +470,26 @@ test("on the disconnected calendar page the \"Try again\" link carries aria-disa
   // The link never takes the wall display anywhere by itself.
   assert.equal(navigated, 0);
 });
+
+test("the wall script contains the clock's behaviour, and on a page with the clock shows the server's household time on a wall display whose clock is hours out", async (t) => {
+  const { wallScript, monthPage } = await servedToWallDisplay(t);
+  assert.match(wallScript, /^function runWallClock\(/m);
+  // The month view's clock, as the server sends it, carries no time.
+  assert.match(monthPage, /<time class="clock-time" data-clock-time hidden><\/time>/);
+
+  const serverTime = Date.UTC(2027, 5, 10, 17, 5);
+  const time = { textContent: null, hidden: true };
+  const date = { textContent: "Thursday, June 10", dateTime: "2027-06-10" };
+  const clock = {
+    dataset: { clock: "America/Chicago" },
+    querySelector: (selector: string) => ({ "[data-clock-time]": time, "[data-clock-date]": date })[selector] ?? null,
+  };
+  const { timers } = openLiveWallPage(wallScript, {
+    elements: { "[data-refreshed-at]": { dataset: { refreshedAt: String(serverTime) } }, "[data-clock]": clock },
+    clock: { now: serverTime - 5 * 60 * 60 * 1000 + 123 },
+  });
+
+  assert.equal(time.hidden, false);
+  assert.equal(String(time.textContent).replace(/\s/g, " "), "12:05 PM");
+  assert.ok(timers.some(({ delay }) => delay === 60 * 1000), "Expected the clock to show the next minute when it begins");
+});

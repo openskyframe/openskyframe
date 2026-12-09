@@ -244,6 +244,19 @@ test("a snapshot reply with a different calendar is kept and the month view is h
   assert.equal(network.requests.length, 2);
 });
 
+test("a snapshot reply whose revision differs only because the navigation bar moved, with the calendar the same, reloads the address the month view is on", async () => {
+  const { display, network, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+
+  // The calendar is the one the page shows; only the revision, which covers the layout too, has changed.
+  network.requests[1].reply(200, snapshotReply(june, noon + 15_000, "revision-after-the-navigation-bar-moved"));
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+  assert.equal(moments[2].kept?.calendarHtml, june);
+});
+
 test("a failed snapshot request marks the display disconnected and sends it once to the disconnected calendar for its month", async () => {
   const { display, network, moments, moment } = await refreshedMonthView();
   display.clock.advance(15_000);
@@ -1583,7 +1596,7 @@ const everyView: { view: object; told: string[]; requests: string[] }[] = [
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
   {
-    view: { kind: "form", action: "Saving", month: "2027-06", event: "event-7", address: "/wall/events/edit" },
+    view: { kind: "form", action: "Saving", address: "/wall/events/edit", subject: { about: "event", month: "2027-06", event: "event-7" } },
     told: ["reveal", "show form", "show form"],
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
@@ -1702,7 +1715,7 @@ for (const [name, action, address] of [
   ["a delete confirmation", "Deleting", "/wall/events/delete"],
 ] as const) {
   test(`${name} that goes offline with no snapshot request in flight asks 3 seconds after the signal and 3 seconds after each failure, until a reply enables ${action.toLowerCase()}`, async () => {
-    const { clock, network, page } = await connectedLivePage({ kind: "form", action, month: "2027-06", event: "event-7", address });
+    const { clock, network, page } = await connectedLivePage({ kind: "form", action, address, subject: { about: "event", month: "2027-06", event: "event-7" } });
     const allowed = page.form.shown;
     assert.equal(allowed?.canSubmit, true);
     const connectionLost = {

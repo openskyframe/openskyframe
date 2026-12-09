@@ -166,10 +166,14 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
   return {
     kind: "form",
     action: form.dataset[hookDataKey(wallHooks.eventMutation)] ?? "",
-    month: form.elements[wallFormFields.month]?.value ?? "",
-    event: form.elements[wallFormFields.event]?.value,
-    occurrence: form.elements[wallFormFields.occurrence]?.value,
-    scope: form.elements[wallFormFields.scope]?.value,
+    // Every form this adapter finds is about an event of the calendar.
+    subject: {
+      about: "event",
+      month: form.elements[wallFormFields.month]?.value ?? "",
+      event: form.elements[wallFormFields.event]?.value,
+      occurrence: form.elements[wallFormFields.occurrence]?.value,
+      scope: form.elements[wallFormFields.scope]?.value,
+    },
     address: form.action,
     renderedError: error === null || error.hidden ? "" : error.textContent ?? "",
     show(state) {

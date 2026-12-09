@@ -40,6 +40,20 @@ export const wallHooks = {
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
 
+  // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
+  // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
+  region: "data-region",
+  regionSize: "data-region-size",
+  // A widget in a region: its value is the widget's type. Its units, a whole number, and the state it was rendered in.
+  widget: "data-widget",
+  widgetUnits: "data-widget-units",
+  widgetState: "data-widget-state",
+  // The clock widget: its value is the household timezone it shows. Inside it, the time, empty and hidden until the
+  // script shows it, and the date, which the server writes.
+  clock: "data-clock",
+  clockTime: "data-clock-time",
+  clockDate: "data-clock-date",
+
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
   detailsEvent: "data-event",
@@ -114,6 +128,18 @@ export const seriesFormFields = {
   // Hidden, in the form that the review page's Cancel sends: says that the post asks for the series form again,
   // holding the draft the post carries, and saves nothing. That form has no password field.
   back: "back",
+} as const;
+
+/**
+ * The form fields of the lists pages, which only the server reads so far: the list a form is about, hidden; the
+ * request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
+ * form store nothing more; a new list's name; and an item's text.
+ */
+export const listFormFields = {
+  list: "list",
+  requestId: "requestId",
+  name: "name",
+  text: "text",
 } as const;
 
 /** The selector that finds the element carrying a hook. */
