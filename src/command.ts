@@ -58,6 +58,8 @@ export interface CommandOptions {
    * own, with the migration that adds them, to stand in for a component that stores a credential.
    */
   credentials?: readonly TableDeclaration[];
+  /** The system's temporary directory, for a restore onto a data directory not there yet. A test brings its own. */
+  temporaryDirectory?: string;
 }
 
 export interface CommandResult {
@@ -302,7 +304,7 @@ const openArchive: Command = async (args, options) => {
  * until the whole archive has been checked.
  */
 const restoreCommand: Command = async (args, options) => {
-  const { environment = {}, migrations, credentials = [], log = noOperationalLog } = options;
+  const { environment = {}, migrations, credentials = [], log = noOperationalLog, temporaryDirectory } = options;
   if (givesRecoveryKey(args)) {
     log({ step: "restore", outcome: "refused", reason: "recovery-key-as-argument" });
     return recoveryKeyAsArgument;
@@ -317,7 +319,7 @@ const restoreCommand: Command = async (args, options) => {
   let restored;
   try {
     restored = await restoreHousehold({
-      directory, archive, replaceHousehold: flags.length === 1, migrations, credentials: [...credentialRegistry, ...credentials], log,
+      directory, archive, replaceHousehold: flags.length === 1, migrations, credentials: [...credentialRegistry, ...credentials], log, temporaryDirectory,
       askRecoveryKey: async () => {
         try {
           return (await readSecretLine("Recovery key: ", options)).trim() || undefined;

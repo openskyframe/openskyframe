@@ -115,6 +115,46 @@ export interface RestoreOptions {
   now?: () => number;
   /** Where each migration the archive's database receives writes its line. */
   log?: OperationalLog;
+  /**
+   * The system's temporary directory, where the archive is opened when there is no data directory yet. A test
+   * brings its own.
+   */
+  temporaryDirectory?: string;
+}
+
+/** The private temporary directory a restore opens an archive into when there is no data directory yet. */
+const temporaryDirectoryPrefix = "openskyframe-restore-";
+
+/**
+ * Whether a private temporary directory of a restore was left by one that was killed: it is this account's, and
+ * neither it nor anything in it was written within the hour, so that no restore is opening an archive into it now.
+ */
+function abandonedTemporaryDirectory(path: string) {
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isDirectory() || stat.uid !== process.getuid?.()) return false;
+    return [path, ...readdirSync(path).map((name) => join(path, name))].every(abandonedPartWrittenFile);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Removes from the system's temporary directory the private temporary directories that killed restores left, each
+ * holding an opened household database: those of this account last written more than an hour ago. A younger one may
+ * be another restore's, at work now.
+ */
+function removeAbandonedTemporaryDirectories(temporaryDirectory: string) {
+  let names: string[];
+  try {
+    names = readdirSync(temporaryDirectory);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const path = join(temporaryDirectory, name);
+    if (name.startsWith(temporaryDirectoryPrefix) && abandonedTemporaryDirectory(path)) rmSync(path, { recursive: true, force: true });
+  }
 }
 
 /** A household database a restore set aside, with the files SQLite keeps beside it. */
@@ -214,7 +254,8 @@ function readyRestoredDatabase(path: string, { migrations = householdMigrations,
  * taken for the restored database.
  */
 export async function restoreHousehold(options: RestoreOptions): Promise<Restore> {
-  const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now } = options;
+  const { directory, archive, askRecoveryKey, replaceHousehold, now = Date.now, temporaryDirectory: systemTemporary = tmpdir() } = options;
+  removeAbandonedTemporaryDirectories(systemTemporary);
   if (partWrittenFor(basename(archive)) !== undefined) return { outcome: "refused", why: "archive-part-written" };
   if (updateHeld(directory)) return { outcome: "refused", why: "update-unfinished" };
   const progress = updateInProgress(directory);
@@ -240,7 +281,7 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
     if (!recoveryKey) return { outcome: "refused", why: "no-recovery-key" };
 
     // Made owner-only, as the data directory is.
-    if (!existed) temporaryDirectory = mkdtempSync(join(tmpdir(), "openskyframe-restore-"));
+    if (!existed) temporaryDirectory = mkdtempSync(join(systemTemporary, temporaryDirectoryPrefix));
     const openedName = `restore-${randomBytes(8).toString("hex")}.sqlite3`;
     opened = join(temporaryDirectory ?? directory, openedName);
     try {

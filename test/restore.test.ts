@@ -504,6 +504,36 @@ test("with a wrong recovery key, a data directory that is not there, nor the dir
   assert.equal(statSync(databaseFile(directory)).mode & 0o777, 0o600);
 });
 
+test("a private temporary directory a killed restore left in the system temporary directory more than an hour ago is removed by the next restore, refused or not, one less than an hour old is left where it is, and the refused restore makes no data directory", async (t) => {
+  const original = await backedUpHousehold(t);
+  const temporary = privateDataDirectory(t);
+  const leftover = (name: string, old: boolean) => {
+    const path = join(temporary, name);
+    mkdirSync(path, { mode: 0o700 });
+    writeFileSync(join(path, "restore-0123456789abcdef.sqlite3"), "the opened household database", { mode: 0o600 });
+    if (old) for (const each of [join(path, "restore-0123456789abcdef.sqlite3"), path]) olderThanAnHour(each);
+    return path;
+  };
+  const abandoned = leftover("openskyframe-restore-abandoned", true);
+  const recent = leftover("openskyframe-restore-recent", false);
+  const someoneElses = leftover("another-program-abandoned", true);
+  const directory = join(privateDataDirectory(t), "not-there-yet");
+
+  const refused = await restore(directory, original.archive, generateRecoveryKey(), { temporaryDirectory: temporary });
+
+  assert.equal(refused.status, 1);
+  assert.equal(existsSync(directory), false, "The refused restore made the data directory");
+  assert.equal(existsSync(abandoned), false, "Expected the abandoned temporary directory to be removed");
+  assert.deepEqual(readdirSync(recent), ["restore-0123456789abcdef.sqlite3"]);
+  assert.deepEqual(readdirSync(someoneElses), ["restore-0123456789abcdef.sqlite3"]);
+  assert.deepEqual(readdirSync(temporary).sort(), ["another-program-abandoned", "openskyframe-restore-recent"]);
+
+  const restored = await restore(directory, original.archive, original.recoveryKey, { temporaryDirectory: temporary });
+
+  assert.equal(restored.status, 0, restored.output);
+  assert.deepEqual(readdirSync(temporary).sort(), ["another-program-abandoned", "openskyframe-restore-recent"]);
+});
+
 test("a household database that a server made in the data directory while the restore was opening the archive, the server stopped again, is refused without the flag and left as it was", async (t) => {
   const original = await backedUpHousehold(t);
   const directory = privateDataDirectory(t);
