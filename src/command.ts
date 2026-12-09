@@ -610,8 +610,8 @@ const updateCommand: Command = async (args, options) => {
   return { status: 1, output: [...answer.lines, stoppedPrefix + answer.stopped].join("\n") };
 };
 
-/** The command that shows the setup code, as an installer runs it on the server. */
-const setupCodeCommandLine = "node src/command.ts setup-code";
+/** The command that shows the setup code, as the installation's administrator runs it on the server. */
+const setupCodeCommandLine = (environment: Record<string, string | undefined>) => `${readServerSettings(environment).commandLine} setup-code`;
 
 function certificateLocations(environment: Record<string, string | undefined>) {
   const { directory, certPath, keyPath, certificateAuthorityDirectory } = readServerSettings(environment);
@@ -654,7 +654,7 @@ const setUpCertificatesCommand: Command = async (args, { environment = {} }) => 
   return {
     status: 0,
     output: [said, `The server certificate is ${locations.certPath} and its key ${locations.keyPath}.`, ...authorityFileLines(locations),
-      `Once the server has started, show the one-time setup code with: ${setupCodeCommandLine}`].join("\n"),
+      `Once the server has started, show the one-time setup code with: ${setupCodeCommandLine(environment)}`].join("\n"),
   };
 };
 

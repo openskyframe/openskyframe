@@ -5,6 +5,7 @@
 // administrator, so it is run against a new installation whose household is not claimed yet.
 //
 //   npm run install-check -- <address> --certificate-authority <file> --adapter container --compose-project <name>
+//   npm run install-check -- <address> --certificate-authority <file> --adapter service [--through <command>]
 //
 // It exits 0 when every flow passed, 1 with a line naming the step that failed, and 2 when it was not asked properly.
 import { execFile } from "node:child_process";
@@ -359,11 +360,54 @@ export function containerAdapter(project: string, service = "openskyframe", {
   };
 }
 
-const usage = "Usage: npm run install-check -- <address> --certificate-authority <file> --adapter container "
-  + "--compose-project <name> [--service <name>] [--restart service | engine], where <address> is the installation's HTTPS "
-  + "address. With --restart engine, the restart step restarts the container engine (sudo systemctl restart docker.service) "
+/** Runs a program with the arguments given, within the time given in milliseconds, and resolves with what it printed. */
+export type ProgramRunner = (program: string, args: string[], timeout: number) => Promise<string>;
+
+async function runAnyProgram(program: string, args: string[], timeout: number) {
+  try {
+    return (await runProgram(program, args, { timeout })).stdout;
+  } catch (error) {
+    const said = error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
+    throw new Error(`${[program, ...args].join(" ")} failed${said ? `: ${said.split("\n").at(-1)}` : ""}`);
+  }
+}
+
+/** The native server package's service unit. */
+const serviceUnit = "openskyframe.service";
+
+/**
+ * The service adapter: the native server package's own means, systemd and the package's `openskyframe` command, which
+ * runs the setup-code command as the service account. Each is run through the command given to reach the server, such
+ * as `ssh root@<address>` or `docker exec <container>`, or on this machine when none is given. Starting the unit
+ * resolves only once its own health check after start passes, so the adapter waits for nothing more.
+ */
+export function serviceAdapter(through: readonly string[], { run = runAnyProgram }: { run?: ProgramRunner } = {}): InstallationAdapter {
+  const onServer = (args: string[], timeout: number) => {
+    const [program, ...rest] = [...through, ...args];
+    return run(program, rest, timeout);
+  };
+  return {
+    async setupCode() {
+      return (await onServer(["openskyframe", "setup-code"], 60_000)).trim();
+    },
+    async restart() { await onServer(["systemctl", "restart", serviceUnit], 180_000); },
+    async stop() { await onServer(["systemctl", "stop", serviceUnit], 120_000); },
+    async start() { await onServer(["systemctl", "start", serviceUnit], 180_000); },
+  };
+}
+
+const usage = "Usage: npm run install-check -- <address> --certificate-authority <file> "
+  + "(--adapter container --compose-project <name> [--service <name>] [--restart service | engine] | --adapter service [--through <command>]), "
+  + "where <address> is the installation's HTTPS address and <command> reaches the server's shell, such as \"ssh root@192.168.50.20\". "
+  + "With --restart engine, the restart step restarts the container engine (sudo systemctl restart docker.service) "
   + "on the machine the check runs on, which must then be the server. "
   + "Run it against a new installation: it claims the first administrator.";
+
+/** The flags each adapter is asked for with. */
+const adapterFlags: Record<string, readonly string[]> = {
+  container: ["--compose-project", "--service", "--restart"],
+  service: ["--through"],
+};
 
 /** Reads the command's arguments, or nothing when it was not asked properly. */
 export function readInstallCheckArguments(args: readonly string[]) {
@@ -372,7 +416,7 @@ export function readInstallCheckArguments(args: readonly string[]) {
   const flags = new Map<string, string>();
   for (let index = 0; index < rest.length; index += 2) {
     const [flag, value] = [rest[index], rest[index + 1]];
-    if (!["--certificate-authority", "--adapter", "--compose-project", "--service", "--restart"].includes(flag) || flags.has(flag)) return undefined;
+    if (flags.has(flag)) return undefined;
     flags.set(flag, value);
   }
   let url;
@@ -382,12 +426,24 @@ export function readInstallCheckArguments(args: readonly string[]) {
     return undefined;
   }
   const certificateAuthority = flags.get("--certificate-authority");
-  const project = flags.get("--compose-project");
-  const restart = flags.get("--restart") ?? "service";
-  if (url.protocol !== "https:" || !certificateAuthority || flags.get("--adapter") !== "container" || !project) return undefined;
-  if (restart !== "service" && restart !== "engine") return undefined;
-  const restartEngine = restart === "engine" ? restartDockerEngine : undefined;
-  return { address: url.origin, certificateAuthority, adapter: containerAdapter(project, flags.get("--service"), { restartEngine }) };
+  const adapterName = flags.get("--adapter") ?? "";
+  const allowed = Object.hasOwn(adapterFlags, adapterName) ? adapterFlags[adapterName] : undefined;
+  if (url.protocol !== "https:" || !certificateAuthority || !allowed) return undefined;
+  if ([...flags.keys()].some((flag) => flag !== "--certificate-authority" && flag !== "--adapter" && !allowed.includes(flag))) return undefined;
+  let adapter;
+  if (adapterName === "container") {
+    const project = flags.get("--compose-project");
+    if (!project) return undefined;
+    const restart = flags.get("--restart") ?? "service";
+    if (restart !== "service" && restart !== "engine") return undefined;
+    const restartEngine = restart === "engine" ? restartDockerEngine : undefined;
+    adapter = containerAdapter(project, flags.get("--service"), { restartEngine });
+  } else {
+    const through = flags.get("--through")?.split(/\s+/).filter(Boolean) ?? [];
+    if (flags.has("--through") && through.length === 0) return undefined;
+    adapter = serviceAdapter(through);
+  }
+  return { address: url.origin, certificateAuthority, adapter };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

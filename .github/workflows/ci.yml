@@ -316,3 +316,60 @@ jobs:
       - name: Show the server's log
         if: always()
         run: if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
+
+  # The native server package (ADR-0017, #233), once per architecture, each on a native runner: the packages built
+  # from release trees of the checkout and the pinned Node, checked against its published checksum, and two test-only
+  # builds with an injected fault, versioned as test builds and never published; then installed in a Debian 13
+  # container whose init is systemd and checked from the runner, the install check with the service adapter included.
+  server-package:
+    name: server package (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Install what Firefox and the install check need from the operating system
+        timeout-minutes: 5
+        run: |
+          npx --no-install playwright-core install-deps firefox
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      - name: Build the server packages
+        timeout-minutes: 10
+        run: |
+          test/server-package/build-packages.sh "$RUNNER_TEMP/packages"
+          test "$(dpkg-deb --field "$RUNNER_TEMP"/packages/openskyframe_0.1.0~ci.1_*.deb Architecture)" = "${{ matrix.architecture }}"
+      - name: Install, set up, check, restart, update and remove the package under systemd
+        timeout-minutes: 25
+        run: timeout --signal=TERM --kill-after=10s 1440s test/server-package/check-in-systemd.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/server-package-check"

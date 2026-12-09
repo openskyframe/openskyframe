@@ -649,3 +649,14 @@ test("what the command prints holds one line for the start and one for the end o
   assert.equal(lines.at(-1), `The update from version ${previousVersion} to version ${newVersion} is completed.`);
   for (const marker of [markers.title, markers.notes, password]) assert.ok(!result.output.includes(marker), `Expected no ${marker}`);
 });
+
+test("asked by a caller, an update that the command stops with the update not finished ends with a line that starts with stopped:, the reason after it, so that the caller reads that the update command stopped it", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+
+  const result = await runCommand(["update", "--to", newVersion, "--part", "stop", "--result", "succeeded"], {
+    environment: { OPENSKYFRAME_DATA_DIR: directory },
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(lastLine(result.output), "stopped: No update is under way to take the result of the part stop. Nothing was changed.");
+});
