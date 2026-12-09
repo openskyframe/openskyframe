@@ -50,8 +50,9 @@ export function householdPage(
   timezone: string,
   displays: number[],
   calendar: CalendarSettings,
-  { error, approved, calendarSaved, backups = "", updates = "", restored = "", version = applicationVersion }: {
-    error?: string; approved?: boolean; calendarSaved?: boolean; backups?: string; updates?: string; restored?: string; version?: string;
+  { error, approved, calendarSaved, backups = "", backupFailure = "", updates = "", restored = "", version = applicationVersion }: {
+    error?: string; approved?: boolean; calendarSaved?: boolean; backups?: string; backupFailure?: string; updates?: string; restored?: string;
+    version?: string;
   } = {},
 ) {
   return adminPage("Household administration", `
@@ -59,6 +60,7 @@ export function householdPage(
     ${errorMessage(error)}
     ${restored}
     ${updates}
+    ${backupFailure}
     <h2>Native calendar</h2>
     ${calendarSaved ? '<p role="status">Calendar settings saved.</p>' : ""}
     <form method="post" action="/admin/calendar">

@@ -69,11 +69,27 @@ function destinationState({ path, configured, availability }: BackupsState["dest
     </form>`;
 }
 
+/** That the most recent backup run failed, when it did: when, and why. Nothing once a later run has succeeded. */
+function lastRunFailure(latestRun: BackupRunRecord | undefined, timezone: string) {
+  return latestRun?.outcome === "failed" && latestRun.failureReason
+    ? `<p class="error" role="alert">The last backup, at ${time(latestRun.endedAt, timezone)}, failed. ${escapeHtml(backupFailureReasons[latestRun.failureReason])}</p>`
+    : "";
+}
+
+/**
+ * The notice at the top of the administration page that the most recent backup run failed, until a later run
+ * succeeds. The Backups section says so too, beside what to do about it.
+ */
+export function backupFailureNotice(latestRun: BackupRunRecord | undefined, timezone: string) {
+  const failure = lastRunFailure(latestRun, timezone);
+  return failure && `
+    <h2>Backup failed</h2>
+    ${failure}`;
+}
+
 /** The Backups section of the administration page. */
 export function backupsSection(state: BackupsState, timezone: string, notice?: BackupNotice) {
-  const failure = state.latestRun?.outcome === "failed" && state.latestRun.failureReason
-    ? `<p class="error" role="alert">The last backup, at ${time(state.latestRun.endedAt, timezone)}, failed. ${escapeHtml(backupFailureReasons[state.latestRun.failureReason])}</p>`
-    : "";
+  const failure = lastRunFailure(state.latestRun, timezone);
   const shownNotice = notice === "set-up" ? '<p role="status">Backups are set up. New backup archives are encrypted to your recovery key.</p>'
     : notice === "made" ? '<p role="status">The backup archive was written.</p>'
     : notice === "destination-confirmed" ? '<p role="status">The backup destination is confirmed. Backups are written there from now on.</p>' : "";

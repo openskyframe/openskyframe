@@ -632,3 +632,72 @@ test("replacing the recovery key switches new archives to the new key, leaves th
     ([, name, fingerprint]) => [name, fingerprint]);
   assert.deepEqual(listed, [[later, secondFingerprint], [earlier, firstFingerprint]]);
 });
+
+/**
+ * A temporary copy of the household database such as a backup run that did not live to finish leaves in the data
+ * directory, before its credentials were removed: it holds a live credential, marked so that it can be searched for.
+ */
+function staleBackupCopy(directory: string) {
+  const marker = `MARKER-LIVE-CREDENTIAL-${randomUUID()}`;
+  const names = ["backup-copy-0123456789abcdef.sqlite3", "backup-copy-0123456789abcdef.sqlite3-journal"];
+  for (const name of names) writeFileSync(join(directory, name), `SQLite format 3\0${marker}`, { mode: 0o600 });
+  return { names, marker };
+}
+
+const holdsMarker = (directory: string, marker: string) =>
+  dataDirectoryFiles(directory).some((file) => readFileSync(file).toString("latin1").includes(marker));
+
+test("a temporary copy of the household database that a backup run left in the data directory when the server stopped mid-run, holding a live credential, is gone once the server has started", async (t) => {
+  const household = await recordedHousehold(t);
+  await setUpBackups(household);
+  household.close();
+  const stale = staleBackupCopy(household.directory);
+
+  household.restart();
+
+  for (const name of stale.names) assert.equal(existsSync(join(household.directory, name)), false, `${name} is still in the data directory`);
+  assert.equal(holdsMarker(household.directory, stale.marker), false);
+});
+
+test("a temporary copy of the household database left in the data directory while the server runs is gone once the next backup run has started, and that run succeeds", async (t) => {
+  const household = await recordedHousehold(t);
+  await setUpBackups(household);
+  const stale = staleBackupCopy(household.directory);
+
+  assert.equal((await household.post("/admin/backups", {}, household.admin)).status, 303);
+
+  for (const name of stale.names) assert.equal(existsSync(join(household.directory, name)), false, `${name} is still in the data directory`);
+  assert.equal(holdsMarker(household.directory, stale.marker), false);
+});
+
+/** The notices at the top of the administration page: what comes before its first section, Native calendar. */
+async function topOfAdministration(household: Household, cookie = household.admin) {
+  const page = await (await household.send("/admin", cookie)).text();
+  const top = page.match(/<main>[\s\S]*?(?=<h2>Native calendar<\/h2>)/)?.[0];
+  assert.ok(top, "Expected the administration page to have a Native calendar section");
+  return top;
+}
+
+test("a failed backup run shows as a notice at the top of the administration page, with its time and reason, as well as in the Backups section, until a later run succeeds", async (t) => {
+  const household = await recordedHousehold(t);
+  await setUpBackups(household);
+  assert.doesNotMatch(await topOfAdministration(household), /backup/i);
+  mkdirSync(destination(household), { mode: 0o500 });
+  // Writable again before the data directory is removed.
+  t.after(() => { if (existsSync(destination(household))) chmodSync(destination(household), 0o700); });
+
+  assert.equal((await household.post("/admin/backups", {}, household.admin)).status, 500);
+
+  const failed = /<p class="error" role="alert">The last backup, at <time datetime="[^"]+">[^<]+<\/time>, failed\. The backup destination cannot be written to, or is full\./;
+  assert.match(await topOfAdministration(household), failed);
+  assert.match(await backupsSection(household), failed);
+  household.restart();
+  const admin = await household.signIn();
+  assert.match(await topOfAdministration(household, admin), failed);
+
+  chmodSync(destination(household), 0o700);
+  assert.equal((await household.post("/admin/backups", {}, admin)).status, 303);
+
+  assert.doesNotMatch(await topOfAdministration(household, admin), /backup/i);
+  assert.doesNotMatch(await backupsSection(household, admin), /role="alert"/);
+});
