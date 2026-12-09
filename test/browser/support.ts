@@ -11,15 +11,20 @@ import { testCertificates } from "../test-certificates.ts";
 
 export { testCertificates };
 
-/** What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference. */
-export type BrowserPreferences = Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors">;
+/**
+ * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference. `textSize` is
+ * the size of text, in percent, that a person sets in Firefox's settings, which enlarges text alone and not the page.
+ */
+export type BrowserPreferences = Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors"> & { textSize?: number };
 
-export function launchTrustedFirefox(profile: string, caPath: string, preferences: BrowserPreferences = {}) {
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
-  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, ...preferences });
+  // The system text size, applied to text only, as Firefox's "Zoom text only" does.
+  const firefoxUserPrefs: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };
+  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
 }
 
 /**

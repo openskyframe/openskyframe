@@ -31,9 +31,18 @@ function monthLink(date: Date, label: string) {
 
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
-// A card is rendered once for each day its occurrence is shown on, so a linked card takes the day to keep its ids unique.
+// The day an entry is shown on, in the words a screen reader says it in.
+const dayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+
+/**
+ * An event's entry on one day of the month: its title, its time and, when it has any, its details behind a
+ * disclosure. A card is rendered once for each day its occurrence is shown on, and an occurrence of a series on each
+ * day of the series, so its link and its disclosure are named, for a screen reader, with its title, the day it is shown
+ * on and the time it starts: that is what tells the entries of one event apart. With `month`, the title is a link to
+ * the event's details.
+ */
 function eventCard(
-  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
+  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, date: string, month?: string,
 ) {
   const clockTimes = clock ? `
     <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
@@ -41,32 +50,25 @@ function eventCard(
     <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : "All day";
   if (event.visibility === "busy-only") {
     // A busy-only calendar shows time and availability: not that the time is part of a series.
-    return `<li><strong>Busy</strong><div class="event-timing">${clockTimes}</div></li>`;
+    return `<li><strong><span class="event-title">Busy</span></strong><div class="event-timing">${clockTimes}</div></li>`;
   }
   // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
   const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
   // A changed occurrence is a complete replacement: the card shows its own title, location and notes, not its series'.
   const shown = replacement && "title" in replacement ? replacement : event;
-  const title = escapeHtml(shown.title);
+  const shownOn = `${dayLabel.format(new Date(`${date}T00:00:00Z`))}${clock ? `, starting ${clock.start}` : ""}`;
+  // The name is given whole as a label: Firefox reads a space into a name between a title and text hidden after it.
+  const name = escapeHtml(`${shown.title}, ${shownOn}`);
+  const title = `<span class="event-title">${escapeHtml(shown.title)}</span>`;
   const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  if (!link) {
-    return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
-    <div class="event-timing">${timing}</div></li>`;
-  }
-  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month, occurrenceDate));
-  if (!details) {
-    return `<li><strong><a href="${href}">${title}</a></strong>
-    <div class="event-timing">${timing}</div></li>`;
-  }
   // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
-  // The disclosure is named after its event by reference, so the title is written once.
-  // Two occurrences of one series can be shown on the same day, so an occurrence's ids take its own date too.
-  const card = occurrenceDate === undefined ? `${event.id}-${link.date}` : `${event.id}-${occurrenceDate}-${link.date}`;
-  const titleId = escapeHtml(`event-title-${card}`);
-  const disclosureId = escapeHtml(`event-disclosure-${card}`);
-  return `<li><strong><a id="${titleId}" href="${href}">${title}</a></strong>
+  const linked = month === undefined ? title
+    : `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, month, occurrenceDate))}" aria-label="${name}">${title}</a>`;
+  if (!details) return `<li><strong>${linked}</strong>
+    <div class="event-timing">${timing}</div></li>`;
+  return `<li><strong>${linked}</strong>
     <div class="event-timing">${timing}</div>
-    <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;
+    <details><summary aria-label="${name} Details">Details</summary>${details}</details></li>`;
 }
 
 /** The period a wall display's month view shows: every date of one calendar month in the household timezone. */
@@ -98,7 +100,7 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
       const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
-        .map((occurrence) => eventCard(occurrence, linkEvents ? { month: shownMonth, date: isoDate } : undefined));
+        .map((occurrence) => eventCard(occurrence, isoDate, linkEvents ? shownMonth : undefined));
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
