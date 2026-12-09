@@ -22,10 +22,10 @@ export type CalendarViewKind = {
   period(view: CalendarViewAddress, householdTimezone: string): Period;
   /**
    * The view's heading, its calendar and the calendar's revision, from the wall calendar as it was read for the
-   * view period. `today` is the household date the request read; with `linkEvents` the full-detail occurrences
-   * link to their details. Reads no clock and no store.
+   * view period. `today` is the household date the request read; with `linksBackTo` the full-detail occurrences
+   * link to their details, which lead back to that view. Reads no clock and no store.
    */
-  calendar(period: Period, today: string, calendar: WallCalendar, linkEvents: boolean): {
+  calendar(period: Period, today: string, calendar: WallCalendar, linksBackTo: CalendarViewAddress | undefined): {
     heading: string;
     calendarHtml: string;
     calendarRevision: string;
@@ -65,13 +65,14 @@ export function requestedCalendarView(query: string, today: string): CalendarVie
   return calendarViewInQuery(query, today) ?? { kind: "month", date: today };
 }
 
-/**
- * The date the add form starts on when it is opened from the calendar view its address names (`query` is its
- * query, `?...`), or from the month view of `month` when it names none.
- */
-export function addFormDate(query: string, month: string, today: string) {
-  const view = calendarViewInQuery(query) ?? { kind: "month", date: month + "-01" };
+/** The date the add form starts on when it is opened from a calendar view, its return view. */
+export function addFormDate(view: CalendarViewAddress, today: string) {
   return kinds[view.kind].addFormDate(view, today);
+}
+
+/** The calendar view of a kind whose view period contains a date. */
+export function calendarViewShowing(kind: CalendarViewAddress["kind"], date: string) {
+  return kinds[kind].showing(date);
 }
 
 /** The view period of a calendar view, for which the wall calendar is read. */
@@ -84,7 +85,7 @@ export function calendarViewPeriod(view: CalendarViewAddress, householdTimezone:
  * calendar's revision, with the parameters that name the view in a snapshot reply.
  */
 export function calendarViewSnapshot(view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar) {
-  const { heading, calendarHtml, calendarRevision } = kinds[view.kind].calendar(period, today, calendar, false);
+  const { heading, calendarHtml, calendarRevision } = kinds[view.kind].calendar(period, today, calendar, undefined);
   return { title: heading, parameters: calendarViewParameters(view), calendarHtml, calendarRevision };
 }
 
@@ -114,7 +115,7 @@ export function calendarViewPage(
   { layout, navigation, regions }: { layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>> },
 ) {
   const kind = kinds[view.kind];
-  const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, true);
+  const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view);
   const revision = calendarPageRevision(calendarRevision, layout, regions);
   const addEventUrl = escapeHtml(newWallEventUrl(view));
   return wallFramePage({ title: heading, guardLiveView: true, navigation, regions, centre: `

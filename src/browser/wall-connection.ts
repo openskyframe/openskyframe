@@ -81,6 +81,8 @@ export type EventDetailsView = {
   kind: "event details";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the page leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   event: string;
   /** The revision of the event the page shows. */
   revision: string;
@@ -103,6 +105,8 @@ export type FormView = {
   action: string;
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the form leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
   event: string | undefined;
   /** On a form about a series: the date that identifies the occurrence the form was reached from (YYYY-MM-DD). */

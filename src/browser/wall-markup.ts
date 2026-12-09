@@ -60,6 +60,10 @@ export const wallHooks = {
   detailsEvent: "data-event",
   detailsRevision: "data-revision",
   detailsMonth: "data-month",
+  // Only on the details reached from a calendar view other than the month view: the return view's kind and anchor
+  // date, as an event page's address names them in `view` and `date`.
+  detailsView: "data-view",
+  detailsViewDate: "data-view-date",
   detailsCanEdit: "data-can-edit",
   // Only on the details of an occurrence of a series: the date that identifies the occurrence.
   detailsOccurrence: "data-occurrence",
@@ -87,6 +91,11 @@ export const wallFormFields = {
   // Hidden fields of the add, edit and delete forms. `event` and `revision` exist only for a saved event; the
   // scripts tell the add form by the absence of `event`.
   month: "month",
+  // Hidden fields of every form reached from a calendar view other than the month view: the return view's kind
+  // (`view`, as in an event page's address) and its anchor date. The anchor date is not called `date`, as it is in
+  // the address, because `date` is already the field of an all-day event's first day.
+  view: "view",
+  viewDate: "viewDate",
   event: "event",
   revision: "revision",
   // Hidden fields of the pages about a series: the date that identifies the occurrence the page was reached from,

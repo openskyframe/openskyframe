@@ -87,6 +87,10 @@ _Avoid_: Range (for a view period), window (for a view period), page (for a view
 The **Calendar view** that lists **Occurrences** in order under date headings.
 _Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
 
+**Return view**
+The **Calendar view** and date a person opened an event page from, to which that page leads back.
+_Avoid_: Back link (for a return view), referrer (for a return view), origin (for a return view)
+
 **Disconnected calendar snapshot**
 The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
 

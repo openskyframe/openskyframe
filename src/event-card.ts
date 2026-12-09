@@ -2,7 +2,7 @@
 // the repeat marker of an occurrence of a series, its location and notes, and the link to its details. Every calendar
 // view writes an occurrence with this card, so that what a card shows is added once and appears in every view.
 import { escapeHtml } from "./admin-view.ts";
-import { wallEventDetailsPath, wallEventUrl } from "./browser/wall-addresses.ts";
+import { wallEventDetailsPath, wallEventUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { dateRangeText } from "./calendar-date.ts";
 import { allDayLastDate, type Occurrence } from "./event-timing.ts";
 import type { WallCalendarEvent } from "./native-calendar.ts";
@@ -11,12 +11,12 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /**
  * One occurrence's card, as a list item. With `link`, a card of a full-detail occurrence links to its details,
- * reached from the month `link.month`. A card is rendered once for each day its occurrence is shown on, so a linked
+ * which lead back to the calendar view `link.returnView`. A card is rendered once for each day its occurrence is shown on, so a linked
  * card takes that day (`link.date`) to keep its ids unique. With `allDayDates`, the card of an all-day occurrence
  * that occupies several dates names its first and last, as a timed one crossing midnight names its dated start and end.
  */
 export function eventCard(
-  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
+  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { returnView: CalendarViewAddress; date: string },
   { allDayDates = false } = {},
 ) {
   const lastDate = allDayLastDate({ endsAt });
@@ -39,7 +39,7 @@ export function eventCard(
     return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
     <div class="event-timing">${timing}</div></li>`;
   }
-  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month, occurrenceDate));
+  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.returnView, occurrenceDate));
   if (!details) {
     return `<li><strong><a href="${href}">${title}</a></strong>
     <div class="event-timing">${timing}</div></li>`;

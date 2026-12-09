@@ -3,7 +3,9 @@
 // The draft stays as the household typed it throughout.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readChangeReply } from "./change-reply.ts";
-import { changeScopes, occurrenceParameter, scopeParameter, wallCalendarUrl } from "./wall-addresses.ts";
+import {
+  calendarViewParameters, calendarViewUrl, changeScopes, occurrenceParameter, returnViewOf, scopeParameter,
+} from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
@@ -19,6 +21,8 @@ function subjectOf(view: FormView) {
 export function connectFormView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: FormView) {
   const { network } = adapters;
   const subject = subjectOf(view);
+  // The snapshot the form keeps, and the view it leaves for, are those of the view it leads back to.
+  const returnView = returnViewOf(view);
   // The add form, and a form about an entire series, which carries the administrator password: the browser sends
   // it as an ordinary form. Of such a form's fields this module reads the revision alone, for its snapshot requests:
   // the whole form is read only where the change is sent from here, which is never the case for these.
@@ -62,19 +66,19 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
 
   const live = keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery(): Record<string, string> {
-      if (view.event === undefined) return { month: view.month };
+      if (view.event === undefined) return calendarViewParameters(returnView);
       // The form holds a newer revision once the household has reviewed a stale change. A form about one
       // occurrence of a series asks about that occurrence: the series' one revision changes with any of them.
       // A form about an entire series says that it is: its series is there whatever became of that occurrence.
       return {
-        month: view.month, event: view.event, revision: String(view.revision()),
+        ...calendarViewParameters(returnView), event: view.event, revision: String(view.revision()),
         ...(view.occurrence === undefined ? {} : { [occurrenceParameter]: view.occurrence }),
         ...(view.scope === changeScopes.series ? { [scopeParameter]: view.scope } : {}),
       };
     },
     afterReply(reply) {
       const panels = { showsDraft: reply.eventState !== "missing", showsCurrentEvent: reply.eventState === "current" };
-      if (reply.eventState === "restricted") return { goTo: wallCalendarUrl(view.month) };
+      if (reply.eventState === "restricted") return { goTo: calendarViewUrl(returnView) };
       if (reply.eventState === "missing") {
         show(subject.missing + " no longer available.", { ...panels, offersReturn: true });
       } else if (reply.canEdit !== true) {

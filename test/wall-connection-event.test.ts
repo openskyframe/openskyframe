@@ -1235,3 +1235,50 @@ test("in a browser that can never open the disconnected calendar page the event 
   assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
   assert.equal(network.requests.length, 0);
 });
+
+// --- Pages reached from the agenda (#130) ---
+
+const agendaOfJune20 = { kind: "agenda", date: "2027-06-20" } as const;
+
+/** What the server answers a snapshot request about event-7 from the agenda of June 20 with. */
+function agendaSnapshotReply(about: { eventState?: SnapshotEventState } = {}) {
+  const { month: _month, ...reply } = snapshotReply(about);
+  return { ...reply, title: "June 20 – July 17, 2027", view: "agenda", date: "2027-06-20" };
+}
+
+for (const [name, rendered] of [
+  ["an event details page", { kind: "event details", month: "2027-06", returnView: agendaOfJune20, event: "event-7", revision: "revision-1", canEdit: true }],
+  ["a delete confirmation", { kind: "form", action: "Deleting", month: "2027-06", returnView: agendaOfJune20, event: "event-7", address: deleteAddress }],
+] as const) {
+  test(`${name} reached from the agenda asks for the agenda's snapshot with its event, and keeps that agenda`, async () => {
+    const { network, display } = openPage(wallDisplay(), rendered, {});
+    await settled();
+
+    assert.equal(network.requests[0].url, "/wall/snapshot?view=agenda&date=2027-06-20&event=event-7&revision=revision-1");
+    network.requests[0].reply(200, agendaSnapshotReply());
+    await settled();
+    assert.deepEqual([display.snapshots.lastKept()?.view, display.snapshots.lastKept()?.date, display.snapshots.lastKept()?.month], ["agenda", "2027-06-20", undefined]);
+  });
+
+  test(`${name} reached from the agenda goes to the live agenda at its date when the event becomes restricted`, async () => {
+    const { network, moments } = openPage(wallDisplay(), rendered, {});
+    await settled();
+
+    network.requests[0].reply(200, agendaSnapshotReply({ eventState: "restricted" }));
+    await settled();
+
+    assert.deepEqual(told(moments).slice(-1), ["go to /wall/calendar?view=agenda&date=2027-06-20"]);
+  });
+}
+
+test("an event details page reached from the agenda goes to the disconnected agenda at its date when the connection is lost", async () => {
+  const { network, moments } = openPage(wallDisplay(), {
+    kind: "event details", month: "2027-06", returnView: agendaOfJune20, event: "event-7", revision: "revision-1", canEdit: true,
+  }, {});
+  await settled();
+
+  network.requests[0].fail();
+  await settled();
+
+  assert.deepEqual(told(moments), ["reveal", "hide", "go to /wall/calendar?disconnected=1&view=agenda&date=2027-06-20"]);
+});

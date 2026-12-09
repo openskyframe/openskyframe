@@ -21,7 +21,7 @@ export function monthPeriod(month: string, householdTimezone: string) {
  * household date the request read when it chose the month, so that the month, the date marked as today and the
  * revision all come from one reading of the clock.
  */
-export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
+export function wallMonth(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const timezone = period.householdTimezone;
   const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
@@ -38,7 +38,7 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
       const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
-        .map((occurrence) => eventCard(occurrence, linkEvents ? { month: shownMonth, date: isoDate } : undefined));
+        .map((occurrence) => eventCard(occurrence, linksBackTo && { returnView: linksBackTo, date: isoDate }));
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
@@ -66,8 +66,8 @@ function monthsFrom({ date }: CalendarViewAddress, months: number): CalendarView
 
 export const monthView: CalendarViewKind = {
   period: ({ date }, householdTimezone) => monthPeriod(date.slice(0, 7), householdTimezone),
-  calendar(period, today, calendar, linkEvents) {
-    const { title, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, linkEvents);
+  calendar(period, today, calendar, linksBackTo) {
+    const { title, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, linksBackTo);
     return { heading: title, calendarHtml, calendarRevision };
   },
   previous: (view) => ({ view: monthsFrom(view, -1), name: "Previous month" }),

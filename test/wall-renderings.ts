@@ -207,6 +207,10 @@ export async function wallRenderings() {
     await page("agenda-view", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
     // The snapshot reply for that agenda, which names it by its view and date.
     await reply("agenda", "view=agenda&date=2027-06-20");
+    // An occurrence's details and the holiday's edit form, each opened from that agenda: they lead back to it.
+    const fromAgenda = "month=2027-06&view=agenda&date=2027-06-20";
+    await page("occurrence-details-from-agenda", send(`/wall/events/view?event=${lesson}&${fromAgenda}&occurrence=2027-07-05`, wall));
+    await page("edit-form-from-agenda", send(`/wall/events/edit?event=${holiday}&${fromAgenda}`, wall));
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence
