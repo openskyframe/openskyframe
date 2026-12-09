@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import * as sqlite from "node:sqlite";
+import { backupDestinationTables, prepareBackupDestinations } from "./backup-destination.ts";
 import { backupTables, prepareBackups } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { displayPairingTables, prepareDisplayPairing } from "./display-pairing.ts";
@@ -35,6 +36,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...backupTables,
   ...updateTables,
   ...recoveryKeyCheckTables,
+  ...backupDestinationTables,
 ];
 
 /**
@@ -94,6 +96,7 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
     const backups = prepareBackups(database);
     const updates = prepareUpdateRecords(database);
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
+    const backupDestinations = prepareBackupDestinations(database);
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -145,6 +148,7 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
       backups,
       updates,
       recoveryKeyChecks,
+      backupDestinations,
       /**
        * Whether writes are paused: true while the update hold of an update under way is in the data directory.
        * Every request that would change stored data asks it, and so does background work before it writes. It is

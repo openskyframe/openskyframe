@@ -40,6 +40,8 @@ On the administrator's browser, open the HTTPS URL printed on the server console
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 
+Backup archives go to `backups/` inside the data directory by default, on the same disk as the household data. To keep them on a mounted drive or share instead, set `OPENSKYFRAME_BACKUP_DESTINATION` to its directory, for the server and for its commands alike. While it is mounted, choose **Use this destination** in the Backups section of administration once: that writes a marker file there. From then on a backup runs only while the marker is present, so an unmounted mount point is reported as unavailable and nothing is written to the disk beneath it; backups are tried again every 15 minutes until it returns. Archives already written to an earlier destination stay where they are.
+
 ### Check that the server is working
 
 The server answers `/health` without a sign-in, with its version, the schema version of the household database, whether it accepts changes, and the state of backups. The reply holds no household data. To ask from the server's own shell, run the health command with the same environment variables as the server:

@@ -522,7 +522,7 @@ test("a database from before backups, at schema version 1, is brought forward at
 
   assert.equal(householdMigrations[1].name, "backups");
   assert.equal(schemaVersion, householdMigrations.length);
-  assert.deepEqual(tables, ["backup_manifest", "backup_public_key", "backup_runs"]);
+  assert.deepEqual(tables, ["backup_destination_confirmations", "backup_manifest", "backup_public_key", "backup_runs"]);
 });
 
 test("an event saved through the handler while a backup is in progress is saved, and the archive passes its integrity check", async (t) => {
