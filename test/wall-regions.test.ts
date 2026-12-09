@@ -190,3 +190,21 @@ test("the default layout, the clock small, Up next medium and the agenda medium 
   assert.equal(regionUnitsUsed(defaultLayout, "right", registeredWidgetTypes), 7);
   assert.equal(regionCapacity(defaultLayout, "right"), 8);
 });
+
+test("an option whose values come from a component's data is checked against the values the component has when the layout is checked, as at Save", () => {
+  let current = [{ value: "groceries", label: "Groceries" }, { value: "hardware", label: "Hardware" }];
+  const changing: WidgetType = { ...lists, options: [{ ...lists.options[0], values: () => current }] };
+  const layout = draft({ right: on("medium", [{ type: "lists", size: "small", options: { list: "hardware" } }]) });
+  const rows: [string, typeof current, { region: string; sentence: string }[]][] = [
+    ["the list is among the component's lists", current, []],
+    ["the list was removed since the draft was made", [{ value: "groceries", label: "Groceries" }], [
+      { region: "right", sentence: "The List widget in the right region cannot have “hardware” for Which list: choose groceries." },
+    ]],
+    ["a list was added and the list is back", [{ value: "groceries", label: "Groceries" }, { value: "garden", label: "Garden" }, { value: "hardware", label: "Hardware" }], []],
+  ];
+
+  for (const [about, values, problems] of rows) {
+    current = values;
+    assert.deepEqual(layoutProblems(layout, [...registeredWidgetTypes, changing]), problems, about);
+  }
+});

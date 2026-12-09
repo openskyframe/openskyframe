@@ -71,6 +71,10 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
     storeRegions(regions: Partial<Record<RegionName, RegionLayout>>) {
       withDatabase(directory, (database) => prepareWallLayout(database).storeRegions({ ...defaultRegions, ...regions }));
     },
+    /** Stores events directly in the household's native calendar, as another writer of the household database would. */
+    storeEvents(statements: string) {
+      withDatabase(directory, (database) => database.exec(statements));
+    },
   };
   return home;
 }
@@ -300,6 +304,7 @@ test("a posted draft naming an unknown type, region, size or option value is ref
     ["an unknown widget size", { "right.2.size": "huge" }],
     ["an unknown option", { "right.2.option.colour": "red" }],
     ["an unknown option value", { "right.2.option.lookAhead": "forever" }],
+    ["a switch's value other than on or off", { "right.1.option.tapReturnsToToday": "maybe" }],
     ["an unknown navigation position", { navigation: "left" }],
   ] as const) {
     for (const button of ["Save wall layout", "Turn on the top region"]) {
@@ -321,6 +326,13 @@ test("every control of the editor has an accessible name that tells it apart fro
 
   assert.ok(buttons.includes("Remove Clock from the right region"));
   assert.ok(buttons.includes("Remove Up next from the right region"));
+  for (const control of [
+    "Move Clock later in the right region", "Move Up next earlier in the right region", "Move Up next later in the right region",
+    "Move Today earlier in the right region", "Move Clock from the right region to the top region", "Move Today from the right region to the left region",
+    "Set size and options of Clock in the right region", "Set size and options of Up next in the right region", "Set size of Today in the right region",
+    "Size of Clock in the right region", "Tap returns to today for Clock in the right region", "Size of Up next in the right region",
+    "Look ahead for Up next in the right region", "Size of Today in the right region",
+  ]) assert.ok(names.includes(control), `Expected a control named “${control}”`);
   assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
 });
 
@@ -328,4 +340,140 @@ test("the household administration page leads to the layout editor", async (t) =
   const home = await household(t);
   const page = await (await home.send("/admin", home.admin)).text();
   assert.match(page, /<a href="\/admin\/layout">Edit the wall layout<\/a>/);
+});
+
+test("“Move later” and “Move earlier” change the order in the draft, the first widget has no “Move earlier” and the last no “Move later”, and after Save the calendar page shows the widgets in the saved order", async (t) => {
+  const home = await household(t);
+  let page = await home.open();
+  const ordering = (shown: string) => editorButtons(shown).map(({ name }) => name).filter((name) => /^Move .* (earlier|later) in the right region$/.test(name));
+  assert.deepEqual(ordering(page), [
+    "Move Clock later in the right region", "Move Up next earlier in the right region", "Move Up next later in the right region",
+    "Move Today earlier in the right region",
+  ]);
+
+  page = await home.step(page, "Move Clock later in the right region");
+  assert.deepEqual(regionsShown(page).right.widgets, ["Up next", "Clock", "Today"]);
+  page = await home.step(page, "Move Today earlier in the right region");
+  assert.deepEqual(regionsShown(page).right.widgets, ["Up next", "Today", "Clock"]);
+  assert.deepEqual(ordering(page), [
+    "Move Up next later in the right region", "Move Today earlier in the right region", "Move Today later in the right region",
+    "Move Clock earlier in the right region",
+  ]);
+  // A post asking to move the first widget earlier, or the last later, is no action the editor has.
+  for (const action of ["move-earlier:right:1", "move-later:right:3"]) {
+    const refused = await home.post(editor, [...editorFields(page), ["action", action]], home.admin);
+    assert.equal(refused.status, 400, action);
+  }
+  assert.equal(home.storedLayout().revision, "default");
+
+  assert.equal((await home.press(page, "Save wall layout")).status, 303);
+
+  assert.deepEqual(calendarRegions(await home.calendar()), { right: ["upcoming", "agenda", "clock"] });
+});
+
+test("moving a widget to another region keeps its options, gives it a size its type supports there when its present size is not one, and is not offered for a region whose orientation its type does not declare", async (t) => {
+  const home = await household(t);
+  let page = await home.open();
+  const moves = (shown: string, widget: string) => editorButtons(shown).map(({ name }) => name).filter((name) => name.startsWith(`Move ${widget} from `));
+  assert.deepEqual(moves(page, "Today"), ["Move Today from the right region to the left region"]);
+  assert.deepEqual(moves(page, "Clock"), [
+    "Move Clock from the right region to the top region", "Move Clock from the right region to the bottom region",
+    "Move Clock from the right region to the left region",
+  ]);
+
+  page = await home.step(page, "Set size and options of Clock in the right region", { "right.1.size": "medium", "right.1.option.tapReturnsToToday": "off" });
+  page = await home.step(page, "Set size and options of Up next in the right region", { "right.2.size": "large", "right.2.option.lookAhead": "30-days" });
+  page = await home.step(page, "Move Clock from the right region to the top region");
+  page = await home.step(page, "Move Up next from the right region to the left region");
+
+  const fields = Object.fromEntries(editorFields(page));
+  // The clock is small in a row, the one size it has there; Up next keeps large in the other column.
+  assert.deepEqual([fields["top.1.type"], fields["top.1.size"], fields["top.1.option.tapReturnsToToday"]], ["clock", "small", "off"]);
+  assert.deepEqual([fields["left.1.type"], fields["left.1.size"], fields["left.1.option.lookAhead"]], ["upcoming", "large", "30-days"]);
+  assert.deepEqual(regionsShown(page).right.widgets, ["Today"]);
+  assert.deepEqual(moves(page, "Clock"), [
+    "Move Clock from the top region to the right region", "Move Clock from the top region to the bottom region",
+    "Move Clock from the top region to the left region",
+  ]);
+  page = await home.step(page, "Move Up next from the left region to the bottom region");
+  assert.deepEqual([Object.fromEntries(editorFields(page))["bottom.1.size"], Object.fromEntries(editorFields(page))["bottom.1.option.lookAhead"]], ["medium", "30-days"]);
+
+  // A post moving the agenda to a region of a row, which its type does not declare, moves nothing.
+  const refused = await home.post(editor, [...editorFields(page), ["action", "move:right:1:top"]], home.admin);
+  assert.equal(refused.status, 400);
+  const shown = await refused.text();
+  assert.match(shown, /Today cannot be placed in the top region\./);
+  assert.deepEqual([regionsShown(shown).right.widgets, regionsShown(shown).top.widgets], [["Today"], ["Clock"]]);
+  assert.equal(home.storedLayout().revision, "default");
+});
+
+// Noon on Thursday, June 10, 2027, in Chicago.
+const noon = () => Date.UTC(2027, 5, 10, 17);
+
+/** Events stored directly in the household's native calendar: each a title and its start, for half an hour. */
+function events(...starts: [string, number][]) {
+  return `INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES ${starts.map(([title, start], index) =>
+    `('event-${index}', 'timed', '${new Date(start).toISOString()}', '${new Date(start + 30 * 60_000).toISOString()}', '${title}', '', '', 'America/Chicago')`).join(",")};`;
+}
+
+/** The titles of the entries Up next shows on a calendar page. */
+function upNextShown(page: string) {
+  const widget = page.match(/<section class="widget" data-widget="upcoming"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(widget, "Expected the Up next widget");
+  return Array.from(widget.matchAll(/<li ([^>]*)>([\s\S]*?)<\/li>/g)).filter(([, attributes]) => !/\shidden(?=[\s>]|$)/.test(` ${attributes}`))
+    .map(([, , entry]) => entry.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/^.* /, ""));
+}
+
+/** The values a select of the editor's form offers, in order. */
+function sizesOffered(page: string, field: string) {
+  const choice = page.match(new RegExp(`<select name="${field.replaceAll(".", "\\.")}">([\\s\\S]*?)</select>`))?.[1] ?? "";
+  return Array.from(choice.matchAll(/<option value="([^"]*)"/g), ([, value]) => value);
+}
+
+test("the size choice for a widget lists only the sizes its type declares for its region's orientation, and a saved size changes how many entries Up next shows", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(events(...Array.from({ length: 8 }, (_, index): [string, number] => [`Event${index}`, Date.UTC(2027, 5, 10, 18 + index)])));
+  let page = await home.open();
+  assert.deepEqual(sizesOffered(page, "right.1.size"), ["small", "medium"]);
+  assert.deepEqual(sizesOffered(page, "right.2.size"), ["small", "medium", "large"]);
+  assert.deepEqual(sizesOffered(page, "right.3.size"), ["medium", "large"]);
+  page = await home.step(page, "Move Up next from the right region to the top region");
+  assert.deepEqual(sizesOffered(page, "top.1.size"), ["small", "medium"]);
+  page = await home.step(page, "Move Clock from the right region to the bottom region");
+  assert.deepEqual(sizesOffered(page, "bottom.1.size"), ["small"]);
+  assert.deepEqual(upNextShown(await home.calendar()), ["Event0", "Event1", "Event2", "Event3"]);
+
+  const saved = await home.press(await home.open(), "Save wall layout", { "right.2.size": "large" });
+
+  assert.equal(saved.status, 303);
+  assert.deepEqual(upNextShown(await home.calendar()), ["Event0", "Event1", "Event2", "Event3", "Event4", "Event5"]);
+});
+
+test("a saved look-ahead of “Today only” removes tomorrow's event from Up next, and a saved “Tap returns to today” off renders the clock without a link", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(events(["Swimming", Date.UTC(2027, 5, 10, 20)], ["Dentist", Date.UTC(2027, 5, 11, 14)]));
+  const before = await home.calendar();
+  assert.deepEqual(upNextShown(before), ["Swimming", "Dentist"]);
+  assert.match(before, /<a class="clock" href="\/wall\/calendar" data-clock=/);
+
+  const saved = await home.press(await home.open(), "Save wall layout", { "right.1.option.tapReturnsToToday": "off", "right.2.option.lookAhead": "today" });
+
+  assert.equal(saved.status, 303);
+  const after = await home.calendar();
+  assert.deepEqual(upNextShown(after), ["Swimming"]);
+  assert.match(after, /<div class="clock" data-clock=/);
+  assert.doesNotMatch(after, /<a class="clock"/);
+});
+
+test("an option value outside its declared choices is refused at Save, and stores nothing", async (t) => {
+  const home = await household(t);
+  const page = await home.open();
+
+  for (const changes of [{ "right.2.option.lookAhead": "14-days" }, { "right.1.option.tapReturnsToToday": "yes" }] as Record<string, string>[]) {
+    const refused = await home.press(page, "Save wall layout", changes);
+    assert.equal(refused.status, 400, JSON.stringify(changes));
+    assert.match(await refused.text(), /cannot have “(14-days|yes)” for (Look ahead|Tap returns to today)/);
+  }
+  assert.equal(home.storedLayout().revision, "default");
+  assert.deepEqual(home.storedLayout().regions.right.placements.map(({ options }) => options), [{}, {}, {}]);
 });
