@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -162,6 +162,21 @@ CREATE TABLE wall_layout (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
       navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
       revision TEXT NOT NULL
+    ) STRICT;
+
+CREATE TABLE wall_layout_region (
+      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
+      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
+      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
+    ) STRICT;
+
+CREATE TABLE wall_widget_placement (
+      region TEXT NOT NULL REFERENCES wall_layout_region (region),
+      position INTEGER NOT NULL CHECK (position >= 0),
+      type TEXT NOT NULL,
+      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
+      options TEXT NOT NULL,
+      PRIMARY KEY (region, position)
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

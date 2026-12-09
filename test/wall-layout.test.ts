@@ -7,8 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import { defaultRegions, prepareWallLayout, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
+import { registeredWidgetTypes, type WidgetType } from "../src/wall-widgets.ts";
 import { recordedDatabase } from "./database-recording.ts";
-import { privateDataDirectory, recordedPasswordCost, recordedWall, writeDatabase } from "./recorded-household.ts";
+import { privateDataDirectory, recordedPasswordCost, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
 import { origin, password } from "./series-fixture.ts";
 
 type Options = Parameters<typeof openAdministration>[0];
@@ -57,7 +59,29 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
       app.close();
       app = open();
     },
+    /** Stores the regions given directly in the household's data, as the layout editor will, while the server is stopped. */
+    storeRegions(regions: Partial<Record<RegionName, RegionLayout>>) {
+      app.close();
+      withDatabase(directory, (database) => prepareWallLayout(database).storeRegions({ ...defaultRegions, ...regions }));
+      app = open();
+    },
+    /** The layout as it is stored, read while the server is stopped. */
+    storedLayout() {
+      app.close();
+      const layout = withDatabase(directory, (database) => prepareWallLayout(database).read());
+      app = open();
+      return layout;
+    },
   };
+}
+
+/** The regions of a page, each with its accessible name and its widgets' types, states and headings, in document order. */
+function regionsOf(page: string) {
+  return Array.from(page.matchAll(/<aside class="region" data-region="([^"]+)"[^>]*aria-label="([^"]+)">([\s\S]*?)<\/aside>/g), ([, region, name, content]) => ({
+    region, name,
+    widgets: Array.from(content.matchAll(/<section class="widget" data-widget="([^"]+)"[^>]*data-widget-state="([^"]+)" aria-labelledby="([^"]+)"><h2 id="\3">([^<]*)<\/h2>([\s\S]*?)<\/section>/g),
+      ([, type, state, , heading, body]) => ({ type, state, heading, body })),
+  }));
 }
 
 /** The navigation bar of a page, and where it sits in the document beside the calendar's centre. */
@@ -186,4 +210,97 @@ test("a database at the schema version before the layout is brought forward at s
 
   assert.equal(response.status, 200);
   assert.equal(navigationBarOf(await response.text()).place, "after the calendar");
+});
+
+test("the default calendar page has one right region, named as a landmark, holding one widget headed by the clock's display title, and no other region", async (t) => {
+  const home = await household(t);
+
+  const regions = regionsOf(await home.calendar());
+
+  assert.deepEqual(regions.map(({ region, name, widgets }) => ({ region, name, widgets: widgets.map(({ type, heading }) => ({ type, heading })) })), [
+    { region: "right", name: "Right region", widgets: [{ type: "clock", heading: "Clock" }] },
+  ]);
+});
+
+test("the clock's markup holds the household date and no time text, and is a link to the calendar's current month", async (t) => {
+  // 11:30 PM on June 9 in Chicago is June 10 in UTC: the date is the household's.
+  const home = await household(t, { now: () => Date.UTC(2027, 5, 10, 4, 30) });
+
+  const [{ widgets: [clock] }] = regionsOf(await home.calendar());
+
+  assert.equal(clock.body, '<a class="clock" href="/wall/calendar" data-clock="America/Chicago"><time class="clock-time" data-clock-time hidden></time>'
+    + '<time class="clock-date" data-clock-date datetime="2027-06-09">Wednesday, June 9</time></a>');
+});
+
+test("a registered widget type whose rendering throws is shown in that widget's error state with visible text, beside the other widgets and the calendar, and the page answers 200", async (t) => {
+  const broken: WidgetType = {
+    type: "broken", title: "Broken", fits: { column: { small: 1 } }, options: [], available: () => true, keptWhileDisconnected: false,
+    examples: [], render: () => { throw new Error("rendering failed"); },
+  };
+  const home = await household(t, { widgetTypes: [...registeredWidgetTypes, broken], now: () => Date.UTC(2027, 5, 10, 17) });
+  home.storeRegions({ right: { on: true, size: "medium", placements: [
+    { type: "broken", size: "small", options: {} }, { type: "clock", size: "medium", options: {} },
+  ] } });
+
+  const page = await home.calendar();
+
+  const [{ widgets }] = regionsOf(page);
+  assert.deepEqual(widgets.map(({ type, state, body }) => ({ type, state, text: body.replace(/<[^>]*>/g, "") })), [
+    { type: "broken", state: "error", text: "Broken could not be shown." },
+    { type: "clock", state: "ready", text: "Thursday, June 10" },
+  ]);
+  assert.match(page, /<table aria-label="June 2027 calendar">/);
+});
+
+test("a placement whose type is not registered is rendered as nothing and stays in the stored layout", async (t) => {
+  const home = await household(t);
+  const placements = [{ type: "chores", size: "medium", options: { which: "kitchen" } }, { type: "clock", size: "small", options: {} }] as const;
+  home.storeRegions({ left: { on: true, size: "wide", placements }, right: { on: false, size: "medium", placements: [] } });
+
+  const regions = regionsOf(await home.calendar());
+
+  assert.deepEqual(regions.map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "left", types: ["clock"] }]);
+  assert.deepEqual(home.storedLayout().regions.left.placements, placements);
+});
+
+test("storing regions changes the revision the calendar page and the snapshot reply carry, and they agree", async (t) => {
+  const home = await household(t);
+  const before = await home.snapshot();
+
+  home.storeRegions({ right: { on: true, size: "wide", placements: [{ type: "clock", size: "small", options: {} }] } });
+  const after = await home.snapshot();
+
+  assert.equal(after.calendarHtml, before.calendarHtml);
+  assert.notEqual(after.revision, before.revision);
+  assert.match(await home.calendar(), new RegExp(`data-calendar-revision="${after.revision}"`));
+});
+
+test("the calendar page with its regions has no style attribute and no style block beyond those it has without them, and the same content security policy", async (t) => {
+  const home = await household(t);
+  const withRegions = await home.send("/wall/calendar?month=2027-06", home.wall);
+  const regionsPage = await withRegions.text();
+  home.storeRegions({ right: { on: false, size: "medium", placements: [] } });
+  const without = await home.send("/wall/calendar?month=2027-06", home.wall);
+  const plainPage = await without.text();
+  const styleBlocks = (page: string) => Array.from(page.matchAll(/<style[^>]*>[\s\S]*?<\/style>/g), ([block]) => block);
+
+  assert.equal(regionsOf(regionsPage).length, 1);
+  assert.equal(regionsOf(plainPage).length, 0);
+  assert.doesNotMatch(regionsPage, /\sstyle=/);
+  assert.deepEqual(styleBlocks(regionsPage), styleBlocks(plainPage));
+  assert.equal(withRegions.headers.get("content-security-policy"), without.headers.get("content-security-policy"));
+});
+
+test("a household database from before the regions is brought forward at start, keeps its navigation bar at the top and shows the default right region", async (t) => {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-9"));
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  const response = await requests(() => app).send("/wall/calendar?month=2027-06", recordedWall);
+
+  assert.equal(response.status, 200);
+  const page = await response.text();
+  assert.equal(navigationBarOf(page).place, "before the calendar");
+  assert.deepEqual(regionsOf(page).map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "right", types: ["clock"] }]);
 });

@@ -8,7 +8,7 @@ import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { wallFramePage, type WallFrame } from "./wall-frame.ts";
-import { calendarPageRevision, type WallLayout } from "./wall-layout.ts";
+import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
 
 // What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
 const receipts = {
@@ -117,14 +117,14 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }
 
-/** The month view in the wall frame, arranged as the layout says, with the navigation bar given. */
+/** The month view in the wall frame, arranged as the layout says, with the navigation bar and the regions given. */
 export function monthPage(
   period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt: EventReceiptKind | undefined,
-  { layout, navigation }: { layout: WallLayout; navigation: WallFrame["navigation"] },
+  { layout, navigation, regions }: { layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>> },
 ) {
   const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
-  const revision = calendarPageRevision(calendarRevision, layout);
-  return wallFramePage({ title, guardLiveView: true, navigation, centre: `
+  const revision = calendarPageRevision(calendarRevision, layout, regions);
+  return wallFramePage({ title, guardLiveView: true, navigation, regions, centre: `
     <header>
       <div>
         <h1>${title}</h1>

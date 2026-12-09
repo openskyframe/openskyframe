@@ -168,6 +168,7 @@ const readsSystemClock: Record<string, string> = {
   "part-written-file.ts": "compares the system clock with a file's modification time, which the system clock gave it",
   "command.ts": "the health command's deadline, kept by the real timer it waits on",
   "browser/wall-connection-browser.ts": "the wall display's browser adapter: the clock it hands the connection module",
+  "browser/wall-page-behaviours.ts": "where the page behaviours meet the browser: the wall display's clock the clock widget corrects",
 };
 
 test("the system clock is read only where a clock is brought in or the wall clock itself is meant", () => {

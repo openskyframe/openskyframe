@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 import { wallHooks } from "./browser/wall-markup.ts";
 import { stylesheetPath } from "./stylesheet.ts";
 
+/** Text made safe to write into markup, as an element's content or an attribute's value. */
+export function escapeHtml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
 /**
  * The two style blocks a page may carry itself, each inside a noscript element: they reveal what a page serves
  * hidden for its script to reveal, which are the month view and a form that changes an event. Every page's
