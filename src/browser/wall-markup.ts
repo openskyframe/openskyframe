@@ -132,13 +132,15 @@ export const seriesFormFields = {
 
 /**
  * The form fields of the lists pages, which only the server reads so far: the list a form is about, hidden; the item
- * a one-press action is about, hidden; the request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
- * form store nothing more; a new list's name; and an item's text.
+ * a one-press action or an item's form is about, hidden; the request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
+ * form store nothing more; the revision of the list that a rename or item form was rendered from, hidden, which is
+ * the calendar forms' field of that name; a list's name; and an item's text.
  */
 export const listFormFields = {
   list: "list",
   item: "item",
   requestId: "requestId",
+  revision: "revision",
   name: "name",
   text: "text",
 } as const;

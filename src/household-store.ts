@@ -259,6 +259,20 @@ export function openHouseholdStore(
         return transaction("IMMEDIATE", () => !displays.paired(display) ? { status: "unpaired" } as const
           : checkedAt === undefined ? sharedLists.uncheck(listId, itemId) : sharedLists.check(listId, itemId, checkedAt));
       },
+      /**
+       * Renames a shared list from a form rendered at the revision given, for a paired wall display: the pairing
+       * check, the revision check and the change are one transaction.
+       */
+      renameWallList(display: string, listId: string, revision: string, name: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.rename(listId, revision, name) : { status: "unpaired" } as const);
+      },
+      /**
+       * Edits the text of an item of a shared list from a form rendered at the revision given, for a paired wall
+       * display: the pairing check, the revision check and the change are one transaction.
+       */
+      editWallListItem(display: string, listId: string, itemId: string, revision: string, text: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.editItem(listId, itemId, revision, text) : { status: "unpaired" } as const);
+      },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));
       },

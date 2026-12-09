@@ -318,11 +318,15 @@ test("a household that is not claimed answers every lists address as it answers 
   const calendar = await answer(new Request(origin + "/wall/calendar"));
 
   assert.deepEqual(calendar, { status: 403, clears: true });
-  for (const path of [lists, "/wall/lists/view?list=00000000-0000-4000-8000-000000000000"]) {
+  for (const path of [lists, "/wall/lists/view?list=00000000-0000-4000-8000-000000000000", "/wall/lists/rename?list=00000000-0000-4000-8000-000000000000",
+    "/wall/lists/items/edit?list=00000000-0000-4000-8000-000000000000&item=00000000-0000-4000-8000-000000000000"]) {
     assert.deepEqual(await answer(new Request(origin + path)), calendar, path);
   }
   for (const [path, fields] of [[lists, { requestId: "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", name: "Groceries" }],
-    ["/wall/lists/items", { list: "00000000-0000-4000-8000-000000000000", requestId: "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", text: "Milk" }]] as const) {
+    ["/wall/lists/items", { list: "00000000-0000-4000-8000-000000000000", requestId: "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", text: "Milk" }],
+    ["/wall/lists/rename", { list: "00000000-0000-4000-8000-000000000000", revision: "out-of-date", name: "Groceries" }],
+    ["/wall/lists/items/edit", { list: "00000000-0000-4000-8000-000000000000", item: "00000000-0000-4000-8000-000000000000", revision: "out-of-date", text: "Milk" }],
+  ] as const) {
     assert.deepEqual(await answer(new Request(origin + path, { method: "POST", headers: { Origin: origin }, body: new URLSearchParams(fields) })), calendar, path);
   }
 });
@@ -583,9 +587,9 @@ test("checked and unchecked items differ by their section, their struck-through 
   const page = await home.page(address);
 
   const section = (heading: string) => page.slice(page.indexOf(`<h2>${heading}</h2>`)).match(/<ol[^>]*>([\s\S]*?)<\/ol>/)?.[1] ?? "";
-  assert.match(section("Unchecked items"), /<li><span class="item-text">Milk<\/span><form[^>]*>[\s\S]*<button type="submit" aria-label="Check off Milk">Check off<\/button>/);
+  assert.match(section("Unchecked items"), /<li><span class="item-text">Milk<\/span>[\s\S]*?<form[^>]*>[\s\S]*<button type="submit" aria-label="Check off Milk">Check off<\/button>/);
   assert.doesNotMatch(section("Unchecked items"), /<s>|Bread/);
-  assert.match(section("Checked items"), /<li><span class="item-text"><s>Bread<\/s><\/span><form[^>]*>[\s\S]*<button type="submit" aria-label="Uncheck Bread">Uncheck<\/button>/);
+  assert.match(section("Checked items"), /<li><span class="item-text"><s>Bread<\/s><\/span>[\s\S]*?<form[^>]*>[\s\S]*<button type="submit" aria-label="Uncheck Bread">Uncheck<\/button>/);
   assert.doesNotMatch(section("Checked items"), /Milk/);
   assert.doesNotMatch(page, /<style|\sstyle=/i);
 });
@@ -608,4 +612,230 @@ test("checking or unchecking from a wall display whose pairing was revoked is re
   }
 
   assert.deepEqual(stored(home.directory), before);
+});
+
+/** The address of the link on a page with the accessible name given, such as "Rename list" or "Edit Milk". */
+function linkNamed(page: string, name: string) {
+  const link = Array.from(page.matchAll(/<a([^>]*)>([^<]*)<\/a>/g))
+    .find(([, attributes, text]) => (attributes.match(/aria-label="([^"]*)"/)?.[1] ?? text) === name);
+  assert.ok(link, `Expected a link named ${name}`);
+  return (link[1].match(/href="([^"]*)"/)?.[1] ?? "").replaceAll("&amp;", "&");
+}
+
+/** What a page shows for review beside a refused draft: the list or the item as it is now. */
+function reviewedOn(page: string) {
+  return page.match(/<div data-reviewed-event>([\s\S]*?)<\/div>/)?.[1].replace(/\s+/g, " ").trim();
+}
+
+/** A list with the items given, the address of its page, and the forms that rename it and edit its first item, as opened now. */
+async function editableList(home: Awaited<ReturnType<typeof listsHousehold>>, items: string[]) {
+  const address = await listWith(home, items);
+  const page = await home.page(address);
+  return {
+    address,
+    rename: await home.open(linkNamed(page, "Rename list")),
+    edit: await home.open(linkNamed(page, `Edit ${items[0]}`)),
+  };
+}
+
+function revisionIn(fields: Fields) {
+  return fields.find(([name]) => name === "revision")?.[1];
+}
+
+test("a valid rename redirects to the list page under its new name, and the index shows the new name", async (t) => {
+  const home = await listsHousehold(t);
+  const { address, rename } = await editableList(home, ["Milk"]);
+  assert.match(rename.page, /<h1>Rename list<\/h1>/);
+  assert.equal(fieldValue(rename.page, "name"), "Groceries");
+
+  const response = await home.post(rename.path, withFields(rename.fields, { name: "  Saturday   market " }), home.wall);
+
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("location"), address);
+  assert.match(await home.page(address), /<h1>Saturday market<\/h1>/);
+  assert.deepEqual(listsShown(await home.index()), [{ name: "Saturday market", count: "1 unchecked item" }]);
+});
+
+test("a valid item edit redirects to the list page, which shows the new text in the same place in the order, and a checked item stays checked", async (t) => {
+  const home = await listsHousehold(t);
+  const { address } = await editableList(home, ["Milk", "Bread", "Eggs"]);
+  await home.press(address, "Check off Eggs");
+  const bread = await home.open(linkNamed(await home.page(address), "Edit Bread"));
+  assert.match(bread.page, /<h1>Edit item<\/h1>/);
+  assert.equal(fieldValue(bread.page, "text"), "Bread");
+
+  const response = await home.post(bread.path, withFields(bread.fields, { text: "Wholemeal bread" }), home.wall);
+
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("location"), address);
+  assert.deepEqual(itemsShown(await home.page(address)), ["Milk", "Wholemeal bread"]);
+  const eggs = await home.open(linkNamed(await home.page(address), "Edit Eggs"));
+  assert.equal((await home.post(eggs.path, withFields(eggs.fields, { text: "Free range eggs" }), home.wall)).status, 303);
+  assert.deepEqual(checkedShown(await home.page(address)), ["Free range eggs"]);
+});
+
+test("a rename posted with a revision that is not the list's is answered with status 409, the typed name, the current name for review and the current revision, and nothing stored; posted again it saves", async (t) => {
+  const home = await listsHousehold(t);
+  const { address, rename } = await editableList(home, ["Milk"]);
+  assert.equal((await home.addItem(address, "Bread")).status, 303);
+  const before = stored(home.directory);
+  const draft = withFields(rename.fields, { name: "Saturday market" });
+
+  const response = await home.post(rename.path, draft, home.wall);
+
+  assert.equal(response.status, 409);
+  const page = await response.text();
+  assert.equal(fieldValue(page, "name"), "Saturday market");
+  assert.equal(reviewedOn(page), "<h2>Current name</h2> <p>Groceries</p>");
+  assert.equal(errorOf(page), "Another wall display changed this list. Review the current name before saving your changes.");
+  const resent = postedBy(page);
+  assert.equal(revisionIn(resent.fields), before.revisions[0].revision);
+  assert.deepEqual(stored(home.directory), before);
+
+  const saved = await home.post(resent.path, resent.fields, home.wall);
+
+  assert.equal(saved.status, 303);
+  assert.match(await home.page(address), /<h1>Saturday market<\/h1>/);
+});
+
+test("an item edit posted with a revision that is not the list's is answered with status 409, the typed text, the item's current text for review and the current revision, and nothing stored; posted again it saves", async (t) => {
+  const home = await listsHousehold(t);
+  const { address, edit, rename } = await editableList(home, ["Milk", "Bread"]);
+  assert.equal((await home.post(rename.path, withFields(rename.fields, { name: "Shopping" }), home.wall)).status, 303);
+  const changed = await home.open(linkNamed(await home.page(address), "Edit Milk"));
+  assert.equal((await home.post(changed.path, withFields(changed.fields, { text: "Oat milk" }), home.wall)).status, 303);
+  const before = stored(home.directory);
+
+  const response = await home.post(edit.path, withFields(edit.fields, { text: "2 litres of milk" }), home.wall);
+
+  assert.equal(response.status, 409);
+  const page = await response.text();
+  assert.equal(fieldValue(page, "text"), "2 litres of milk");
+  assert.equal(reviewedOn(page), "<h2>Current item</h2> <p>Oat milk</p>");
+  assert.equal(errorOf(page), "Another wall display changed this list. Review the current item before saving your changes.");
+  const resent = postedBy(page);
+  assert.equal(revisionIn(resent.fields), before.revisions[0].revision);
+  assert.deepEqual(stored(home.directory), before);
+  assert.deepEqual(itemsShown(await home.page(address)), ["Oat milk", "Bread"]);
+
+  assert.equal((await home.post(resent.path, resent.fields, home.wall)).status, 303);
+  assert.deepEqual(itemsShown(await home.page(address)), ["2 litres of milk", "Bread"]);
+});
+
+test("a rename or item edit to what is stored already stores nothing, keeps the revision, and redirects as a save does", async (t) => {
+  const home = await listsHousehold(t);
+  const { address, rename, edit } = await editableList(home, ["Milk"]);
+  const before = stored(home.directory);
+
+  for (const [form, changes] of [[rename, { name: " Groceries " }], [edit, { text: "Milk\n" }]] as const) {
+    const response = await home.post(form.path, withFields(form.fields, changes), home.wall);
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get("location"), address);
+  }
+
+  assert.deepEqual(stored(home.directory), before);
+  // The forms still hold the list's revision, so they save.
+  assert.equal((await home.post(edit.path, withFields(edit.fields, { text: "Oat milk" }), home.wall)).status, 303);
+});
+
+test("an invalid name or text is refused with status 400 and the draft kept, after the checks for a missing list or item and a stale revision", async (t) => {
+  const home = await listsHousehold(t);
+  const { address, rename, edit } = await editableList(home, ["Milk"]);
+  await home.listAddress("Packing");
+  const before = stored(home.directory);
+  const tooLong = "x".repeat(201);
+
+  for (const [form, field, typed, error] of [
+    [rename, "name", " ", "Enter a list name of 1 to 80 characters."],
+    [rename, "name", "packing", "Another list is already named Packing. Choose a name no other list has."],
+    [edit, "text", tooLong, "Enter an item of 1 to 200 characters."],
+  ] as const) {
+    const response = await home.post(form.path, withFields(form.fields, { [field]: typed }), home.wall);
+    assert.equal(response.status, 400, typed);
+    const page = await response.text();
+    assert.equal(fieldValue(page, field), typed);
+    assert.equal(errorOf(page), error);
+    assert.equal(reviewedOn(page), undefined);
+  }
+  assert.deepEqual(stored(home.directory), before);
+
+  // Stale and invalid: the stale revision is answered first.
+  assert.equal((await home.addItem(address, "Bread")).status, 303);
+  for (const [form, field] of [[rename, "name"], [edit, "text"]] as const) {
+    assert.equal((await home.post(form.path, withFields(form.fields, { [field]: "" }), home.wall)).status, 409, field);
+  }
+  // Missing and invalid: the missing list or item is answered first.
+  const gone = "00000000-0000-4000-8000-000000000000";
+  assert.equal((await home.post(edit.path, withFields(edit.fields, { item: gone, text: "" }), home.wall)).status, 404);
+  assert.equal((await home.post(rename.path, withFields(rename.fields, { list: gone, name: "" }), home.wall)).status, 404);
+});
+
+test("an edit of an item that was removed is answered with status 404 and a link back to the list, and a rename of a deleted list with a link back to Lists", async (t) => {
+  const home = await listsHousehold(t);
+  const { address, rename, edit } = await editableList(home, ["Milk"]);
+  const itemForm = linkNamed(await home.page(address), "Edit Milk");
+  const renameForm = linkNamed(await home.page(address), "Rename list");
+  const database = new DatabaseSync(join(home.directory, "household.sqlite3"));
+  try {
+    database.exec("DELETE FROM shared_list_items");
+  } finally {
+    database.close();
+  }
+
+  for (const response of [await home.send(itemForm, home.wall), await home.post(edit.path, withFields(edit.fields, { text: "Oat milk" }), home.wall)]) {
+    assert.equal(response.status, 404);
+    assert.deepEqual(linksOf(await response.text()), [{ name: "Return to the list", href: address }]);
+  }
+  const removal = new DatabaseSync(join(home.directory, "household.sqlite3"), { enableForeignKeyConstraints: true });
+  try {
+    removal.exec("DELETE FROM shared_lists");
+  } finally {
+    removal.close();
+  }
+  for (const response of [
+    await home.send(renameForm, home.wall), await home.post(rename.path, withFields(rename.fields, { name: "Shopping" }), home.wall),
+    await home.send(itemForm, home.wall), await home.post(edit.path, withFields(edit.fields, { text: "Oat milk" }), home.wall),
+  ]) {
+    assert.equal(response.status, 404);
+    assert.deepEqual(linksOf(await response.text()), [{ name: "Return to Lists", href: "/wall/lists" }]);
+  }
+});
+
+test("a rename or item edit posted while writes are paused is refused with status 503, the draft kept, and from a wall display whose pairing was revoked with status 403; nothing is stored", async (t) => {
+  const home = await listsHousehold(t);
+  const { rename, edit } = await editableList(home, ["Milk"]);
+  const before = stored(home.directory);
+  const drafts = [[rename, "name", "Shopping"], [edit, "text", "Oat milk"]] as const;
+
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+  for (const [form, field, typed] of drafts) {
+    const response = await home.post(form.path, withFields(form.fields, { [field]: typed }), home.wall);
+    assert.equal(response.status, 503, field);
+    assert.equal(fieldValue(await response.text(), field), typed);
+  }
+  rmSync(join(home.directory, updateHoldFile));
+  assert.equal((await home.post("/admin/displays/revoke", { displayId: "1" }, home.admin)).status, 303);
+  for (const [form, field, typed] of drafts) {
+    const response = await home.post(form.path, withFields(form.fields, { [field]: typed }), home.wall);
+    assert.equal(response.status, 403, field);
+    assert.match(await response.text(), /data-clear-calendar-snapshot/);
+    assert.equal((await home.send(form.path + "?" + new URLSearchParams(form.fields.filter(([name]) => name === "list" || name === "item")), home.wall)).headers.get("location"), "/wall");
+  }
+
+  assert.deepEqual(stored(home.directory), before);
+});
+
+test("the rename form and the item form have no style element or style attribute, and each control is named apart from the others", async (t) => {
+  const home = await listsHousehold(t);
+  const { address, rename, edit } = await editableList(home, ["Milk", "Bread"]);
+  const policy = (await home.send("/wall/calendar", home.wall)).headers.get("content-security-policy");
+  const page = await home.page(address);
+
+  assert.deepEqual([linkNamed(page, "Edit Milk"), linkNamed(page, "Edit Bread")].map((link) => new URL(origin + link).pathname), ["/wall/lists/items/edit", "/wall/lists/items/edit"]);
+  for (const form of [rename, edit]) {
+    assert.doesNotMatch(form.page, /<style|\sstyle=/i);
+    assert.match(form.page, /<link rel="stylesheet" href="\/styles.css">/);
+    assert.deepEqual(linksOf(form.page), [{ name: "Cancel", href: address }]);
+  }
+  assert.equal((await home.send(linkNamed(page, "Rename list"), home.wall)).headers.get("content-security-policy"), policy);
 });

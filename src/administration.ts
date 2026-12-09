@@ -11,7 +11,7 @@ import {
   changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath, listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
-  wallListItemCheckPath, wallListItemUncheckPath,
+  wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
@@ -60,9 +60,10 @@ import {
 } from "./wall-layout.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
-  invalidListRequestMessage, itemConflictMessage, listConflictMessage, listPage, listRefusalMessage, listsDestination, listsIndexPage,
-  missingItemPage, missingListPage, type ListDraft,
+  editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listPage, listRefusalMessage, listsDestination, listsIndexPage,
+  missingItemPage, missingListPage, renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft,
 } from "./lists-view.ts";
+import type { SharedList } from "./shared-lists.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -1191,13 +1192,16 @@ export function openAdministration({
     const path = url.pathname;
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const marking = path === wallListItemCheckPath || path === wallListItemUncheckPath;
-    const aboutOneList = path === wallListPath || path === wallListItemsPath || marking;
+    const renaming = path === wallListRenamePath;
+    const editing = renaming || path === wallListItemEditPath;
+    const aboutOneList = path === wallListPath || path === wallListItemsPath || marking || editing;
     const listId = !aboutOneList ? undefined : (form ? form.get(listFormFields.list) : url.searchParams.get(listParameter)) ?? "";
     const view = store.readWallLists(display, listId);
     if (!view) return form ? displayAccessRequired() : redirect(wallPairingPath);
     const navigation = navigationBar(navigationDestinations, listsDestination.name, view.layout.navigation);
     const { lists, list } = view;
     if (aboutOneList && !list) return wallHtml(missingListPage(), 404);
+    if (editing && list) return editListOrItem(form, url, display, list, renaming);
     const page = (draft: ListDraft, error?: string) =>
       list ? listPage(list, navigation, { draft, error }) : listsIndexPage(lists, navigation, { draft, error });
     if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
@@ -1235,6 +1239,51 @@ export function openAdministration({
     }
   }
 
+  /**
+   * The form that renames a list or edits one of its items, and the post that saves it. The answers come in the
+   * order: an item that is missing, a revision that is not the list's, writes paused, a draft that is refused, and
+   * the save. A save refused because the list changed shows the draft with the list or the item as it is now and
+   * the list's revision now, so that the same form posted again saves.
+   */
+  function editListOrItem(form: URLSearchParams | undefined, url: URL, display: string, list: SharedList, renaming: boolean) {
+    const itemId = (form ? form.get(listFormFields.item) : url.searchParams.get(itemParameter)) ?? "";
+    const itemOf = (shown: SharedList) => [...shown.unchecked, ...shown.checked].find(({ id }) => id === itemId);
+    const item = renaming ? undefined : itemOf(list);
+    if (!renaming && !item) return wallHtml(missingItemPage(list.id), 404);
+    const page = (shown: SharedList, draft: ListEditDraft, options: { error?: string; stale?: boolean }, status?: number) => {
+      if (renaming) return wallHtml(renameListPage(shown, { draft, ...options }), status);
+      const shownItem = itemOf(shown);
+      return shownItem ? wallHtml(editItemPage(shown.id, shownItem, { draft, ...options }), status) : wallHtml(missingItemPage(shown.id), 404);
+    };
+    if (!form) return page(list, { revision: list.revision, typed: item?.text ?? list.name }, {});
+
+    const typed = form.get(renaming ? listFormFields.name : listFormFields.text) ?? "";
+    const revision = form.get(listFormFields.revision) ?? "";
+    const stale = (current: SharedList) =>
+      page(current, { revision: current.revision, typed }, { error: renaming ? staleRenameMessage : staleItemMessage, stale: true }, 409);
+    if (revision !== list.revision) return stale(list);
+    const paused = refusedWhilePaused({
+      wall: true, page: (error) => renaming ? renameListPage(list, { draft: { revision, typed }, error })
+        : item ? editItemPage(list.id, item, { draft: { revision, typed }, error }) : missingItemPage(list.id),
+    });
+    if (paused) return paused;
+    const result = renaming ? store.renameWallList(display, list.id, revision, typed)
+      : store.editWallListItem(display, list.id, itemId, revision, typed);
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "missing": return wallHtml(missingListPage(), 404);
+      case "item-missing": return wallHtml(missingItemPage(list.id), 404);
+      case "stale": {
+        // The list changed after it was read for this request: it is read again to be shown as it is now.
+        const current = store.readWallLists(display, list.id);
+        if (!current) return displayAccessRequired();
+        return current.list ? stale(current.list) : wallHtml(missingListPage(), 404);
+      }
+      case "refused": return page(list, { revision, typed }, { error: listRefusalMessage(result.refusal) }, 400);
+      case "unchanged": case "renamed": case "edited": return redirect(wallListUrl(list.id));
+    }
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -1266,9 +1315,10 @@ export function openAdministration({
       : undefined;
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
-    const aboutLists = (request.method === "GET" && (path === wallListsPath || path === wallListPath))
+    const aboutLists = (request.method === "GET" && (path === wallListsPath || path === wallListPath
+        || path === wallListRenamePath || path === wallListItemEditPath))
       || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath
-        || path === wallListItemCheckPath || path === wallListItemUncheckPath));
+        || path === wallListItemCheckPath || path === wallListItemUncheckPath || path === wallListRenamePath || path === wallListItemEditPath));
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
