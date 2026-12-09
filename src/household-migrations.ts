@@ -11,17 +11,26 @@ export const householdApplicationId = 0x4f534b46;
  * inside a transaction that the registry opens and commits, so it neither begins nor commits one. Once it has
  * been merged it never changes: a later change is a migration with the next number.
  *
- * A migration cannot rebuild a table that other tables refer to in the usual way (create the new table, copy the
- * rows, drop the old table, rename the new one). Foreign keys are enforced while it runs, and
- * `PRAGMA foreign_keys = OFF` does nothing inside a transaction, so dropping the old table deletes its rows first
- * and every `ON DELETE CASCADE` on them fires: dropping the events table that way deletes every recurrence
- * exception, silently, and the foreign key check still passes because no row is left to break one. A migration
- * that needs such a rebuild has to keep the referring rows itself, by copying them aside and writing them back,
- * and its test has to count them before and after.
+ * A migration that rebuilds a table another table refers to, which is the only way to change a constraint on it,
+ * names the table in `rebuilds` and rebuilds it in the usual way: create the new table under another name, copy
+ * the rows, drop the old table, rename the new one to the old name. Foreign keys are enforced while any other
+ * migration runs, so dropping the old table would delete its rows first and fire every `ON DELETE CASCADE` on
+ * them: dropping the events table that way deletes every recurrence exception, and the foreign key check still
+ * passes because no row is left to break one. For a migration that names a table in `rebuilds` the registry
+ * switches foreign key enforcement off around the transaction, which cannot be done inside it, so the rows that
+ * refer to the table stay. The foreign key check still runs before the transaction commits.
+ *
+ * A migration that drops a table another table refers to without naming it in `rebuilds` fails. So does one that
+ * names a table and leaves it absent, or leaves other tables referring to it than did before: renaming the old
+ * table away makes the tables that refer to it follow the new name, so the old table is dropped under its own.
+ * While foreign keys are not enforced nothing the migration writes is checked as it is written, in any table;
+ * the check before the commit is what finds a row that breaks a foreign key.
  */
 export interface Migration {
   number: number;
   name: string;
+  /** The tables this migration rebuilds that another table refers to. */
+  rebuilds?: readonly string[];
   change(database: DatabaseSync): void;
 }
 
@@ -133,12 +142,70 @@ export const householdMigrations: readonly Migration[] = [
   { number: 1, name: "baseline", change: baseline },
 ];
 
-function headerField(database: DatabaseSync, field: "application_id" | "user_version") {
+function headerField(database: DatabaseSync, field: "application_id" | "user_version" | "foreign_keys") {
   return Number(database.prepare(`PRAGMA ${field}`).get()?.[field]);
 }
 
 function holds(database: DatabaseSync, which = "") {
   return database.prepare(`SELECT 1 FROM sqlite_schema ${which} LIMIT 1`).get() !== undefined;
+}
+
+/** Each table that another table refers to by a foreign key, with the tables that refer to it, in order. */
+function referredTables(database: DatabaseSync) {
+  const referred = new Map<string, string[]>();
+  for (const { parent, child } of database.prepare(`
+    SELECT DISTINCT lower(key."table") AS parent, lower(referring.name) AS child
+    FROM sqlite_schema AS referring, pragma_foreign_key_list(referring.name) AS key
+    WHERE referring.type = 'table' AND lower(key."table") <> lower(referring.name)
+    ORDER BY parent, child
+  `).all()) {
+    referred.set(String(parent), [...referred.get(String(parent)) ?? [], String(child)]);
+  }
+  return referred;
+}
+
+const guardPrefix = "openskyframe_migration_guard_";
+
+/**
+ * Runs a migration's change so that it cannot lose the rows that refer to a table without saying so. Every
+ * referred table the migration does not say it rebuilds gets a temporary trigger for as long as the change runs:
+ * SQLite drops a table's triggers with the table and keeps them through anything else, so a guard that is gone
+ * afterwards means the table was dropped, even when one of the same name and text is there again. A table the
+ * migration says it rebuilds has to be there afterwards, with the same tables referring to it.
+ */
+function changeGuarded(database: DatabaseSync, { rebuilds = [], change }: Migration) {
+  const rebuilt = rebuilds.map((table) => table.toLowerCase());
+  const before = referredTables(database);
+  const guarded = [...before.keys()].filter((table) => !rebuilt.includes(table) && holds(database, `WHERE type = 'table' AND lower(name) = '${table.replaceAll("'", "''")}'`));
+  guarded.forEach((table, index) => {
+    database.exec(`CREATE TEMP TRIGGER ${guardPrefix}${index} BEFORE DELETE ON main."${table.replaceAll('"', '""')}" BEGIN SELECT 1; END`);
+  });
+
+  change(database);
+
+  const guards = database.prepare("SELECT 1 FROM sqlite_temp_schema WHERE type = 'trigger' AND name = ?");
+  guarded.forEach((table, index) => {
+    if (!guards.get(guardPrefix + index)) {
+      throw new Error(`It removes the table ${table}, which another table refers to, without saying that it rebuilds it.`);
+    }
+    database.exec(`DROP TRIGGER temp.${guardPrefix}${index}`);
+  });
+  const after = referredTables(database);
+  const present = database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND lower(name) = ?");
+  for (const table of rebuilt) {
+    if (!present.get(table)) throw new Error(`It says that it rebuilds the table ${table}, and the table is not there afterwards.`);
+    if ((after.get(table) ?? []).join() !== (before.get(table) ?? []).join()) {
+      throw new Error(`It says that it rebuilds the table ${table}, and the tables that refer to it are not the ones that did before.`);
+    }
+  }
+}
+
+function setForeignKeyEnforcement(database: DatabaseSync, enforced: boolean) {
+  database.exec(`PRAGMA foreign_keys = ${enforced ? "ON" : "OFF"}`);
+  // The setting does nothing inside a transaction, and says nothing either.
+  if (Boolean(database.prepare("PRAGMA foreign_keys").get()?.foreign_keys) !== enforced) {
+    throw new Error("Foreign key enforcement cannot be switched while a transaction is open.");
+  }
 }
 
 /**
@@ -178,12 +245,17 @@ export function migrateHouseholdDatabase(database: DatabaseSync, migrations: rea
     }
     if (schemaVersion === supported) return;
 
-    const { number, name, change } = migrations[schemaVersion];
+    const migration = migrations[schemaVersion];
+    const { number, name } = migration;
+    // Dropping a table deletes the rows that refer to it by a cascade while foreign keys are enforced, and
+    // enforcement can only be switched outside a transaction: so it is off around a migration that rebuilds one.
+    const unenforced = Boolean(migration.rebuilds?.length) && headerField(database, "foreign_keys") === 1;
     try {
+      if (unenforced) setForeignKeyEnforcement(database, false);
       database.exec("BEGIN IMMEDIATE");
       // Another server may have applied it while this one waited for the transaction.
       if (headerField(database, "user_version") === schemaVersion) {
-        change(database);
+        changeGuarded(database, migration);
         database.exec(`PRAGMA user_version = ${number}`);
         if (database.prepare("PRAGMA foreign_key_check").get()) throw new Error("A row breaks a foreign key.");
       }
@@ -191,6 +263,8 @@ export function migrateHouseholdDatabase(database: DatabaseSync, migrations: rea
     } catch (cause) {
       if (database.isTransaction) database.exec("ROLLBACK");
       throw new Error(`Migration ${number} (${name}) failed, and the household database is still at schema version ${schemaVersion}.`, { cause });
+    } finally {
+      if (unenforced) setForeignKeyEnforcement(database, true);
     }
   }
 }
