@@ -11,7 +11,6 @@ import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { runCommand, type CommandOptions } from "../src/command.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
-import { completeUpdate, rollBackUpdate } from "../src/update-ending.ts";
 import { recordedWall, withDatabase } from "./recorded-household.ts";
 import {
   acceptsAnEvent, destination, hold, manifest, opened, prepare, rollbackCopy, served, stoppedHousehold, updatesNotice, wallMonths, type Requests,
@@ -58,8 +57,8 @@ test("after prepare, a start under the hold with one more migration, a passing h
   ));
 });
 
-function rollBack(directory: string, reason: string) {
-  return runCommand(["roll-back-update", "--reason", reason], { environment: { OPENSKYFRAME_DATA_DIR: directory } });
+function rollBack(directory: string, reason: string, options: Partial<CommandOptions> = {}) {
+  return runCommand(["roll-back-update", "--reason", reason], { environment: { OPENSKYFRAME_DATA_DIR: directory }, ...options });
 }
 
 /** A migration that fails, in the build that holds it in place of the later migration. */
@@ -267,7 +266,7 @@ for (const step of ["recorded", "rollback-copy-removed"]) {
   test(`a completion interrupted after the step "${step}" is finished by running complete-update again, which exits zero, removes what is left of the rollback copy and the hold, and records the update as completed once`, async (t) => {
     const { directory } = await preparedHousehold(t);
     const household = await served(t, directory, { migrations: newBuild });
-    assert.throws(() => completeUpdate({ directory, migrations: newBuild, interrupt: crashAfter(step) }), /Interrupted/);
+    assert.equal((await complete(directory, { migrations: newBuild, interruptUpdateEnding: crashAfter(step) })).status, 1);
     assert.ok(existsSync(hold(directory)), "Expected the interrupted completion to leave the hold");
 
     const result = await complete(directory, { migrations: newBuild });
@@ -282,7 +281,7 @@ for (const step of ["recorded", "rollback-copy-removed"]) {
 
 test("a rollback interrupted after recording its outcome in the rollback copy is finished by running roll-back-update again, which records the update as rolled back once", async (t) => {
   const { directory, months } = await preparedHousehold(t);
-  assert.throws(() => rollBackUpdate({ directory, reason: "health-check-failed", interrupt: crashAfter("recorded") }), /Interrupted/);
+  assert.equal((await rollBack(directory, "health-check-failed", { interruptUpdateEnding: crashAfter("recorded") })).status, 1);
 
   const result = await rollBack(directory, "health-check-failed");
 
@@ -294,7 +293,7 @@ test("a rollback interrupted after recording its outcome in the rollback copy is
 /** A household whose rollback was interrupted after the rollback copy was put back and before the hold was removed. */
 async function rollBackInterruptedBeforeTheHoldWasRemoved(t: TestContext) {
   const prepared = await preparedHousehold(t);
-  assert.throws(() => rollBackUpdate({ directory: prepared.directory, reason: "health-check-failed", interrupt: crashAfter("put-back") }), /Interrupted/);
+  assert.equal((await rollBack(prepared.directory, "health-check-failed", { interruptUpdateEnding: crashAfter("put-back") })).status, 1);
   assert.ok(existsSync(hold(prepared.directory)) && !existsSync(rollbackCopy(prepared.directory)));
   return prepared;
 }

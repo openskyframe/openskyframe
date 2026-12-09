@@ -15,6 +15,7 @@ import type { Migration } from "./household-migrations.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import type { DiagnosticsSectionSource } from "./diagnostics.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
+import type { UpdateEndingStep } from "./update-ending.ts";
 import { installStepParts, versionPattern, type InstallStep, type InstallStepPartName, type InstallStepPartResult } from "./update-sequence.ts";
 import {
   isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
@@ -60,6 +61,11 @@ export interface CommandOptions {
   credentials?: readonly TableDeclaration[];
   /** The system's temporary directory, for a restore onto a data directory not there yet. A test brings its own. */
   temporaryDirectory?: string;
+  /**
+   * Called after each step of completing or rolling back an update. A test throws from it to stand in for a power
+   * cut there, and runs the command again to finish.
+   */
+  interruptUpdateEnding?: (step: UpdateEndingStep) => void;
 }
 
 export interface CommandResult {
@@ -441,14 +447,14 @@ const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at s
  * Completes an update with the new version, once it has migrated and passed the health command: the outcome is
  * recorded, the rollback copy and the update hold removed, and the running server accepts changes again.
  */
-const completeUpdateCommand: Command = async (args, { environment = {}, migrations, version, log = noOperationalLog }) => {
+const completeUpdateCommand: Command = async (args, { environment = {}, migrations, version, log = noOperationalLog, interruptUpdateEnding }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const { completeUpdate } = await import("./update-ending.ts");
   let completed;
   try {
-    completed = completeUpdate({ directory, migrations, version });
+    completed = completeUpdate({ directory, migrations, version, interrupt: interruptUpdateEnding });
   } catch {
     log({ step: "complete-update", outcome: "refused", reason: "household-database-not-opened" });
     return { status: 1, output: "The update could not be completed: the household database could not be opened. Nothing was changed." };
@@ -489,14 +495,14 @@ function readRollBackArguments(args: readonly string[]) {
  * Rolls back an update with the previous version and the server stopped: the rollback copy is put back as the
  * household database, the reason given is recorded, and the update hold removed. It needs no recovery key.
  */
-const rollBackUpdateCommand: Command = async (args, { environment = {}, log = noOperationalLog }) => {
+const rollBackUpdateCommand: Command = async (args, { environment = {}, log = noOperationalLog, interruptUpdateEnding }) => {
   const reason = readRollBackArguments(args);
   if (!reason) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
   const { rollBackUpdate } = await import("./update-ending.ts");
   let rolledBack;
   try {
-    rolledBack = rollBackUpdate({ directory, reason });
+    rolledBack = rollBackUpdate({ directory, reason, interrupt: interruptUpdateEnding });
   } catch {
     log({ step: "roll-back-update", outcome: "refused", reason: "rollback-copy-not-put-back" });
     return { status: 1, output: "The update could not be rolled back: the rollback copy could not be put back. The update is still unfinished." };
