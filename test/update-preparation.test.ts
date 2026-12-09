@@ -8,91 +8,18 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { openAdministration } from "../src/administration.ts";
 import { openBackupArchive } from "../src/backup-archive.ts";
-import { runCommand, type CommandOptions } from "../src/command.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
 import { databaseDump, recordedDatabase } from "./database-recording.ts";
-import { databaseFile, dentist, privateDataDirectory, recordedPasswordCost, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
-import { lesson, origin, password, postedBy, withFields, type Fields } from "./series-fixture.ts";
+import { databaseFile, dentist, privateDataDirectory, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
+import { lesson, origin, password, postedBy, withFields } from "./series-fixture.ts";
+import {
+  acceptsAnEvent, destination, destinationFiles, hold, manifest, opened, prepare, rollbackCopy, stoppedHousehold, updateMessage,
+  updatesNotice, type Options,
+} from "./update-household.ts";
 
-const manifest: { version: string } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const currentSchemaVersion = householdMigrations.length;
-const updateMessage = "The household is being updated. Nothing was changed. Try again in a few minutes.";
-
-type Options = Partial<Parameters<typeof openAdministration>[0]>;
-
-/** Requests to an application opened on a data directory, as the administration tests send them. */
-function opened(t: TestContext, directory: string, options: Options = {}) {
-  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost, ...options });
-  let closed = false;
-  const close = () => {
-    if (!closed) app.close();
-    closed = true;
-  };
-  t.after(close);
-  const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
-  const post = (path: string, fields: Record<string, string> | Fields, cookie = "", headers: Record<string, string> = {}) =>
-    app.handle(new Request(origin + path, {
-      method: "POST", headers: { Origin: origin, Cookie: cookie, ...headers }, body: new URLSearchParams(fields),
-    }));
-  const signIn = async () => {
-    const cookie = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
-    assert.ok(cookie, "Expected the recorded administrator to sign in");
-    return cookie;
-  };
-  return { app, send, post, signIn, close };
-}
-
-type Opened = ReturnType<typeof opened>;
-
-/** Sets up backups from administration, as the administrator does: asks for a recovery key and types it back. */
-async function setUpBackups(household: Opened) {
-  const admin = await household.signIn();
-  const shown = await (await household.post("/admin/backups/recovery-key", {}, admin)).text();
-  const recoveryKey = shown.match(/<code class="recovery-key">([^<]+)<\/code>/)?.[1];
-  assert.ok(recoveryKey, "Expected a recovery key to be shown");
-  assert.equal((await household.post("/admin/backups/recovery-key/confirm", { recoveryKey }, admin)).status, 303);
-  return recoveryKey;
-}
-
-/**
- * A stopped household: the recorded household in a data directory, opened once by the application (which brings it
- * to the current schema version) and closed again, with backups set up unless said otherwise.
- */
-async function stoppedHousehold(t: TestContext, { backups = true } = {}) {
-  const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-1"));
-  const household = opened(t, directory);
-  const recoveryKey = backups ? await setUpBackups(household) : undefined;
-  household.close();
-  return { directory, recoveryKey };
-}
-
-function prepare(directory: string, options: Partial<CommandOptions> = {}) {
-  return runCommand(["prepare-update"], { environment: { OPENSKYFRAME_DATA_DIR: directory }, ...options });
-}
-
-const destination = (directory: string) => join(directory, "backups");
-const destinationFiles = (directory: string) => existsSync(destination(directory)) ? readdirSync(destination(directory)).sort() : [];
-const rollbackCopy = (directory: string) => join(directory, "rollback-copy.sqlite3");
-const hold = (directory: string) => join(directory, "update-hold.json");
 const dump = (directory: string) => withDatabase(directory, databaseDump);
-
-/** The Updates notice of the administration page, or nothing when the page has none. */
-async function updatesNotice(household: Opened) {
-  const page = await (await household.send("/admin", await household.signIn())).text();
-  return page.match(/<h2>Updates<\/h2>([\s\S]*?)<h2>/)?.[1];
-}
-
-/** Whether the application accepts a change: a new event saved from the paired wall display's add form. */
-async function acceptsAnEvent(household: Opened, title = "Swimming") {
-  const saved = await household.post("/wall/events", {
-    requestId: crypto.randomUUID(), title, kind: "all-day", date: "2027-06-23", month: "2027-06",
-  }, recordedWall);
-  const june = await (await household.send("/wall/calendar?month=2027-06", recordedWall)).text();
-  return saved.status === 303 && june.includes(title);
-}
 
 test("preparing against a stopped household with backups set up exits zero and leaves a pre-update archive in the destination, an owner-only rollback copy in the data directory, and the hold naming the version, schema version and time being left", async (t) => {
   const { directory } = await stoppedHousehold(t);

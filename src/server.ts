@@ -4,6 +4,7 @@ import { createServer } from "node:https";
 import { pathToFileURL } from "node:url";
 import { openAdministration } from "./administration.ts";
 import { systemBackupScheduleTimer } from "./backup-schedule.ts";
+import type { Migration } from "./household-migrations.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 
 interface ServerOptions {
@@ -17,6 +18,8 @@ interface ServerOptions {
   buildIdentity?: string;
   /** The backup destination the deployment configured, if any. */
   backupDestination?: string;
+  /** The migrations this build of the server holds. A test brings its own to stand in for a later build. */
+  migrations?: readonly Migration[];
 }
 
 const maxFormBytes = 8 * 1024;
@@ -66,8 +69,8 @@ export async function startAdministrationServer(options: ServerOptions) {
     }
     const origin = parsed.origin;
     const application = openAdministration({
-      directory: options.directory, origin, buildIdentity: options.buildIdentity, backupScheduleTimer: systemBackupScheduleTimer,
-      backupDestination: options.backupDestination,
+      directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
+      backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
     });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
