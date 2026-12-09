@@ -4,6 +4,8 @@ description: Break a plan, spec, or the current conversation into a set of trace
 disable-model-invocation: true
 ---
 
+> Carries local changes, and this folder adds check-issue-body.ts: reinstalling the upstream skill pack (`skills-lock.json`) would overwrite or remove them.
+
 # To Tickets
 
 Break a plan, spec, or conversation into a set of **tickets**: tracer-bullet vertical slices, each declaring the tickets that **block** it.
