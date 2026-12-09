@@ -11,6 +11,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, r
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
+import { abandonedPartWrittenFile } from "./backups.ts";
 import { putSettingsIntoStore, removeLiveCredentials, type TableDeclaration } from "./credential-registry.ts";
 import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { householdApplicationId, householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
@@ -238,7 +239,11 @@ export async function restoreHousehold(options: RestoreOptions): Promise<Restore
     const recoveryKey = await askRecoveryKey();
     if (!recoveryKey) return { outcome: "refused", why: "no-recovery-key" };
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    for (const name of readdirSync(directory)) if (leftoverPattern.test(name)) rmSync(join(directory, name), { force: true });
+    for (const name of readdirSync(directory)) {
+      const leftover = join(directory, name);
+      // A part-written file written to within the hour may be one a recovery key check is writing now.
+      if (leftoverPattern.test(name) && (!partWrittenName.test(name) || abandonedPartWrittenFile(leftover))) rmSync(leftover, { force: true });
+    }
 
     opened = join(directory, `restore-${randomBytes(8).toString("hex")}.sqlite3`);
     try {
