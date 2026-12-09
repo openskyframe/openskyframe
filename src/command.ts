@@ -316,6 +316,7 @@ const completeUpdateCommand: Command = async (args, { environment = {}, migratio
       "no-update": "There is no unfinished update to complete.",
       "hold-unreadable": `The update hold cannot be read, so the version being left is not known. End the update with ${updateEndingCommands.rollBack}.`,
       "no-household": "There is no household database in the data directory.",
+      "rolled-back": `This update was already rolled back. Finish it with ${updateEndingCommands.rollBack}, which removes the update hold.`,
     }[completed.why];
     return { status: 1, output: `${why} Nothing was changed.` };
   }

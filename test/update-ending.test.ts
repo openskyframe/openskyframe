@@ -11,6 +11,7 @@ import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { runCommand, type CommandOptions } from "../src/command.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
+import { completeUpdate, rollBackUpdate } from "../src/update-ending.ts";
 import { recordedWall, withDatabase } from "./recorded-household.ts";
 import {
   acceptsAnEvent, destination, hold, manifest, opened, prepare, rollbackCopy, served, stoppedHousehold, updatesNotice, type Requests,
@@ -263,4 +264,76 @@ test("rolling back with a reason not on the list, or none, is answered with the 
     assert.match(result.output, /^Usage: .*roll-back-update --reason <new-version-not-installed \| new-version-did-not-start \| health-check-failed \| update-interrupted>/);
   }
   assert.deepEqual(contents(directory), before);
+});
+
+/** How many records of an update's outcome the household database holds. */
+const outcomesRecorded = (directory: string, outcome: string) =>
+  withDatabase(directory, (database) => database.prepare("SELECT count(*) AS count FROM update_records WHERE outcome = ?").get(outcome)?.count);
+
+/** Stops ending an update after one of its steps, as a power cut would. */
+function crashAfter(step: string) {
+  return (reached: string) => {
+    if (reached === step) throw new Error(`Interrupted after ${step}`);
+  };
+}
+
+for (const step of ["recorded", "rollback-copy-removed"]) {
+  test(`a completion interrupted after the step "${step}" is finished by running complete-update again, which exits zero, removes what is left of the rollback copy and the hold, and records the update as completed once`, async (t) => {
+    const { directory } = await preparedHousehold(t);
+    const household = await served(t, directory, { migrations: newBuild });
+    assert.throws(() => completeUpdate({ directory, migrations: newBuild, interrupt: crashAfter(step) }), /Interrupted/);
+    assert.ok(existsSync(hold(directory)), "Expected the interrupted completion to leave the hold");
+
+    const result = await complete(directory, { migrations: newBuild });
+
+    assert.equal(result.status, 0, result.output);
+    assert.ok(!existsSync(rollbackCopy(directory)) && !existsSync(hold(directory)));
+    assert.ok(await acceptsAnEvent(household));
+    await household.close();
+    assert.equal(outcomesRecorded(directory, "completed"), 1);
+  });
+}
+
+test("a rollback interrupted after recording its outcome in the rollback copy is finished by running roll-back-update again, which records the update as rolled back once", async (t) => {
+  const { directory, months } = await preparedHousehold(t);
+  assert.throws(() => rollBackUpdate({ directory, reason: "health-check-failed", interrupt: crashAfter("recorded") }), /Interrupted/);
+
+  const result = await rollBack(directory, "health-check-failed");
+
+  assert.equal(result.status, 0, result.output);
+  await assertRolledBack(t, directory, months, /The new version failed its health check\./);
+  assert.equal(outcomesRecorded(directory, "rolled-back"), 1);
+});
+
+/** A household whose rollback was interrupted after the rollback copy was put back and before the hold was removed. */
+async function rollBackInterruptedBeforeTheHoldWasRemoved(t: TestContext) {
+  const prepared = await preparedHousehold(t);
+  assert.throws(() => rollBackUpdate({ directory: prepared.directory, reason: "health-check-failed", interrupt: crashAfter("put-back") }), /Interrupted/);
+  assert.ok(existsSync(hold(prepared.directory)) && !existsSync(rollbackCopy(prepared.directory)));
+  return prepared;
+}
+
+test("with the hold in place, the rollback copy gone and the database recording this update as rolled back, roll-back-update finishes by removing the hold and exits zero", async (t) => {
+  const { directory, months } = await rollBackInterruptedBeforeTheHoldWasRemoved(t);
+
+  const result = await rollBack(directory, "health-check-failed");
+
+  assert.equal(result.status, 0, result.output);
+  assert.ok(!result.output.includes("\n"), "Expected one line");
+  await assertRolledBack(t, directory, months, /The new version failed its health check\./);
+  assert.equal(outcomesRecorded(directory, "rolled-back"), 1);
+});
+
+test("complete-update refuses, changing nothing, while the database records the held update as rolled back, and names roll-back-update to finish it", async (t) => {
+  const { directory } = await rollBackInterruptedBeforeTheHoldWasRemoved(t);
+  const before = contents(directory);
+
+  const result = await complete(directory);
+
+  assert.deepEqual(result, {
+    status: 1,
+    output: "This update was already rolled back. Finish it with roll-back-update, which removes the update hold. Nothing was changed.",
+  });
+  assert.deepEqual(contents(directory), before);
+  assert.equal(outcomesRecorded(directory, "completed"), 0);
 });

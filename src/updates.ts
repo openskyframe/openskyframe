@@ -121,6 +121,11 @@ export function prepareUpdateRecords(database: DatabaseSync) {
     INSERT INTO update_records (outcome, from_version, from_schema_version, held_at, recorded_at, reason)
     VALUES ('rolled-back', ?, ?, ?, ?, ?)
   `);
+  const ending = database.prepare(`
+    SELECT outcome FROM update_records
+    WHERE outcome IN ('completed', 'rolled-back') AND held_at = ? AND from_version = ? AND from_schema_version = ?
+    ORDER BY id DESC LIMIT 1
+  `);
   const latest = database.prepare(`
     SELECT outcome, from_version, from_schema_version, to_version, to_schema_version, recorded_at, reason, backup_failure_reason
     FROM update_records ORDER BY id DESC LIMIT 1
@@ -137,6 +142,14 @@ export function prepareUpdateRecords(database: DatabaseSync) {
     /** Records that the update held since a time was rolled back to the version it left, and why. */
     recordRolledBack(from: LeftVersion, heldAt: number | undefined, at: number, reason: UpdateRolledBackReason) {
       rolledBack.run(from.version, from.schemaVersion, heldAt ?? null, at, reason);
+    },
+    /**
+     * How the update an update hold names was ended, when it is recorded as completed or rolled back: the hold is
+     * known by the time it was placed and the version and schema version it leaves.
+     */
+    endingOf(hold: UpdateHold): "completed" | "rolled-back" | undefined {
+      const row = ending.get(hold.heldAt, hold.version, hold.schemaVersion);
+      return row?.outcome === "completed" || row?.outcome === "rolled-back" ? row.outcome : undefined;
     },
     /** How the last update ended, if any has been recorded. */
     latest(): UpdateRecord | undefined {
