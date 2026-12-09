@@ -19,6 +19,7 @@ import {
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+import { prepareWallLayout, wallLayoutTables } from "./wall-layout.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -62,6 +63,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...restoredHouseholdTables,
   ...householdProfileTables,
   ...integrationSecretTables,
+  ...wallLayoutTables,
 ];
 
 /**
@@ -131,6 +133,7 @@ export function openHouseholdStore(
     const restored = prepareRestoredRecord(database);
     const profiles = prepareHouseholdProfiles(database);
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
+    const wallLayout = prepareWallLayout(database);
     restored.putSettingsBack(credentials, directory, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
@@ -193,6 +196,8 @@ export function openHouseholdStore(
       integrationSecrets() {
         return integrationSecrets.open();
       },
+      /** The household's layout of the wall display, which administration changes. */
+      wallLayout,
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
@@ -219,6 +224,7 @@ export function openHouseholdStore(
           if (!displays.paired(display)) return undefined;
           return {
             calendar: nativeCalendar.wallView(period),
+            layout: wallLayout.read(),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });

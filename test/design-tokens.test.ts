@@ -65,7 +65,7 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   assert.ok(sizes.type.display >= 36 && sizes.type.display <= 48);
   assert.ok(sizes.touch >= 48 && sizes.control >= sizes.touch);
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
-  assert.deepEqual(sizes.frame, { margin: 24, gap: 16 });
+  assert.deepEqual(sizes.frame, { margin: 24, gap: 16, navigationBar: 72 });
   for (const { blur } of Object.values(materials)) assert.ok(blur >= 12 && blur <= 24);
 });
 
