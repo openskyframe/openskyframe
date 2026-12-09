@@ -1,0 +1,201 @@
+#!/bin/bash
+# Kiosk autostart's CI check (spec #90, #235): installs the packaged client in a Debian 13 container whose init is
+# systemd, as on a machine of its own with a display manager, and checks from outside what each boot starts:
+#
+#   1. installed and booted, no kiosk session runs, and the display manager does;
+#   2. turned on and booted again, the kiosk session runs with no login, shows the client, and the install check passes
+#      with it as the wall display;
+#   3. in the kiosk session, Firefox's shortcuts for a new window, a new tab and the address bar open nothing;
+#   4. the client killed, the kiosk shows the wall display again with no manual start;
+#   5. while the kiosk runs, the machine switches to a console;
+#   6. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
+#
+# The container has no display: its drop-in starts the kiosk session's labwc on a headless output, and has the
+# client's Firefox listen for WebDriver BiDi on 127.0.0.1:9222, where this check reads what the kiosk shows. It runs
+# from the checkout, with Node, the Node dependencies and Playwright's Firefox installed, against a running server
+# whose household is not claimed yet, started with Docker Compose under the project given, and the client package
+# built for this machine.
+#
+# Usage: test/client-package/check-kiosk-in-systemd.sh <client package directory> <server address> <certificate authority file> <Compose project>
+#
+# The certificate authority file must be at a path the container can be given at the same path, as the client's
+# setup screen is handed the path.
+#
+# It runs only on CI's throwaway runners: the container it starts is privileged, boots systemd as its init and opens a
+# login session on a console, and on a desktop such a container can take over the machine's own consoles.
+set -euo pipefail
+if [ "${GITHUB_ACTIONS-}" != true ]; then
+  echo "This check boots systemd in a privileged container, and runs only on CI's runners (GITHUB_ACTIONS=true)." >&2
+  exit 2
+fi
+if [ $# -ne 4 ]; then
+  echo "Usage: test/client-package/check-kiosk-in-systemd.sh <client package directory> <server address> <certificate authority file> <Compose project>" >&2
+  exit 2
+fi
+packages=$(cd "$1" && pwd)
+origin=$2
+ca=$3
+project=$4
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$repo"
+
+name=openskyframe-kiosk-check
+image=openskyframe-kiosk-check-debian
+account=openskyframe-kiosk
+session=openskyframe-client-kiosk.service
+bidi=9222
+client_pages=http://127.0.0.1:47380
+
+log() { printf '\n=== %s: %s\n' "$(date -u +%T)" "$*"; }
+fail() { echo "FAILED: $*" >&2; exit 1; }
+# Each command in the container is given a limit, so that nothing waits for ever.
+inside() { timeout --signal=TERM --kill-after=10s 600s docker exec "$name" "$@"; }
+inside_reading() { timeout --signal=TERM --kill-after=10s 600s docker exec --interactive "$name" "$@"; }
+kiosk() { timeout --signal=TERM --kill-after=10s 300s node test/client-package/kiosk-session.ts "$@"; }
+
+cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    inside journalctl --unit "$session" --no-pager --lines 120 || true
+    inside loginctl list-sessions --no-legend || true
+  fi
+  docker rm --force --volumes "$name" >/dev/null 2>&1 || true
+  docker image rm "$image" >/dev/null 2>&1 || true
+  exit "$status"
+}
+trap cleanup EXIT
+
+wait_for_systemd() {
+  for _ in $(seq 90); do
+    state=$(timeout --signal=TERM --kill-after=5s 10s docker exec "$name" systemctl is-system-running 2>/dev/null) || true
+    case $state in running | degraded) return 0 ;; esac
+    sleep 1
+  done
+  fail "systemd did not finish starting in the container"
+}
+boot() {
+  docker restart "$name" >/dev/null
+  wait_for_systemd
+}
+
+# What the machine's boot does for logins: the default target, the display manager, and whether each is enabled.
+login_behaviour() {
+  inside systemctl get-default
+  inside readlink /etc/systemd/system/display-manager.service || echo "no display manager"
+  for unit in stand-in-display-manager.service "$session"; do
+    echo "$unit $(inside systemctl is-enabled "$unit" 2>/dev/null || true)"
+  done
+}
+# Whether a process of the kiosk account runs whose command name is the one given.
+kiosk_runs() { inside pgrep --uid "$account" --exact "$1" >/dev/null 2>&1; }
+no_kiosk_session() {
+  if inside systemctl --quiet is-active "$session"; then fail "the kiosk session runs"; fi
+  if inside pgrep --exact labwc >/dev/null; then fail "a labwc runs"; fi
+  if inside pgrep --exact firefox-esr >/dev/null; then fail "a Firefox runs"; fi
+  if inside loginctl list-sessions --no-legend | grep -F "$account"; then fail "the kiosk account has a login session"; fi
+  inside systemctl --quiet is-active stand-in-display-manager.service || fail "the display manager does not run"
+}
+
+log "a Debian 13 container with systemd as its init, and a display manager it boots to"
+docker build --quiet --tag "$image" - <<'DOCKERFILE'
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ENV DEBIAN_FRONTEND=noninteractive
+# procps, wtype and kbd are the check's own: it finds and kills processes, types in the kiosk session and switches
+# consoles with them.
+RUN apt-get update && apt-get install --yes --no-install-recommends systemd systemd-sysv dbus login ca-certificates procps wtype kbd
+# A stand-in for the display manager a desktop machine boots to, enabled as Debian's display managers are.
+RUN printf '[Unit]\nDescription=Stand-in display manager\n[Service]\nExecStart=/bin/sleep infinity\n[Install]\nAlias=display-manager.service\nWantedBy=graphical.target\n' \
+      >/etc/systemd/system/stand-in-display-manager.service \
+ && systemctl enable stand-in-display-manager.service && systemctl set-default graphical.target
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+DOCKERFILE
+# On the runner's network, so that the client reaches the server at the address the household would give, and this
+# check reaches the kiosk's Firefox.
+docker run --detach --name "$name" --privileged --cgroupns=host --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  --tmpfs /run --tmpfs /run/lock --network host --shm-size 1g \
+  --mount type=bind,src="$packages",dst=/packages,readonly \
+  --mount type=bind,src="$(dirname "$ca")",dst="$(dirname "$ca")",readonly \
+  "$image" >/dev/null
+wait_for_systemd
+inside sh -c '. /etc/os-release; echo "$PRETTY_NAME $(uname -m)"; systemctl --version | head -1'
+
+log "install the packaged client"
+inside sh -c 'apt-get update -qq && apt-get install --yes -qq --no-install-recommends /packages/*.deb'
+inside dpkg-query --show --showformat '${Package} ${Version} ${Architecture}\n' openskyframe-client labwc squeekboard firefox-esr
+before=$(login_behaviour)
+echo "$before"
+
+log "1. installed and booted: no kiosk session runs, and the machine boots to its display manager"
+boot
+no_kiosk_session
+test "$(inside openskyframe-client-kiosk-autostart status)" = "Kiosk autostart is off."
+test "$(login_behaviour)" = "$before"
+
+log "turn kiosk autostart on"
+inside openskyframe-client-kiosk-autostart on
+# The container has no display, and the check reads what the kiosk shows through its Firefox.
+inside mkdir -p "/etc/systemd/system/$session.d"
+inside_reading sh -c "cat >/etc/systemd/system/$session.d/ci.conf" <<CONF
+[Service]
+Environment=WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+ExecStart=
+ExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=$bidi
+CONF
+inside systemctl daemon-reload
+
+log "2. booted again: the kiosk session runs with no login and shows the client, and the install check passes against it"
+boot
+inside systemctl --quiet is-active "$session" || fail "the kiosk session does not run"
+if inside systemctl --quiet is-active stand-in-display-manager.service; then fail "the display manager runs beside the kiosk session"; fi
+inside loginctl list-sessions --no-legend | grep -F "$account" || fail "the kiosk account has no login session"
+kiosk shows "$bidi" "$client_pages" 180
+kiosk_runs labwc || fail "labwc does not run as the kiosk account"
+uid=$(inside id -u "$account")
+inside sh -c "ls /run/user/$uid/wayland-*"
+wayland=$(inside sh -c "cd /run/user/$uid && ls wayland-* | grep -v lock | head -1")
+printf '#!/bin/sh\nexec node %s/test/client-package/kiosk-session.ts attach %s\n' "$repo" "$bidi" >"$RUNNER_TEMP/kiosk-firefox"
+chmod +x "$RUNNER_TEMP/kiosk-firefox"
+npm run install-check -- "$origin" --certificate-authority "$ca" --adapter container --compose-project "$project" \
+  --packaged-client "$RUNNER_TEMP/kiosk-firefox"
+# The install check ends with the display pairing revoked: the client opens the saved server's wall page.
+kiosk shows "$bidi" "$origin/wall" 120
+
+log "3. in the kiosk session, the shortcuts for a new window, a new tab and the address bar open nothing"
+kiosk shortcuts "$bidi" "docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name wtype"
+
+log "4. the client killed: the kiosk shows the wall display again with no manual start"
+firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
+inside kill -KILL "$firefox"
+kiosk shows "$bidi" "$origin/wall" 120
+if inside kill -0 "$firefox" 2>/dev/null; then fail "the killed Firefox still runs"; fi
+launcher=$(inside pgrep --oldest --uid "$account" --full 'openskyframe-client/app/src/client/launcher.ts')
+firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
+inside kill -KILL "$launcher"
+sleep 5
+kiosk shows "$bidi" "$origin/wall" 120
+if inside kill -0 "$firefox" 2>/dev/null; then fail "the Firefox of the killed launcher still runs"; fi
+inside systemctl show --property NRestarts "$session"
+
+log "5. while the kiosk runs, the machine switches to a console"
+# The documented action is Ctrl+Alt+F2, which labwc turns into a switch to the second console on a machine with a
+# display. The container's kiosk has a headless output and no console of its own, so the check makes the same switch.
+active=$(inside cat /sys/class/tty/tty0/active)
+inside chvt 2
+test "$(inside cat /sys/class/tty/tty0/active)" = tty2 || fail "the machine did not switch to the second console"
+inside systemctl --quiet is-active "$session" || fail "the kiosk session ended when the machine switched to a console"
+inside chvt "${active#tty}"
+
+log "turn kiosk autostart off"
+inside openskyframe-client-kiosk-autostart off
+inside rm -r "/etc/systemd/system/$session.d"
+inside systemctl daemon-reload
+
+log "6. booted again: no kiosk session runs, and the machine boots to its display manager as before"
+boot
+no_kiosk_session
+test "$(inside openskyframe-client-kiosk-autostart status)" = "Kiosk autostart is off."
+after=$(login_behaviour)
+echo "$after"
+test "$after" = "$before" || fail "the machine's login behaviour is not what it was before kiosk autostart was turned on"
+log "PASS"

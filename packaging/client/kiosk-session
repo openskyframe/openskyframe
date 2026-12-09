@@ -1,0 +1,25 @@
+#!/bin/sh
+# The kiosk session, run by openskyframe-client-kiosk.service as the kiosk account: labwc with a one-window
+# configuration, no desktop shell, no menus and none of Firefox's shortcuts that open a window, a tab or the address
+# bar, running the packaged client and starting it again whenever it exits, with squeekboard as the on-screen keyboard.
+# Options given are passed on to the client's Firefox: they must each start with "-" and hold no space or quote.
+#
+# Usage: /usr/lib/openskyframe-client/kiosk-session [Firefox option...]
+set -eu
+lib=/usr/lib/openskyframe-client
+for option; do
+  case $option in
+    -*) ;;
+    *) echo "kiosk-session: $option is not a Firefox option." >&2; exit 2 ;;
+  esac
+  case $option in
+    *[!A-Za-z0-9=._:/-]*) echo "kiosk-session: $option holds a character the session does not pass on." >&2; exit 2 ;;
+  esac
+done
+# Squeekboard shows itself when a text field is focused only with the screen keyboard setting on. The session keeps
+# its settings in a file of its own, so that no other account of the machine has the setting changed.
+export GSETTINGS_BACKEND=keyfile
+mkdir -p "$HOME/.config/glib-2.0/settings"
+printf '[org/gnome/desktop/a11y/applications]\nscreen-keyboard-enabled=true\n' >"$HOME/.config/glib-2.0/settings/keyfile"
+export XDG_CURRENT_DESKTOP=labwc:wlroots
+exec labwc --config-dir "$lib/kiosk" --startup "$lib/kiosk-client $*"

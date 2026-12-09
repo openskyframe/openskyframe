@@ -1,9 +1,11 @@
 /**
  * Builds the packaged client's `.deb` for one architecture (ADR-0017): the release tree, the exact pinned Node runtime
  * the client's launcher and setup screen run on, the `openskyframe-client` command and two desktop entries, one that
- * opens the wall display and one that opens the setup screen. It depends on Debian's Firefox ESR, which it launches
- * and does not ship, and on NSS's certutil, which imports the household's certificate authority into the client's
- * own profile.
+ * opens the wall display and one that opens the setup screen, and kiosk autostart: its setup command
+ * `openskyframe-client-kiosk-autostart` and the kiosk session it turns on, from packaging/client/. It depends on
+ * Debian's Firefox ESR, which it launches and does not ship, on NSS's certutil, which imports the household's
+ * certificate authority into the client's own profile, and on what the kiosk session runs: labwc, squeekboard, a login
+ * session of its own (libpam-systemd) with its session bus, and adduser for the kiosk account.
  *
  * Usage: node packaging/client-package.ts <output directory> --architecture amd64|arm64
  *          [--version-tag vX.Y.Z] [--commit <commit>] [--node-archive <file> --node-checksums <file>]
@@ -23,6 +25,9 @@ export const clientPackageName = "openskyframe-client";
 /** Where the package installs the client's files. */
 export const clientInstallDirectory = `/usr/lib/${clientPackageName}`;
 
+/** The kiosk session's files and the maintainer scripts, as the package installs them. */
+const kioskFiles = join(dirname(fileURLToPath(import.meta.url)), "client");
+
 const nodeArchitectures = { amd64: "x64", arm64: "arm64" } as const;
 export type DebianArchitecture = keyof typeof nodeArchitectures;
 
@@ -34,7 +39,7 @@ export function clientControl(version: string, architecture: DebianArchitecture,
     `Architecture: ${architecture}`,
     "Maintainer: OpenSkyframe project <https://github.com/openskyframe/openskyframe/issues>",
     `Installed-Size: ${installedKiB}`,
-    "Depends: firefox-esr, libnss3-tools",
+    "Depends: firefox-esr, libnss3-tools, adduser, labwc, squeekboard, libpam-systemd, dbus-user-session",
     "Section: misc",
     "Priority: optional",
     "Homepage: https://github.com/openskyframe/openskyframe",
@@ -42,6 +47,8 @@ export function clientControl(version: string, architecture: DebianArchitecture,
     " Makes this machine a wall display of a separate OpenSkyframe server: it opens the server's",
     " wall page full-screen in Debian's Firefox ESR, in a profile of its own. Its setup screen asks",
     " for the server's HTTPS address and, when needed, the household's certificate authority file.",
+    " Kiosk autostart, off until openskyframe-client-kiosk-autostart turns it on, boots the machine",
+    " straight into the wall display in labwc, with an on-screen keyboard.",
     "",
   ].join("\n");
 }
@@ -116,6 +123,12 @@ export async function buildClientPackage({ source, output, architecture, version
       desktopEntry("OpenSkyframe wall display", "Open this wall display full-screen", clientPackageName));
     file(join(root, "usr", "share", "applications", `${clientPackageName}-setup.desktop`),
       desktopEntry("OpenSkyframe wall display setup", "Change the server address this wall display opens", `${clientPackageName} --setup`));
+    // Kiosk autostart: its setup command, the kiosk session's unit, its programs and labwc's configuration for it.
+    file(join(root, "usr", "sbin", "openskyframe-client-kiosk-autostart"), readFileSync(join(kioskFiles, "openskyframe-client-kiosk-autostart")), 0o755);
+    file(join(root, "usr", "lib", "systemd", "system", "openskyframe-client-kiosk.service"), readFileSync(join(kioskFiles, "openskyframe-client-kiosk.service")));
+    for (const program of ["kiosk-session", "kiosk-client"]) file(join(installed, program), readFileSync(join(kioskFiles, program)), 0o755);
+    for (const configuration of ["rc.xml", "menu.xml", "autostart"]) file(join(installed, "kiosk", configuration), readFileSync(join(kioskFiles, "kiosk", configuration)));
+    for (const script of ["postinst", "prerm", "postrm"]) file(join(root, "DEBIAN", script), readFileSync(join(kioskFiles, script)), 0o755);
     const notices = `${readFileSync(join(installed, "app", "NOTICES"), "utf8")}\nThis package carries Node.js ${nodeVersion}, whose licence is in ${clientInstallDirectory}/node/LICENSE.\n`;
     file(join(root, "usr", "share", "doc", clientPackageName, "copyright"), notices);
 

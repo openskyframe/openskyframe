@@ -1,0 +1,7 @@
+#!/bin/sh
+# Removing the client turns kiosk autostart off, so that the machine boots as it did before it was turned on. An
+# upgrade leaves it as it is.
+set -e
+if [ "$1" = remove ] && systemctl --quiet is-enabled openskyframe-client-kiosk.service 2>/dev/null; then
+  /usr/sbin/openskyframe-client-kiosk-autostart off || true
+fi
