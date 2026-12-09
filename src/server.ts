@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { openAdministration } from "./administration.ts";
 import { systemBackupScheduleTimer } from "./backup-schedule.ts";
 import type { Migration } from "./household-migrations.ts";
+import { standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 
 interface ServerOptions {
@@ -20,6 +21,8 @@ interface ServerOptions {
   backupDestination?: string;
   /** The migrations this build of the server holds. A test brings its own to stand in for a later build. */
   migrations?: readonly Migration[];
+  /** The operational log. The server's own main brings standard output; without one nothing is logged. */
+  log?: OperationalLog;
 }
 
 const maxFormBytes = 8 * 1024;
@@ -70,7 +73,7 @@ export async function startAdministrationServer(options: ServerOptions) {
     const origin = parsed.origin;
     const application = openAdministration({
       directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
-      backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
+      backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination, log: options.log,
     });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
@@ -123,7 +126,8 @@ async function main() {
   if (!certPath || !keyPath || port === undefined) {
     throw new Error("Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY and use a valid OPENSKYFRAME_PORT.");
   }
-  const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination });
+  const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination, log: standardOutputLog,
+  });
   console.log(`OpenSkyframe is available at ${running.origin}/`);
   if (running.setupCode) console.log(`One-time administrator setup code: ${running.setupCode}`);
   const stop = () => {

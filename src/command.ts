@@ -11,6 +11,7 @@ import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey
 import { healthPath, type HealthReply } from "./health.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 import type { Migration } from "./household-migrations.ts";
+import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import {
   isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
 } from "./updates.ts";
@@ -29,6 +30,11 @@ export interface CommandOptions {
   freeSpace?: (path: string) => number;
   /** The migrations of the installed version, for completing an update. A test brings its own to stand in for a later build. */
   migrations?: readonly Migration[];
+  /**
+   * The operational log, where each update step writes its line: standard output when run from a shell. Without
+   * one nothing is logged.
+   */
+  log?: OperationalLog;
 }
 
 export interface CommandResult {
@@ -257,16 +263,24 @@ const openArchive: Command = async (args, options) => {
  * Prepares an update with the server stopped, run with the version being left: the pre-update backup, the rollback
  * copy and the update hold. On failure the reason the update was not started is recorded for administration too.
  */
-const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace }) => {
+const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace, log = noOperationalLog }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory, backupDestination } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const [{ prepareUpdate }, { backupFailureReasons }] = await Promise.all([import("./update-preparation.ts"), import("./backups.ts")]);
   let prepared;
   try {
-    prepared = await prepareUpdate({ directory, backupDestination, freeSpace });
+    prepared = await prepareUpdate({ directory, backupDestination, freeSpace, log });
   } catch {
+    log({ step: "prepare-update", outcome: "refused", reason: "household-database-not-opened" });
     return { status: 1, output: "The update could not be prepared: the household database could not be opened. Nothing was changed." };
+  }
+  if (prepared.outcome === "prepared") {
+    log({ step: "prepare-update", outcome: "prepared", version: prepared.hold.version, schemaVersion: prepared.hold.schemaVersion });
+  } else if (prepared.outcome === "not-started") {
+    log({ step: "prepare-update", outcome: "not-started", reason: prepared.reason, backupReason: prepared.backupFailureReason });
+  } else {
+    log({ step: "prepare-update", outcome: "refused", reason: prepared.why });
   }
   if (prepared.outcome === "refused") {
     const why = {
@@ -293,7 +307,7 @@ const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at s
  * Completes an update with the new version, once it has migrated and passed the health command: the outcome is
  * recorded, the rollback copy and the update hold removed, and the running server accepts changes again.
  */
-const completeUpdateCommand: Command = async (args, { environment = {}, migrations }) => {
+const completeUpdateCommand: Command = async (args, { environment = {}, migrations, log = noOperationalLog }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
@@ -302,7 +316,13 @@ const completeUpdateCommand: Command = async (args, { environment = {}, migratio
   try {
     completed = completeUpdate({ directory, migrations });
   } catch {
+    log({ step: "complete-update", outcome: "refused", reason: "household-database-not-opened" });
     return { status: 1, output: "The update could not be completed: the household database could not be opened. Nothing was changed." };
+  }
+  if (completed.outcome === "completed") {
+    log({ step: "complete-update", outcome: "completed", ...completed.to });
+  } else {
+    log({ step: "complete-update", outcome: "refused", reason: completed.why });
   }
   if (completed.outcome === "refused" && completed.why === "schema-version-differs") {
     return {
@@ -335,7 +355,7 @@ function readRollBackArguments(args: readonly string[]) {
  * Rolls back an update with the previous version and the server stopped: the rollback copy is put back as the
  * household database, the reason given is recorded, and the update hold removed. It needs no recovery key.
  */
-const rollBackUpdateCommand: Command = async (args, { environment = {} }) => {
+const rollBackUpdateCommand: Command = async (args, { environment = {}, log = noOperationalLog }) => {
   const reason = readRollBackArguments(args);
   if (!reason) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
@@ -344,7 +364,13 @@ const rollBackUpdateCommand: Command = async (args, { environment = {} }) => {
   try {
     rolledBack = rollBackUpdate({ directory, reason });
   } catch {
+    log({ step: "roll-back-update", outcome: "refused", reason: "rollback-copy-not-put-back" });
     return { status: 1, output: "The update could not be rolled back: the rollback copy could not be put back. The update is still unfinished." };
+  }
+  if (rolledBack.outcome === "rolled-back") {
+    log({ step: "roll-back-update", outcome: "rolled-back", reason, ...rolledBack.to });
+  } else {
+    log({ step: "roll-back-update", outcome: "refused", reason: rolledBack.why });
   }
   if (rolledBack.outcome === "refused") {
     const why = {
@@ -379,7 +405,9 @@ export async function runCommand(args: readonly string[], options: CommandOption
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { status, output } = await runCommand(process.argv.slice(2), { input: process.stdin, prompt: process.stderr, environment: process.env });
+  const { status, output } = await runCommand(process.argv.slice(2), {
+    input: process.stdin, prompt: process.stderr, environment: process.env, log: standardOutputLog,
+  });
   (status === 0 ? process.stdout : process.stderr).write(output + "\n");
   process.exitCode = status;
 }

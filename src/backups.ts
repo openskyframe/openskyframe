@@ -9,6 +9,7 @@ import { applicationVersion } from "./application-version.ts";
 import { UnverifiedBackupArchive, writeBackupArchive } from "./backup-archive.ts";
 import { destinationAvailability, type BackupDestination, type prepareBackupDestinations } from "./backup-destination.ts";
 import { removeCredentials, type TableDeclaration } from "./credential-registry.ts";
+import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 
 export type BackupKind = "scheduled" | "on-demand" | "pre-update";
 
@@ -247,8 +248,10 @@ export async function backUp(options: {
   kind: BackupKind;
   credentials: readonly TableDeclaration[];
   now?: () => number;
+  /** Where the run's line goes: its kind, its outcome and, when it fails, the reason. */
+  log?: OperationalLog;
 }) {
-  const { source, directory, destination, kind, credentials, now = Date.now } = options;
+  const { source, directory, destination, kind, credentials, now = Date.now, log = noOperationalLog } = options;
   const startedAt = now();
   const key = source.backups.publicKey();
   const run = source.backups.startRun(kind, startedAt, key?.fingerprint);
@@ -274,10 +277,12 @@ export async function backUp(options: {
       throw new RunFailure(error instanceof UnverifiedBackupArchive ? "archive-not-verified" : "destination-not-writable");
     }
     end({ archive: { name, size } });
+    log({ step: "backup", outcome: "succeeded", kind });
     return { outcome: "succeeded", name } as const;
   } catch (error) {
     const reason = error instanceof RunFailure ? error.reason : "copy-failed-integrity-check";
     end({ failureReason: reason });
+    log({ step: "backup", outcome: "failed", kind, reason });
     return { outcome: "failed", reason } as const;
   } finally {
     await rm(copy, { force: true });

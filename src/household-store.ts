@@ -7,6 +7,7 @@ import type { TableDeclaration } from "./credential-registry.ts";
 import { displayPairingTables, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import type { Period } from "./event-timing.ts";
+import type { OperationalLog } from "./operational-log.ts";
 import {
   nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
 } from "./native-calendar.ts";
@@ -56,7 +57,10 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
  * on it, which create and alter nothing themselves. A test stands in for a later build of the server by bringing
  * that build's migrations.
  */
-export function openHouseholdStore(directory: string, { migrations = householdMigrations }: { migrations?: readonly Migration[] } = {}) {
+export function openHouseholdStore(
+  directory: string,
+  { migrations = householdMigrations, log }: { migrations?: readonly Migration[]; log?: OperationalLog } = {},
+) {
   requireOnlineBackup();
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const dataDirectory = lstatSync(directory);
@@ -80,7 +84,7 @@ export function openHouseholdStore(directory: string, { migrations = householdMi
   const database = new sqlite.DatabaseSync(path, { enableForeignKeyConstraints: true });
   try {
     database.exec("PRAGMA busy_timeout = 5000");
-    migrateHouseholdDatabase(database, migrations);
+    migrateHouseholdDatabase(database, migrations, log);
     const read = database.prepare("SELECT administrator_hash, administrator_salt, timezone FROM household WHERE singleton = 1");
     const claim = database.prepare(`
       INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone)

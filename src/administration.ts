@@ -27,7 +27,8 @@ import {
   backUp, keyFingerprint, removeArchivesBeyondKept, runRecordsKeptFor, type BackupKind,
 } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
-import { lockDataDirectory } from "./directory-lock.ts";
+import { dataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
+import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, unmatchedExceptions } from "./event-timing.ts";
 import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
@@ -251,27 +252,43 @@ interface AdministrationOptions {
    * go to the default destination inside the data directory.
    */
   backupDestination?: string;
+  /**
+   * The operational log: a line for the start and the stop, each migration, backup run, recovery key check and
+   * confirmation of the backup destination. The server brings standard output; without one nothing is logged.
+   */
+  log?: OperationalLog;
 }
 
 export function openAdministration({
   directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
+  log = noOperationalLog,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
-  const releaseDataDirectory = lockDataDirectory(directory);
+  let releaseDataDirectory: () => void;
+  try {
+    releaseDataDirectory = lockDataDirectory(directory);
+  } catch (error) {
+    const inUse = error instanceof Error && error.message === dataDirectoryInUse;
+    log({ step: "start", outcome: "failed", reason: inUse ? "another-server-running" : "household-database-not-opened" });
+    throw error;
+  }
   let store: ReturnType<typeof openHouseholdStore>;
   try {
-    store = openHouseholdStore(directory, { migrations });
+    store = openHouseholdStore(directory, { migrations, log });
   } catch (error) {
     releaseDataDirectory();
+    log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
   try {
     // A backup still recorded as running was cut short when an earlier server stopped.
     store.backups.recordInterruptedRuns();
+    log({ step: "start", outcome: "started", version: applicationVersion, schemaVersion: store.checkedSchemaVersion() });
   } catch (error) {
     store.close();
     releaseDataDirectory();
+    log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
@@ -312,7 +329,7 @@ export function openAdministration({
     if (backupRunning) return undefined;
     backupRunning = true;
     try {
-      return await backUp({ source: store, directory, destination: backupDestination, kind, credentials: backupCredentials, now });
+      return await backUp({ source: store, directory, destination: backupDestination, kind, credentials: backupCredentials, now, log });
     } finally {
       backupRunning = false;
     }
@@ -329,7 +346,7 @@ export function openAdministration({
     store.backups.pruneRuns(now() - runRecordsKeptFor);
   }
 
-  const scheduler = backupScheduleTimer && startBackupScheduler({ source: store, now, timer: backupScheduleTimer, runScheduledBackup });
+  const scheduler = backupScheduleTimer && startBackupScheduler({ source: store, now, timer: backupScheduleTimer, runScheduledBackup, log });
 
   function backupsState() {
     // The archives listed are those of successful runs still in the destination: retention removes the others.
@@ -413,11 +430,13 @@ export function openAdministration({
       });
     } catch (error) {
       if (!(error instanceof MalformedKey)) throw error;
+      log({ step: "recovery-key-check", outcome: "not-a-recovery-key" });
       return html(recoveryKeyCheckPage(household.timezone, {
         error: "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1. Nothing was checked.",
       }), 400);
     }
     store.recoveryKeyChecks.record(Date.now(), check.outcome);
+    log({ step: "recovery-key-check", outcome: check.outcome });
     return html(recoveryKeyCheckPage(household.timezone, { check }));
   }
 
@@ -427,7 +446,14 @@ export function openAdministration({
    */
   function useThisDestination(household: { timezone: string }) {
     const confirmed = confirmDestination(store.backupDestinations, backupDestination, Date.now());
-    if (confirmed === "confirmed") return redirect("/admin?backups=destination-confirmed");
+    if (confirmed === "confirmed") {
+      log({ step: "destination-confirmation", outcome: "confirmed" });
+      return redirect("/admin?backups=destination-confirmed");
+    }
+    log({
+      step: "destination-confirmation", outcome: "not-confirmed",
+      reason: ({ default: "default-destination", missing: "destination-missing", "not-writable": "destination-not-writable" } as const)[confirmed],
+    });
     const error = {
       default: "The default backup destination needs no confirmation.",
       missing: "The backup destination does not exist. Mount the drive or share, then use this destination again. Nothing was written.",
@@ -1302,6 +1328,7 @@ export function openAdministration({
       scheduler?.stop();
       store.close();
       releaseDataDirectory();
+      log({ step: "stop", outcome: "stopped" });
     },
   };
 }
