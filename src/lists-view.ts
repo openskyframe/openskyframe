@@ -1,13 +1,16 @@
 // The lists pages of the wall display: the index of the household's shared lists, where a list is created, and a
-// list's page, where items are added. Both are main screens of the wall frame with the navigation bar, drawn with the
-// one stylesheet and no style of their own; every form is sent by the browser and works without scripts.
+// list's page, where items are added, checked off and unchecked. Both are main screens of the wall frame with the
+// navigation bar, drawn with the one stylesheet and no style of their own; every form is sent by the browser and
+// works without scripts.
 import { adminPage, errorMessage } from "./admin-view.ts";
-import { wallListItemsPath, wallListsPath, wallListUrl, wallScriptPath } from "./browser/wall-addresses.ts";
+import {
+  wallListItemCheckPath, wallListItemsPath, wallListItemUncheckPath, wallListsPath, wallListUrl, wallScriptPath,
+} from "./browser/wall-addresses.ts";
 import { listFormFields } from "./browser/wall-markup.ts";
 import type { NavigationDestination } from "./navigation-bar.ts";
 import { escapeHtml } from "./page-shell.ts";
 import {
-  itemTextLength, largestItemCount, largestListCount, listNameLength, type ListRefusal, type SharedList, type SharedListSummary,
+  itemTextLength, largestItemCount, largestListCount, listNameLength, type ListItem, type ListRefusal, type SharedList, type SharedListSummary,
 } from "./shared-lists.ts";
 import { wallFramePage, type WallFrame } from "./wall-frame.ts";
 
@@ -74,14 +77,36 @@ export function listsIndexPage(
     </section>` });
 }
 
-/** A list's page: its name, its unchecked items in the manual order, and the form that adds an item, holding the draft given when it was refused. */
+/**
+ * One item with the one-press control that turns it over: a check-off control on an unchecked item, an uncheck
+ * control on a checked one, each named after the item. A checked item's text is struck through, so that the two are
+ * told apart by more than the section they are in.
+ */
+function itemRow(listId: string, { id, text }: ListItem, checked: boolean) {
+  const shown = escapeHtml(text);
+  const [action, label] = checked ? [wallListItemUncheckPath, "Uncheck"] : [wallListItemCheckPath, "Check off"];
+  return `
+        <li><span class="item-text">${checked ? `<s>${shown}</s>` : shown}</span><form method="post" action="${action}">
+          <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(listId)}">
+          <input type="hidden" name="${listFormFields.item}" value="${escapeHtml(id)}">
+          <button type="submit" aria-label="${label} ${shown}">${label}</button>
+        </form></li>`;
+}
+
+/**
+ * A list's page: its name, its unchecked items in the manual order, the form that adds an item, holding the draft
+ * given when it was refused, and its checked items, latest checked first, in a section of their own.
+ */
 export function listPage(list: SharedList, navigation: Navigation, { draft, error }: { draft: ListDraft; error?: string }) {
   const name = escapeHtml(list.name);
   const items = list.unchecked.length
-    ? `<ol class="list-items">${list.unchecked.map(({ text }) => `
-        <li>${escapeHtml(text)}</li>`).join("")}
+    ? `<ol class="list-items">${list.unchecked.map((item) => itemRow(list.id, item, false)).join("")}
       </ol>`
-    : "<p>This list has no items yet.</p>";
+    : list.checked.length ? "<p>Every item of this list is checked.</p>" : "<p>This list has no items yet.</p>";
+  const checked = !list.checked.length ? "" : `
+      <h2>Checked items</h2>
+      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list.id, item, true)).join("")}
+      </ol>`;
   return wallFramePage({ title: name, navigation, centre: `
     <header>
       <div>
@@ -97,13 +122,13 @@ export function listPage(list: SharedList, navigation: Navigation, { draft, erro
       ${items}
       <h2>Add an item</h2>
       ${errorMessage(error)}
-      <form method="post" action="${wallListItemsPath}">
+      <form method="post" action="${wallListItemsPath}" id="add-item">
         <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
         <label>Item<input name="${listFormFields.text}" required autocomplete="off" aria-describedby="item-text-help" value="${escapeHtml(draft.typed)}"></label>
         <div id="item-text-help" class="help">Up to ${itemTextLength.max} characters.</div>
         <button type="submit">Add item</button>
-      </form>
+      </form>${checked}
     </section>` });
 }
 
@@ -112,4 +137,11 @@ export function missingListPage() {
   return adminPage("List no longer available", `
     <p>That list is no longer one of the household's lists.</p>
     <p class="actions"><a href="${wallListsPath}">Return to Lists</a></p>`, wallScriptPath);
+}
+
+/** The answer about an item a list does not have: it was never there, or it was removed. */
+export function missingItemPage(listId: string) {
+  return adminPage("Item no longer available", `
+    <p>That item is no longer on the list.</p>
+    <p class="actions"><a href="${escapeHtml(wallListUrl(listId))}">Return to the list</a></p>`, wallScriptPath);
 }

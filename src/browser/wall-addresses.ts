@@ -22,6 +22,9 @@ export const wallEventDeletePath = wallEventsPath + "/delete";
 export const wallListsPath = wallRootPath + "/lists";
 export const wallListPath = wallListsPath + "/view";
 export const wallListItemsPath = wallListsPath + "/items";
+/** Where one press checks an item off, and where one press unchecks it. */
+export const wallListItemCheckPath = wallListItemsPath + "/check";
+export const wallListItemUncheckPath = wallListItemsPath + "/uncheck";
 /** The query parameter of a list's page that names the list. */
 export const listParameter = "list";
 

@@ -33,12 +33,13 @@ export interface ListItem {
   checkedAt?: number;
 }
 
-/** One list with its items: the unchecked items in the manual order. */
+/** One list with its items: the unchecked items in the manual order, and the checked items by when they were checked, latest first. */
 export interface SharedList {
   id: string;
   name: string;
   revision: string;
   unchecked: ListItem[];
+  checked: ListItem[];
 }
 
 /** Why a name or a text as typed is refused. */
@@ -75,7 +76,8 @@ export function prepareSharedLists(database: DatabaseSync) {
   `);
   const readList = database.prepare("SELECT id, name, revision FROM shared_lists WHERE id = ?");
   const readItems = database.prepare("SELECT id, text, checked_at FROM shared_list_items WHERE list_id = ? ORDER BY position, id");
-  const readItem = database.prepare("SELECT list_id, text FROM shared_list_items WHERE id = ?");
+  const readItem = database.prepare("SELECT list_id, text, checked_at FROM shared_list_items WHERE id = ?");
+  const markItem = database.prepare("UPDATE shared_list_items SET checked_at = ? WHERE id = ?");
   const countItems = database.prepare("SELECT COUNT(*) AS items FROM shared_list_items WHERE list_id = ?");
   const insertList = database.prepare("INSERT INTO shared_lists (id, name, revision) VALUES (?, ?, ?)");
   const insertItem = database.prepare(`
@@ -107,7 +109,25 @@ export function prepareSharedLists(database: DatabaseSync) {
       }
       return checkedAt === null ? { id: itemId, text } : { id: itemId, text, checkedAt };
     });
-    return { id, name, revision, unchecked: items.filter((item) => item.checkedAt === undefined) };
+    // Items checked at the same moment keep the manual order among themselves.
+    const checked = items.filter((item) => item.checkedAt !== undefined).sort((one, other) => (other.checkedAt ?? 0) - (one.checkedAt ?? 0));
+    return { id, name, revision, unchecked: items.filter((item) => item.checkedAt === undefined), checked };
+  }
+
+  /**
+   * Checks an item off at the time given, or unchecks it with none, leaving its place in the manual order alone, so
+   * that an unchecked item is back where it was among the unchecked items. An item already as asked stores nothing
+   * and keeps the revision; any other change replaces it.
+   */
+  function mark(listId: string, itemId: string, checkedAt: number | undefined) {
+    inTransaction();
+    if (!readList.get(listId)) return { status: "missing" } as const;
+    const item = readItem.get(itemId);
+    if (!item || item.list_id !== listId) return { status: "item-missing" } as const;
+    if ((item.checked_at === null) === (checkedAt === undefined)) return { status: "unchanged" } as const;
+    markItem.run(checkedAt ?? null, itemId);
+    revise.run(randomUUID(), listId);
+    return { status: "marked" } as const;
   }
 
   return {
@@ -149,6 +169,14 @@ export function prepareSharedLists(database: DatabaseSync) {
       insertItem.run(id, listId, text, listId);
       revise.run(randomUUID(), listId);
       return { status: "added" } as const;
+    },
+    /** Checks an item of a list off at the time given. Checking an item that is checked already stores nothing. */
+    check(listId: string, itemId: string, at: number) {
+      return mark(listId, itemId, at);
+    },
+    /** Unchecks an item of a list. Unchecking an item that is not checked stores nothing. */
+    uncheck(listId: string, itemId: string) {
+      return mark(listId, itemId, undefined);
     },
   };
 }

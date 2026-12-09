@@ -11,6 +11,7 @@ import {
   changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath, listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
+  wallListItemCheckPath, wallListItemUncheckPath,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
@@ -60,7 +61,7 @@ import {
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
   invalidListRequestMessage, itemConflictMessage, listConflictMessage, listPage, listRefusalMessage, listsDestination, listsIndexPage,
-  missingListPage, type ListDraft,
+  missingItemPage, missingListPage, type ListDraft,
 } from "./lists-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
@@ -1189,7 +1190,8 @@ export function openAdministration({
   async function manageLists(request: Request, url: URL, display: string) {
     const path = url.pathname;
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
-    const aboutOneList = path === wallListPath || path === wallListItemsPath;
+    const marking = path === wallListItemCheckPath || path === wallListItemUncheckPath;
+    const aboutOneList = path === wallListPath || path === wallListItemsPath || marking;
     const listId = !aboutOneList ? undefined : (form ? form.get(listFormFields.list) : url.searchParams.get(listParameter)) ?? "";
     const view = store.readWallLists(display, listId);
     if (!view) return form ? displayAccessRequired() : redirect(wallPairingPath);
@@ -1199,6 +1201,19 @@ export function openAdministration({
     const page = (draft: ListDraft, error?: string) =>
       list ? listPage(list, navigation, { draft, error }) : listsIndexPage(lists, navigation, { draft, error });
     if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
+    if (marking && list) {
+      // Checking and unchecking say what is wanted and carry no revision: they apply to the list as it is now.
+      const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId: randomUUID(), typed: "" }, error) });
+      if (paused) return paused;
+      const item = form.get(listFormFields.item) ?? "";
+      const result = store.markWallListItem(display, list.id, item, path === wallListItemCheckPath ? now() : undefined);
+      switch (result.status) {
+        case "unpaired": return displayAccessRequired();
+        case "missing": return wallHtml(missingListPage(), 404);
+        case "item-missing": return wallHtml(missingItemPage(list.id), 404);
+        case "marked": case "unchanged": return redirect(wallListUrl(list.id));
+      }
+    }
 
     const typed = form.get(list ? listFormFields.text : listFormFields.name) ?? "";
     const requestId = form.get(listFormFields.requestId) ?? "";
@@ -1252,7 +1267,8 @@ export function openAdministration({
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
     const aboutLists = (request.method === "GET" && (path === wallListsPath || path === wallListPath))
-      || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath));
+      || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath
+        || path === wallListItemCheckPath || path === wallListItemUncheckPath));
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.

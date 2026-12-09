@@ -118,7 +118,8 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .connection${connectionMessage} { background: var(--fill-warning); color: var(--color-warning); }
 
 /* Lists (lists-view.ts): under the toolbar, one panel with the lists or a list's items and the form that adds to them.
-   A list's link fills its row, and its count of unchecked items is written beside its name. */
+   A list's link fills its row, and its count of unchecked items is written beside its name. Each item has its
+   control at the end of its row. */
 .wall-calendar main > .lists { align-self: start; display: grid; gap: var(--space-16); }
 .wall-calendar h1 { overflow-wrap: anywhere; }
 .lists h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
@@ -130,7 +131,14 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .shared-lists a:hover { background: var(--fill-accent); }
 .shared-lists a:active { background: var(--fill-accent-pressed); }
 .unchecked-count { color: var(--color-text-secondary); font-size: var(--type-label); }
-.list-items li { padding: var(--space-12) var(--space-16); font-size: var(--type-event); overflow-wrap: anywhere; }
+.list-items li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
+  padding: var(--space-8) var(--space-16); font-size: var(--type-event); overflow-wrap: anywhere; }
+/* An item's one-press control, outlined beside its text; a checked item's text is struck through and quieter. */
+.list-items form { display: block; flex: none; }
+.list-items button { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
+.list-items button:hover { background: var(--fill-accent); }
+.list-items button:active { background: var(--fill-accent-pressed); }
+.checked-items .item-text { color: var(--color-text-secondary); }
 
 nav { display: flex; align-items: center; gap: var(--space-16); }
 .month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }

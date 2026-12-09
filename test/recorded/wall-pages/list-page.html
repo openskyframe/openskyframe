@@ -21,18 +21,34 @@
     <section class="lists">
       <h2>Unchecked items</h2>
       <ol class="list-items">
-        <li>Milk</li>
-        <li>Bread &lt;wholemeal&gt;</li>
+        <li><span class="item-text">Milk</span><form method="post" action="/wall/lists/items/check">
+          <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
+          <input type="hidden" name="item" value="3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d">
+          <button type="submit" aria-label="Check off Milk">Check off</button>
+        </form></li>
+        <li><span class="item-text">Bread &lt;wholemeal&gt;</span><form method="post" action="/wall/lists/items/check">
+          <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
+          <input type="hidden" name="item" value="4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e">
+          <button type="submit" aria-label="Check off Bread &lt;wholemeal&gt;">Check off</button>
+        </form></li>
       </ol>
       <h2>Add an item</h2>
       
-      <form method="post" action="/wall/lists/items">
+      <form method="post" action="/wall/lists/items" id="add-item">
         <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
         <input type="hidden" name="requestId" value="random">
         <label>Item<input name="text" required autocomplete="off" aria-describedby="item-text-help" value=""></label>
         <div id="item-text-help" class="help">Up to 200 characters.</div>
         <button type="submit">Add item</button>
       </form>
+      <h2>Checked items</h2>
+      <ol class="list-items checked-items">
+        <li><span class="item-text"><s>Eggs &amp; &quot;free range&quot;</s></span><form method="post" action="/wall/lists/items/uncheck">
+          <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
+          <input type="hidden" name="item" value="5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f">
+          <button type="submit" aria-label="Uncheck Eggs &amp; &quot;free range&quot;">Uncheck</button>
+        </form></li>
+      </ol>
     </section></main><nav class="navigation-bar" aria-label="Navigation bar"><a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a></nav>
   <script></script>
 </body>
