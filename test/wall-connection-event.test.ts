@@ -77,7 +77,7 @@ const told = (moments: Moment[]) => moments.map((each) => each.told);
 /** Opens the delete confirmation of event-7, which the server rendered with the event shown for review. */
 function openDeleteConfirmation(display = wallDisplay(), browser: Browser = {}) {
   const opened = openPage(display, {
-    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress,
+    kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7" },
   }, browser);
   opened.form.currentEvent = dentist;
   return opened;
@@ -323,7 +323,7 @@ test("pressing \"Review current event\" on a delete confirmation makes exactly o
 
 test("pressing \"Review current occurrence\" on an occurrence cancellation asks its own address for the occurrence as it is now and sends no cancellation", async () => {
   const opened = openPage(wallDisplay(), {
-    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17", scope: "occurrence",
+    kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "occurrence" },
   }, {});
   const { network, page, form, deletionRequests } = opened;
   await settled();
@@ -658,8 +658,7 @@ const cancellationOf = (revision: string) => deletionOf(revision) + "&occurrence
 /** An open occurrence cancellation whose first snapshot request was answered: the occurrence is current and deleting is allowed. */
 async function connectedOccurrenceCancellation() {
   const opened = openPage(wallDisplay(), {
-    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
-    scope: "occurrence",
+    kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "occurrence" },
   }, {});
   opened.form.currentEvent = dentist;
   await settled();
@@ -728,8 +727,7 @@ test("an open occurrence cancellation reacts to a reply saying the series change
 test("the series deletion confirmation is sent by the browser as an ordinary form, after the server said the display may still delete, and its messages name the series: the script sends no deletion by fetch, and of the confirmation's fields it reads the revision alone, never the administrator password", async () => {
   const open = async () => {
     const opened = openPage(wallDisplay(), {
-      kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
-      scope: "series",
+      kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" },
     }, {});
     opened.form.fields.password = "typed at the wall display";
     await settled();
@@ -794,8 +792,7 @@ const passwordBeingChecked = "Another password is being checked. Nothing was cha
 /** Opens the series deletion confirmation as the server rendered it after refusing a deletion, with that error line. */
 function openRefusedSeriesDeletion(renderedError: string) {
   return openPage(wallDisplay(), {
-    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
-    scope: "series", renderedError,
+    kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" }, renderedError,
   }, {});
 }
 

@@ -187,7 +187,7 @@ export function inMemoryNetwork(
 export type PageInstruction = string;
 
 /** A form as the server rendered it. Without `renderedError` it rendered no error line. */
-type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">
+type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
   & Partial<Pick<FormView, "renderedError">>;
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
@@ -220,8 +220,12 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
   const form = {
     /** The draft: what the household has typed, by field name. */
     fields: {} as Record<string, string>,
-    /** The revision the form holds. Undefined on the add form. */
-    revision: rendered?.kind === "form" && rendered.event !== undefined ? "revision-1" : undefined,
+    /**
+     * The revision the form holds. Undefined on the add form. A form about anything else the server stores holds
+     * one, as a form that changes something saved does.
+     */
+    revision: rendered?.kind === "form" && (rendered.subject.about === "stored" || rendered.subject.event !== undefined)
+      ? "revision-1" : undefined,
     /** What the "Current event" panel holds, shown or not. */
     currentEvent: undefined as string | undefined,
     /** The state the page was last told to show. Undefined while it shows what the server rendered. */
@@ -245,11 +249,18 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
         return form.revision;
       },
       read() {
-        const fields: Record<string, string> = { month: view.month };
-        if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
-        // A form about a series posts the occurrence it was reached from and the scope of its change.
-        if (view.occurrence !== undefined) Object.assign(fields, { occurrence: view.occurrence });
-        if (view.scope !== undefined) Object.assign(fields, { scope: view.scope });
+        const { subject } = view;
+        const fields: Record<string, string> = {};
+        if (subject.about === "stored") {
+          // It posts the revision it holds, and nothing that names a month or an event.
+          if (form.revision !== undefined) fields.revision = form.revision;
+        } else {
+          fields.month = subject.month;
+          if (subject.event !== undefined) Object.assign(fields, { revision: form.revision, event: subject.event });
+          // A form about a series posts the occurrence it was reached from and the scope of its change.
+          if (subject.occurrence !== undefined) Object.assign(fields, { occurrence: subject.occurrence });
+          if (subject.scope !== undefined) Object.assign(fields, { scope: subject.scope });
+        }
         const posted = { ...fields, ...form.fields };
         form.reads.push(...Object.keys(posted));
         return new URLSearchParams(posted).toString();

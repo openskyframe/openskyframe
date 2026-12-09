@@ -1583,7 +1583,7 @@ const everyView: { view: object; told: string[]; requests: string[] }[] = [
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
   {
-    view: { kind: "form", action: "Saving", month: "2027-06", event: "event-7", address: "/wall/events/edit" },
+    view: { kind: "form", action: "Saving", address: "/wall/events/edit", subject: { about: "event", month: "2027-06", event: "event-7" } },
     told: ["reveal", "show form", "show form"],
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
@@ -1702,7 +1702,7 @@ for (const [name, action, address] of [
   ["a delete confirmation", "Deleting", "/wall/events/delete"],
 ] as const) {
   test(`${name} that goes offline with no snapshot request in flight asks 3 seconds after the signal and 3 seconds after each failure, until a reply enables ${action.toLowerCase()}`, async () => {
-    const { clock, network, page } = await connectedLivePage({ kind: "form", action, month: "2027-06", event: "event-7", address });
+    const { clock, network, page } = await connectedLivePage({ kind: "form", action, address, subject: { about: "event", month: "2027-06", event: "event-7" } });
     const allowed = page.form.shown;
     assert.equal(allowed?.canSubmit, true);
     const connectionLost = {
