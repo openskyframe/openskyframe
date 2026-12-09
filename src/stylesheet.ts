@@ -34,7 +34,7 @@ a, button, summary, input, select, textarea {
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
-  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-panel);
+  border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low); }
 .wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); }
 .wall-calendar h1 { font-size: var(--type-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
@@ -60,7 +60,7 @@ nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; 
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
 nav .add-event:active, .retry:active { background: var(--accent-pressed); }
 .retry[aria-disabled="true"] { border-style: dashed; border-color: var(--color-text-secondary);
-  background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
+  background: var(--fill-disabled); color: var(--color-text-secondary); cursor: default; }
 
 .calendar { display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface-calendar); }
@@ -119,7 +119,7 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 .sheet { display: grid; justify-items: center; align-content: center; }
 .sheet main { width: min(100%, 760px); }
 .brand { width: fit-content; margin-bottom: var(--space-16); padding: var(--space-8) var(--space-24);
-  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-edge); border-radius: var(--radius-pill);
   background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low);
   font-size: var(--type-label); font-weight: 700; }
 section { padding: var(--space-32); border: 1px solid var(--color-border); border-radius: var(--radius-panel);
@@ -223,7 +223,7 @@ button.cancel:active, a.cancel:active, .event-actions a:active, section > a:acti
 .event-actions a.delete-event:hover { background: var(--fill-error); }
 .event-actions a.delete-event:active { background: var(--fill-error-pressed); }
 button:disabled, button:disabled:hover { border-style: dashed; border-color: var(--color-text-secondary);
-  background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
+  background: var(--fill-disabled); color: var(--color-text-secondary); cursor: default; }
 .event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
 .sheet p.event-actions { margin-bottom: 0; }
 .event-actions + .event-actions { margin-top: var(--space-16); }
