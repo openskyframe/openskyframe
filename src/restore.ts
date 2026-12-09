@@ -60,16 +60,16 @@ export function prepareRestoredRecord(database: DatabaseSync) {
       dismiss.run(at);
     },
     /**
-     * At the first start after a restore, puts each setting to keep that the archive carried back into the store
-     * that keeps it encrypted, under this installation's own key, and records that it did, in one transaction, so
-     * that it is done once.
+     * At the first start after a restore, puts each setting to keep that the archive carried back into the store of
+     * the data directory given that keeps it encrypted, under this installation's own key, and records that it did,
+     * in one transaction, so that it is done once.
      */
-    putSettingsBack(declarations: readonly TableDeclaration[], at: number) {
+    putSettingsBack(declarations: readonly TableDeclaration[], directory: string, at: number) {
       if (!awaitingSettings.get()) return;
       database.exec("BEGIN IMMEDIATE");
       try {
         if (awaitingSettings.get()) {
-          putSettingsIntoStore(database, declarations);
+          putSettingsIntoStore(database, declarations, directory);
           settingsPutBack.run(at);
         }
         database.exec("COMMIT");
