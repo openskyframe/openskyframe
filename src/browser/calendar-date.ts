@@ -1,8 +1,8 @@
-// Calendar dates and the whole days they are counted in. Shared with the server through src/event-timing.ts, so
+// Calendar dates and the whole days they are counted in. Shared with the server through src/calendar-date.ts, so
 // the wall display moves and accepts only the dates the server accepts. Browser source (ADR-0013).
 
 const calendarDatePattern = /^[1-9]\d{3}-\d{2}-\d{2}$/;
-const millisecondsInADay = 24 * 60 * 60 * 1000;
+export const millisecondsInADay = 24 * 60 * 60 * 1000;
 
 /** Whether a value is a calendar date as an address or a form writes one: YYYY-MM-DD, on a day that exists. */
 export function isCalendarDate(value: string) {
