@@ -23,6 +23,7 @@ Before #75 each page carried its own styles inline and its policy allowed inline
 ## Consequences
 
 - A new page links the stylesheet through the page shell and adds no style of its own; a new look is a rule in `src/stylesheet.ts`. A colour it draws is made from the colour roles in `src/design-tokens.ts` and declared as a pairing there, which the fast contrast test computes.
+- A rule moves, or lets the page show through, only by the motion token and the material tokens (`--glass`, `--glass-backdrop`, `--frosted`, `--frosted-backdrop`). The opaque, still rendering is one declaration of those tokens (`reducedEffectsDeclarations` in `src/design-tokens.ts`), which the browser's reduced-motion and reduced-transparency preferences and reduced-effects mode (the class `reducedEffectsClass` of `src/stylesheet.ts` on the root element) all select, so a new rule that moves or is translucent is covered by all three at once.
 - A styling change leaves every recorded page unchanged. The disconnected calendar page carries the new text, and its policy the new hash, on the next service worker update, both built from the same stylesheet.
 - A browser makes one more request per page load, answered as not modified when nothing changed.
 - A page drawn by an older server's stylesheet and a newer one's markup cannot persist: the stylesheet is revalidated on each use, and the disconnected calendar page carries both from the same server version.

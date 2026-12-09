@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { wallRootPath } from "../src/browser/wall-addresses.ts";
-import { stylesheet, stylesheetPath } from "../src/stylesheet.ts";
+import { colourRoles, materials, sizes } from "../src/design-tokens.ts";
+import { reducedEffectsClass, stylesheet, stylesheetPath } from "../src/stylesheet.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -98,6 +99,8 @@ test("every page links the stylesheet, carries no style of its own but the two n
     assert.equal(page.match(/<link rel="stylesheet" href="\/styles\.css">/g)?.length, 1, name);
     assert.equal(page.match(/<link\b/g)?.length, 1, name);
     assert.doesNotMatch(page, /\sstyle\s*=/, name);
+    // The frosted surface is for the components that add widgets and popovers; no existing page is drawn in it.
+    assert.doesNotMatch(page, /class="[^"]*\bfrosted\b/, name);
     const withoutNoscript = page.replace(/<noscript><style>([^<]*)<\/style><\/noscript>/g, (_block, style: string) => {
       noscriptStyles.add(style);
       return "";
@@ -120,14 +123,111 @@ test("every page links the stylesheet, carries no style of its own but the two n
   for (const style of noscriptStyles) assert.match(style, /^(?:main|form\[data-event-mutation\])\[hidden\]\{display:grid!important\}$/);
 });
 
-test("a hidden element stays hidden whatever lays it out, the stylesheet answers the browser's reduced-motion and reduced-transparency preferences, and focus has an outline", () => {
+test("a hidden element stays hidden whatever lays it out, and focus has an outline", () => {
   assert.match(stylesheet, /\[hidden\] \{ display: none !important; \}/);
-  assert.match(stylesheet, /@media \(prefers-reduced-motion: reduce\) \{\s*\*, \*::before, \*::after \{ transition: none !important; animation: none !important;/);
-  assert.match(stylesheet, /@media \(prefers-reduced-transparency: reduce\) \{[^}]*backdrop-filter: none;/);
   assert.match(stylesheet, /:focus-visible \{ outline: 3px solid var\(--color-accent\)/);
   assert.doesNotMatch(stylesheet, /outline:\s*(?:none|0)\b/);
   assert.doesNotMatch(stylesheet, /@import|url\(|@font-face/);
   assert.doesNotMatch(stylesheet, /<\/style/i);
+});
+
+/** Each style rule of a stylesheet: the at-rules it lies within, its selector, and its declarations. */
+function styleRules(css: string) {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules: { within: string[]; selector: string; declarations: [string, string][] }[] = [];
+  const open: string[] = [];
+  let start = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    if (text[at] === "{") {
+      open.push(text.slice(start, at).trim());
+      start = at + 1;
+    } else if (text[at] === "}") {
+      const prelude = open.pop() ?? "";
+      if (!prelude.startsWith("@")) {
+        const declarations = text.slice(start, at).split(";").map((declaration) => declaration.trim()).filter(Boolean)
+          .map((declaration) => {
+            const colon = declaration.indexOf(":");
+            return [declaration.slice(0, colon).trim(), declaration.slice(colon + 1).trim()] as [string, string];
+          });
+        rules.push({ within: [...open], selector: prelude, declarations });
+      }
+      start = at + 1;
+    }
+  }
+  return rules;
+}
+
+/**
+ * The custom properties the root element ends with when the browser reports the media features in `features` and
+ * the root element carries the classes `classes`, read from the stylesheet as served without a browser: a media query holds
+ * when one query of its list is a reported feature, so support for any one preference is not needed.
+ */
+function rootProperties(features: string[], classes: string[] = []) {
+  const holds = (condition: string) => {
+    const media = /^@media (.*)$/.exec(condition)?.[1];
+    return media !== undefined && media.split(",").some((query) => features.includes(query.trim()));
+  };
+  const roots = new Set([":root", ...classes.map((name) => `:root.${name}`)]);
+  const properties: Record<string, string> = {};
+  for (const rule of styleRules(stylesheet)) {
+    if (!rule.within.every(holds) || !rule.selector.split(",").some((selector) => roots.has(selector.trim()))) continue;
+    for (const [name, value] of rule.declarations) if (name.startsWith("--")) properties[name] = value;
+  }
+  // A property that names another takes its value, as the browser computes it.
+  const resolve = (value: string): string => value.replace(/var\((--[a-z0-9-]+)\)/g, (reference, name: string) =>
+    name in properties ? resolve(properties[name]) : reference);
+  return Object.fromEntries(Object.entries(properties).map(([name, value]) => [name, resolve(value)]));
+}
+
+test("the browser's reduced-motion and reduced-transparency preferences select the same rules as reduced-effects mode: every material opaque and unblurred, and no motion", () => {
+  const full = rootProperties([]);
+  const mode = rootProperties([], [reducedEffectsClass]);
+  const reducedMotion = rootProperties(["(prefers-reduced-motion: reduce)"]);
+  const reducedTransparency = rootProperties(["(prefers-reduced-transparency: reduce)"]);
+
+  assert.deepEqual(reducedMotion, mode);
+  assert.deepEqual(reducedTransparency, mode);
+  assert.notDeepEqual(mode, full);
+  assert.equal(full["--motion"], `${sizes.motion}ms`);
+  assert.equal(mode["--motion"], "0s");
+  for (const [name, { surface, opacity, blur }] of Object.entries(materials)) {
+    assert.match(full[`--${name}`], new RegExp(`^rgb\\([\\d ]+ / ${opacity}\\)$`), name);
+    assert.match(full[`--${name}-backdrop`], new RegExp(`^blur\\(${blur}px\\)`), name);
+    assert.equal(mode[`--${name}`], colourRoles[surface], name);
+    assert.equal(mode[`--${name}-backdrop`], "none", name);
+  }
+  // The rules the preferences select set custom properties of the root element and nothing else.
+  const selected = styleRules(stylesheet).filter(({ within }) => within.some((condition) => /prefers-reduced/.test(condition)));
+  assert.ok(selected.length > 0);
+  for (const { selector, declarations } of selected) {
+    assert.equal(selector, ":root");
+    for (const [name] of declarations) assert.ok(name.startsWith("--"), `${selector} sets ${name}`);
+  }
+});
+
+test("everything that moves or lets the page show through does so by the tokens that reduced effects replace", () => {
+  const rules = styleRules(stylesheet).filter(({ selector }) => !selector.startsWith(":root"));
+  const all = rules.flatMap(({ selector, declarations }) => declarations.map(([name, value]) => ({ selector, name, value })));
+  const transitions = all.filter(({ name }) => /^transition/.test(name));
+  assert.ok(transitions.length > 0);
+  for (const { selector, name, value } of transitions) {
+    assert.equal(name, "transition", selector);
+    for (const part of value.split(",")) assert.match(part.trim(), /^[a-z-]+ var\(--motion\)$/, `${selector}: ${part}`);
+  }
   // Motion is a short answer to a press, never decoration.
-  assert.doesNotMatch(stylesheet, /@keyframes|animation:(?! none)/);
+  assert.deepEqual(all.filter(({ name }) => /^animation/.test(name)), []);
+  assert.doesNotMatch(stylesheet, /@keyframes/);
+  const filters = all.filter(({ name }) => /backdrop-filter$/.test(name));
+  assert.ok(filters.length > 0);
+  for (const { selector, value } of filters) assert.match(value, /^var\(--(?:glass|frosted)-backdrop\)$/, selector);
+  for (const { selector, value } of all.filter(({ value }) => /var\(--(?:glass|frosted)\)/.test(value))) {
+    assert.ok(filters.some((filter) => filter.selector === selector), `${selector} lays a material without its backdrop`);
+  }
+});
+
+test("the frosted surface is a shared style built from the declared material", () => {
+  const frosted = styleRules(stylesheet).filter(({ selector }) => selector === ".frosted");
+  assert.equal(frosted.length, 1);
+  assert.deepEqual(Object.fromEntries(frosted[0].declarations.filter(([name]) => /^(?:background|backdrop-filter)$/.test(name))),
+    { background: "var(--frosted)", "backdrop-filter": "var(--frosted-backdrop)" });
 });

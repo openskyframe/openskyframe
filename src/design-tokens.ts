@@ -81,7 +81,7 @@ export function colour(name: Opaque) {
 /**
  * The three materials of DESIGN.md §5. Solid is opaque. Glass and frosted are a surface colour at an opacity, with a
  * blur, and each names the lightest and the darkest backdrop it may lie over: text on it is checked against both.
- * With reduced transparency each is drawn as its opaque surface.
+ * With reduced effects each is drawn as its opaque surface, unblurred (reducedEffectsDeclarations).
  */
 export const materials = {
   // Navigation and the brand mark, which float over the page and, on a long month, over the calendar that scrolls under them.
@@ -190,7 +190,7 @@ export function tokenDeclarations() {
     ...Object.entries(materials).flatMap(([name, { surface, opacity, blur }]) => [
       `--${name}: rgb(${rgb(colourRoles[surface]).join(" ")} / ${opacity});`,
       `--${name}-opaque: ${colourRoles[surface]};`,
-      `--${name}-blur: ${blur}px;`,
+      `--${name}-backdrop: blur(${blur}px) saturate(140%);`,
     ]),
     `--shadow-low: 0 1px 2px ${shadow(0.08)}, 0 6px 20px ${shadow(0.08)};`,
     `--shadow-raised: 0 2px 4px ${shadow(0.08)}, 0 18px 48px ${shadow(0.14)};`,
@@ -204,4 +204,17 @@ export function tokenDeclarations() {
     `--frame-gap: ${sizes.frame.gap}px;`,
   ];
   return `:root {\n  ${lines.join("\n  ")}\n}`;
+}
+
+/**
+ * The opaque, still rendering, as the tokens it replaces: every material its opaque surface with nothing blurred
+ * behind it, and no motion. The browser's reduced-motion and reduced-transparency preferences and reduced-effects mode
+ * all select these same declarations, so the stylesheet moves and lets the page show through only by these tokens.
+ */
+export function reducedEffectsDeclarations() {
+  const lines = [
+    ...Object.keys(materials).flatMap((name) => [`--${name}: var(--${name}-opaque);`, `--${name}-backdrop: none;`]),
+    "--motion: 0s;",
+  ];
+  return lines.join(" ");
 }

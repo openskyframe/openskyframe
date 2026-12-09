@@ -38,6 +38,19 @@ test("every declared pairing reaches its contrast: 4.5 for text and 3 for large 
   assert.ok(pairingContrast(glassText) < contrast(colourRoles["color.text.secondary"], colourRoles["color.surface.calendar"]));
 });
 
+test("every pairing drawn on a translucent material reaches its contrast on the material's opaque fallback, which reduced effects draw it as", () => {
+  const declaration = tokenDeclarations();
+  for (const name of Object.keys(materials)) {
+    const opaque = new RegExp(`--${name}-opaque: (#[0-9A-F]{6});`).exec(declaration)?.[1];
+    assert.ok(opaque, `${name} declares an opaque fallback`);
+    const on = pairings.filter((pairing) => pairing.on === name);
+    assert.ok(on.length >= 2, `${name} has text pairings`);
+    const short = on.filter((pairing) => contrast(colour(pairing.colour), opaque) < pairing.atLeast)
+      .map((pairing) => `${pairing.what}: ${pairing.colour} on ${name}'s fallback ${opaque} is ${contrast(colour(pairing.colour), opaque).toFixed(2)}`);
+    assert.deepEqual(short, []);
+  }
+});
+
 test("the border role is used for dividers only: it cannot bound a control on any surface", () => {
   for (const surface of ["color.background", "color.surface.calendar"] as const) {
     assert.ok(contrast(colourRoles["color.border"], colourRoles[surface]) < 3);
