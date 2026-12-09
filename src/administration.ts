@@ -55,7 +55,8 @@ import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPag
 import { systemClock } from "./system-clock.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
-  calendarPageRevision, isNavigationPosition, navigationPositionField, periodKey, wallLayoutPaths, wallLayoutSection, wallRegions, widgetPeriods,
+  calendarPageRevision, disconnectedRegions, isNavigationPosition, navigationPositionField, periodKey, wallLayoutPaths, wallLayoutSection, wallRegions, widgetPeriods,
+  type WidgetPage,
 } from "./wall-layout.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 
@@ -1231,10 +1232,11 @@ export function openAdministration({
       }
       const { calendar, layout, widgetCalendars } = view;
       // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
-      const regions = wallRegions(layout, widgetTypes, {
+      const widgetPage: WidgetPage = {
         ...clockReading, canEdit: calendar.canEdit, returnTo: wallCalendarUrl(period.firstDate.slice(0, 7)),
         calendarOf: (asked) => widgetCalendars.find(({ period: read }) => periodKey(read) === periodKey(asked))?.calendar,
-      }, log);
+      };
+      const regions = wallRegions(layout, widgetTypes, widgetPage, log);
       if (refreshingSnapshot) {
         // A page about an entire series says so, and is told about the series: the occurrence it was reached from
         // may be gone. Every other page about a series is told about its occurrence.
@@ -1253,6 +1255,7 @@ export function openAdministration({
           version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
           revision: calendarPageRevision(calendarRevision, layout, regions), eventState,
+          perimeterHtml: disconnectedRegions(layout, widgetTypes, widgetPage, log),
         };
         return Response.json(reply, { headers });
       }

@@ -6,6 +6,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { escapeHtml } from "./page-shell.ts";
+import { unavailableWhileDisconnected } from "./browser/kept-regions.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { sizes } from "./design-tokens.ts";
@@ -249,6 +250,7 @@ export function widgetPeriods(
  */
 export function wallRegions(
   layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
+  { disconnected = false }: { disconnected?: boolean } = {},
 ): Partial<Record<RegionName, string>> {
   const { calendarOf, ...given } = page;
   const placed = renderedPlacements(layout, registry);
@@ -261,23 +263,54 @@ export function wallRegions(
       const options = optionsWithDefaults(type, placement.options);
       const title = escapeHtml(widgetTitle(type, options));
       let rendering: WidgetRendering;
-      try {
-        const calendar = type.period && calendarOf?.(type.period({ options, householdTimezone: page.householdTimezone, now: page.now }));
-        if (type.period && !calendar) throw new Error("The widget was given no calendar for its period.");
-        rendering = type.render({ region, orientation, size: placement.size, options, ...given, ...(calendar ? { calendar } : {}) });
-      } catch {
-        log({ step: "widget", outcome: "failed", type: type.type });
-        rendering = { state: "error", content: `<p class="widget-error">${title} could not be shown.</p>` };
+      if (disconnected && !type.keptWhileDisconnected) {
+        // Its content is not kept: nothing of it is rendered, and its title says why it is missing.
+        rendering = { state: "disconnected", content: `<p class="widget-unavailable">${unavailableWhileDisconnected}</p>` };
+      } else {
+        try {
+          const calendar = type.period && calendarOf?.(type.period({ options, householdTimezone: page.householdTimezone, now: page.now }));
+          if (type.period && !calendar) throw new Error("The widget was given no calendar for its period.");
+          rendering = type.render({ region, orientation, size: placement.size, options, ...given, ...(calendar ? { calendar } : {}) });
+        } catch {
+          log({ step: "widget", outcome: "failed", type: type.type });
+          rendering = { state: "error", content: `<p class="widget-error">${title} could not be shown.</p>` };
+        }
       }
       const heading = `widget-${region}-${index + 1}`;
       const headingText = rendering.heading
         ? `<a href="${escapeHtml(rendering.heading.href)}" aria-label="${escapeHtml(rendering.heading.name)}">${title}</a>` : title;
-      return `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}" ${wallHooks.widgetUnits}="${units}" `
+      const kept = type.keptWhileDisconnected ? ` ${wallHooks.widgetKept}` : "";
+      const section = `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}"${kept} ${wallHooks.widgetUnits}="${units}" `
         + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${heading}"><h2 id="${heading}">${headingText}</h2>${rendering.content}</section>`;
+      return disconnected ? withoutLinksOrForms(section) : section;
     });
     rendered[region] = `<aside class="region" ${wallHooks.region}="${region}" ${wallHooks.regionSize}="${size}" aria-label="${regionLabels[region]}">${widgets.join("")}</aside>`;
   }
   return rendered;
+}
+
+/**
+ * Widget markup with nothing in it that can be tapped, as the disconnected calendar snapshot keeps it: each form is
+ * removed, and each link becomes a span that keeps its class, its hooks and its text, without its address or the
+ * accessible name that named it as a link (browser/kept-regions.ts does the same to a page's own markup). The markup
+ * is the server's own, whose attribute values are escaped, so no `>` stands inside a tag.
+ */
+function withoutLinksOrForms(markup: string) {
+  return markup.replace(/<form\b[\s\S]*?<\/form>/g, "")
+    .replace(/<a\b([^>]*)>/g, (_link, attributes: string) => `<span${attributes.replace(/\s(?:href|aria-label)="[^"]*"/g, "")}>`)
+    .replaceAll("</a>", "</span>");
+}
+
+/**
+ * The regions as the disconnected calendar page shows them, in the frame's document order (top, left, right, bottom):
+ * kept widgets' content without links or forms, and every other widget's title and "Unavailable while disconnected".
+ * Empty when no region is on.
+ */
+export function disconnectedRegions(
+  layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
+) {
+  const regions = wallRegions(layout, registry, page, log, { disconnected: true });
+  return (["top", "left", "right", "bottom"] as const).map((region) => regions[region] ?? "").join("");
 }
 
 /** Where administration changes the layout, and the field the navigation bar's position is posted in. */

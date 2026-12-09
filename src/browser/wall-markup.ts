@@ -46,6 +46,9 @@ export const wallHooks = {
   regionSize: "data-region-size",
   // A widget in a region: its value is the widget's type. Its units, a whole number, and the state it was rendered in.
   widget: "data-widget",
+  // On a widget whose type keeps its content in the disconnected calendar snapshot (kept-regions.ts). Any other widget
+  // is kept as its title and "Unavailable while disconnected".
+  widgetKept: "data-widget-kept",
   widgetUnits: "data-widget-units",
   widgetState: "data-widget-state",
   // The clock widget: its value is the household timezone it shows. Inside it, the time, empty and hidden until the
