@@ -23,17 +23,23 @@ const regionField = (region: RegionName, part: "on" | "size" | "add") => `${regi
 const placementField = (region: RegionName, index: number, part: "type" | "size") => `${region}.${index + 1}.${part}`;
 const optionField = (region: RegionName, index: number, option: string) => `${region}.${index + 1}.option.${option}`;
 
-/** What a button asks of the draft: the action field's value names it, and the region and placement it is about. */
+/**
+ * What a button asks of the draft: the action field's value names it, and the region and placement it is about. A
+ * widget's size and options, like a region's size and the navigation bar's position, are fields: the step `show`
+ * applies them as posted.
+ */
 export type EditorStep =
   | { kind: "show" }
   | { kind: "turn-on" | "turn-off" | "add"; region: RegionName }
-  | { kind: "remove"; region: RegionName; index: number }
+  | { kind: "remove" | "move-earlier" | "move-later"; region: RegionName; index: number }
+  | { kind: "move"; region: RegionName; index: number; to: RegionName }
   | { kind: "save" };
 
 const stepValue = (step: EditorStep) => {
   switch (step.kind) {
     case "show": case "save": return step.kind;
-    case "remove": return `remove:${step.region}:${step.index + 1}`;
+    case "remove": case "move-earlier": case "move-later": return `${step.kind}:${step.region}:${step.index + 1}`;
+    case "move": return `move:${step.region}:${step.index + 1}:${step.to}`;
     default: return `${step.kind}:${step.region}`;
   }
 };
@@ -123,12 +129,18 @@ export function readPostedDraft(form: URLSearchParams, registry: readonly Widget
 
 function readStep(value: string, regions: Record<RegionName, RegionLayout>): EditorStep | undefined {
   if (value === "show" || value === "save") return { kind: value };
-  const [kind, region, position, ...more] = value.split(":");
+  const [kind, region, position, to, ...more] = value.split(":");
   if (!isRegionName(region ?? "") || more.length > 0) return undefined;
   const named = region as RegionName;
   if ((kind === "turn-on" || kind === "turn-off" || kind === "add") && position === undefined) return { kind, region: named };
   const index = Number(position) - 1;
-  if (kind === "remove" && Number.isInteger(index) && index >= 0 && index < regions[named].placements.length) return { kind, region: named, index };
+  const count = regions[named].placements.length;
+  if (!Number.isInteger(index) || index < 0 || index >= count) return undefined;
+  if (kind === "move") return to !== undefined && isRegionName(to) && to !== named ? { kind, region: named, index, to } : undefined;
+  if (to !== undefined) return undefined;
+  if (kind === "remove") return { kind, region: named, index };
+  if (kind === "move-earlier" && index > 0) return { kind, region: named, index };
+  if (kind === "move-later" && index < count - 1) return { kind, region: named, index };
   return undefined;
 }
 
@@ -179,17 +191,44 @@ export function applyStep(
 ): { layout: LayoutArrangement; error?: string } {
   if (step.kind === "show") return { layout };
   const region = layout.regions[step.region];
-  const changed = (next: Partial<RegionLayout>) => ({ layout: { ...layout, regions: { ...layout.regions, [step.region]: { ...region, ...next } } } });
+  const changed = (next: Partial<RegionLayout>, more: Partial<Record<RegionName, RegionLayout>> = {}) =>
+    ({ layout: { ...layout, regions: { ...layout.regions, [step.region]: { ...region, ...next }, ...more } } });
+  const swapped = (one: number, other: number) => changed({
+    placements: region.placements.map((placement, index) => index === one ? region.placements[other] : index === other ? region.placements[one] : placement),
+  });
   switch (step.kind) {
     case "turn-on": return changed({ on: true });
     case "turn-off": return changed({ on: false });
     case "remove": return changed({ placements: region.placements.filter((_, index) => index !== step.index) });
+    case "move-earlier": return swapped(step.index - 1, step.index);
+    case "move-later": return swapped(step.index, step.index + 1);
+    case "move": {
+      const placement = region.placements[step.index];
+      const size = movedSize(placement, step.to, registry);
+      if (!size) return { layout, error: `${capitalised(placementName(placement, registry))} cannot be placed in the ${regionLabel(step.to)}.` };
+      const target = layout.regions[step.to];
+      return changed({ placements: region.placements.filter((_, index) => index !== step.index) }, {
+        [step.to]: { ...target, placements: [...target.placements, { ...placement, size }] },
+      });
+    }
     case "add": {
       const choice = addChoices(layout, step.region, registry).find(({ value }) => value === adding[step.region]);
       if (!choice) return { layout, error: `Choose a widget the ${regionLabel(step.region)} offers.` };
       return changed({ placements: [...region.placements, choice.placement] });
     }
   }
+}
+
+/**
+ * The size a widget moved to the region given has there: its present size when its type declares it for that
+ * region's orientation, or else the size it would be added at. Nothing when its type declares no size there, or is
+ * not registered.
+ */
+function movedSize(placement: WidgetPlacement, to: RegionName, registry: readonly WidgetType[]): WidgetSize | undefined {
+  const type = registry.find(({ type: registered }) => registered === placement.type);
+  if (!type) return undefined;
+  const orientation = orientationOf(to);
+  return widgetUnits(type, orientation, placement.size) !== undefined ? placement.size : addedSize(type, orientation);
 }
 
 /** What the editor tells beside the draft: the layout was saved, there was nothing to save, or it changed elsewhere. */
@@ -223,6 +262,38 @@ function select(name: string, label: string, values: readonly { value: string; l
     `<option value="${escapeHtml(value)}"${value === chosen ? " selected" : ""}>${escapeHtml(text)}</option>`).join("")}</select></label>`;
 }
 
+const unitsText = (units: number) => `${units} ${units === 1 ? "unit" : "units"}`;
+
+/** A choice that also holds the value given, so that the field posts it as it is when it is not among the choices. */
+function holding(choices: readonly { value: string; label: string }[], value: string) {
+  return choices.some((choice) => choice.value === value) ? choices : [{ value, label: `${capitalised(value)}, not offered here` }, ...choices];
+}
+
+/**
+ * A widget's size and options as fields of the form, with the button that applies them: the size chosen from the
+ * sizes its type declares for the region's orientation, and each option from its values. The option that tells a
+ * repeatable type's widgets apart names the widget, and travels as it is.
+ */
+function placementSettings(type: WidgetType, placement: WidgetPlacement, region: RegionName, index: number, where: string) {
+  const orientation = orientationOf(region);
+  const sizes = widgetSizes.flatMap((size) => {
+    const units = widgetUnits(type, orientation, size);
+    return units === undefined ? [] : [{ value: size as string, label: `${capitalised(size)}, ${unitsText(units)}` }];
+  });
+  const values = optionsWithDefaults(type, placement.options);
+  const options = type.options.map((option) => {
+    if (option.name === type.repeatableBy) {
+      const stored = placement.options[option.name];
+      return stored === undefined ? "" : hidden(optionField(region, index, option.name), stored);
+    }
+    const choices = option.kind === "switch" ? [{ value: "on", label: "On" }, { value: "off", label: "Off" }] : (option.values?.() ?? []);
+    return select(optionField(region, index, option.name), `${option.label} for ${where}`, holding(choices, values[option.name]), values[option.name]);
+  });
+  const shown = options.some((option) => option.startsWith("<label>"));
+  return select(placementField(region, index, "size"), `Size of ${where}`, holding(sizes, placement.size), placement.size)
+    + options.join("") + button({ kind: "show" }, "Set", `Set size ${shown ? "and options " : ""}of ${where}`);
+}
+
 /** One region of the draft: its switch, its size, its units used, its widgets in order, and its "Add widget" choice. */
 function regionFieldset(layout: LayoutArrangement, region: RegionName, registry: readonly WidgetType[]) {
   const { on, size, placements } = layout.regions[region];
@@ -232,11 +303,19 @@ function regionFieldset(layout: LayoutArrangement, region: RegionName, registry:
     const type = registry.find(({ type: registered }) => registered === placement.type);
     const name = placementName(placement, registry);
     const units = type && widgetUnits(type, orientation, placement.size);
-    const sizeText = units === undefined ? `${placement.size}` : `${placement.size}, ${units} ${units === 1 ? "unit" : "units"}`;
-    return `<li><span>${escapeHtml(type ? `${name}, ${sizeText}` : capitalised(name))}</span>`
-      + hidden(placementField(region, index, "type"), placement.type) + hidden(placementField(region, index, "size"), placement.size)
-      + Object.entries(placement.options).map(([option, value]) => hidden(optionField(region, index, option), value)).join("")
-      + button({ kind: "remove", region, index }, "Remove", `Remove ${name} from the ${label}`) + "</li>";
+    const sizeText = units === undefined ? `${placement.size}` : `${placement.size}, ${unitsText(units)}`;
+    const where = `${name} in the ${label}`;
+    const order = [
+      index > 0 ? button({ kind: "move-earlier", region, index }, "Move earlier", `Move ${name} earlier in the ${label}`) : "",
+      index < placements.length - 1 ? button({ kind: "move-later", region, index }, "Move later", `Move ${name} later in the ${label}`) : "",
+      ...(type ? regionNames.filter((to) => to !== region && movedSize(placement, to, [type]) !== undefined).map((to) =>
+        button({ kind: "move", region, index, to }, `Move to ${to}`, `Move ${name} from the ${label} to the ${regionLabel(to)}`)) : []),
+    ].join("");
+    return `<li><span class="layout-widget-name">${escapeHtml(type ? `${name}, ${sizeText}` : capitalised(name))}</span>`
+      + hidden(placementField(region, index, "type"), placement.type)
+      + (type ? placementSettings(type, placement, region, index, where) : hidden(placementField(region, index, "size"), placement.size)
+        + Object.entries(placement.options).map(([option, value]) => hidden(optionField(region, index, option), value)).join(""))
+      + order + button({ kind: "remove", region, index }, "Remove", `Remove ${name} from the ${label}`) + "</li>";
   }).join("");
   const choices = addChoices(layout, region, registry);
   const add = choices.length === 0 ? `<p class="help">No widget is left to add to the ${label}.</p>`

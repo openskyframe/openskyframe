@@ -431,7 +431,7 @@ export function prepareWallLayout(database: DatabaseSync) {
      */
     save(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]): LayoutSave {
       const current = stored();
-      if (sameArrangement(current, layout)) return { outcome: "unchanged" };
+      if (sameArrangement(current, layout, registry)) return { outcome: "unchanged" };
       if (current.revision !== heldRevision) return { outcome: "stale", stored: current };
       const problems = layoutProblems(layout, registry);
       if (problems.length > 0) return { outcome: "refused", problems };
@@ -464,12 +464,19 @@ export type LayoutSave =
   | { outcome: "stale"; stored: WallLayout }
   | { outcome: "refused"; problems: LayoutProblem[] };
 
-/** Whether two layouts arrange the wall display the same: the same navigation bar, regions and placements, in order. */
-export function sameArrangement(one: LayoutArrangement, other: LayoutArrangement) {
+/**
+ * Whether two layouts arrange the wall display the same: the same navigation bar, regions and placements, in order. A
+ * placement of a registered type is compared with its type's defaults where it stores no option value, so an option
+ * stored at its default and one not stored are the same.
+ */
+export function sameArrangement(one: LayoutArrangement, other: LayoutArrangement, registry: readonly WidgetType[] = []) {
   const canonical = ({ navigation, regions }: LayoutArrangement) => JSON.stringify([navigation, regionNames.map((region) => {
     const { on, size, placements } = regions[region];
-    return [on, size, placements.map(({ type, size: widgetSize, options }) =>
-      [type, widgetSize, Object.entries(options).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)])];
+    return [on, size, placements.map(({ type, size: widgetSize, options }) => {
+      const registered = registry.find(({ type: name }) => name === type);
+      const compared = registered ? { ...optionsWithDefaults(registered, {}), ...options } : options;
+      return [type, widgetSize, Object.entries(compared).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)];
+    })];
   })]);
   return canonical(one) === canonical(other);
 }

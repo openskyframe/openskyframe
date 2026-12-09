@@ -365,8 +365,10 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 .layout-editor > fieldset > p.layout-units { grid-column: 1; align-self: center; font-weight: 600; }
 .layout-editor button { padding: 0 var(--space-24); }
 .layout-widgets { display: grid; gap: var(--space-8); padding: 0; list-style: none; }
-.layout-widgets li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12);
+.layout-widgets li { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8) var(--space-12);
   padding-top: var(--space-8); border-top: 1px solid var(--color-border); }
+.layout-widgets .layout-widget-name { flex: 1 0 100%; font-weight: 600; }
+.layout-widgets label { flex: 1 1 200px; }
 .sheet p.layout-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin: var(--space-8) 0 0; }
 .layout-schematic { container-type: inline-size; margin: 0 0 var(--space-24); }
 .layout-schematic figcaption { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
