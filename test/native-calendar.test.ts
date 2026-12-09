@@ -4,6 +4,7 @@ import { test, type TestContext } from "node:test";
 import { householdPeriod, occurrencesIn, type RecurrenceRule } from "../src/event-timing.ts";
 import { householdMigrations, migrateHouseholdDatabase } from "../src/household-migrations.ts";
 import { prepareNativeCalendar, type NativeEvent } from "../src/native-calendar.ts";
+import { wallCalendar, type WallCalendar } from "../src/wall-calendar.ts";
 
 function nativeCalendarFixture(t: TestContext) {
   // Opened as the household store opens the household's database: with foreign keys enforced.
@@ -63,7 +64,7 @@ test("the native calendar answers a period with exactly the single events that o
   const fixture = nativeCalendarFixture(t);
   storeEventsAroundJune(fixture);
 
-  const { events } = fixture.nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+  const { events } = wallCalendar([fixture.nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
 
   assert.deepEqual(events.map((event) => event.visibility === "public" && event.id), overlappingJune);
 });
@@ -73,7 +74,7 @@ test("the native calendar answers a period with no event that ends before it beg
   storeEventsAroundJune(fixture);
   const june = householdPeriod("2027-06-01", "2027-06-30", "America/Chicago");
 
-  const { events } = fixture.nativeCalendar.wallView(june);
+  const { events } = wallCalendar([fixture.nativeCalendar], june);
 
   for (const event of events) {
     const [periodStart, periodEnd] = event.kind === "timed" ? [june.startsAt, june.endsAt] : ["2027-06-01", "2027-07-01"];
@@ -89,7 +90,7 @@ test("the same stored events answer a period in another household timezone by th
   fixture.store("sydney-morning", "timed", "2027-05-31T22:00:00.000Z", "2027-05-31T23:00:00.000Z");
   fixture.store("all-day-june-1", "all-day", "2027-06-01", "2027-06-02");
   const ids = (householdTimezone: string) =>
-    fixture.nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", householdTimezone)).events
+    wallCalendar([fixture.nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", householdTimezone)).events
       .map((event) => event.visibility === "public" && event.id);
 
   assert.deepEqual(ids("Australia/Sydney"), ["sydney-morning", "all-day-june-1"]);
@@ -102,9 +103,9 @@ test("a busy-only native calendar answers a period with the same events without 
   const june = householdPeriod("2027-06-01", "2027-06-30", "America/Chicago");
 
   fixture.nativeCalendar.saveSettings({ visibility: "busy-only", wallEditing: true });
-  const busy = fixture.nativeCalendar.wallView(june).events;
+  const busy = wallCalendar([fixture.nativeCalendar], june).events;
   fixture.nativeCalendar.saveSettings({ visibility: "hidden", wallEditing: true });
-  const hidden = fixture.nativeCalendar.wallView(june).events;
+  const hidden = wallCalendar([fixture.nativeCalendar], june).events;
 
   assert.equal(busy.length, overlappingJune.length);
   assert.deepEqual(busy[3], { visibility: "busy-only", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z" });
@@ -123,7 +124,7 @@ test("the native calendar answers the first and the last month a wall display ca
   // 6:00 PM UTC on the last date of the year 9999 is in the year 10000 in Australia/Sydney.
   store("timed-late-on-last-of-9999", "timed", "9999-12-31T18:00:00.000Z", "9999-12-31T23:59:59.999Z");
   const ids = (firstDate: string, lastDate: string, householdTimezone: string) =>
-    nativeCalendar.wallView(householdPeriod(firstDate, lastDate, householdTimezone)).events
+    wallCalendar([nativeCalendar], householdPeriod(firstDate, lastDate, householdTimezone)).events
       .map((event) => event.visibility === "public" && event.id);
 
   assert.deepEqual(ids("1000-01-01", "1000-01-31", "UTC"), ["all-day-first-of-1000", "timed-first-of-1000"]);
@@ -213,7 +214,7 @@ test("events stored before series existed are read back unchanged, as single eve
     id: "old-timed", kind: "timed", startsAt: "2027-06-11T19:00:00.000Z", endsAt: "2027-06-11T20:00:00.000Z",
     title: "Before event timezones", notes: "", location: "", timezone: null, revision: "initial",
   });
-  assert.deepEqual(nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events, [
+  assert.deepEqual(wallCalendar([nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events, [
     { visibility: "public", id: "dentist", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z", title: "Dentist", notes: "Bring forms", location: "Main Street" },
     { visibility: "public", id: "old-timed", kind: "timed", startsAt: "2027-06-11T19:00:00.000Z", endsAt: "2027-06-11T20:00:00.000Z", title: "Before event timezones", notes: "", location: "" },
     { visibility: "public", id: "holiday", kind: "all-day", startsAt: "2027-06-21", endsAt: "2027-06-22", title: "School holiday", notes: "", location: "" },
@@ -242,7 +243,7 @@ test("the native calendar answers a period with the single events that overlap i
   store("series-all-day-starting-june-30", "all-day", "2027-06-30", "2027-07-01", rule("monthly"));
   store("series-all-day-starting-july-1", "all-day", "2027-07-01", "2027-07-02", rule("monthly"));
 
-  const { events } = fixture.nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+  const { events } = wallCalendar([fixture.nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
 
   assert.deepEqual(events.map((event) => event.visibility === "public" && event.id).sort(), [
     ...overlappingJune,
@@ -262,7 +263,7 @@ test("a busy-only native calendar answers a period with a series' timing and rec
   store("lesson", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z", rule("weekly"));
   nativeCalendar.saveSettings({ visibility: "busy-only", wallEditing: true });
 
-  const { events } = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+  const { events } = wallCalendar([nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
 
   assert.deepEqual(events, [{
     visibility: "busy-only", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z",
@@ -309,7 +310,7 @@ test("the native calendar and the event timing module answer one month of 2,000 
   }
   const june = householdPeriod("2027-06-01", "2027-06-30", "UTC");
 
-  const { events } = nativeCalendar.wallView(june);
+  const { events } = wallCalendar([nativeCalendar], june);
   const occurrences = occurrencesIn(events, june);
 
   const startsByGroup: Record<string, Set<string>> = {};
@@ -354,7 +355,7 @@ test("a stored series whose recurrence rule or event timezone cannot be read is 
   insert.run("count-of-none", "America/Chicago", "daily", null, null, 0);
   insert.run("count-past-the-most", "America/Chicago", "daily", null, null, 1000);
 
-  const { events } = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+  const { events } = wallCalendar([nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
 
   assert.deepEqual(events.map((event) => event.visibility === "public" && event.id), ["lesson", "dentist"]);
   for (const id of ["unknown-timezone", "no-event-timezone", "unknown-weekday", "end-date-not-a-date", "count-of-none", "count-past-the-most"]) {
@@ -377,7 +378,7 @@ function storeException(
   })), true, `${seriesId} on ${occurrenceDate}`);
 }
 
-function publicIds(events: ReturnType<ReturnType<typeof prepareNativeCalendar>["wallView"]>["events"]) {
+function publicIds(events: WallCalendar["events"]) {
   return events.map((event) => event.visibility === "public" && event.id);
 }
 
@@ -411,9 +412,9 @@ test("a period lying wholly outside a series' span is answered with that series 
   store("single-in-july", "timed", "2027-07-15T19:00:00.000Z", "2027-07-15T20:00:00.000Z");
   const month = (name: string) => householdPeriod(`2027-${name}-01`, name === "06" ? "2027-06-30" : `2027-${name}-31`, "America/Chicago");
 
-  const july = nativeCalendar.wallView(month("07"));
-  const june = nativeCalendar.wallView(month("06"));
-  const august = nativeCalendar.wallView(month("08"));
+  const july = wallCalendar([nativeCalendar], month("07"));
+  const june = wallCalendar([nativeCalendar], month("06"));
+  const august = wallCalendar([nativeCalendar], month("08"));
 
   // In the order of the series' own starts, as every event is.
   assert.deepEqual(publicIds(july.events), [
@@ -445,7 +446,7 @@ test("a series is answered with the recurrence exceptions that the period can sh
   store("plain", "timed", "2027-01-07T20:00:00.000Z", "2027-01-07T21:00:00.000Z", rule("weekly"));
   store("dentist", "timed", "2027-06-10T19:00:00.000Z", "2027-06-10T20:00:00.000Z");
 
-  const [lesson, plain, dentist] = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events;
+  const [lesson, plain, dentist] = wallCalendar([nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events;
 
   assert.equal(Object.hasOwn(plain, "exceptions"), false);
   assert.equal(Object.hasOwn(dentist, "exceptions"), false);
@@ -478,8 +479,8 @@ test("a series with an exception on each of 2,000 occurrences is answered for a 
   const june2032 = householdPeriod("2032-06-01", "2032-06-30", "America/Chicago");
   const july2040 = householdPeriod("2040-07-01", "2040-07-31", "America/Chicago");
 
-  const [inJune] = nativeCalendar.wallView(june2032).events;
-  const [inJuly] = nativeCalendar.wallView(july2040).events;
+  const [inJune] = wallCalendar([nativeCalendar], june2032).events;
+  const [inJuly] = wallCalendar([nativeCalendar], july2040).events;
 
   // An all-day occurrence that overlaps June is identified by a date from May 31 on.
   assert.deepEqual(inJune.exceptions?.map(({ occurrenceDate }) => occurrenceDate),
@@ -542,7 +543,7 @@ test("a busy-only native calendar answers a period with a changed occurrence's s
   storeException(fixture, "lesson", "2027-06-24");
   nativeCalendar.saveSettings({ visibility: "busy-only", wallEditing: true });
 
-  const { events } = nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
+  const { events } = wallCalendar([nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", "America/Chicago"));
 
   assert.deepEqual(events, [{
     visibility: "busy-only", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z",
@@ -576,7 +577,7 @@ test("a household stored before recurrence exceptions existed is opened with its
 
   assert.deepEqual(nativeCalendar.findEvent("lesson"), stored);
   assert.equal(nativeCalendar.findException("lesson", "2027-06-17"), undefined);
-  assert.equal(occurrencesIn(nativeCalendar.wallView(householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events,
+  assert.equal(occurrencesIn(wallCalendar([nativeCalendar], householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).events,
     householdPeriod("2027-06-01", "2027-06-30", "America/Chicago")).length, 3);
 });
 

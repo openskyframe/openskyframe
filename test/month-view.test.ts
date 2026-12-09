@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { monthPeriod, wallMonth } from "../src/month-view.ts";
-import type { WallCalendar, WallCalendarEvent } from "../src/native-calendar.ts";
+import type { WallCalendar, WallCalendarEvent } from "../src/wall-calendar.ts";
 
 function event(id: string, kind: WallCalendarEvent["kind"], startsAt: string, endsAt: string): WallCalendarEvent {
   return { visibility: "public", id, kind, startsAt, endsAt, title: id, notes: "", location: "" };

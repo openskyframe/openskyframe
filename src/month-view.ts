@@ -6,7 +6,7 @@ import {
 import { wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
-import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
+import type { WallCalendar, WallCalendarEvent } from "./wall-calendar.ts";
 import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
 import { wallScript } from "./wall-view.ts";
 

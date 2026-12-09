@@ -12,11 +12,12 @@ import { supportedNodeRange } from "./node-runtime.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
 import {
-  nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
+  nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException,
 } from "./native-calendar.ts";
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+import { wallCalendar, wallEvent, type CalendarSource } from "./wall-calendar.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -80,10 +81,12 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
  */
 export function openHouseholdStore(
   directory: string,
-  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now }: {
+  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now, calendars: otherCalendars = [] }: {
     migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
     /** The clock that pairing codes expire by and a restore's settings are recorded as put back at. */
     now?: () => number;
+    /** The calendars the wall's calendar is read from after the native calendar. */
+    calendars?: readonly CalendarSource[];
   } = {},
 ) {
   requireOnlineBackup();
@@ -120,6 +123,8 @@ export function openHouseholdStore(
 
     const displays = prepareDisplayPairing(database, now);
     const nativeCalendar = prepareNativeCalendar(database);
+    // The calendars the wall's calendar is read from: the native calendar first.
+    const calendars: readonly CalendarSource[] = [nativeCalendar, ...otherCalendars];
     const backups = prepareBackups(database);
     const updates = prepareUpdateRecords(database);
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
@@ -140,19 +145,11 @@ export function openHouseholdStore(
     }
 
     /**
-     * The event as a paired wall display may see it. The caller has found the display paired, in the same
-     * transaction. A series is read with the recurrence exception of the occurrence asked about, when it has one:
-     * the date is the one that identifies the occurrence.
+     * The event as a paired wall display may see it, with the calendar it belongs to. The caller has found the
+     * display paired, in the same transaction.
      */
     function readEventForPairedDisplay(id: string, occurrenceDate?: string | null) {
-      const policy = nativeCalendar.settings();
-      if (policy.visibility !== "public") return { status: "restricted" } as const;
-      const canEdit = nativeCalendar.wallCanEdit(policy);
-      const stored = nativeCalendar.findEvent(id);
-      if (!stored) return { status: "missing", canEdit } as const;
-      const exception = stored.recurrence && occurrenceDate ? nativeCalendar.findException(id, occurrenceDate) : undefined;
-      const event: SavedNativeEvent = exception ? { ...stored, exceptions: [exception] } : stored;
-      return { status: "visible", event, canEdit } as const;
+      return wallEvent(calendars, id, occurrenceDate);
     }
 
     function readWallEvent(display: string, id: string, occurrenceDate?: string | null) {
@@ -203,7 +200,7 @@ export function openHouseholdStore(
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
           return {
-            calendar: nativeCalendar.wallView(period),
+            calendar: wallCalendar(calendars, period),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
