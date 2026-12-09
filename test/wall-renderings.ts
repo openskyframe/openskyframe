@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { openAdministration } from "../src/administration.ts";
-import { disconnectedMonthPage } from "../src/month-view.ts";
+import { disconnectedCalendarPage } from "../src/calendar-view.ts";
 import { updateHoldFile } from "../src/updates.ts";
 
 const origin = "https://192.168.50.20:8443";
@@ -140,7 +140,7 @@ export async function wallRenderings() {
       timezone: "America/Chicago", startsAt: "2027-07-31T09:00", endsAt: "2027-07-31T09:30",
       repeats: "monthly", weekdays: "friday", ends: "after-count", endDate: "", count: "1000",
     }, wall), 400);
-    pages["disconnected-calendar"] = comparable(disconnectedMonthPage("the page's script", "the stylesheet"));
+    pages["disconnected-calendar"] = comparable(disconnectedCalendarPage("the page's script", "the stylesheet"));
 
     await reply("no-event", "month=2027-06");
     await reply("event-current", eventQuery + "&revision=initial");

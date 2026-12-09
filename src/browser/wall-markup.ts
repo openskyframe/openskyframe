@@ -8,7 +8,8 @@
  * A test refuses any of these names written anywhere else under src/.
  */
 export const wallHooks = {
-  // Month view. The calendar element: its value is the month, and its content is the snapshot's calendar.
+  // A calendar view. The calendar element: its value names the view (calendarViewMark in wall-addresses.ts), which for
+  // the month view is its month, and its content is the snapshot's calendar.
   pairedCalendar: "data-paired-calendar",
   // On the calendar element: the server's clock when the page was rendered.
   refreshedAt: "data-refreshed-at",

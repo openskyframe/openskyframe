@@ -15,7 +15,7 @@ export type SnapshotReply = CalendarSnapshot & {
   month: string;
   /** Whether this display may change the event asked about or, with no event, the calendar. */
   canEdit: boolean;
-  /** The calendar's revision, as the month view carries it. Not an event's revision. */
+  /** The calendar's revision, as the calendar view carries it. Not an event's revision. */
   revision: string;
   /** Absent when the request asked about no event. */
   eventState?: SnapshotEventState;
