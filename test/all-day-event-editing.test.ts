@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  datesShowing, linksOf, password, postedBy, seriesHousehold, storedEvents, storedExceptions, withFields, wrongPassword, type Fields,
+  datesShowing, linksOf, origin, password, postedBy, seriesHousehold, storedEvents, storedExceptions, withFields, wrongPassword, type Fields,
 } from "./series-fixture.ts";
 
 const trip = "c0ffee00-1111-4222-8333-444444444451";
@@ -281,4 +281,30 @@ test("a save from one wall display after a second wall display changed the all-d
   assert.match(page, /name="title" required maxlength="\d+" value="Camping trip"/);
   assert.deepEqual(stored(trip), [{ kind: "all-day", starts_at: "2027-06-25", ends_at: "2027-06-28", timezone: null, recurrence_frequency: null }]);
 
+});
+
+test("the wall display's review request to the edit form of an all-day event over several days, a GET that asks for JSON, is answered stale (409) once a second wall display changed it, with the stale page's message, a current-event panel that shows the date range now and the revision now, and nothing is stored", async (t) => {
+  const fixture = await household(t);
+  const { send, post, wall, pairWall, editForm, addresses, directory } = fixture;
+  const second = await pairWall();
+  const other = await editForm(trip, second);
+  assert.equal((await post(other.path, withFields(other.fields, { title: "Canoe trip", date: "2027-06-25", lastDate: "2027-06-27" }), second)).status, 303);
+  const revision = (await (await send(addresses(trip).details, wall)).text()).match(/data-revision="([^"]+)"/)?.[1];
+  assert.ok(revision);
+  const before = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
+
+  const review = await fixture.app.handle(new Request(`${origin}/wall/events/edit?event=${trip}&month=2027-06`, {
+    headers: { Cookie: wall, Accept: "application/json" },
+  }));
+
+  assert.equal(review.status, 409);
+  assert.match(review.headers.get("content-type") ?? "", /^application\/json\b/);
+  const reply = JSON.parse(await review.text());
+  assert.deepEqual(Object.keys(reply).sort(), ["currentEventHtml", "message", "outcome", "revision"]);
+  assert.equal(reply.outcome, "stale");
+  assert.equal(reply.message, "Another wall display changed this event. Review the current event before saving your changes.");
+  assert.match(reply.currentEventHtml, /^<h2>Current event<\/h2>\s*<p><strong>Canoe trip<\/strong><\/p>/);
+  assert.match(reply.currentEventHtml, range("June 25", "27, 2027"));
+  assert.equal(reply.revision, revision);
+  assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, before);
 });
