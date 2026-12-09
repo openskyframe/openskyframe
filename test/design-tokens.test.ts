@@ -84,6 +84,24 @@ test("in the dark theme no shadow is lighter than the surface it falls on, and t
   assert.ok(edgeAgainstGlass("dark") >= edgeAgainstGlass("light"));
 });
 
+test("in each theme, every pairing drawn on a translucent material reaches its contrast on the material's opaque fallback, which reduced effects draw it as", () => {
+  // The light theme is declared first; the dark theme is declared again under the dark colour-scheme preference.
+  const [light, dark] = tokenDeclarations().split("@media (prefers-color-scheme: dark)");
+  assert.ok(dark, "the dark theme is declared");
+  for (const [theme, declaration] of [["light", light], ["dark", dark]] as [Theme, string][]) {
+    for (const name of Object.keys(materials)) {
+      const opaque = new RegExp(`--${name}-opaque: (#[0-9A-F]{6});`).exec(declaration)?.[1];
+      assert.ok(opaque, `${theme}: ${name} declares an opaque fallback`);
+      assert.equal(opaque, themes[theme][materials[name as keyof typeof materials].surface], `${theme}: ${name}`);
+      const on = pairings.filter((pairing) => pairing.on === name);
+      assert.ok(on.length >= 2, `${name} has text pairings`);
+      const short = on.filter((pairing) => contrast(colour(pairing.colour, theme), opaque) < pairing.atLeast)
+        .map((pairing) => `${theme}: ${pairing.what}: ${pairing.colour} on ${name}'s fallback ${opaque} is ${contrast(colour(pairing.colour, theme), opaque).toFixed(2)}`);
+      assert.deepEqual(short, []);
+    }
+  }
+});
+
 test("the border role is used for dividers only: it cannot bound a control on any surface", () => {
   for (const theme of everyTheme) {
     for (const surface of ["color.background", "color.surface.calendar"] as const) {

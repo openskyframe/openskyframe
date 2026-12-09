@@ -103,7 +103,8 @@ export function colour(name: Opaque, theme: Theme) {
 /**
  * The three materials of DESIGN.md §5. Solid is opaque. Glass and frosted are a surface colour at an opacity, with a
  * blur, and each names the roles it may lie over: text on it is checked against the lightest and the darkest of them
- * in each theme. With reduced transparency each is drawn as its opaque surface.
+ * in each theme. With reduced effects each is drawn as its opaque surface,
+ * unblurred (reducedEffectsDeclarations).
  */
 export const materials = {
   // Navigation and the brand mark, which float over the page and, on a long month, over the calendar that scrolls under them.
@@ -251,7 +252,7 @@ function themeDeclarations(theme: Theme) {
 export function tokenDeclarations() {
   const lines = [
     ...themeDeclarations("light"),
-    ...Object.entries(materials).map(([name, { blur }]) => `--${name}-blur: ${blur}px;`),
+    ...Object.entries(materials).map(([name, { blur }]) => `--${name}-backdrop: blur(${blur}px) saturate(140%);`),
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
     ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value / 16}rem;`),
@@ -263,4 +264,17 @@ export function tokenDeclarations() {
   ];
   const dark = ["color-scheme: dark;", ...themeDeclarations("dark")];
   return `:root {\n  ${lines.join("\n  ")}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    ${dark.join("\n    ")}\n  }\n}`;
+}
+
+/**
+ * The opaque, still rendering, as the tokens it replaces: every material its opaque surface with nothing blurred
+ * behind it, and no motion. The browser's reduced-motion and reduced-transparency preferences and reduced-effects mode
+ * all select these same declarations, so the stylesheet moves and lets the page show through only by these tokens.
+ */
+export function reducedEffectsDeclarations() {
+  const lines = [
+    ...Object.keys(materials).flatMap((name) => [`--${name}: var(--${name}-opaque);`, `--${name}-backdrop: none;`]),
+    "--motion: 0s;",
+  ];
+  return lines.join(" ");
 }

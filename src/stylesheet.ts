@@ -3,10 +3,16 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import { wallHooks } from "./browser/wall-markup.ts";
-import { tokenDeclarations } from "./design-tokens.ts";
+import { reducedEffectsDeclarations, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
+
+/**
+ * The class the root element of a page carries in reduced-effects mode: every surface opaque, nothing blurred and
+ * nothing moving, as for a browser that asks for reduced motion or reduced transparency.
+ */
+export const reducedEffectsClass = "reduced-effects";
 
 const reviewed = `[${wallHooks.reviewedEvent}]`;
 const mutationStatus = `[${wallHooks.mutationStatus}]`;
@@ -35,7 +41,7 @@ a, button, summary, input, select, textarea {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
-  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low); }
+  background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
 .wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); }
 .wall-calendar h1 { font-size: var(--type-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
 .access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
@@ -120,7 +126,7 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 .sheet main { width: min(100%, 760px); }
 .brand { width: fit-content; margin-bottom: var(--space-16); padding: var(--space-8) var(--space-24);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-pill);
-  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low);
+  background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low);
   font-size: var(--type-label); font-weight: 700; }
 section { padding: var(--space-32); border: 1px solid var(--color-border); border-radius: var(--radius-panel);
   background: var(--color-surface-calendar); box-shadow: var(--shadow-raised); }
@@ -249,15 +255,23 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
 .displays form { display: block; }
 
-/* What a browser asks for is honoured: no motion, opaque surfaces, and boundaries that survive forced colours. */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+/* A surface for widgets and popovers: frosted, thicker than glass, so that text on it reads whatever lies under it. */
+.frosted { border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-card);
+  background: var(--frosted); backdrop-filter: var(--frosted-backdrop); box-shadow: var(--shadow-low); }
+
+/* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
+   browser that asks for reduced motion or reduced transparency as for reduced-effects mode. */
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+  :root { ${reducedEffectsDeclarations()} }
 }
-@media (prefers-reduced-transparency: reduce) {
-  .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
-}
+:root.${reducedEffectsClass} { ${reducedEffectsDeclarations()} }
+
+/* Forced colours draw no fills and no shadows: what a fill or a bar told apart keeps a boundary, and so does every
+   control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, ${reviewed}, output,
+  td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

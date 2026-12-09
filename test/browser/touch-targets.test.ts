@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { contrast, materialExtremes, themes, type Theme } from "../../src/design-tokens.ts";
+import { contrast, materialExtremes, materials, themes, type Theme } from "../../src/design-tokens.ts";
 import { startAdministrationServer } from "../../src/server.ts";
+import { reducedEffectsClass } from "../../src/stylesheet.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import {
   allowWallEditing, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword, testCertificates,
@@ -81,8 +82,8 @@ const smallestTextSizes = { "h1, h2": 24, "p:not(.help), input, select, textarea
 const smallestText = 14;
 
 // What the shared stylesheet gives a page at 1920 x 1080, read from what the browser computed: text at the sizes
-// DESIGN.md §6 sets, nothing cut off sideways, and nothing that moves for a browser that asks for reduced motion.
-async function assertReadableAndStill(page: Page, screen: string, sizes: Record<string, number>, preferences: BrowserPreferences) {
+// DESIGN.md §6 sets, and nothing cut off sideways.
+async function assertReadable(page: Page, screen: string, sizes: Record<string, number>) {
   const measured = await page.evaluate(({ roles, smallest }) => {
     const visible = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => element.checkVisibility());
     const holders = new Set<HTMLElement>();
@@ -109,14 +110,164 @@ async function assertReadableAndStill(page: Page, screen: string, sizes: Record<
   }
   assert.deepEqual(measured.small.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected text at the sizes DESIGN.md §6 gives`);
   assert.equal(measured.scrollsSideways, false, `${screen} scrolls sideways`);
-  const moving = () => page.evaluate(() => [...document.querySelectorAll("*")].filter((element) => {
+}
+
+// Every part of the page that moves (an element, or its ::before or ::after, with a transition or an animation longer
+// than zero), whether it belongs to a control, and how long each movement lasts in ms.
+function movingParts(page: Page) {
+  return page.evaluate(() => {
+    const controls = "a[href], button, summary, input, select, textarea";
+    const milliseconds = (list: string) => list.split(",").map((value) => parseFloat(value) * (value.trim().endsWith("ms") ? 1 : 1000));
+    return [...document.querySelectorAll("*")].flatMap((element) => [null, "::before", "::after"].flatMap((pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      const durations = [
+        ...milliseconds(style.transitionDuration),
+        ...(style.animationName === "none" ? [] : milliseconds(style.animationDuration).map((duration) => Math.max(duration, 1))),
+      ].filter((duration) => duration > 0);
+      if (!durations.length) return [];
+      const classes = [...element.classList].map((name) => "." + name).join("");
+      return [{ part: `${element.localName}${classes}${pseudo ?? ""} "${(element.textContent ?? "").trim().slice(0, 30)}"`,
+        control: element.matches(controls), durations }];
+    }));
+  });
+}
+
+// What reduced effects remove: a backdrop filter, a translucent surface, and motion. Each finding names the element.
+function effectsShown(page: Page) {
+  return page.evaluate(() => [...document.querySelectorAll<HTMLElement>("*")].flatMap((element) => {
     const style = getComputedStyle(element);
-    return style.transitionDuration.split(",").some((duration) => parseFloat(duration) > 0) || style.animationName !== "none";
-  }).length);
-  if (preferences.reducedMotion !== "reduce") assert.ok(await moving() > 0, `${screen}: expected controls to answer a press with a short transition`);
+    const alpha = Number(/rgba\([^)]*,\s*([\d.]+)\)/.exec(style.backgroundColor)?.[1] ?? 1);
+    const name = `${element.localName}${[...element.classList].map((name) => "." + name).join("")}`;
+    return [
+      ...(style.backdropFilter && style.backdropFilter !== "none" ? [`${name} has the backdrop filter ${style.backdropFilter}`] : []),
+      ...(alpha > 0 && alpha < 1 ? [`${name} has the translucent surface ${style.backgroundColor}`] : []),
+    ];
+  }));
+}
+
+/**
+ * Motion only answers a press: it is on controls alone and lasts 120-220 ms (DESIGN.md §6). A browser that asks for
+ * reduced motion, and a page in reduced-effects mode, get the same opaque, still rendering: nothing moves, nothing is
+ * blurred and no surface lets the page show through.
+ */
+async function assertMotionAndReducedEffects(page: Page, screen: string, preferences: BrowserPreferences) {
+  if (preferences.reducedMotion !== "reduce") {
+    const moving = await movingParts(page);
+    assert.ok(moving.length > 0, `${screen}: expected controls to answer a press with a short transition`);
+    assert.deepEqual(moving.filter(({ control }) => !control).map(({ part }) => part), [], `${screen}: expected motion on controls only`);
+    assert.deepEqual(moving.filter(({ durations }) => durations.some((duration) => duration < 120 || duration > 220))
+      .map(({ part, durations }) => `${part} moves for ${durations.join(", ")} ms`), [], `${screen}: expected motion of 120-220 ms`);
+    assert.ok((await effectsShown(page)).length > 0, `${screen}: expected a glass surface with full effects`);
+  }
+  const still = async (how: string) => {
+    assert.deepEqual((await movingParts(page)).map(({ part, durations }) => `${part} moves for ${durations.join(", ")} ms`), [],
+      `${screen}: expected nothing to move ${how}`);
+    assert.deepEqual(await effectsShown(page), [], `${screen}: expected opaque, unblurred surfaces ${how}`);
+  };
   await page.emulateMedia({ reducedMotion: "reduce" });
-  assert.equal(await moving(), 0, `${screen}: expected nothing to move with reduced motion`);
+  await still("with reduced motion");
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
+  await page.evaluate((name) => document.documentElement.classList.add(name), reducedEffectsClass);
+  await still("in reduced-effects mode");
+  await page.evaluate((name) => document.documentElement.classList.remove(name), reducedEffectsClass);
+}
+
+// What a browser in forced-colours mode draws without fills or shadows, read with forced colours emulated: every
+// control's boundary, and the boundary of each entry, today, error and status message, against the colour behind it,
+// or, with `focused`, the focus outline of the control that has focus. Each finding names the element.
+function forcedColoursFindings(page: Page, focused = false) {
+  return page.evaluate((focused) => {
+    const parse = (value: string) => {
+      const numbers = (value.match(/[\d.]+/g) ?? []).map(Number);
+      return [numbers[0], numbers[1], numbers[2], value.startsWith("rgba") ? numbers[3] : 1];
+    };
+    const luminance = (colour: number[]) => colour.slice(0, 3).map((channel) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    const ratio = (one: number[], other: number[]) => {
+      const [lighter, darker] = [luminance(one), luminance(other)].sort((a, b) => b - a);
+      return (lighter + 0.05) / (darker + 0.05);
+    };
+    // Forced colours paint every surface in a system colour: the nearest painted one lies behind, or the canvas.
+    const probe = document.body.appendChild(document.createElement("div"));
+    probe.style.backgroundColor = "Canvas";
+    const canvas = parse(getComputedStyle(probe).backgroundColor);
+    probe.remove();
+    const behind = (element: Element | null) => {
+      for (let at = element; at; at = at.parentElement) {
+        const background = parse(getComputedStyle(at).backgroundColor);
+        if (background[3] > 0) return background;
+      }
+      return canvas;
+    };
+    const describe = (element: Element) =>
+      `${element.localName}${[...element.classList].map((name) => "." + name).join("")} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().slice(0, 40)}"`;
+    if (focused) {
+      const control = document.activeElement;
+      if (!control || control === document.body) return ["nothing has focus"];
+      const style = getComputedStyle(control);
+      const width = parseFloat(style.outlineWidth);
+      const reached = Math.min(ratio(parse(style.outlineColor), behind(control)), ratio(parse(style.outlineColor), behind(control.parentElement)));
+      return control.matches(":focus-visible") && style.outlineStyle !== "none" && width >= 2 && reached >= 3 ? []
+        : [`${describe(control)} has the focus outline ${style.outlineStyle} ${width}px at ${reached.toFixed(2)}:1`];
+    }
+    const controls = "a[href], button, summary, select, textarea, input:not([type=hidden])";
+    const marked = ".events li, td:has(> .day-number[aria-current]), [role=alert], [role=status]:not(.help)";
+    return [...document.querySelectorAll(`${controls}, ${marked}`)]
+      .filter((element) => element.checkVisibility() && (element.matches(controls) || element.textContent?.trim()))
+      .flatMap((element) => {
+        const style = getComputedStyle(element);
+        const sides = ["top", "right", "bottom", "left"].map((side) => ({
+          side, style: style.getPropertyValue(`border-${side}-style`), width: parseFloat(style.getPropertyValue(`border-${side}-width`)),
+          reached: ratio(parse(style.getPropertyValue(`border-${side}-color`)), behind(element.parentElement)),
+        }));
+        const weak = sides.filter(({ style, width, reached }) => ["none", "hidden"].includes(style) || width < 1 || reached < 3);
+        return weak.length ? [`${describe(element)} has no boundary on its ${weak.map(({ side, reached }) => `${side} (${reached.toFixed(2)}:1)`).join(", ")}`] : [];
+      });
+  }, focused);
+}
+
+// Each screen where focus is followed by keyboard through every control with forced colours emulated.
+const focusedInForcedColours = new Set(["household administration", "add form", "month view", "disconnected calendar page"]);
+
+/**
+ * With forced colours, which draw no fills or shadows, every control keeps a visible boundary and an entry, today, an
+ * error and a status message keep one too; on the screens in `focusedInForcedColours`, each control reached with Tab
+ * shows a visible focus outline.
+ */
+async function assertForcedColoursKeepBoundaries(page: Page, screen: string, preferences: BrowserPreferences) {
+  await page.emulateMedia({ forcedColors: "active" });
+  assert.deepEqual(await forcedColoursFindings(page), [], `${screen}: expected boundaries with forced colours`);
+  if (focusedInForcedColours.has(screen)) {
+    const pressable = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("a[href], button, summary, select, textarea, input:not([type=hidden])")]
+      .filter((element) => element.checkVisibility() && !(element as HTMLButtonElement).disabled).length);
+    // Tab is pressed from a temporary tab stop at the start of the page, as from the address bar.
+    await page.evaluate(() => {
+      const start = document.body.insertBefore(document.createElement("span"), document.body.firstChild);
+      start.tabIndex = 0;
+      start.dataset.tabStart = "";
+      start.focus();
+    });
+    // A date or time field takes a Tab for each of its parts: focus stays on it until the last.
+    const reached = new Set<string>();
+    const findings: string[] = [];
+    for (let press = 0; press < pressable * 8 && reached.size < pressable; press += 1) {
+      await page.keyboard.press("Tab");
+      const where = await page.evaluate(() => {
+        const element = document.activeElement;
+        const at = [...document.querySelectorAll("*")].indexOf(element as Element);
+        return element ? `${element.localName} #${at} "${(element.getAttribute("name") ?? element.textContent ?? "").trim().slice(0, 30)}"` : "nothing";
+      });
+      if (reached.has(where)) continue;
+      reached.add(where);
+      findings.push(...await forcedColoursFindings(page, true));
+    }
+    await page.evaluate(() => document.querySelector("[data-tab-start]")?.remove());
+    assert.equal(reached.size, pressable, `${screen}: expected Tab to reach each of the ${pressable} controls, reached ${[...reached].join("; ")}`);
+    assert.deepEqual(findings, [], `${screen}: expected a visible focus outline on each control with forced colours`);
+  }
+  await page.emulateMedia({ forcedColors: preferences.forcedColors ?? "none" });
 }
 
 // Every visible text against the colour painted behind it, and every field's and outlined control's boundary.
@@ -484,7 +635,9 @@ async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
     const page = await entry.arrive(walk);
     await assertTheme(page, entry.screen, preferences);
     await assertEveryControlIsTouchSized(page, entry.screen);
-    await assertReadableAndStill(page, entry.screen, entry.sizes ?? {}, preferences);
+    await assertReadable(page, entry.screen, entry.sizes ?? {});
+    await assertMotionAndReducedEffects(page, entry.screen, preferences);
+    await assertForcedColoursKeepBoundaries(page, entry.screen, preferences);
     await assertRenderedContrast(page, entry.screen);
   }
   assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
@@ -535,4 +688,43 @@ test("the measurement of rendered contrast fails a text or a boundary drawn belo
   assert.ok(short[1].ratio < 1.5, `Expected the divider colour far below 4.5:1, got ${short[1].ratio}`);
   assert.ok(short[2].ratio < 1.5, `Expected the divider colour far below 3:1, got ${short[2].ratio}`);
   assert.deepEqual(describeShortContrast("claim", short.slice(0, 1)), [`claim: the text of p.brand "OpenSkyframe" is ${short[0].ratio}:1, needs 4.5:1`]);
+});
+
+test("the frosted surface, which no page draws yet, is drawn translucent and blurred as declared, its text reaches its contrast, and reduced motion and reduced-effects mode draw it opaque and unblurred", { timeout: 60_000 }, async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-frosted-browser-"));
+  const certificates = testCertificates(directory);
+  let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
+  let browser: Awaited<ReturnType<typeof launchTrustedFirefox>> | undefined;
+  t.after(async () => {
+    await browser?.close();
+    await server?.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  server = await startAdministrationServer({ directory: join(directory, "data"), host: "127.0.0.1", port: 0, ...certificates });
+  browser = await launchTrustedFirefox(join(directory, "firefox"), certificates.caPath, { viewport: referenceScreen });
+  const page = await browser.newPage();
+  await page.goto(server.origin);
+  await page.getByRole("heading", { name: "Claim this installation" }).waitFor();
+  // A widget as a later component would add one: a frosted surface with a heading and a secondary line.
+  await page.evaluate(() => {
+    const widget = document.querySelector("main")!.appendChild(document.createElement("div"));
+    widget.className = "frosted";
+    widget.innerHTML = "<h2>Weather</h2><p class=\"help\">Updated a minute ago</p>";
+  });
+  const surface = () => page.locator(".frosted").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { background: style.backgroundColor, backdrop: style.backdropFilter };
+  });
+  const { surface: declared, opacity, blur } = materials.frosted;
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(themes.light[declared].slice(at, at + 2), 16));
+
+  assert.deepEqual(await surface(), { background: `rgba(${r}, ${g}, ${b}, ${opacity})`, backdrop: `blur(${blur}px) saturate(1.4)` });
+  assert.deepEqual(describeShortContrast("frosted surface", (await measureContrast(page)).short), []);
+  const opaque = { background: `rgb(${r}, ${g}, ${b})`, backdrop: "none" };
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.deepEqual(await surface(), opaque);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate((name) => document.documentElement.classList.add(name), reducedEffectsClass);
+  assert.deepEqual(await surface(), opaque);
+  assert.deepEqual(describeShortContrast("frosted surface in reduced-effects mode", (await measureContrast(page)).short), []);
 });
