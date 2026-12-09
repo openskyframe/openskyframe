@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { TableDeclaration } from "./credential-registry.ts";
 import {
   largestCount, occurrenceDatesIn, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames,
   type EventTiming, type OccurrenceTiming, type Period, type RecurrenceException, type RecurrenceRule, type Weekday,
@@ -120,6 +121,14 @@ function rowException(row: EventRow, kind: EventTiming["kind"]): NativeRecurrenc
   if (cancelled !== 0 || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind) || !details) return { occurrenceDate };
   return { occurrenceDate, replacement: { startsAt, endsAt, ...details } };
 }
+
+/** The native calendar's settings, events, deleted events and recurrence exceptions hold no secret. */
+export const nativeCalendarTables: readonly TableDeclaration[] = [
+  { table: "native_calendar", holds: "no-secret" },
+  { table: "native_calendar_events", holds: "no-secret" },
+  { table: "native_calendar_deleted_events", holds: "no-secret" },
+  { table: "native_calendar_recurrence_exceptions", holds: "no-secret" },
+];
 
 export function prepareNativeCalendar(database: DatabaseSync) {
   const readSettings = database.prepare("SELECT visibility, wall_editing FROM native_calendar WHERE singleton = 1");

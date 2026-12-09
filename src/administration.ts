@@ -21,7 +21,7 @@ import {
 import { backupPaths, backupsSection, recoveryKeyNotConfirmedPage, recoveryKeyPage } from "./backup-view.ts";
 import { backupPublicKey, generateRecoveryKey } from "./backup-archive.ts";
 import { backUp, keyFingerprint } from "./backups.ts";
-import type { CredentialDeclaration } from "./credential-registry.ts";
+import type { TableDeclaration } from "./credential-registry.ts";
 import { lockDataDirectory } from "./directory-lock.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, supportsEventEditing, unmatchedExceptions } from "./event-timing.ts";
 import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
@@ -224,10 +224,10 @@ interface AdministrationOptions {
   /** The commit this build was made from, when the deployment supplied it. */
   buildIdentity?: string;
   /**
-   * Credentials declared to the credential registry beside the household store's own. A test brings its own, with
-   * the migration that adds their table, to stand in for a component that stores one.
+   * Tables declared to the credential registry beside the household store's own. A test brings its own, with the
+   * migration that adds them, to stand in for a component that stores a credential.
    */
-  credentials?: readonly CredentialDeclaration[];
+  credentials?: readonly TableDeclaration[];
 }
 
 export function openAdministration({

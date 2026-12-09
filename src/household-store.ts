@@ -1,12 +1,14 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import * as sqlite from "node:sqlite";
-import { backupCredentials, prepareBackups } from "./backups.ts";
-import type { CredentialDeclaration } from "./credential-registry.ts";
-import { displayPairingCredentials, prepareDisplayPairing } from "./display-pairing.ts";
+import { backupTables, prepareBackups } from "./backups.ts";
+import type { TableDeclaration } from "./credential-registry.ts";
+import { displayPairingTables, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import type { Period } from "./event-timing.ts";
-import { prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent } from "./native-calendar.ts";
+import {
+  nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
+} from "./native-calendar.ts";
 
 interface Household {
   administrator: { passwordHash: string; salt: string };
@@ -14,13 +16,21 @@ interface Household {
 }
 
 /**
- * The credential registry: every credential the household database stores, as each component declares it. The
+ * The credential registry: every table of the household database, as the component that owns it declares it. The
  * administrator password hash is a setting to keep, so a restored household signs in with the password it had.
  */
-export const credentialRegistry: readonly CredentialDeclaration[] = [
-  { table: "household", column: "administrator_hash", kind: "setting-to-keep" },
-  ...displayPairingCredentials,
-  ...backupCredentials,
+export const credentialRegistry: readonly TableDeclaration[] = [
+  {
+    table: "household", holds: "secrets", columns: {
+      singleton: { kind: "not-a-secret" },
+      administrator_hash: { kind: "setting-to-keep" },
+      administrator_salt: { kind: "not-a-secret" },
+      timezone: { kind: "not-a-secret" },
+    },
+  },
+  ...displayPairingTables,
+  ...nativeCalendarTables,
+  ...backupTables,
 ];
 
 /**

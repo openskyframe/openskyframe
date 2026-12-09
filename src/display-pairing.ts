@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { CredentialDeclaration } from "./credential-registry.ts";
+import type { TableDeclaration } from "./credential-registry.ts";
 
 export const pairingDurationMinutes = 5;
 
@@ -8,10 +8,14 @@ export const pairingDurationMinutes = 5;
  * A wall display's credential and a pending pairing code grant access now: a backup archive holds neither, and every
  * wall display is paired again after a restore. A row means nothing without its credential, so it goes with it.
  */
-export const displayPairingCredentials: readonly CredentialDeclaration[] = [
-  { table: "wall_display", column: "credential_hash", kind: "live-credential", removal: "row" },
-  { table: "wall_display", column: "pairing_code", kind: "live-credential", removal: "row" },
-];
+export const displayPairingTables: readonly TableDeclaration[] = [{
+  table: "wall_display", holds: "secrets", columns: {
+    id: { kind: "not-a-secret" },
+    credential_hash: { kind: "live-credential", removal: "row" },
+    pairing_code: { kind: "live-credential", removal: "row" },
+    pairing_expires_at: { kind: "not-a-secret" },
+  },
+}];
 
 export function prepareDisplayPairing(database: DatabaseSync) {
   const prune = database.prepare("DELETE FROM wall_display WHERE pairing_expires_at <= ?");
