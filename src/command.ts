@@ -14,6 +14,7 @@ import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 import type { Migration } from "./household-migrations.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import type { DiagnosticsSectionSource } from "./diagnostics.ts";
+import type { TableDeclaration } from "./credential-registry.ts";
 import type { InstallStep, InstallStepPartName, InstallStepPartResult } from "./update-sequence.ts";
 import {
   isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
@@ -52,6 +53,11 @@ export interface CommandOptions {
   log?: OperationalLog;
   /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
   diagnosticsSections?: readonly DiagnosticsSectionSource[];
+  /**
+   * Tables declared to the credential registry beside the household store's own, for a restore. A test brings its
+   * own, with the migration that adds them, to stand in for a component that stores a credential.
+   */
+  credentials?: readonly TableDeclaration[];
 }
 
 export interface CommandResult {
@@ -63,11 +69,15 @@ export interface CommandResult {
 
 type Command = (args: readonly string[], options: CommandOptions) => Promise<CommandResult>;
 
+/** The flag that confirms a restore may set aside the household database already in the data directory. */
+const replaceHouseholdFlag = "--replace-household";
+
 /** How each subcommand is used, in the one usage line every misuse is answered with. */
 const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "health [--expect-version <version>] [--expect-schema-version <number>] [--wait <seconds>]; "
   + "diagnostics, which prints the diagnostics report without a running server; "
   + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
+  + `restore <backup archive> [${replaceHouseholdFlag}], with the server stopped and the recovery key asked for at the prompt or read from standard input; `
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
   + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped; `
@@ -249,14 +259,19 @@ function errorCode(error: unknown) {
   return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
 }
 
+/** Whether an argument is a recovery key, which a command refuses to take there. */
+function givesRecoveryKey(args: readonly string[]) {
+  return args.some((argument) => /age-secret-key-/i.test(argument));
+}
+
+const recoveryKeyAsArgument: CommandResult = {
+  status: 2,
+  output: "The recovery key must not be given as an argument, where other accounts and the shell's history can see it. Supply it at the prompt or on standard input.",
+};
+
 /** Opens a backup archive with the recovery key and writes the database it holds to a new file. */
 const openArchive: Command = async (args, options) => {
-  if (args.some((argument) => /age-secret-key-/i.test(argument))) {
-    return {
-      status: 2,
-      output: "The recovery key must not be given as an argument, where other accounts and the shell's history can see it. Supply it at the prompt or on standard input.",
-    };
-  }
+  if (givesRecoveryKey(args)) return recoveryKeyAsArgument;
   const [archive, to] = args;
   if (args.length !== 2 || !archive || !to) return { status: 2, output: usage };
   let recoveryKey: string;
@@ -278,6 +293,76 @@ const openArchive: Command = async (args, options) => {
     return { status: 1, output: `The backup archive could not be opened (${errorCode(error) ?? "unexpected failure"}). Nothing was written.` };
   }
   return { status: 0, output: `The backup archive was opened. The household database it holds is in ${to}.` };
+};
+
+/**
+ * Restores a backup archive onto the data directory, with the server stopped or never started: the recovery key is
+ * asked for at the prompt or read from standard input, and is written nowhere. Nothing in the data directory changes
+ * until the whole archive has been checked.
+ */
+const restoreCommand: Command = async (args, options) => {
+  const { environment = {}, migrations, credentials = [], log = noOperationalLog } = options;
+  if (givesRecoveryKey(args)) {
+    log({ step: "restore", outcome: "refused", reason: "recovery-key-as-argument" });
+    return recoveryKeyAsArgument;
+  }
+  const [archive, ...flags] = args;
+  if (!archive || archive.startsWith("--") || flags.length > 1 || flags.some((flag) => flag !== replaceHouseholdFlag)) {
+    return { status: 2, output: usage };
+  }
+  const { directory } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const [{ restoreHousehold }, { credentialRegistry }] = await Promise.all([import("./restore.ts"), import("./household-store.ts")]);
+  let restored;
+  try {
+    restored = await restoreHousehold({
+      directory, archive, replaceHousehold: flags.length === 1, migrations, credentials: [...credentialRegistry, ...credentials], log,
+      askRecoveryKey: async () => {
+        try {
+          return (await readSecretLine("Recovery key: ", options)).trim() || undefined;
+        } catch (error) {
+          if (error instanceof Interrupted) return undefined;
+          throw error;
+        }
+      },
+    });
+  } catch (error) {
+    log({ step: "restore", outcome: "refused", reason: "not-restored" });
+    // Named by its code alone: a message from below could repeat what it was given.
+    return { status: 1, output: `The backup archive could not be restored (${errorCode(error) ?? "unexpected failure"}).` };
+  }
+  if (restored.outcome === "restored") {
+    log({ step: "restore", outcome: "restored", archiveSchemaVersion: restored.archiveSchemaVersion, schemaVersion: restored.schemaVersion });
+    const setAside = restored.setAside ? ` The household database that was in the data directory is set aside as ${restored.setAside}.` : "";
+    return {
+      status: 0,
+      output: `The household was restored from the backup archive ${restored.archiveName}, made at ${new Date(restored.archiveMadeAt).toISOString()}, `
+        + `and is at schema version ${restored.schemaVersion}.${setAside} Start the server. Each wall display must be paired again, `
+        + "and each integration authorized again.",
+    };
+  }
+  log({ step: "restore", outcome: "refused", reason: restored.why });
+  const why = restored.why === "schema-version-newer"
+    ? `The backup archive is at schema version ${restored.archiveSchemaVersion}, and this version of OpenSkyframe supports schema version `
+      + `${restored.supported} at most. Restore it with that version of OpenSkyframe or a later one.`
+    : restored.why === "update-in-progress"
+      ? `An update${restored.to === undefined ? "" : ` to version ${restored.to}`} is under way. Finish it first: run the update command `
+        + `again${restored.to === undefined ? "" : ` with --to ${restored.to}`}.`
+      : {
+        "archive-part-written": `${archive} is a part-written file left by an interrupted backup, not a backup archive.`,
+        "archive-missing": `There is no backup archive at ${archive}.`,
+        "update-unfinished": `An update is unfinished. End it with ${updateEndingCommands.complete} or ${updateEndingCommands.rollBack} before restoring.`,
+        "directory-not-private": "Use a private data directory with permissions 0700.",
+        "server-running": "A server is using the data directory. Stop it before restoring.",
+        "household-exists": `There is a household database in the data directory. To set it aside and restore in its place, run the restore again with ${replaceHouseholdFlag}.`,
+        "no-recovery-key": "No recovery key was given. Supply it at the prompt or on standard input.",
+        "not-a-recovery-key": "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1.",
+        "wrong-recovery-key": "The recovery key does not open this backup archive.",
+        "archive-damaged": "The backup archive is damaged or incomplete.",
+        "not-a-household-archive": "The backup archive does not hold an OpenSkyframe household database.",
+        "migration-failed": "The household database in the backup archive could not be brought to this version's schema version.",
+      }[restored.why];
+  return { status: 1, output: `${why} Nothing was changed.` };
 };
 
 /**
@@ -480,6 +565,7 @@ const commands: Record<string, Command> = {
   diagnostics: diagnosticsCommand,
   update: updateCommand,
   "open-archive": openArchive,
+  restore: restoreCommand,
   "prepare-update": prepareUpdateCommand,
   [updateEndingCommands.complete]: completeUpdateCommand,
   [updateEndingCommands.rollBack]: rollBackUpdateCommand,

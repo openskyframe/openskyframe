@@ -1,10 +1,11 @@
 // The operational log: one line on standard output for each start, stop, migration, backup run, recovery key check,
-// backup destination confirmation and update step. Every line is written through `operationalLog`, which takes named
+// backup destination confirmation, restore and update step. Every line is written through `operationalLog`, which takes named
 // fields whose values come from fixed lists, numbers and versions, so that no free text from the household, and no
 // key, password, credential or pairing code, can reach the log. Collecting and rotating the output is the service
 // manager's or the container runtime's job.
 import type { BackupFailureReason, BackupKind } from "./backups.ts";
 import type { RecoveryKeyCheckOutcome } from "./recovery-key-check.ts";
+import type { RestoreRefusalReason } from "./restore.ts";
 import type { UpdateNotStartedReason, UpdateRolledBackReason } from "./updates.ts";
 
 /** Why a server could not start: one reason from this fixed list. */
@@ -24,6 +25,12 @@ export type UpdateRefusalReason =
   | "no-household" | "server-running" | "update-unfinished" | "household-database-not-opened"
   | "no-update" | "hold-unreadable" | "rolled-back" | "schema-version-differs"
   | "no-rollback-copy" | "rollback-copy-damaged" | "rollback-copy-not-put-back";
+
+/**
+ * Why a restore did not restore: a refusal before anything changed, the recovery key given as an argument, or a
+ * failure the restore did not expect.
+ */
+export type RestoreFailureReason = RestoreRefusalReason | "recovery-key-as-argument" | "not-restored";
 
 /** One line of the operational log: its step, its outcome, and the named fields of that step. */
 export type LogEntry =
@@ -45,7 +52,10 @@ export type LogEntry =
   | { step: "update-part"; outcome: "succeeded" | "failed"; part: "stop" | "install" | "start" | "check-health" }
   /** The update command finished the update, completed or not, or stopped with it unfinished, to be run again. */
   | { step: "update"; outcome: "completed" | "not-completed" | "stopped-unfinished" }
-  | { step: "roll-back-update"; outcome: "rolled-back"; reason: UpdateRolledBackReason; version: string; schemaVersion: number };
+  | { step: "roll-back-update"; outcome: "rolled-back"; reason: UpdateRolledBackReason; version: string; schemaVersion: number }
+  /** A restore, with the schema version of the archive restored and the one the household is at now. */
+  | { step: "restore"; outcome: "restored"; archiveSchemaVersion: number; schemaVersion: number }
+  | { step: "restore"; outcome: "refused"; reason: RestoreFailureReason };
 
 /** Writes one line of the operational log. */
 export type OperationalLog = (entry: LogEntry) => void;

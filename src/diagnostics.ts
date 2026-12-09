@@ -13,6 +13,7 @@ import { backupDestinationOf, destinationAvailability, prepareBackupDestinations
 import { prepareBackups } from "./backups.ts";
 import { householdMigrations, type Migration } from "./household-migrations.ts";
 import { prepareRecoveryKeyChecks } from "./recovery-key-check.ts";
+import { prepareRestoredRecord } from "./restore.ts";
 import { prepareUpdateRecords, readUpdateHold } from "./updates.ts";
 import { updateInProgress } from "./update-sequence.ts";
 
@@ -133,11 +134,22 @@ function householdSections(database: DatabaseSync, directory: string, configured
     updateFields.push({ name: "Outcome", value: "none recorded" });
   }
 
+  // The archive's name is the administrator's own file name, so only the times are shown.
+  const restored = has("restored_household") ? prepareRestoredRecord(database).latest() : undefined;
+  const restoreFields: DiagnosticsField[] = restored
+    ? [
+      { name: "Outcome", value: "restored" },
+      { name: "Restored at", value: iso(restored.restoredAt) },
+      { name: "Archive made at", value: iso(restored.archiveMadeAt) },
+    ]
+    : [{ name: "Outcome", value: "none recorded" }];
+
   return [
     household,
     { title: "Backups", fields: backupFields },
     { title: "Recent backup runs", items: runs },
     { title: "Last update", fields: updateFields },
+    { title: "Last restore", fields: restoreFields },
   ];
 }
 

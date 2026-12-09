@@ -243,6 +243,25 @@ function backupDestinationConfirmations(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 6: the restored record, which says that this household was restored from a backup archive: the
+ * archive's name and the time it was made, when it was restored, when the settings to keep that the archive carries
+ * were put back into the integration secret store at the first start, and when the administrator dismissed the
+ * notice. A household that was never restored has no row.
+ */
+function restoredHousehold(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE restored_household (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      archive_name TEXT NOT NULL,
+      archive_made_at INTEGER NOT NULL,
+      restored_at INTEGER NOT NULL,
+      settings_put_back_at INTEGER,
+      dismissed_at INTEGER
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -253,6 +272,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 3, name: "updates", change: updates },
   { number: 4, name: "recovery key checks", change: recoveryKeyChecks },
   { number: 5, name: "backup destination confirmations", change: backupDestinationConfirmations },
+  { number: 6, name: "restored household", change: restoredHousehold },
 ];
 
 function headerField(database: DatabaseSync, field: "application_id" | "user_version" | "foreign_keys") {

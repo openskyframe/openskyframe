@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -133,6 +133,15 @@ CREATE TABLE recovery_key_checks (
 CREATE TABLE backup_destination_confirmations (
       path TEXT PRIMARY KEY,
       confirmed_at INTEGER NOT NULL
+    ) STRICT;
+
+CREATE TABLE restored_household (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      archive_name TEXT NOT NULL,
+      archive_made_at INTEGER NOT NULL,
+      restored_at INTEGER NOT NULL,
+      settings_put_back_at INTEGER,
+      dismissed_at INTEGER
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);
