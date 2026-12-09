@@ -11,8 +11,9 @@ import {
   changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath, listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
+  mealDateParameter, mealSlotParameter, wallMealPlanUrl, wallMealSlotPath, wallMealsPath, weekParameter,
 } from "./browser/wall-addresses.ts";
-import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
   occurrenceFields, readEventFields, readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, staleDeletionMessage,
@@ -62,10 +63,14 @@ import {
   invalidListRequestMessage, itemConflictMessage, listConflictMessage, listPage, listRefusalMessage, listsDestination, listsIndexPage,
   missingListPage, type ListDraft,
 } from "./lists-view.ts";
+import { isMealSlot, weekOf, type MealSlotName } from "./meal-plan.ts";
+import {
+  changedSlotMessage, clearedSlotMessage, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination, missingMealSlotPage,
+} from "./meals-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
-  wallListsPath, wallListPath,
+  wallListsPath, wallListPath, wallMealsPath, wallMealSlotPath,
 ]);
 
 const headers = {
@@ -294,7 +299,7 @@ interface AdministrationOptions {
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination], widgetTypes = registeredWidgetTypes,
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination], widgetTypes = registeredWidgetTypes,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -1220,6 +1225,45 @@ export function openAdministration({
     }
   }
 
+  /**
+   * The meals pages and the saving of a meal slot, for a household that is claimed and a wall display that was paired
+   * when the request arrived. The clock is read once, for the household date that decides the current week. A save
+   * is answered in this order: the display is not paired, the address names no meal slot (404), writes are paused
+   * (503), the form's revision is not the slot's (409), the entry cannot be stored (400).
+   */
+  async function manageMeals(request: Request, url: URL, display: string, timezone: string) {
+    if (url.pathname === wallMealsPath) {
+      const today = calendarDateFormat(timezone).format(now());
+      const asked = url.searchParams.get(weekParameter) ?? "";
+      const view = store.readWallMealWeek(display, isCalendarDate(asked) ? asked : today);
+      if (!view) return redirect(wallPairingPath);
+      return wallHtml(mealPlanPage(view.week, today, navigationBar(navigationDestinations, mealsDestination.name, view.layout.navigation)));
+    }
+    const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
+    const date = url.searchParams.get(mealDateParameter) ?? "";
+    const slot = url.searchParams.get(mealSlotParameter) ?? "";
+    if (!form) {
+      const current = isMealSlot(date, slot) ? store.readWallMealSlot(display, date, slot as MealSlotName) : undefined;
+      if (!current) return isMealSlot(date, slot) ? redirect(wallPairingPath) : wallHtml(missingMealSlotPage(), 404);
+      return wallHtml(mealSlotPage(date, slot as MealSlotName, { typed: current.entry ?? "", revision: current.revision }));
+    }
+    if (!isMealSlot(date, slot)) return store.displays.paired(display) ? wallHtml(missingMealSlotPage(), 404) : displayAccessRequired();
+    const name = slot as MealSlotName;
+    const draft = { typed: form.get(mealFormFields.entry) ?? "", revision: form.get(wallFormFields.revision) ?? "" };
+    const paused = refusedWhilePaused({ wall: true, page: (error) => mealSlotPage(date, name, draft, { error }) });
+    if (paused) return paused;
+    const result = store.saveWallMealSlot(display, date, name, draft.revision, draft.typed);
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "stale": return wallHtml(mealSlotPage(date, name, { typed: draft.typed, revision: result.current.revision }, {
+        error: result.current.entry === undefined ? clearedSlotMessage : changedSlotMessage, current: result.current,
+      }), 409);
+      case "refused": return wallHtml(mealSlotPage(date, name, draft, { error: entryRefusalMessage(result.refusal) }), 400);
+      case "saved":
+      case "unchanged": return redirect(wallMealPlanUrl(weekOf(date)[0]));
+    }
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -1253,7 +1297,9 @@ export function openAdministration({
       || (request.method === "POST" && path === wallEventsPath);
     const aboutLists = (request.method === "GET" && (path === wallListsPath || path === wallListPath))
       || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath));
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists) {
+    const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath))
+      || (request.method === "POST" && path === wallMealSlotPath);
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists || aboutMeals) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -1265,6 +1311,7 @@ export function openAdministration({
         return displayAccessRequired();
       }
       if (aboutLists) return manageLists(request, url, display);
+      if (aboutMeals) return manageMeals(request, url, display, household.timezone);
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       // The clock is read once for the request: the month it shows, the date it marks as today and the revision

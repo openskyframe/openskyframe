@@ -203,25 +203,25 @@ for (const [about, fail] of [
         database.exec("CREATE TABLE chores (id INTEGER PRIMARY KEY, title TEXT NOT NULL) STRICT");
         applied.push("add chores");
       }),
-      laterMigration(2, "add meal slots", (database) => {
+      laterMigration(2, "add reward points", (database) => {
         database.exec(`
-          CREATE TABLE meal_slots (id INTEGER PRIMARY KEY, meal TEXT NOT NULL) STRICT;
-          INSERT INTO meal_slots (meal) VALUES ('dinner');
+          CREATE TABLE reward_points (id INTEGER PRIMARY KEY, reward TEXT NOT NULL) STRICT;
+          INSERT INTO reward_points (reward) VALUES ('dinner');
           ALTER TABLE wall_display ADD COLUMN name TEXT;
           UPDATE native_calendar_events SET title = 'Changed part way';
         `);
-        applied.push("add meal slots");
+        applied.push("add reward points");
         fail(database);
       }),
       laterMigration(3, "after the one that fails", () => { applied.push("after the one that fails"); }),
     ];
 
     assert.throws(() => open(directory, failing), (error: Error) =>
-      error.message.includes(`Migration ${currentSchemaVersion + 2} (add meal slots) failed`)
+      error.message.includes(`Migration ${currentSchemaVersion + 2} (add reward points) failed`)
       && error.message.includes(`schema version ${currentSchemaVersion + 1}`) && !/Dentist|Main Street|no-such-series|dinner/.test(error.message));
 
     // The migration before it stays applied, the one that failed left nothing, and none after it ran.
-    assert.deepEqual(applied, ["add chores", "add meal slots"]);
+    assert.deepEqual(applied, ["add chores", "add reward points"]);
     assert.equal(header(directory).schemaVersion, currentSchemaVersion + 1);
     assert.equal(dump(directory), before
       .replace(`PRAGMA user_version = ${currentSchemaVersion};`, `PRAGMA user_version = ${currentSchemaVersion + 1};`)

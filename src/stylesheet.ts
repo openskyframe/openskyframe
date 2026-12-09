@@ -132,6 +132,24 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .unchecked-count { color: var(--color-text-secondary); font-size: var(--type-label); }
 .list-items li { padding: var(--space-12) var(--space-16); font-size: var(--type-event); overflow-wrap: anywhere; }
 
+/* Meals (meals-view.ts): under the toolbar, the week's seven dates side by side as the month view's row runs, each a
+   column of its four meal slots. Today's date is headed in the accent with the word Today and a bar above it, so it is
+   told by more than its colour. Each slot fills its row and is pressable whether or not it holds a meal entry. */
+.wall-calendar main > .meal-plan { align-self: start; display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-12); }
+.meal-day { display: grid; align-content: start; gap: var(--space-8); padding: var(--space-12); border-radius: var(--radius-card);
+  background: var(--color-surface-calendar); box-shadow: var(--shadow-low); }
+.meal-day.today { box-shadow: inset 0 4px 0 var(--color-accent), var(--shadow-low); }
+.meal-day h2 { font-size: var(--type-label); font-weight: 700; line-height: 1.2; }
+.today-label { color: var(--color-accent); }
+.meal-slots { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+.meal-slots a { display: flex; flex-direction: column; justify-content: center; min-height: var(--touch); padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-compact); text-decoration: none; overflow-wrap: anywhere; }
+.meal-slots a:hover { background: var(--fill-accent); }
+.meal-slots a:active { background: var(--fill-accent-pressed); }
+.meal-slot-name { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.meal-entry { font-size: var(--type-event); font-weight: 600; }
+.meal-entry.empty { color: var(--color-text-secondary); font-weight: 400; }
+
 nav { display: flex; align-items: center; gap: var(--space-16); }
 .month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
@@ -222,9 +240,9 @@ section > :last-child { margin-bottom: 0; }
 .sheet ${eventDetails} > p:first-child + p { font-size: var(--type-heading); font-weight: 600; line-height: 1.25; }
 .notes { white-space: pre-wrap; }
 /* The event, occurrence or series as it is now, shown for review beside the change that is asked for. */
-${reviewed} { margin-bottom: var(--space-24); padding: var(--space-24); border-radius: var(--radius-card); background: var(--fill-weekend); }
-${reviewed} > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
-${reviewed} > :last-child { margin-bottom: 0; }
+${reviewed}, .current-meal { margin-bottom: var(--space-24); padding: var(--space-24); border-radius: var(--radius-card); background: var(--fill-weekend); }
+${reviewed} > h2, .current-meal > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
+${reviewed} > :last-child, .current-meal > :last-child { margin-bottom: 0; }
 
 .error, .sheet p[role="status"]:not(.help), .unmatched li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
@@ -336,7 +354,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
   .wall-calendar header, .navigation-bar, .brand { background: var(--glass-opaque); backdrop-filter: none; }
 }
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, .current-meal, output, td:has(> .day-number[aria-current]), .meal-day { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
 }
 

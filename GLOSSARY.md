@@ -96,7 +96,7 @@ _Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin
 
 **Widget placement**
 One widget in one **Region** of the **Layout**, with its type, its size and its type's options. A placement whose type is not registered is kept and shown as nothing.
-_Avoid_: Instance, slot
+_Avoid_: Instance, slot (which belongs to meals)
 
 **Shared list**
 A named list of items that the **Household** keeps together at the **Wall display**.
@@ -143,8 +143,16 @@ An overdue **Chore occurrence** the **Administrator** has marked as no longer ne
 **Archived chore**
 A **Chore definition** that the **Administrator** has retired while retaining its **Chore occurrences** through the date of archival.
 
+**Meal plan**
+The **Household**'s **Meal slots** across all dates, viewed and edited one week at a time.
+_Avoid_: Menu, meal calendar, schedule (which belongs to chores)
+
 **Meal slot**
-A place in the **Household** meal plan for breakfast, lunch, dinner, or a snack on a particular date.
+A place in the **Household**'s **Meal plan** for breakfast, lunch, dinner, or a snack on a particular date.
+
+**Meal entry**
+The one line of text a **Meal slot** holds; a slot without one is empty.
+_Avoid_: Meal on its own for the stored text, recipe, dish
 
 **Doorbell overlay**
 A temporary camera view on the **Wall display** tied to a doorbell press source that the **Administrator** has mapped to an approved camera.
