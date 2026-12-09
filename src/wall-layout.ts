@@ -66,6 +66,33 @@ export const defaultRegions: Readonly<Record<RegionName, RegionLayout>> = {
   left: { on: false, size: "medium", placements: [] },
 };
 
+/** A region that is off at its middle size, holding nothing. */
+const offRegion: RegionLayout = { on: false, size: "medium", placements: [] };
+
+/** One of the ready-made arrangements of regions and widgets the layout editor can apply: its stable wire name, its label and its regions. */
+export interface LayoutPreset {
+  name: string;
+  label: string;
+  regions: Readonly<Record<RegionName, RegionLayout>>;
+}
+
+/**
+ * The three layout presets, "Right rail" (the default's regions) first. "Top strip": the top region at medium height
+ * holding the clock small and Up next medium, 6 of its 12 units. "Left agenda": the left region at its widest holding
+ * the clock medium and the agenda large, 7 of its 8 units. Each leaves the other regions off at their middle size.
+ */
+export const layoutPresets: readonly LayoutPreset[] = [
+  { name: "right-rail", label: "Right rail", regions: defaultRegions },
+  { name: "top-strip", label: "Top strip", regions: {
+    top: { on: true, size: "medium", placements: [{ type: "clock", size: "small", options: {} }, { type: "upcoming", size: "medium", options: {} }] },
+    right: offRegion, bottom: offRegion, left: offRegion,
+  } },
+  { name: "left-agenda", label: "Left agenda", regions: {
+    top: offRegion, right: offRegion, bottom: offRegion,
+    left: { on: true, size: "wide", placements: [{ type: "clock", size: "medium", options: {} }, { type: "agenda", size: "large", options: {} }] },
+  } },
+];
+
 /** The layout of a household that has stored none: the navigation bar at the bottom, and the default regions. */
 export const defaultLayout: WallLayout = { navigation: "bottom", regions: defaultRegions, revision: "default" };
 

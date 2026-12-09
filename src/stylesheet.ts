@@ -360,7 +360,9 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 .sheet main:has(.layout-editor) { width: min(100%, 1120px); }
 .layout-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .layout-editor > fieldset { grid-column: auto; grid-template-columns: minmax(0, 1fr) auto; align-items: end; align-content: start; }
-.layout-editor > fieldset.layout-navigation { grid-column: 1 / -1; }
+.layout-editor > fieldset:is(.layout-navigation, .layout-presets) { grid-column: 1 / -1; }
+.layout-editor > fieldset.layout-presets { display: flex; flex-wrap: wrap; gap: var(--space-12); }
+.layout-editor > fieldset.layout-presets > p { flex: 1 1 100%; }
 .layout-editor > fieldset > :is(p, ol) { grid-column: 1 / -1; margin: 0; }
 .layout-editor > fieldset > p.layout-units { grid-column: 1; align-self: center; font-weight: 600; }
 .layout-editor button { padding: 0 var(--space-24); }

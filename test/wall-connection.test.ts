@@ -258,6 +258,25 @@ test("a snapshot reply whose revision differs only because the navigation bar mo
   assert.equal(moments[2].kept?.calendarHtml, june);
 });
 
+test("a month view of a month other than the current one reloads its own month's address when the reply's revision differs because the layout changed", async () => {
+  const display = wallDisplay();
+  const september = "<table><tr><td>School starts</td></tr></table>";
+  const { network, moments } = display.openMonthView({ month: "2027-09", title: "September 2027", calendarHtml: september });
+  await settled();
+  network.requests[0].reply(200, { ...snapshotReply(september, display.clock.now()), month: "2027-09", title: "September 2027" });
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+
+  // A layout preset was saved: the calendar is the one the page shows, and only the revision has changed.
+  network.requests[1].reply(200, { ...snapshotReply(september, noon + 15_000, "revision-after-a-layout-preset-was-saved"), month: "2027-09", title: "September 2027" });
+  await settled();
+
+  assert.deepEqual(network.requests.map(({ url }) => url), ["/wall/snapshot?month=2027-09", "/wall/snapshot?month=2027-09"]);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+  assert.equal(moments[2].kept?.month, "2027-09");
+});
+
 test("a failed snapshot request marks the display disconnected and sends it once to the disconnected calendar for its month", async () => {
   const { display, network, moments, moment } = await refreshedMonthView();
   display.clock.advance(15_000);

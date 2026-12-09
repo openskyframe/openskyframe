@@ -332,6 +332,7 @@ test("every control of the editor has an accessible name that tells it apart fro
     "Set size and options of Clock in the right region", "Set size and options of Up next in the right region", "Set size of Today in the right region",
     "Size of Clock in the right region", "Tap returns to today for Clock in the right region", "Size of Up next in the right region",
     "Look ahead for Up next in the right region", "Size of Today in the right region",
+    "Apply the Right rail preset", "Apply the Top strip preset", "Apply the Left agenda preset", "Restore the default layout",
   ]) assert.ok(names.includes(control), `Expected a control named “${control}”`);
   assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
 });
@@ -476,4 +477,85 @@ test("an option value outside its declared choices is refused at Save, and store
   }
   assert.equal(home.storedLayout().revision, "default");
   assert.deepEqual(home.storedLayout().regions.right.placements.map(({ options }) => options), [{}, {}, {}]);
+});
+
+test("applying a layout preset shows its regions and widgets as the draft, the stored layout and its revision are what they were, and Cancel leaves the stored layout as it was", async (t) => {
+  const home = await household(t);
+  const before = home.storedLayout();
+  let page = await home.open();
+
+  page = await home.step(page, "Apply the Top strip preset");
+  assert.deepEqual(schematicOf(page), { regions: { top: { size: "medium", widgets: ["Clock", "Up next"] } }, bar: "bottom" });
+  assert.deepEqual([regionsShown(page).top.on, regionsShown(page).right.on], [true, false]);
+  page = await home.step(page, "Apply the Left agenda preset");
+  assert.deepEqual(schematicOf(page), { regions: { left: { size: "wide", widgets: ["Clock", "Today"] } }, bar: "bottom" });
+  assert.deepEqual([Object.fromEntries(editorFields(page))["left.1.size"], Object.fromEntries(editorFields(page))["left.2.size"]], ["medium", "large"]);
+  assert.deepEqual(home.storedLayout(), before);
+
+  const cancel = page.match(/<a class="cancel" href="([^"]+)">Cancel<\/a>/)?.[1];
+  assert.equal(cancel, "/admin");
+  assert.equal((await home.send(cancel, home.admin)).status, 200);
+  assert.deepEqual(home.storedLayout(), before);
+  assert.equal(home.storedLayout().revision, "default");
+  assert.deepEqual(schematicOf(await home.open()).regions, { right: { size: "medium", widgets: ["Clock", "Up next", "Today"] } });
+  assert.deepEqual(calendarRegions(await home.calendar()), { right: ["clock", "upcoming", "agenda"] });
+});
+
+test("applying a layout preset with the navigation bar at the top leaves the bar at the top in the draft and after Save", async (t) => {
+  const home = await household(t);
+  let page = await home.step(await home.open(), "Move the navigation bar", { navigation: "top" });
+
+  page = await home.step(page, "Apply the Left agenda preset");
+
+  assert.equal(schematicOf(page).bar, "top");
+  assert.match(page, /<option value="top" selected>Top<\/option>/);
+  assert.equal((await home.press(page, "Save wall layout")).status, 303);
+  const stored = home.storedLayout();
+  assert.equal(stored.navigation, "top");
+  assert.deepEqual([stored.regions.left.on, stored.regions.right.on], [true, false]);
+  const calendar = await home.calendar();
+  assert.ok(calendar.indexOf('class="navigation-bar"') < calendar.indexOf("<main"), "Expected the bar before the calendar");
+});
+
+test("after applying a layout preset, removing a widget acts on the preset's arrangement, and Save stores the result", async (t) => {
+  const home = await household(t);
+  let page = await home.step(await home.open(), "Apply the Top strip preset");
+
+  page = await home.step(page, "Remove Clock from the top region");
+
+  assert.deepEqual(schematicOf(page).regions, { top: { size: "medium", widgets: ["Up next"] } });
+  assert.equal((await home.press(page, "Save wall layout")).status, 303);
+  assert.deepEqual(calendarRegions(await home.calendar()), { top: ["upcoming"] });
+  assert.deepEqual(home.storedLayout().regions.top.placements.map(({ type, size }) => [type, size]), [["upcoming", "medium"]]);
+});
+
+test("“Restore default” then Save gives a calendar page equal to that of a household that never stored a layout", async (t) => {
+  const home = await household(t, { now: noon });
+  const never = await household(t, { now: noon });
+  const stripped = await home.step(await home.step(await home.open(), "Apply the Top strip preset"), "Move the navigation bar", { navigation: "top" });
+  assert.equal((await home.press(stripped, "Save wall layout")).status, 303);
+  assert.notDeepEqual(calendarRegions(await home.calendar()), calendarRegions(await never.calendar()));
+
+  const restored = await home.step(await home.open(), "Restore the default layout");
+  assert.equal(schematicOf(restored).bar, "bottom");
+  assert.equal((await home.press(restored, "Save wall layout")).status, 303);
+
+  // The revision is the stored layout's own, drawn anew by the Save; everything else on the page is the same.
+  const withoutRevision = (page: string) => page.replace(/data-calendar-revision="[^"]*"/, 'data-calendar-revision=""');
+  assert.equal(withoutRevision(await home.calendar()), withoutRevision(await never.calendar()));
+});
+
+test("after a native event is created and each layout preset is saved in turn, the month view still shows the event under every preset", async (t) => {
+  const home = await household(t);
+  assert.equal((await home.post("/admin/calendar", { visibility: "public", wallEditing: "on" }, home.admin)).status, 303);
+  assert.equal((await home.post("/wall/events", {
+    requestId: "5d0c8c2e-8b7e-4d3a-9a51-3f1f4f0c2a77", kind: "all-day", date: "2027-06-17", month: "2027-06", title: "Piano recital", notes: "", location: "",
+  }, home.wall)).status, 303);
+
+  for (const preset of ["Top strip", "Left agenda", "Right rail"]) {
+    const page = await home.step(await home.open(), `Apply the ${preset} preset`);
+    assert.equal((await home.press(page, "Save wall layout")).status, 303, preset);
+    const month = (await home.calendar()).match(/<main[\s\S]*<\/main>/)?.[0] ?? "";
+    assert.match(month, /Piano recital/, preset);
+  }
 });

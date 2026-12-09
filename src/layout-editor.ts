@@ -6,9 +6,9 @@
 // the draft has, and a schematic of the frame drawn from the draft.
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
 import {
-  endRegionSizes, isNavigationPosition, layoutProblems, navigationPositions, orientationOf, regionCapacity, regionNames, regionUnitsUsed,
+  defaultLayout, endRegionSizes, isNavigationPosition, layoutPresets, layoutProblems, navigationPositions, orientationOf, regionCapacity, regionNames, regionUnitsUsed,
   sideRegionSizes, wallLayoutPaths, widgetTitle,
-  type LayoutArrangement, type LayoutProblem, type NavigationPosition, type RegionLayout, type RegionName, type RegionSize, type WidgetPlacement,
+  type LayoutArrangement, type LayoutPreset, type LayoutProblem, type NavigationPosition, type RegionLayout, type RegionName, type RegionSize, type WidgetPlacement,
 } from "./wall-layout.ts";
 import { optionsWithDefaults, optionValues, widgetSizes, widgetUnits, type Orientation, type WidgetSize, type WidgetType } from "./wall-widgets.ts";
 
@@ -33,11 +33,14 @@ export type EditorStep =
   | { kind: "turn-on" | "turn-off" | "add"; region: RegionName }
   | { kind: "remove" | "move-earlier" | "move-later"; region: RegionName; index: number }
   | { kind: "move"; region: RegionName; index: number; to: RegionName }
+  | { kind: "preset"; preset: LayoutPreset }
+  | { kind: "restore-default" }
   | { kind: "save" };
 
 const stepValue = (step: EditorStep) => {
   switch (step.kind) {
-    case "show": case "save": return step.kind;
+    case "show": case "save": case "restore-default": return step.kind;
+    case "preset": return `preset:${step.preset.name}`;
     case "remove": case "move-earlier": case "move-later": return `${step.kind}:${step.region}:${step.index + 1}`;
     case "move": return `move:${step.region}:${step.index + 1}:${step.to}`;
     default: return `${step.kind}:${step.region}`;
@@ -128,7 +131,11 @@ export function readPostedDraft(form: URLSearchParams, registry: readonly Widget
 }
 
 function readStep(value: string, regions: Record<RegionName, RegionLayout>): EditorStep | undefined {
-  if (value === "show" || value === "save") return { kind: value };
+  if (value === "show" || value === "save" || value === "restore-default") return { kind: value };
+  if (value.startsWith("preset:")) {
+    const preset = layoutPresets.find(({ name }) => name === value.slice("preset:".length));
+    return preset && { kind: "preset", preset };
+  }
   const [kind, region, position, to, ...more] = value.split(":");
   if (!isRegionName(region ?? "") || more.length > 0) return undefined;
   const named = region as RegionName;
@@ -190,6 +197,9 @@ export function applyStep(
   layout: LayoutArrangement, step: Exclude<EditorStep, { kind: "save" }>, adding: Partial<Record<RegionName, string>>, registry: readonly WidgetType[],
 ): { layout: LayoutArrangement; error?: string } {
   if (step.kind === "show") return { layout };
+  // A preset replaces the draft's regions and widgets, and leaves the navigation bar where it is; the default also puts it at the bottom.
+  if (step.kind === "preset") return { layout: { ...layout, regions: step.preset.regions } };
+  if (step.kind === "restore-default") return { layout: { ...layout, navigation: defaultLayout.navigation, regions: defaultLayout.regions } };
   const region = layout.regions[step.region];
   const changed = (next: Partial<RegionLayout>, more: Partial<Record<RegionName, RegionLayout>> = {}) =>
     ({ layout: { ...layout, regions: { ...layout.regions, [step.region]: { ...region, ...next }, ...more } } });
@@ -383,6 +393,12 @@ export function layoutEditorPage(
         <legend>Navigation bar</legend>
         ${select(layoutEditorFields.navigation, "Navigation bar position", navigationPositions.map((value) => ({ value, label: positionLabels[value] })), layout.navigation)}
         ${button({ kind: "show" }, "Move", "Move the navigation bar")}
+      </fieldset>
+      <fieldset class="layout-presets">
+        <legend>Layout presets</legend>
+        <p class="help">A preset replaces the regions and widgets of the draft, and leaves the navigation bar where it is. Restore default also puts the navigation bar at the bottom.</p>
+        ${layoutPresets.map((preset) => button({ kind: "preset", preset }, preset.label, `Apply the ${preset.label} preset`)).join("")}
+        ${button({ kind: "restore-default" }, "Restore default", "Restore the default layout")}
       </fieldset>${regionNames.map((region) => regionFieldset(layout, region, registry)).join("")}
       <p class="layout-actions">
         ${button({ kind: "save" }, "Save wall layout", "Save wall layout")}
