@@ -2,6 +2,7 @@
 // The colour roles are the light and dark starting values of docs/product/DESIGN.md §6, unchanged. Every other colour
 // is made from one theme's roles here, as a mix, a translucent material or a shadow, so the stylesheet holds no colour
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme.
+import { toolbarHeightProperty } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -271,6 +272,9 @@ export const sizes = {
  * those px at the default text size and grows with a larger one. (A media query's rem is the browser's default text
  * size instead, 16 px at the default; see regionsHiddenBelow in stylesheet.ts.)
  */
+// The fallback of toolbarHeightProperty, in px at the default text size.
+const toolbarHeightBeforeMeasured = 160;
+
 export function rootRem(px: number) {
   return `${Math.round(px / sizes.type.body * 10000) / 10000}rem`;
 }
@@ -322,6 +326,9 @@ export function tokenDeclarations() {
     ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${rootRem(value)};`),
     ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${rootRem(value)};`),
     `--region-unit: ${rootRem(sizes.frame.unit)};`,
+    // A calendar view's toolbar, about as tall as it is drawn at the default text size and scaled with the text: what
+    // a scrolling centre keeps clear of it until the wall page's script gives the centre its measured height.
+    `${toolbarHeightProperty}: ${rootRem(toolbarHeightBeforeMeasured)};`,
   ];
   const dark = ["color-scheme: dark;", ...themeDeclarations("dark")];
   return `:root {\n  ${lines.join("\n  ")}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    ${dark.join("\n    ")}\n  }\n}`;

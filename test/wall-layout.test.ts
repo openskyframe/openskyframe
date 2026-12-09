@@ -222,13 +222,13 @@ test("the default calendar page has one right region, named as a landmark, holdi
   ]);
 });
 
-test("the clock's markup holds the household date and no time text, and is a link to the calendar's current month", async (t) => {
+test("the clock's markup holds the household date and no time text, says it shows the date, and is a link to the calendar's current month", async (t) => {
   // 11:30 PM on June 9 in Chicago is June 10 in UTC: the date is the household's.
   const home = await household(t, { now: () => Date.UTC(2027, 5, 10, 4, 30) });
 
   const [{ widgets: [clock] }] = regionsOf(await home.calendar());
 
-  assert.equal(clock.body, '<a class="clock" href="/wall/calendar" data-clock="America/Chicago"><time class="clock-time" data-clock-time hidden></time>'
+  assert.equal(clock.body, '<a class="clock" href="/wall/calendar" data-clock="America/Chicago" data-clock-shows="date"><time class="clock-time" data-clock-time hidden></time>'
     + '<time class="clock-date" data-clock-date datetime="2027-06-09">Wednesday, June 9</time></a>');
 });
 
