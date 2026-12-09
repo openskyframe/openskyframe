@@ -373,3 +373,114 @@ jobs:
       - name: Install, set up, check, restart, update and remove the package under systemd
         timeout-minutes: 25
         run: timeout --signal=TERM --kill-after=10s 1440s test/server-package/check-in-systemd.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/server-package-check"
+
+  # The packaged client (#234): its .deb, built for each architecture and installed in Debian 13, is the wall display
+  # of the install check against a Compose server. The check starts the client's own launcher headless, as it would
+  # start a Firefox, and restarts it, once with the server stopped and once running.
+  packaged-client:
+    name: packaged client (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+      OPENSKYFRAME_ORIGIN: https://127.0.0.1:8443
+      COMPOSE_PROJECT_NAME: openskyframe-packaged-client
+      IMAGE: openskyframe-packaged-client-openskyframe
+      ARCHITECTURE: ${{ matrix.architecture }}
+      CLIENT_CONTAINER: openskyframe-packaged-client-debian
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Build the packaged client
+        timeout-minutes: 5
+        run: node packaging/client-package.ts "$RUNNER_TEMP/client-package" --architecture "$ARCHITECTURE"
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Install what Firefox and the install check need from the operating system
+        timeout-minutes: 5
+        run: |
+          npx --no-install playwright-core install-deps firefox
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      # The packaged client's Firefox tests run here, as a file group of their own, so that the Firefox suite of the
+      # checks job stays within its limit.
+      - name: The packaged client's setup screen in Firefox
+        run: npm run test:browser:packaged-client
+      - name: Build the runtime image
+        timeout-minutes: 10
+        run: |
+          docker compose build --pull openskyframe
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/$ARCHITECTURE"
+      - name: Issue the certificates with the image's certificate setup command
+        run: |
+          sudo install -d -o 1000 -g 1000 -m 0755 /srv/openskyframe/tls
+          docker run --rm --user root --network none \
+            --env OPENSKYFRAME_TLS_CERT=/run/openskyframe-tls/server.pem \
+            --env OPENSKYFRAME_TLS_KEY=/run/openskyframe-tls/server.key \
+            --env OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=/var/lib/openskyframe-certificate-authority/authority \
+            --mount type=bind,src=/srv/openskyframe/tls,dst=/run/openskyframe-tls \
+            --mount type=volume,src=openskyframe-packaged-client-certificate-authority,dst=/var/lib/openskyframe-certificate-authority \
+            "$IMAGE" node src/command.ts set-up-certificates 127.0.0.1
+      - name: Start the server with Compose
+        timeout-minutes: 3
+        run: |
+          printf 'services:\n  openskyframe:\n    ports: ["127.0.0.1:8443:8443"]\n' >"$RUNNER_TEMP/published-port.yml"
+          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/published-port.yml" up --no-build --wait --wait-timeout 90 openskyframe
+      # Debian 13, on the runner's network so that the client reaches the server at the address the household would
+      # give, and the check reaches the client's Firefox at the address it reports. The certificate authority file is
+      # at the same path in both, since the check hands the client's Firefox that path on the setup screen.
+      - name: Install the packaged client in Debian 13
+        timeout-minutes: 8
+        run: |
+          docker run --detach --name "$CLIENT_CONTAINER" --network host --shm-size 1g \
+            --mount type=bind,src="$RUNNER_TEMP/client-package",dst=/packages,readonly \
+            --mount type=bind,src=/srv/openskyframe/tls,dst=/srv/openskyframe/tls,readonly \
+            debian:trixie sleep infinity
+          docker exec "$CLIENT_CONTAINER" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /packages/*.deb'
+          docker exec "$CLIENT_CONTAINER" useradd --create-home wall
+          test "$(docker exec "$CLIENT_CONTAINER" dpkg-query -W -f '${Architecture} ${Version}' openskyframe-client)" = \
+            "$ARCHITECTURE $(node -p 'require("./package.json").version')~dev"
+          printf '#!/bin/sh\nexec docker exec -i --user wall --env HOME=/home/wall %s openskyframe-client "$@"\n' "$CLIENT_CONTAINER" \
+            >"$RUNNER_TEMP/packaged-client"
+          chmod +x "$RUNNER_TEMP/packaged-client"
+      - name: Run the install check with the packaged client as the wall display
+        timeout-minutes: 14
+        run: |
+          npm run install-check -- "$OPENSKYFRAME_ORIGIN" --certificate-authority /srv/openskyframe/tls/ca.pem \
+            --adapter container --compose-project "$COMPOSE_PROJECT_NAME" --packaged-client "$RUNNER_TEMP/packaged-client"
+      # Debian's Firefox ESR offers to save passwords unless a profile turns it off; Firefox records the settings it
+      # ran with in the profile.
+      - name: Check that the client's Firefox ran with password saving off
+        run: |
+          docker exec "$CLIENT_CONTAINER" grep -qxF 'user_pref("signon.rememberSignons", false);' \
+            /home/wall/.local/share/openskyframe-client/profile/prefs.js
+      - name: Show the server's log
+        if: always()
+        run: docker compose logs openskyframe

@@ -1,0 +1,70 @@
+// The packaged client's own Firefox profile (ADR-0017): created by the client, kept across restarts, and holding the
+// wall display's display pairing and disconnected calendar snapshot exactly where a browser keeps them.
+import { execFile } from "node:child_process";
+import { X509Certificate } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+/**
+ * The preferences the client's profile is created with: password saving off, no first-run or update pages, no
+ * question on start, and cookies, site storage and the service worker kept between starts. A certificate error page
+ * shows no button to continue past it.
+ */
+export const clientProfilePreferences: Readonly<Record<string, boolean | number | string>> = {
+  "signon.rememberSignons": false,
+  "signon.autofillForms": false,
+  "signon.generation.enabled": false,
+  "signon.management.page.breach-alerts.enabled": false,
+  "security.certerror.hideAddException": true,
+  "browser.aboutwelcome.enabled": false,
+  "browser.startup.homepage_override.mstone": "ignore",
+  "startup.homepage_welcome_url": "",
+  "startup.homepage_welcome_url.additional": "",
+  "browser.shell.checkDefaultBrowser": false,
+  "browser.sessionstore.resume_from_crash": false,
+  "browser.tabs.warnOnClose": false,
+  "app.update.auto": false,
+  "app.update.checkInstallTime": false,
+  "datareporting.policy.dataSubmissionEnabled": false,
+  "toolkit.telemetry.reportingpolicy.firstRun": false,
+  "browser.privatebrowsing.autostart": false,
+  "privacy.sanitize.sanitizeOnShutdown": false,
+  "privacy.clearOnShutdown_v2.cookiesAndStorage": false,
+  "dom.serviceWorkers.enabled": true,
+};
+
+/** The nickname the household's certificate authority is kept under in the profile, one per certificate. */
+function nickname(certificate: X509Certificate) {
+  return `OpenSkyframe household certificate authority ${certificate.fingerprint256.replaceAll(":", "").slice(0, 16)}`;
+}
+
+/** Runs NSS's certutil with the arguments given. */
+export type CertificateTool = (args: string[]) => Promise<void>;
+
+const runProgram = promisify(execFile);
+
+export const certutil: CertificateTool = async (args) => {
+  await runProgram("certutil", args, { timeout: 30_000 });
+};
+
+/**
+ * Creates the profile when it does not exist yet, with its own empty certificate store, and writes its preferences
+ * on every start, so a profile the household changed by hand returns to what the client needs.
+ */
+export async function prepareClientProfile(profile: string, tool: CertificateTool = certutil) {
+  mkdirSync(profile, { recursive: true, mode: 0o700 });
+  if (!existsSync(join(profile, "cert9.db"))) await tool(["-N", "--empty-password", "-d", `sql:${profile}`]);
+  const lines = Object.entries(clientProfilePreferences).map(([name, value]) => `user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});`);
+  writeFileSync(join(profile, "user.js"), `// Written by the OpenSkyframe client on every start.\n${lines.join("\n")}\n`, { mode: 0o600 });
+}
+
+/**
+ * Adds the household's certificate authority, from the file given, to the profile's certificate store as trusted to
+ * identify servers. A Firefox running on the profile finds it at its next connection, so the wall page opens without
+ * a restart. Adding the same certificate again changes nothing.
+ */
+export async function trustCertificateAuthority(profile: string, file: string, tool: CertificateTool = certutil) {
+  const certificate = new X509Certificate(readFileSync(file));
+  await tool(["-A", "-d", `sql:${profile}`, "-n", nickname(certificate), "-t", "C,,", "-i", file]);
+}
