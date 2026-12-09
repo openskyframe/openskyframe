@@ -133,9 +133,10 @@ export async function allowWallEditing(admin: Page) {
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
 }
 
-// A server with a claimed household and one approved wall display that is allowed to edit the native calendar.
-export async function pairedEditingWall(t: TestContext) {
-  const household = await unclaimedHousehold(t);
+// A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in
+// browsers set up with `preferences`.
+export async function pairedEditingWall(t: TestContext, preferences: BrowserPreferences = {}) {
+  const household = await unclaimedHousehold(t, preferences);
   const { admin, wall, origin, setupCode } = household;
   await claimAndPairWall(admin, wall, origin, setupCode);
   await allowWallEditing(admin);

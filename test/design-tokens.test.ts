@@ -2,16 +2,21 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  colour, colourRoles, composite, contrast, materialExtremes, materials, mixes, pairingContrast, pairings, sizes, tokenDeclarations,
+  colour, composite, contrast, luminance, materialBackdrops, materialExtremes, materials, mixes, outlines, pairingContrast, pairings,
+  shadowColour, sizes, themes, tokenDeclarations, type Theme,
 } from "../src/design-tokens.ts";
 import { stylesheet } from "../src/stylesheet.ts";
 
-test("the colour roles are the light values of DESIGN.md §6, unchanged", () => {
+const everyTheme: Theme[] = ["light", "dark"];
+
+test("the colour roles of each theme are the light and the dark values of DESIGN.md §6, unchanged", () => {
   const design = readFileSync(new URL("../docs/product/DESIGN.md", import.meta.url), "utf8");
-  const rows = [...design.matchAll(/^\| (color\.[a-z.]+) \| (#[0-9A-F]{6}) \| #[0-9A-F]{6} \|$/gm)].map(([, role, light]) => [role, light]);
+  const rows = [...design.matchAll(/^\| (color\.[a-z.]+) \| (#[0-9A-F]{6}) \| (#[0-9A-F]{6}) \|$/gm)];
 
   assert.equal(rows.length, 9);
-  assert.deepEqual(colourRoles, Object.fromEntries(rows));
+  assert.deepEqual(themes.light, Object.fromEntries(rows.map(([, role, light]) => [role, light])));
+  assert.deepEqual(themes.dark, Object.fromEntries(rows.map(([, role, , dark]) => [role, dark])));
+  assert.equal(themes.dark["color.background"], "#111827");
 });
 
 test("contrast is the WCAG ratio, and a colour over a backdrop is their weighted mean", () => {
@@ -24,23 +29,84 @@ test("contrast is the WCAG ratio, and a colour over a backdrop is their weighted
   assert.equal(composite("#285E9F", 0, "#FAFCFF"), "#FAFCFF");
 });
 
-test("every declared pairing reaches its contrast: 4.5 for text and 3 for large text, boundaries, focus and graphics, with a translucent material over its lightest and its darkest backdrop", () => {
-  const short = pairings.filter((pairing) => pairingContrast(pairing) < pairing.atLeast)
-    .map((pairing) => `${pairing.what}: ${pairing.colour} on ${pairing.on} is ${pairingContrast(pairing).toFixed(2)}, needs ${pairing.atLeast}`);
+for (const theme of everyTheme) {
+  test(`every declared pairing reaches its contrast in the ${theme} theme: 4.5 for text and 3 for large text, boundaries, focus and graphics, with a translucent material over its lightest and its darkest backdrop`, () => {
+    const short = pairings.filter((pairing) => pairingContrast(pairing, theme) < pairing.atLeast)
+      .map((pairing) => `${pairing.what}: ${pairing.colour} on ${pairing.on} is ${pairingContrast(pairing, theme).toFixed(2)}, needs ${pairing.atLeast}`);
 
-  assert.deepEqual(short, []);
-  assert.ok(pairings.length > 20);
-  for (const { atLeast } of pairings) assert.ok(atLeast === 4.5 || atLeast === 3);
-  // A material is checked where it is weakest: the darkest thing that may lie under it.
+    assert.deepEqual(short, []);
+    assert.ok(pairings.length > 20);
+    for (const { atLeast } of pairings) assert.ok(atLeast === 4.5 || atLeast === 3);
+    // Every mix, the state colours among them, and every material is in at least one pairing.
+    for (const name of [...Object.keys(mixes), ...Object.keys(materials)]) {
+      assert.ok(pairings.some(({ colour, on }) => colour === name || on === name), `${name} is in no pairing`);
+    }
+  });
+}
+
+test("a material is checked where it is weakest: over the darkest role it may lie over in the light theme, and over the lightest in the dark one", () => {
   const glassText = pairings.find(({ colour, on }) => colour === "color.text.secondary" && on === "glass");
   assert.ok(glassText);
-  assert.equal(pairingContrast(glassText), contrast(colourRoles["color.text.secondary"], materialExtremes("glass")[1]));
-  assert.ok(pairingContrast(glassText) < contrast(colourRoles["color.text.secondary"], colourRoles["color.surface.calendar"]));
+  assert.deepEqual(materialBackdrops("glass", "light"), ["#FAFCFF", "#172337"]);
+  assert.deepEqual(materialBackdrops("glass", "dark"), ["#F0F4FA", "#111827"]);
+  assert.equal(pairingContrast(glassText, "light"), contrast(themes.light["color.text.secondary"], materialExtremes("glass", "light")[1]));
+  assert.ok(pairingContrast(glassText, "light") < contrast(themes.light["color.text.secondary"], themes.light["color.surface.calendar"]));
+  assert.equal(pairingContrast(glassText, "dark"), contrast(themes.dark["color.text.secondary"], materialExtremes("glass", "dark")[0]));
+  assert.ok(pairingContrast(glassText, "dark") < contrast(themes.dark["color.text.secondary"], themes.dark["color.surface.calendar"]));
+});
+
+test("the state colours are computed again from the dark roles: a hovered or pressed control moves toward the primary text colour, lighter in the dark theme", () => {
+  // Worked by hand from DESIGN.md's dark column: 22% of #F0F4FA over #90BDF4, and 16% of #FFAAA9 over #1C2636.
+  assert.equal(colour("accent.hover", "dark"), "#A5C9F5");
+  assert.equal(colour("fill.error.pressed", "dark"), "#403B48");
+  for (const name of ["accent.hover", "accent.pressed", "error.hover", "error.pressed"] as const) {
+    assert.ok(luminance(colour(name, "dark")) > luminance(colour(mixes[name].over, "dark")), `${name} is not lighter than its role in the dark theme`);
+    assert.ok(luminance(colour(name, "light")) < luminance(colour(mixes[name].over, "light")), `${name} is not darker than its role in the light theme`);
+  }
+  assert.ok(luminance(colour("accent.pressed", "dark")) > luminance(colour("accent.hover", "dark")));
+});
+
+test("in the dark theme no shadow is lighter than the surface it falls on, and the edge of a glass surface stands out from the page at least as much as in the light theme", () => {
+  for (const theme of everyTheme) {
+    const { low, raised } = outlines[theme];
+    for (const surface of ["color.background", "color.surface.calendar"] as const) {
+      for (const opacity of [...low, ...raised]) {
+        const shaded = composite(shadowColour(theme), opacity, themes[theme][surface]);
+        assert.ok(luminance(shaded) <= luminance(themes[theme][surface]), `${theme}: a shadow on ${surface} is ${shaded}, lighter than the surface`);
+      }
+    }
+  }
+  assert.equal(shadowColour("dark"), "#000000");
+  const edgeAgainstPage = (theme: Theme) => contrast(themes[theme][outlines[theme].glassEdge], themes[theme]["color.background"]);
+  const edgeAgainstGlass = (theme: Theme) => contrast(themes[theme][outlines[theme].glassEdge], composite(themes[theme]["color.surface.calendar"], materials.glass.opacity, themes[theme]["color.background"]));
+  assert.ok(edgeAgainstPage("dark") >= 2, `the dark glass edge is ${edgeAgainstPage("dark").toFixed(2)}:1 against the page`);
+  assert.ok(edgeAgainstPage("dark") >= edgeAgainstPage("light"));
+  assert.ok(edgeAgainstGlass("dark") >= edgeAgainstGlass("light"));
+});
+
+test("in each theme, every pairing drawn on a translucent material reaches its contrast on the material's opaque fallback, which reduced effects draw it as", () => {
+  // The light theme is declared first; the dark theme is declared again under the dark colour-scheme preference.
+  const [light, dark] = tokenDeclarations().split("@media (prefers-color-scheme: dark)");
+  assert.ok(dark, "the dark theme is declared");
+  for (const [theme, declaration] of [["light", light], ["dark", dark]] as [Theme, string][]) {
+    for (const name of Object.keys(materials)) {
+      const opaque = new RegExp(`--${name}-opaque: (#[0-9A-F]{6});`).exec(declaration)?.[1];
+      assert.ok(opaque, `${theme}: ${name} declares an opaque fallback`);
+      assert.equal(opaque, themes[theme][materials[name as keyof typeof materials].surface], `${theme}: ${name}`);
+      const on = pairings.filter((pairing) => pairing.on === name);
+      assert.ok(on.length >= 2, `${name} has text pairings`);
+      const short = on.filter((pairing) => contrast(colour(pairing.colour, theme), opaque) < pairing.atLeast)
+        .map((pairing) => `${theme}: ${pairing.what}: ${pairing.colour} on ${name}'s fallback ${opaque} is ${contrast(colour(pairing.colour, theme), opaque).toFixed(2)}`);
+      assert.deepEqual(short, []);
+    }
+  }
 });
 
 test("the border role is used for dividers only: it cannot bound a control on any surface", () => {
-  for (const surface of ["color.background", "color.surface.calendar"] as const) {
-    assert.ok(contrast(colourRoles["color.border"], colourRoles[surface]) < 3);
+  for (const theme of everyTheme) {
+    for (const surface of ["color.background", "color.surface.calendar"] as const) {
+      assert.ok(contrast(themes[theme]["color.border"], themes[theme][surface]) < 3);
+    }
   }
   assert.deepEqual(pairings.filter((pairing) => pairing.colour === "color.border"), []);
 });
@@ -58,15 +124,49 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   for (const { blur } of Object.values(materials)) assert.ok(blur >= 12 && blur <= 24);
 });
 
+// The custom properties a block of the declaration sets, by name.
+function properties(block: string) {
+  return Object.fromEntries([...block.matchAll(/^\s*(--[a-z0-9-]+|color-scheme): (.+);$/gm)].map(([, name, value]) => [name, value]));
+}
+
+test("the declaration gives every browser the light theme, and a browser that asks for a dark colour scheme the dark theme's colours over it, with its own controls drawn dark", () => {
+  const declaration = tokenDeclarations();
+  const [light, dark] = declaration.split("@media (prefers-color-scheme: dark) {");
+  assert.ok(dark, "Expected one block for a dark colour-scheme preference");
+  assert.equal(declaration.split("@media").length, 2);
+  for (const [theme, block] of [["light", properties(light)], ["dark", properties(dark)]] as const) {
+    for (const [role, value] of Object.entries(themes[theme])) assert.equal(block[`--${role.replaceAll(".", "-")}`], value, `${theme} ${role}`);
+    for (const name of Object.keys(mixes)) assert.equal(block[`--${name.replaceAll(".", "-")}`], colour(name as keyof typeof mixes, theme), `${theme} ${name}`);
+  }
+  assert.equal(properties(dark)["color-scheme"], "dark");
+  // Every colour the light theme declares is declared again for the dark theme; nothing else is.
+  const colours = Object.entries(properties(light)).filter(([, value]) => /#|rgb\(/.test(value)).map(([name]) => name);
+  assert.deepEqual(Object.keys(properties(dark)).filter((name) => name !== "color-scheme").sort(), colours.sort());
+});
+
+test("with a light preference, or none, every colour is declared as it was before the dark theme", () => {
+  const light = properties(tokenDeclarations().split("@media")[0]);
+  // The colours the declaration gave before this theme, and the two it adds in the colours the stylesheet drew with
+  // before: a glass surface's edge in the calendar surface's colour and a disabled control's fill in the border's.
+  const before = {
+    "--color-background": "#E7EEF5", "--color-surface-calendar": "#FAFCFF", "--color-text-primary": "#172337",
+    "--color-text-secondary": "#46576B", "--color-border": "#CBD6E2", "--color-accent": "#285E9F", "--color-success": "#23664B",
+    "--color-warning": "#815400", "--color-error": "#AA303A", "--fill-weekend": "#F1F5FA", "--fill-accent": "#E7EEF6",
+    "--fill-accent-pressed": "#D4E0EE", "--fill-success": "#E5EDED", "--fill-warning": "#EEEBE6", "--fill-error": "#F4ECEF",
+    "--fill-error-pressed": "#EDDBDF", "--accent-hover": "#245188", "--accent-pressed": "#214573", "--error-hover": "#8A2D39",
+    "--error-pressed": "#6C2B39", "--glass": "rgb(250 252 255 / 0.8)", "--glass-opaque": "#FAFCFF",
+    "--frosted": "rgb(250 252 255 / 0.92)", "--frosted-opaque": "#FAFCFF",
+    "--shadow-low": "0 1px 2px rgb(23 35 55 / 0.08), 0 6px 20px rgb(23 35 55 / 0.08)",
+    "--shadow-raised": "0 2px 4px rgb(23 35 55 / 0.08), 0 18px 48px rgb(23 35 55 / 0.14)",
+    "--glass-edge": "#FAFCFF", "--fill-disabled": "#CBD6E2",
+  };
+  assert.deepEqual(Object.fromEntries(Object.entries(light).filter(([, value]) => /#|rgb\(/.test(value))), before);
+  assert.equal(light["color-scheme"], undefined);
+});
+
 test("the stylesheet as served opens with the token declaration and names no colour outside it", () => {
   const declaration = tokenDeclarations();
   assert.ok(stylesheet.startsWith(declaration));
-  for (const [role, value] of Object.entries(colourRoles)) {
-    assert.ok(declaration.includes(`--${role.replaceAll(".", "-")}: ${value};`), role);
-  }
-  for (const name of Object.keys(mixes)) {
-    assert.ok(declaration.includes(`--${name.replaceAll(".", "-")}: ${colour(name as keyof typeof mixes)};`), name);
-  }
 
   const rest = stylesheet.slice(declaration.length);
   assert.deepEqual(rest.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|color-mix|color)\(/gi) ?? [], []);
