@@ -117,7 +117,7 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs the typecheck and the application tests; `npm ci` enables a pre-commit hook (`.githooks/pre-commit`) that runs the same command. `npm run check` and `npm run test:browser` each stop themselves with GNU `timeout` (coreutils), which must be on the `PATH`; a run that reaches its limit exits with status 124. The application tests of the health command start a server on a local TCP listener and use OpenSSL to issue its certificate from a temporary CA.
+`npm run check` runs the typecheck and the application tests; `npm ci` enables a pre-commit hook (`.githooks/pre-commit`) that runs the same command. `npm run check` and each group of `npm run test:browser` stop themselves with GNU `timeout` (coreutils), which must be on the `PATH`; a run that reaches its limit exits with status 124. The application tests of the health command start a server on a local TCP listener and use OpenSSL to issue its certificate from a temporary CA.
 
 The wall pages and snapshot replies are recorded under `test/recorded/` and compared byte for byte with what the server renders, apart from inline script and style text. After changing wall page markup on purpose, record them again and review the diff:
 
@@ -127,7 +127,7 @@ npm run record
 
 The comparison never writes. `npm run record` stops itself with `timeout` as the other commands do.
 
-For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles. The suite needs Playwright's Firefox, which the first command installs, and takes about 4.5 minutes to run; `npm run test:browser` stops itself after 10 minutes.
+For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles. The suite needs Playwright's Firefox, which the first command installs, and takes about 7 minutes to run. Its files are in groups, each run by a command of its own that stops itself after 10 minutes: `npm run test:browser:pages` (the walk of every page in a light colour scheme, and the keyboard, focus, text size and administration pages), `npm run test:browser:connection-and-dark` (the walk in a dark colour scheme, the dark theme, pairing, the disconnected calendar and reconnecting) and `npm run test:browser:events` (adding and changing events and series). `npm run test:browser` runs every group, one after the other. CI runs each group as a job of its own. A new file of the suite joins the group it fits, keeping each group well under its limit; the application tests fail when a file is in no group.
 
 ```bash
 npx playwright-core install firefox
