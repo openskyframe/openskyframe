@@ -142,7 +142,7 @@ function openDisconnectedPage(
     elements.set(selector, found);
     return found;
   };
-  const absent = ["[data-paired", "[data-event", "[data-pairing", "[data-clear", "input"];
+  const absent = ["[data-paired", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input"];
   const page = createContext({
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },

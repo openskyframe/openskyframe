@@ -4,13 +4,15 @@
 // wall frame with the navigation bar, and the forms and the confirmation are sheets;
 // all are drawn with the one stylesheet and no style of their own, and every form is sent by the browser and works
 // without scripts.
+import { createHash } from "node:crypto";
 import { adminPage, errorMessage } from "./admin-view.ts";
 import {
-  wallListItemCheckPath, wallListItemEditPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
-  wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenamePath, wallListRenameUrl,
+  wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
+  wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl,
   wallListsPath, wallListUrl, wallScriptPath,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, wallHooks } from "./browser/wall-markup.ts";
+import type { ListsContent } from "./browser/lists-reply.ts";
 import type { NavigationDestination } from "./navigation-bar.ts";
 import { escapeHtml } from "./page-shell.ts";
 import {
@@ -61,17 +63,51 @@ function uncheckedCount(count: number) {
 type Navigation = WallFrame["navigation"];
 
 /**
+ * The error line and the status line of a lists form with a draft, which the wall display's script fills: the error
+ * line with what the server said when it refused the draft, and the status line with what the connection allows.
+ */
+function draftLines(error?: string) {
+  return `<p class="error" role="alert" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>
+      <p ${wallHooks.mutationStatus} role="status" hidden><span></span></p>`;
+}
+
+/** A part of the index or a list's page that shows the lists, by its name: what the lists reply carries of the page. */
+function contentPart(name: string, content: string, element = "div") {
+  return `<${element} ${wallHooks.storedContent}="${name}">${content}</${element}>`;
+}
+
+/**
+ * The revision of what the index shows: every list's name and count of unchecked items, in the order shown. The
+ * index is out of date once it is another.
+ */
+export function listsIndexRevision(lists: readonly SharedListSummary[]) {
+  const shown = lists.map(({ id, name, uncheckedCount: count }) => [id, name, count]);
+  return createHash("sha256").update(JSON.stringify(shown)).digest("base64url");
+}
+
+/** What the index shows of the lists, by the name of each part: every list by name, each a link to its page that says how many of its items are unchecked. */
+function indexParts(lists: readonly SharedListSummary[]) {
+  return {
+    lists: lists.length
+      ? `<ul class="shared-lists">${lists.map(({ id, name, uncheckedCount: count }) => `
+      <li><a href="${escapeHtml(wallListUrl(id))}"><span class="list-name">${escapeHtml(name)}</span> <span class="unchecked-count">${uncheckedCount(count)}</span></a></li>`).join("")}
+    </ul>`
+      : "<p>The household has no lists yet. Create one by giving it a name.</p>",
+  };
+}
+
+/** What the lists reply carries of the index: its tab's title and its parts. */
+export function listsIndexContent(lists: readonly SharedListSummary[]): ListsContent {
+  return { title: "Lists \u00b7 OpenSkyframe", parts: indexParts(lists) };
+}
+
+/**
  * The index: every shared list by name, each a link to its page that says how many of its items are unchecked, and
  * the form that creates a list, holding the draft given when it was refused.
  */
 export function listsIndexPage(
   lists: readonly SharedListSummary[], navigation: Navigation, { draft, error }: { draft: ListDraft; error?: string },
 ) {
-  const shown = lists.length
-    ? `<ul class="shared-lists">${lists.map(({ id, name, uncheckedCount: count }) => `
-      <li><a href="${escapeHtml(wallListUrl(id))}"><span class="list-name">${escapeHtml(name)}</span> <span class="unchecked-count">${uncheckedCount(count)}</span></a></li>`).join("")}
-    </ul>`
-    : "<p>The household has no lists yet. Create one by giving it a name.</p>";
   return wallFramePage({ title: "Lists", navigation, centre: `
     <header>
       <div>
@@ -79,10 +115,10 @@ export function listsIndexPage(
       </div>
     </header>
     <section class="lists">
-      ${shown}
+      ${contentPart("lists", indexParts(lists).lists)}
       <h2>Create a list</h2>
-      ${errorMessage(error)}
-      <form method="post" action="${wallListsPath}">
+      ${draftLines(error)}
+      <form method="post" action="${wallListsPath}" ${wallHooks.storedForm}="List" ${wallHooks.listsRevision}="${listsIndexRevision(lists)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
         <label>List name<input name="${listFormFields.name}" required autocomplete="off" aria-describedby="list-name-help" value="${escapeHtml(draft.typed)}"></label>
         <div id="list-name-help" class="help">Up to ${listNameLength.max} characters. Each list has its own name.</div>
@@ -127,6 +163,38 @@ function itemRow(list: SharedList, { id, text }: ListItem, neighbours?: Neighbou
 }
 
 /**
+ * What a list's page shows of the list, by the name of each part: its name and count of unchecked items, its
+ * unchecked items in the manual order, and its checked items, latest checked first, with the way to remove them all.
+ */
+function listParts(list: SharedList) {
+  const last = list.unchecked.length - 1;
+  const items = list.unchecked.length
+    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, item, { above: index > 0, below: index < last })).join("")}
+      </ol>`
+    : list.checked.length ? "<p>Every item of this list is checked.</p>" : "<p>This list has no items yet.</p>";
+  return {
+    heading: `
+        <h1>${escapeHtml(list.name)}</h1>
+        <p class="access">${uncheckedCount(list.unchecked.length)}</p>
+      `,
+    items: `
+      <h2>Unchecked items</h2>
+      ${items}
+      `,
+    checked: !list.checked.length ? "" : `
+      <h2>Checked items</h2>
+      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, item)).join("")}
+      </ol>
+      <a href="${escapeHtml(wallListRemoveCheckedUrl(list.id))}">Remove checked items</a>`,
+  };
+}
+
+/** What the lists reply carries of a list's page: its tab's title and its parts. */
+export function listContent(list: SharedList): ListsContent {
+  return { title: list.name + " \u00b7 OpenSkyframe", parts: listParts(list) };
+}
+
+/**
  * A list's page: its name, its unchecked items in the manual order, the form that adds an item, holding the draft
  * given when it was refused, and its checked items, latest checked first, in a section of their own with the way to
  * remove them all. Answering a move or a removal refused because the list changed, it says so above the items.
@@ -134,50 +202,53 @@ function itemRow(list: SharedList, { id, text }: ListItem, neighbours?: Neighbou
 export function listPage(
   list: SharedList, navigation: Navigation, { draft, error, changed = false }: { draft: ListDraft; error?: string; changed?: boolean },
 ) {
-  const name = escapeHtml(list.name);
-  const last = list.unchecked.length - 1;
-  const items = list.unchecked.length
-    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, item, { above: index > 0, below: index < last })).join("")}
-      </ol>`
-    : list.checked.length ? "<p>Every item of this list is checked.</p>" : "<p>This list has no items yet.</p>";
-  const checked = !list.checked.length ? "" : `
-      <h2>Checked items</h2>
-      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, item)).join("")}
-      </ol>
-      <a href="${escapeHtml(wallListRemoveCheckedUrl(list.id))}">Remove checked items</a>`;
-  return wallFramePage({ title: name, navigation, centre: `
+  const parts = listParts(list);
+  return wallFramePage({ title: escapeHtml(list.name), navigation, centre: `
     <header>
-      <div>
-        <h1>${name}</h1>
-        <p class="access">${uncheckedCount(list.unchecked.length)}</p>
-      </div>
+      ${contentPart("heading", parts.heading)}
       <nav aria-label="List navigation">
         <a href="${escapeHtml(wallListRenameUrl(list.id))}">Rename list</a>
         <a href="${wallListsPath}">All lists</a>
       </nav>
     </header>
     <section class="lists">${changed ? errorMessage(listChangedMessage) : ""}
-      <h2>Unchecked items</h2>
-      ${items}
+      ${contentPart("items", parts.items)}
       <h2>Add an item</h2>
-      ${errorMessage(error)}
-      <form method="post" action="${wallListItemsPath}" id="add-item">
+      ${draftLines(error)}
+      <form method="post" action="${wallListItemsPath}" id="add-item" ${wallHooks.storedForm}="Item" ${wallHooks.listsRevision}="${escapeHtml(list.revision)}">
         <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
         <label>Item<input name="${listFormFields.text}" required autocomplete="off" aria-describedby="item-text-help" value="${escapeHtml(draft.typed)}"></label>
         <div id="item-text-help" class="help">Up to ${itemTextLength.max} characters.</div>
         <button type="submit">Add item</button>
-      </form>${checked}
+      </form>
+      ${contentPart("checked", parts.checked, "section")}
     </section>` });
 }
 
 /** The list or the item as it is now, shown for review beside a draft that was refused because the list changed. */
 function reviewed(heading: string, text: string) {
   return `
-    <div ${wallHooks.reviewedEvent}>
       <h2>${heading}</h2>
       <p>${escapeHtml(text)}</p>
-    </div>`;
+    `;
+}
+
+/** The panel of what is reviewed, which the wall display's script fills from a stale change reply: hidden and empty until then. */
+function reviewedPanel(content?: string) {
+  return content === undefined ? `
+    <div ${wallHooks.reviewedEvent} hidden></div>` : `
+    <div ${wallHooks.reviewedEvent}>${content}</div>`;
+}
+
+/** A list's name as it is now, as the rename form shows it for review: what a stale change reply carries for its panel. */
+export function currentNameContent(list: SharedList) {
+  return reviewed("Current name", list.name);
+}
+
+/** An item's text as it is now, as the item form shows it for review: what a stale change reply carries for its panel. */
+export function currentItemContent(item: ListItem) {
+  return reviewed("Current item", item.text);
 }
 
 /**
@@ -186,8 +257,8 @@ function reviewed(heading: string, text: string) {
  */
 export function renameListPage(list: SharedList, { draft, error, stale = false }: { draft: ListEditDraft; error?: string; stale?: boolean }) {
   return adminPage("Rename list", `
-    ${errorMessage(error)}${stale ? reviewed("Current name", list.name) : ""}
-    <form method="post" action="${wallListRenamePath}">
+    ${draftLines(error)}${reviewedPanel(stale ? currentNameContent(list) : undefined)}
+    <form method="post" action="${escapeHtml(wallListRenameUrl(list.id))}" ${wallHooks.storedForm}="List">
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(draft.revision)}">
       <label>List name<input name="${listFormFields.name}" required autocomplete="off" aria-describedby="list-name-help" value="${escapeHtml(draft.typed)}"></label>
@@ -205,8 +276,8 @@ export function editItemPage(
   listId: string, item: ListItem, { draft, error, stale = false }: { draft: ListEditDraft; error?: string; stale?: boolean },
 ) {
   return adminPage("Edit item", `
-    ${errorMessage(error)}${stale ? reviewed("Current item", item.text) : ""}
-    <form method="post" action="${wallListItemEditPath}">
+    ${draftLines(error)}${reviewedPanel(stale ? currentItemContent(item) : undefined)}
+    <form method="post" action="${escapeHtml(wallListItemEditUrl(listId, item.id))}" ${wallHooks.storedForm}="Item">
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(listId)}">
       <input type="hidden" name="${listFormFields.item}" value="${escapeHtml(item.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(draft.revision)}">

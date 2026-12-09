@@ -21,20 +21,23 @@ const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
  * script nor a styling change touches a recorded page, and the values the server draws at random, which
- * are an add form's request id, a pairing code, and the revision of an event that was changed through the server.
+ * are an add form's request id, a pairing code, and the revision of an event or a list that was changed through the server.
  */
 export function comparable(page: string) {
   return page
     .replace(/(<script(?![^>]*\ssrc=)[^>]*>)[\s\S]*?(<\/script>)/g, "$1$2")
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
-    .replace(/(data-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
+    .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 
-/** Removes from a change reply the one value the server draws at random: the token of the receipt an applied change is given. */
+/**
+ * Removes from a change reply the values the server draws at random: the token of the receipt an applied change is
+ * given, and the revision of a list that was changed through the server.
+ */
 export function comparableChangeReply(reply: string) {
-  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"');
+  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"').replace(/("revision":")[0-9a-f-]{36}"/, '$1random"');
 }
 
 /**
@@ -136,6 +139,22 @@ export async function wallRenderings() {
       post("/wall/lists/rename", { list: groceries, revision: "out-of-date", name: "Saturday <market>" }, wall), 409);
     await page("item-form-after-stale-save",
       post("/wall/lists/items/edit", { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" }, wall), 409);
+    // The rename and item forms as the wall display's script sends them: refused because the list changed, refused
+    // as invalid, and about an item that is not there; and the rename form's request for the list as it is now.
+    const renaming = { list: groceries, revision: "out-of-date", name: "Saturday <market>" };
+    const editing = { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" };
+    await change("rename-list-form-stale", "/wall/lists/rename?list=" + groceries, renaming, 409);
+    await change("item-form-stale", `/wall/lists/items/edit?list=${groceries}&item=${milk}`, editing, 409);
+    await askForCurrentEvent("rename-list-form-current-list", "/wall/lists/rename?list=" + groceries);
+    // The list's revision as the rename form's request for the list as it is now gives it.
+    const listRevisionNow = async () => (await (await app.handle(new Request(origin + "/wall/lists/rename?list=" + groceries, {
+      headers: { Cookie: wall, Accept: "application/json" },
+    }))).json()).revision as string;
+    const listRevision = await listRevisionNow();
+    await change("rename-list-form-invalid", "/wall/lists/rename?list=" + groceries, { ...renaming, revision: listRevision, name: " " }, 400);
+    await change("item-form-invalid", `/wall/lists/items/edit?list=${groceries}&item=${milk}`, { ...editing, revision: listRevision, text: "" }, 400);
+    await change("rename-list-form-missing", "/wall/lists/rename?list=" + noEvent, { ...renaming, list: noEvent }, 404);
+    await change("item-form-missing", `/wall/lists/items/edit?list=${groceries}&item=${noEvent}`, { ...editing, item: noEvent }, 404);
     // The list page after a move from a page that held an older revision, and the confirmation that removes the checked items.
     await page("list-page-after-stale-move", post("/wall/lists/items/move-down", { list: groceries, item: milk, revision: "out-of-date" }, wall), 409);
     await page("remove-checked-confirmation", send(`/wall/lists/remove-checked?list=${groceries}`, wall));
@@ -277,8 +296,17 @@ export async function wallRenderings() {
     // Each refused again while an update hold is in place, as one is between preparing and ending an update.
     writeFileSync(join(directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
     await changes("paused", 503);
+    const listChanges = async (outcome: string, status: number) => {
+      await change(`rename-list-form-${outcome}`, "/wall/lists/rename?list=" + groceries,
+        { list: groceries, revision: await listRevisionNow(), name: "Saturday market" }, status);
+      // Each applied change replaces the list's revision, so each change holds the revision as it is now.
+      await change(`item-form-${outcome}`, `/wall/lists/items/edit?list=${groceries}&item=${milk}`,
+        { list: groceries, item: milk, revision: await listRevisionNow(), text: "Oat milk" }, status);
+    };
+    await listChanges("paused", 503);
     rmSync(join(directory, updateHoldFile));
     await changes("applied", 200);
+    await listChanges("applied", 200);
     return { pages, replies, changeReplies };
   } finally {
     app.close();
