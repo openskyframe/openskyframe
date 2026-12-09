@@ -28,6 +28,12 @@ export const wallListItemUncheckPath = wallListItemsPath + "/uncheck";
 /** The form that renames a list, which the new name is posted to, and the form that edits an item's text, likewise. */
 export const wallListRenamePath = wallListsPath + "/rename";
 export const wallListItemEditPath = wallListItemsPath + "/edit";
+/** Where one press moves an item up or down among the unchecked items, and where one press removes an item. */
+export const wallListItemMoveUpPath = wallListItemsPath + "/move-up";
+export const wallListItemMoveDownPath = wallListItemsPath + "/move-down";
+export const wallListItemRemovePath = wallListItemsPath + "/remove";
+/** The confirmation that removes every checked item of a list, which the confirmation is posted to. */
+export const wallListRemoveCheckedPath = wallListsPath + "/remove-checked";
 /** The query parameter of a list's page that names the list, and of an item's form that names the item. */
 export const listParameter = "list";
 export const itemParameter = "item";
@@ -40,6 +46,11 @@ export function wallListUrl(id: string) {
 /** The form that renames a shared list. */
 export function wallListRenameUrl(id: string) {
   return wallListRenamePath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+
+/** The confirmation that removes every checked item of a shared list. */
+export function wallListRemoveCheckedUrl(id: string) {
+  return wallListRemoveCheckedPath + "?" + new URLSearchParams({ [listParameter]: id });
 }
 
 /** The form that edits the text of an item of a shared list. */

@@ -279,7 +279,8 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 
   // Lists, from the navigation bar: the index with no list, the index with one, and the list's page with an item, then
-  // with an unchecked and a checked one, and the forms that rename the list and edit an item.
+  // with unchecked and checked ones, the confirmation that removes the checked items, and the forms that rename the
+  // list and edit an item.
   await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Lists" }).click();
   await wall.getByText("The household has no lists yet.").waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "lists index without lists");
@@ -291,13 +292,23 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("listitem").filter({ hasText: "Milk" }).waitFor();
   assert.equal(await wall.getByLabel("Item", { exact: true }).inputValue(), "");
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "list page");
-  // A second item checked off, so that the page holds a check-off control and an uncheck control at once.
-  await wall.getByLabel("Item", { exact: true }).fill("Bread");
-  await wall.getByRole("button", { name: "Add item" }).click();
+  // A second item checked off, so that the page holds a check-off control and an uncheck control at once, and a third
+  // unchecked one, so that it holds move controls too.
+  for (const text of ["Bread", "Tea"]) {
+    await wall.getByLabel("Item", { exact: true }).fill(text);
+    await wall.getByRole("button", { name: "Add item" }).click();
+    await wall.getByRole("button", { name: `Check off ${text}` }).waitFor();
+  }
   await wall.getByRole("button", { name: "Check off Bread" }).click();
   await wall.getByRole("heading", { name: "Checked items", exact: true }).waitFor();
   await wall.getByRole("button", { name: "Uncheck Bread" }).waitFor();
+  await wall.getByRole("button", { name: "Move up Tea" }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "list page with a checked item");
+  // The confirmation that removes the checked items, left by its Cancel.
+  await wall.getByRole("link", { name: "Remove checked items" }).click();
+  await wall.getByRole("heading", { name: "Remove checked items" }).waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "remove checked items confirmation");
+  await wall.getByRole("link", { name: "Cancel" }).click();
   // The forms that rename the list and edit an item, each left by its Cancel.
   await wall.getByRole("link", { name: "Rename list" }).click();
   await wall.getByRole("heading", { name: "Rename list" }).waitFor();
@@ -309,7 +320,7 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("button", { name: "Uncheck Bread" }).waitFor();
   await wall.getByRole("link", { name: "All lists" }).click();
-  await wall.getByRole("link", { name: "Groceries 1 unchecked item" }).waitFor();
+  await wall.getByRole("link", { name: "Groceries 2 unchecked items" }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "lists index");
   await wall.goto(june);
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();

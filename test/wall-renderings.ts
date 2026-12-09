@@ -136,6 +136,9 @@ export async function wallRenderings() {
       post("/wall/lists/rename", { list: groceries, revision: "out-of-date", name: "Saturday <market>" }, wall), 409);
     await page("item-form-after-stale-save",
       post("/wall/lists/items/edit", { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" }, wall), 409);
+    // The list page after a move from a page that held an older revision, and the confirmation that removes the checked items.
+    await page("list-page-after-stale-move", post("/wall/lists/items/move-down", { list: groceries, item: milk, revision: "out-of-date" }, wall), 409);
+    await page("remove-checked-confirmation", send(`/wall/lists/remove-checked?list=${groceries}`, wall));
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

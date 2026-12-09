@@ -273,6 +273,21 @@ export function openHouseholdStore(
       editWallListItem(display: string, listId: string, itemId: string, revision: string, text: string) {
         return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.editItem(listId, itemId, revision, text) : { status: "unpaired" } as const);
       },
+      /**
+       * Moves an item of a shared list up or down among the unchecked items, from a page rendered at the revision
+       * given, for a paired wall display: the pairing check, the revision check and the move are one transaction.
+       */
+      moveWallListItem(display: string, listId: string, itemId: string, revision: string, direction: "up" | "down") {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.move(listId, itemId, revision, direction) : { status: "unpaired" } as const);
+      },
+      /** Removes an item of a shared list from a page rendered at the revision given, for a paired wall display, in one transaction. */
+      removeWallListItem(display: string, listId: string, itemId: string, revision: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.remove(listId, itemId, revision) : { status: "unpaired" } as const);
+      },
+      /** Removes every checked item of a shared list from a confirmation rendered at the revision given, for a paired wall display, in one transaction. */
+      removeCheckedWallListItems(display: string, listId: string, revision: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.removeChecked(listId, revision) : { status: "unpaired" } as const);
+      },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));
       },
