@@ -6,6 +6,7 @@ import { openAdministration } from "./administration.ts";
 import { applicationVersion } from "./application-version.ts";
 import { nodeVersionRefusal } from "./node-runtime.ts";
 import { systemBackupScheduleTimer } from "./backup-schedule.ts";
+import { systemGoogleSyncTimer, systemGoogleTransport, type GoogleSyncTimer, type GoogleTransport } from "./google-transport.ts";
 import type { Migration } from "./household-migrations.ts";
 import { standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
@@ -27,6 +28,13 @@ interface ServerOptions {
   log?: OperationalLog;
   /** The version this build reports. A test brings its own to stand in for another build. */
   version?: string;
+  /**
+   * The function through which every request to Google goes. The server's own main brings the built-in HTTP client;
+   * a test brings a fake Google. Without one no request reaches Google.
+   */
+  googleTransport?: GoogleTransport;
+  /** Starts Google calendar sync cycles. The server's own main brings the system timer; without one no cycle runs on a timer. */
+  googleSyncTimer?: GoogleSyncTimer;
 }
 
 const maxFormBytes = 8 * 1024;
@@ -78,7 +86,7 @@ export async function startAdministrationServer(options: ServerOptions) {
     const application = openAdministration({
       directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
       version: options.version, backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
-      log: options.log,
+      log: options.log, googleTransport: options.googleTransport, googleSyncTimer: options.googleSyncTimer,
     });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
@@ -139,6 +147,7 @@ async function main() {
   }
   const running = await startAdministrationServer({
     directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination, log: standardOutputLog,
+    googleTransport: systemGoogleTransport, googleSyncTimer: systemGoogleSyncTimer,
   });
   const stop = () => {
     process.removeListener("SIGINT", stop);
