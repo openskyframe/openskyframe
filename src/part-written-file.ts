@@ -16,6 +16,11 @@ import { besideDatabase } from "./household-database.ts";
 /** The part-written name of a file: its own name, a suffix made new for each writing, and `.partial`. */
 const partWrittenSuffix = /\.[0-9a-f]{16}\.partial$/;
 
+/** A part-written name, new for this writing, for the file at a path. */
+export function partWrittenName(path: string) {
+  return `${path}.${randomBytes(8).toString("hex")}.partial`;
+}
+
 /**
  * The name a part-written file was being written under, when a file name is a part-written file's, and nothing
  * otherwise. A part-written file is never what it would have become.
@@ -76,7 +81,7 @@ export async function writeWhole(
 ) {
   if (replacing) await removeLeftoversOf(path);
   else await refuseTaken(path);
-  const partWritten = `${path}.${randomBytes(8).toString("hex")}.partial`;
+  const partWritten = partWrittenName(path);
   const file = await open(partWritten, "wx", 0o600);
   try {
     try {

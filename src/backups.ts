@@ -258,7 +258,7 @@ class RunFailure extends Error {
  * copy is rebuilt, so nothing removed is left in its free pages.
  */
 async function preparedCopy(source: BackupSource, copy: string, run: { kind: BackupKind; at: number; fingerprint: string },
-  credentials: readonly TableDeclaration[]) {
+  credentials: readonly TableDeclaration[], directory: string) {
   // The online backup facility makes a file that others may read; this one is the server's account's alone from the start.
   closeSync(openSync(copy, "wx", 0o600));
   await source.copyDatabase(copy);
@@ -266,7 +266,7 @@ async function preparedCopy(source: BackupSource, copy: string, run: { kind: Bac
   try {
     if (!passesIntegrityCheck(database)) throw new RunFailure("copy-failed-integrity-check");
     database.exec("PRAGMA secure_delete = ON; BEGIN IMMEDIATE");
-    removeCredentials(database, credentials);
+    removeCredentials(database, credentials, directory);
     const schemaVersion = schemaVersionOf(database);
     database.prepare(`
       INSERT INTO backup_manifest (singleton, application_version, schema_version, made_at, kind, key_fingerprint) VALUES (1, ?, ?, ?, ?, ?)
@@ -315,7 +315,7 @@ export async function backUp(options: {
       throw new RunFailure("destination-not-writable");
     }
     await removePartWrittenArchives(destination.path);
-    await preparedCopy(source, copy, { kind, at: startedAt, fingerprint: key.fingerprint }, credentials);
+    await preparedCopy(source, copy, { kind, at: startedAt, fingerprint: key.fingerprint }, credentials, directory);
     const name = archiveName(kind, startedAt);
     let size;
     try {

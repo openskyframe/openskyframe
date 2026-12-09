@@ -264,6 +264,37 @@ function restoredHousehold(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 7: household profiles. Each holds the identity the server drew for it, its name, the key of its
+ * colour in the palette and its position in the household's order, which no two share. A household from before has
+ * none. The palette keys are stable wire names, written here as they are stored.
+ */
+function householdProfiles(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE household_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      colour TEXT NOT NULL CHECK (colour IN ('sky', 'teal', 'violet', 'rose', 'indigo', 'moss', 'clay', 'slate')),
+      position INTEGER NOT NULL UNIQUE
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 8: the integration secret store. Each secret is kept under its name, encrypted, in the column that
+ * says what it is: a live credential or a setting to keep, never both. The key it is encrypted under is not here.
+ */
+function integrationSecrets(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE integration_secrets (
+      name TEXT PRIMARY KEY,
+      live_credential TEXT,
+      setting_to_keep TEXT,
+      CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -275,6 +306,8 @@ export const householdMigrations: readonly Migration[] = [
   { number: 4, name: "recovery key checks", change: recoveryKeyChecks },
   { number: 5, name: "backup destination confirmations", change: backupDestinationConfirmations },
   { number: 6, name: "restored household", change: restoredHousehold },
+  { number: 7, name: "household profiles", change: householdProfiles },
+  { number: 8, name: "integration secrets", change: integrationSecrets },
 ];
 
 /**
