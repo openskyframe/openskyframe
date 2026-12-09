@@ -10,7 +10,10 @@ import { pathToFileURL } from "node:url";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
 import { healthPath, type HealthReply } from "./health.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
-import { updateEndingCommands, updateNotStartedReasons } from "./updates.ts";
+import type { Migration } from "./household-migrations.ts";
+import {
+  isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
+} from "./updates.ts";
 
 export interface CommandOptions {
   /**
@@ -24,6 +27,8 @@ export interface CommandOptions {
   environment?: Record<string, string | undefined>;
   /** The free space at a path, in bytes, for preparing an update. A test brings its own to stand in for a full disk. */
   freeSpace?: (path: string) => number;
+  /** The migrations of the installed version, for completing an update. A test brings its own to stand in for a later build. */
+  migrations?: readonly Migration[];
 }
 
 export interface CommandResult {
@@ -39,7 +44,9 @@ type Command = (args: readonly string[], options: CommandOptions) => Promise<Com
 const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "health [--expect-version <version>] [--expect-schema-version <number>] [--wait <seconds>]; "
   + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
-  + "prepare-update, with the server stopped.";
+  + "prepare-update, with the server stopped; "
+  + "complete-update, with the new version, once it passes the health command; "
+  + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped.`;
 
 /** A failure the command reports as its one-line reason. Waiting longer would not change it. */
 class CommandFailure extends Error {}
@@ -280,10 +287,86 @@ const prepareUpdateCommand: Command = async (args, { environment = {}, freeSpace
   };
 };
 
+const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at schema version ${schemaVersion}`;
+
+/**
+ * Completes an update with the new version, once it has migrated and passed the health command: the outcome is
+ * recorded, the rollback copy and the update hold removed, and the running server accepts changes again.
+ */
+const completeUpdateCommand: Command = async (args, { environment = {}, migrations }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory } = readServerSettings(environment);
+  // Loaded only for the commands that open the household database, so that the others load no database module.
+  const { completeUpdate } = await import("./update-ending.ts");
+  let completed;
+  try {
+    completed = completeUpdate({ directory, migrations });
+  } catch {
+    return { status: 1, output: "The update could not be completed: the household database could not be opened. Nothing was changed." };
+  }
+  if (completed.outcome === "refused" && completed.why === "schema-version-differs") {
+    return {
+      status: 1,
+      output: `The household database is at schema version ${completed.schemaVersion}, and this version expects schema version ${completed.expected}. `
+        + "Nothing was changed: the update is still unfinished.",
+    };
+  }
+  if (completed.outcome === "refused") {
+    const why = {
+      "no-update": "There is no unfinished update to complete.",
+      "hold-unreadable": `The update hold cannot be read, so the version being left is not known. End the update with ${updateEndingCommands.rollBack}.`,
+      "no-household": "There is no household database in the data directory.",
+    }[completed.why];
+    return { status: 1, output: `${why} Nothing was changed.` };
+  }
+  return {
+    status: 0,
+    output: `The update is completed, from ${at(completed.from)} to ${at(completed.to)}. The rollback copy and the update hold are removed, and changes to the household are accepted again.`,
+  };
+};
+
+function readRollBackArguments(args: readonly string[]) {
+  const [flag, reason] = args;
+  return args.length === 2 && flag === "--reason" && reason !== undefined && isUpdateRolledBackReason(reason) ? reason : undefined;
+}
+
+/**
+ * Rolls back an update with the previous version and the server stopped: the rollback copy is put back as the
+ * household database, the reason given is recorded, and the update hold removed. It needs no recovery key.
+ */
+const rollBackUpdateCommand: Command = async (args, { environment = {} }) => {
+  const reason = readRollBackArguments(args);
+  if (!reason) return { status: 2, output: usage };
+  const { directory } = readServerSettings(environment);
+  const { rollBackUpdate } = await import("./update-ending.ts");
+  let rolledBack;
+  try {
+    rolledBack = rollBackUpdate({ directory, reason });
+  } catch {
+    return { status: 1, output: "The update could not be rolled back: the rollback copy could not be put back. The update is still unfinished." };
+  }
+  if (rolledBack.outcome === "refused") {
+    const why = {
+      "no-update": "There is no unfinished update to roll back.",
+      "server-running": "A server is using the data directory. Stop it before rolling back an update.",
+      "no-rollback-copy": "There is no rollback copy in the data directory to put back.",
+      "rollback-copy-damaged": "The rollback copy failed its integrity check.",
+    }[rolledBack.why];
+    return { status: 1, output: `${why} Nothing was changed.` };
+  }
+  return {
+    status: 0,
+    output: `The update is rolled back: the household database is back at ${at(rolledBack.to)}, and the update hold is removed. `
+      + updateRolledBackReasons[reason],
+  };
+};
+
 const commands: Record<string, Command> = {
   health,
   "open-archive": openArchive,
   "prepare-update": prepareUpdateCommand,
+  [updateEndingCommands.complete]: completeUpdateCommand,
+  [updateEndingCommands.rollBack]: rollBackUpdateCommand,
 };
 
 /** Runs one subcommand: its name first among the arguments, then its own arguments. */

@@ -41,6 +41,23 @@ export const updateNotStartedReasons = {
 
 export type UpdateNotStartedReason = keyof typeof updateNotStartedReasons;
 
+/**
+ * Why an update was rolled back: one reason from this fixed list, given by whoever rolls it back, in the words
+ * administration shows.
+ */
+export const updateRolledBackReasons = {
+  "new-version-not-installed": "The new version could not be installed.",
+  "new-version-did-not-start": "The new version did not start, or one of its migrations failed.",
+  "health-check-failed": "The new version failed its health check.",
+  "update-interrupted": "The update was interrupted, and the administrator rolled it back.",
+} as const;
+
+export type UpdateRolledBackReason = keyof typeof updateRolledBackReasons;
+
+export function isUpdateRolledBackReason(reason: string): reason is UpdateRolledBackReason {
+  return Object.hasOwn(updateRolledBackReasons, reason);
+}
+
 /** The version and schema version an update leaves. */
 export interface LeftVersion {
   version: string;
@@ -87,7 +104,8 @@ export type UpdateRecord = {
   recordedAt: number;
 } & (
   | { outcome: "not-started"; reason: UpdateNotStartedReason; backupFailureReason?: BackupFailureReason }
-  | { outcome: "completed" | "rolled-back" }
+  | { outcome: "completed"; to: LeftVersion }
+  | { outcome: "rolled-back"; reason: UpdateRolledBackReason }
 );
 
 export function prepareUpdateRecords(database: DatabaseSync) {
@@ -95,14 +113,30 @@ export function prepareUpdateRecords(database: DatabaseSync) {
     INSERT INTO update_records (outcome, from_version, from_schema_version, recorded_at, reason, backup_failure_reason)
     VALUES ('not-started', ?, ?, ?, ?, ?)
   `);
+  const completed = database.prepare(`
+    INSERT INTO update_records (outcome, from_version, from_schema_version, to_version, to_schema_version, held_at, recorded_at)
+    VALUES ('completed', ?, ?, ?, ?, ?, ?)
+  `);
+  const rolledBack = database.prepare(`
+    INSERT INTO update_records (outcome, from_version, from_schema_version, held_at, recorded_at, reason)
+    VALUES ('rolled-back', ?, ?, ?, ?, ?)
+  `);
   const latest = database.prepare(`
-    SELECT outcome, from_version, from_schema_version, recorded_at, reason, backup_failure_reason
+    SELECT outcome, from_version, from_schema_version, to_version, to_schema_version, recorded_at, reason, backup_failure_reason
     FROM update_records ORDER BY id DESC LIMIT 1
   `);
   return {
     /** Records that an update was not started, and why. */
     recordNotStarted(from: LeftVersion, at: number, reason: UpdateNotStartedReason, backupFailureReason?: BackupFailureReason) {
       notStarted.run(from.version, from.schemaVersion, at, reason, backupFailureReason ?? null);
+    },
+    /** Records that the update held since a time was completed, from the version left to the one now installed. */
+    recordCompleted(from: LeftVersion, to: LeftVersion, heldAt: number | undefined, at: number) {
+      completed.run(from.version, from.schemaVersion, to.version, to.schemaVersion, heldAt ?? null, at);
+    },
+    /** Records that the update held since a time was rolled back to the version it left, and why. */
+    recordRolledBack(from: LeftVersion, heldAt: number | undefined, at: number, reason: UpdateRolledBackReason) {
+      rolledBack.run(from.version, from.schemaVersion, heldAt ?? null, at, reason);
     },
     /** How the last update ended, if any has been recorded. */
     latest(): UpdateRecord | undefined {
@@ -116,7 +150,10 @@ export function prepareUpdateRecords(database: DatabaseSync) {
           ...(row.backup_failure_reason ? { backupFailureReason: row.backup_failure_reason as BackupFailureReason } : {}),
         };
       }
-      return { outcome: row.outcome as "completed" | "rolled-back", from, recordedAt };
+      if (row.outcome === "completed") {
+        return { outcome: "completed", from, recordedAt, to: { version: String(row.to_version), schemaVersion: Number(row.to_schema_version) } };
+      }
+      return { outcome: "rolled-back", from, recordedAt, reason: row.reason as UpdateRolledBackReason };
     },
   };
 }
