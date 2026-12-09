@@ -293,6 +293,20 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await unpaired.getByRole("heading", { name: "Pair this wall display" }).waitFor();
   await assertEveryControlIsTouchSized(unpaired, "pairing code");
 
+  // The layout editor in administration, as opened, and with a draft whose every region is on and offers a widget to add.
+  await admin.setViewportSize({ width: 1920, height: 1080 });
+  await admin.goto(origin + "/admin/layout");
+  await assertEveryControlIsTouchSized(admin, "layout editor");
+  await assertReadableAndStill(admin, "layout editor", { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 });
+  for (const [button, then] of [
+    ["Turn on the top region", "Turn off the top region"], ["Turn on the bottom region", "Turn off the bottom region"],
+    ["Turn on the left region", "Turn off the left region"], ["Remove Up next from the right region", "Add widget to the left region"],
+  ]) {
+    await admin.getByRole("button", { name: button }).click();
+    await admin.getByRole("button", { name: then }).waitFor();
+  }
+  await assertEveryControlIsTouchSized(admin, "layout editor with every region on");
+
   assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
 });
 

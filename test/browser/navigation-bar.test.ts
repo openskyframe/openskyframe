@@ -24,9 +24,10 @@ test("at 1920 by 1080 the navigation bar and the calendar do not intersect in ei
   await wall.setViewportSize({ width: 1920, height: 1080 });
 
   for (const position of ["Bottom", "Top"] as const) {
+    await admin.goto(origin + "/admin/layout");
     await admin.getByLabel("Navigation bar position").selectOption({ label: position });
     await admin.getByRole("button", { name: "Save wall layout" }).click();
-    await admin.getByRole("status").filter({ hasText: "Wall layout saved." }).waitFor();
+    await admin.getByRole("status").filter({ hasText: position === "Bottom" ? "Nothing to save" : "Wall layout saved." }).waitFor();
     wall = await replaceWithNewPage(wall);
     await wall.setViewportSize({ width: 1920, height: 1080 });
     await wall.goto(origin + "/wall/calendar?month=2027-06");

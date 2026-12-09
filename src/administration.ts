@@ -55,9 +55,9 @@ import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPag
 import { systemClock } from "./system-clock.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
-  calendarPageRevision, disconnectedRegions, isNavigationPosition, navigationPositionField, periodKey, wallLayoutPaths, wallLayoutSection, wallRegions, widgetPeriods,
-  type WidgetPage,
+  calendarPageRevision, disconnectedRegions, periodKey, wallLayoutPaths, wallRegions, widgetPeriods, type WidgetPage,
 } from "./wall-layout.ts";
+import { applyStep, layoutEditorPage, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
@@ -394,8 +394,8 @@ export function openAdministration({
 
   function administrationPage(
     household: { timezone: string },
-    { backupNotice, layoutSaved = false, ...options }: {
-      error?: string; approved?: boolean; calendarSaved?: boolean; layoutSaved?: boolean; backupNotice?: BackupNotice;
+    { backupNotice, ...options }: {
+      error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice;
     } = {},
     status = 200,
   ) {
@@ -407,7 +407,7 @@ export function openAdministration({
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
       restored: restoredSection(store.restored.latest(), household.timezone),
-      wallLayout: wallLayoutSection(store.wallLayout.read(), layoutSaved),
+      wallLayout: wallLayoutSection(),
     }), status);
   }
 
@@ -1361,19 +1361,36 @@ export function openAdministration({
     return redirect("/admin?calendar=saved");
   }
 
-  /** Moves the navigation bar of every paired wall display to the top or the bottom. */
-  async function moveNavigationBar(request: Request) {
-    const form = new URLSearchParams(await request.text());
+  /**
+   * The layout editor: opened with the stored layout, and answered with the new draft for every post but Save, which
+   * stores a draft that fits and was held at the stored revision. Every request needs the administrator session.
+   */
+  async function editLayout(request: Request, url: URL) {
     const household = store.household();
     if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
-    const position = form.get(navigationPositionField);
-    if (!isNavigationPosition(position)) {
-      return administrationPage(household, { error: "Choose top or bottom for the navigation bar." }, 400);
+    if (request.method === "GET") {
+      const stored = store.wallLayout.read();
+      const shown = url.searchParams.get("layout");
+      const notice: EditorNotice | undefined = shown === "saved" || shown === "unchanged" ? shown : undefined;
+      return html(layoutEditorPage(stored, stored.revision, widgetTypes, { notice }));
     }
-    const paused = refusedWhilePaused({ administration: household });
+    const stored = store.wallLayout.read();
+    const keptTypes = new Set(Object.values(stored.regions).flatMap(({ placements }) => placements.map(({ type }) => type)));
+    const posted = readPostedDraft(new URLSearchParams(await request.text()), widgetTypes, keptTypes);
+    if (posted.status === "refused") return html(refusedDraftPage(posted.sentence), 400);
+    const { layout, revision, step, adding } = posted;
+    if (step.kind !== "save") {
+      const next = applyStep(layout, step, adding, widgetTypes);
+      return html(layoutEditorPage(next.layout, revision, widgetTypes, { error: next.error }), next.error ? 400 : 200);
+    }
+    const paused = refusedWhilePaused({ page: (error) => layoutEditorPage(layout, revision, widgetTypes, { error }) });
     if (paused) return paused;
-    store.wallLayout.moveNavigationBar(position);
-    return redirect("/admin?layout=saved");
+    const saved = store.saveWallLayout(layout, revision, widgetTypes);
+    switch (saved.outcome) {
+      case "saved": case "unchanged": return redirect(`${wallLayoutPaths.editor}?layout=${saved.outcome}`);
+      case "stale": return html(layoutEditorPage(layout, saved.stored.revision, widgetTypes, { notice: "stale" }), 409);
+      case "refused": return html(layoutEditorPage(layout, revision, widgetTypes), 400);
+    }
   }
 
   /**
@@ -1408,7 +1425,7 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
-      if (request.method === "POST" && url.pathname === wallLayoutPaths.navigation) return moveNavigationBar(request);
+      if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
       }
@@ -1456,7 +1473,6 @@ export function openAdministration({
           ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
-            layoutSaved: url.searchParams.get("layout") === "saved",
             backupNotice,
           })
           : redirect("/sign-in");

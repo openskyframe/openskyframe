@@ -29,7 +29,7 @@ async function boxes(wall: Page) {
 }
 
 test("at 1920 by 1080 with all four regions on at their largest, no two of the navigation bar, the regions and the calendar intersect in either navigation position, and the calendar keeps at least 1,120 by 620", { timeout: 60_000 }, async (t) => {
-  const { admin, wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
   withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
     top: { on: true, size: "tall", placements: [] },
     right: { on: true, size: "wide", placements: defaultRegions.right.placements },
@@ -39,9 +39,10 @@ test("at 1920 by 1080 with all four regions on at their largest, no two of the n
   let wall = paired;
 
   for (const position of ["Bottom", "Top"] as const) {
-    await admin.getByLabel("Navigation bar position").selectOption({ label: position });
-    await admin.getByRole("button", { name: "Save wall layout" }).click();
-    await admin.getByRole("status").filter({ hasText: "Wall layout saved." }).waitFor();
+    // Stored directly, as the regions are: the layout editor would refuse a right region that needs more than the
+    // five units tall top and bottom regions leave it, and the widgets clipped there are no part of this test.
+    withDatabase(dataDirectory, (database) => database.prepare("UPDATE wall_layout SET navigation_position = ?, revision = ?")
+      .run(position.toLowerCase(), `moved-${position}`));
     wall = await replaceWithNewPage(wall);
     await wall.setViewportSize({ width: 1920, height: 1080 });
     await wall.goto(origin + "/wall/calendar?month=2027-06");
