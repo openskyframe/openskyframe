@@ -3,7 +3,7 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import { wallHooks } from "./browser/wall-markup.ts";
-import { tokenDeclarations } from "./design-tokens.ts";
+import { paletteKeys, sizes, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
@@ -13,6 +13,26 @@ const mutationStatus = `[${wallHooks.mutationStatus}]`;
 const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
 const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
+const region = (name?: string, size?: string) =>
+  `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
+const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
+const frame = sizes.frame;
+
+// Where the viewport cannot hold the regions that are on and the calendar's least size together, the frame shows the
+// calendar and the navigation bar without regions, as calendar-only mode does. One rule for each combination of the
+// side regions' widths and one for each of the top and bottom regions' heights.
+function regionsHiddenBelow(
+  axis: "width" | "height", [one, other]: [string, string], extents: Record<string, number>, least: number,
+) {
+  const choices = [undefined, ...Object.keys(extents)];
+  const presence = (name: string, size: string | undefined) =>
+    size === undefined ? `:not(:has(> ${region(name)}))` : `:has(> ${region(name, size)})`;
+  return choices.flatMap((first) => choices.map((second) => {
+    if (first === undefined && second === undefined) return "";
+    const needed = least + [first, second].reduce((total, size) => total + (size === undefined ? 0 : extents[size] + frame.gap), 0);
+    return `@media (max-${axis}: ${needed - 0.02}px) { .wall-calendar${presence(one, first)}${presence(other, second)} > ${region()} { display: none; } }`;
+  })).filter(Boolean).join("\n");
+}
 
 export const stylesheet = `${tokenDeclarations()}
 
@@ -28,9 +48,62 @@ a, button, summary, input, select, textarea {
   transition: background-color var(--motion), border-color var(--motion), color var(--motion), box-shadow var(--motion); }
 :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 3px; }
 
-/* The month view and the disconnected calendar page: a toolbar of glass over a calendar that fills the frame. */
-.wall-calendar main { display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap);
-  min-height: calc(100dvh - 2 * var(--frame-margin)); }
+/* The wall frame (wall-frame.ts), whose centre fills the frame, and the calendar in it on the month view and the disconnected
+   calendar page: a toolbar of glass over a calendar. */
+.wall-calendar { display: flex; flex-direction: column; gap: var(--frame-gap); }
+.wall-calendar main { flex: 1 0 auto; display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap); }
+/* The skip link to the centre, out of sight until it has the keyboard's focus. */
+.skip-link { position: absolute; top: var(--frame-margin); left: var(--frame-margin); z-index: 3; transform: translateY(calc(-100% - 2 * var(--frame-margin)));
+  display: inline-flex; align-items: center; min-height: var(--control); padding: 0 var(--space-32); border-radius: var(--radius-pill);
+  background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
+.skip-link:focus { transform: none; }
+/* The navigation bar, at the top or the bottom of the frame and never over the centre. The current destination is
+   filled and heavier, so it is told by more than its colour, and says so to assistive technology. */
+.navigation-bar { flex: none; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
+  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-panel);
+  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low); }
+.navigation-bar a { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.navigation-bar a:hover { background: var(--fill-accent); }
+.navigation-bar a:active { background: var(--fill-accent-pressed); }
+.navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* The regions around the centre (wall-layout.ts). With any region in it, the frame is a grid that holds the viewport:
+   the navigation bar, the top region, the left region, the centre, the right region, the bottom region and the bottom
+   bar each keep to their own area, and the centre scrolls within its own when the calendar is taller than it. */
+.wall-calendar:has(> ${region()}) { display: grid; height: 100dvh; gap: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "top-bar top-bar top-bar" "top top top" "left centre right" "bottom bottom bottom" "bottom-bar bottom-bar bottom-bar"; }
+.wall-calendar:has(> ${region()}) > main { grid-area: centre; min-height: 0; overflow: auto; }
+.wall-calendar:has(> ${region()}) > .navigation-bar { grid-area: top-bar; margin-bottom: var(--frame-gap); }
+.wall-calendar:has(> ${region()}) > main ~ .navigation-bar { grid-area: bottom-bar; margin: var(--frame-gap) 0 0; }
+${region("top")} { grid-area: top; margin-bottom: var(--frame-gap); }
+${region("left")} { grid-area: left; margin-right: var(--frame-gap); }
+${region("right")} { grid-area: right; margin-left: var(--frame-gap); }
+${region("bottom")} { grid-area: bottom; margin-top: var(--frame-gap); }
+/* A region is one track of equal units: a side region a column of units 96 px tall, a top or bottom region a row of
+   12 across its width. Each widget spans its units, packed from the start in its order. */
+${region()} { display: grid; gap: var(--frame-gap); align-content: start; min-height: 0; overflow: hidden; }
+${region("left")}, ${region("right")} { grid-auto-rows: var(--region-unit); }
+${region("top")}, ${region("bottom")} { grid-template-columns: repeat(${frame.rowUnits}, minmax(0, 1fr)); grid-auto-rows: 100%; }
+${Object.keys(frame.sideRegion).map((size) => `${region("left", size)}, ${region("right", size)} { width: var(--side-region-${size}); }`).join("\n")}
+${Object.keys(frame.endRegion).map((size) => `${region("top", size)}, ${region("bottom", size)} { height: var(--end-region-${size}); }`).join("\n")}
+${Array.from({ length: frame.rowUnits }, (_, index) => index + 1).map((count) =>
+  `${region("left")} > ${units(count)}, ${region("right")} > ${units(count)} { grid-row: span ${count}; }\n`
+  + `${region("top")} > ${units(count)}, ${region("bottom")} > ${units(count)} { grid-column: span ${count}; }`).join("\n")}
+${regionsHiddenBelow("width", ["left", "right"], frame.sideRegion, frame.calendar.width + 2 * frame.margin)}
+${regionsHiddenBelow("height", ["top", "bottom"], frame.endRegion, frame.calendar.height + 2 * frame.margin + frame.navigationBar + frame.gap)}
+/* A widget: a section headed by its title, which draws nothing outside itself. */
+.widget { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; min-height: 0; overflow: hidden;
+  padding: var(--space-12) var(--space-16); box-shadow: var(--shadow-low); }
+.widget h2 { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; line-height: 1.2; }
+.widget-error { color: var(--color-error); font-weight: 600; }
+/* The clock: the time large, the date beneath it, and the whole of it a link back to today. */
+.widget > .clock { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; flex: 1; min-height: var(--touch);
+  padding: 0; border: 0; border-radius: var(--radius-compact); background: none; color: inherit; text-align: left; text-decoration: none; }
+.widget > a.clock:hover { background: var(--fill-accent); }
+.widget > a.clock:active { background: var(--fill-accent-pressed); }
+.clock-time { font-size: var(--type-display); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.clock-date { font-size: var(--type-body); font-weight: 600; }
+${units(1)} .clock-time { font-size: var(--type-heading); }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
@@ -223,15 +296,33 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
 .displays form { display: block; }
 
+/* A profile label: the profile's name in its colour, beside a swatch of it. The name is always there, so the colour
+   tells nothing the text does not. A palette option shows the same swatch beside the colour's name. */
+.profile-label { display: inline-flex; align-items: center; gap: var(--space-8); font-weight: 600; overflow-wrap: anywhere; }
+.profile-label::before, .profile-swatch { content: ""; flex: none; width: 16px; height: 16px; border-radius: var(--radius-pill); background: currentColor; }
+${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).join("\n")}
+.profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
+.profiles li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
+  padding: var(--space-12) 0; border-top: 1px solid var(--color-border); }
+.profiles li > a { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
+.profiles li > a:hover { background: var(--fill-accent); }
+.profiles li > a:active { background: var(--fill-accent-pressed); }
+fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
+input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
+
 /* What a browser asks for is honoured: no motion, opaque surfaces, and boundaries that survive forced colours. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
+  .wall-calendar header, .navigation-bar, .brand { background: var(--glass-opaque); backdrop-filter: none; }
 }
 @media (forced-colors: active) {
   .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .profile-label::before, .profile-swatch { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

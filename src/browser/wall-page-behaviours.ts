@@ -6,12 +6,14 @@ import { keepAllDayLength } from "./all-day-length.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
+import { runWallClock } from "./wall-clock.ts";
 import { rememberServerAddress } from "./server-address.ts";
 import { connectBrowserWallDisplay, installDisconnectedCalendarPage } from "./wall-connection-browser.ts";
-import { hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
+import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
+type ClockPart = PageElement & { textContent: string | null; dateTime: string };
 type Checkbox = Field & { checked: boolean };
 type Change = "change" | "input";
 type ChangingField = Field & { addEventListener(type: Change, listener: () => void): void };
@@ -24,6 +26,24 @@ export type WallPageWindow = BrowserWindow & {
 
 export function startWallPage(browser: WallPageWindow) {
   const find = (selector: string) => browser.document.querySelector(selector);
+  // The display's clock when the script began, which is taken for its clock at the page's refresh.
+  const displayTimeAtRefresh = browser.Date.now();
+
+  // The clock widget, which a layout holds once, follows the server's clock from the time the page was rendered at.
+  const refreshed = find(hookSelector(wallHooks.refreshedAt));
+  const serverTime = Number(refreshed?.dataset[hookDataKey(wallHooks.refreshedAt)]);
+  const clock = find(hookSelector(wallHooks.clock));
+  const clockTime = clock?.querySelector(hookSelector(wallHooks.clockTime)) as ClockPart | null | undefined;
+  const householdTimezone = clock?.dataset[hookDataKey(wallHooks.clock)];
+  if (clock && clockTime && householdTimezone && refreshed && Number.isFinite(serverTime)) {
+    runWallClock({
+      time: clockTime,
+      householdTimezone, serverTime, displayTimeAtRefresh,
+      date: clock.querySelector(hookSelector(wallHooks.clockDate)) as ClockPart | null,
+      displayTime: () => browser.Date.now(),
+      later: (action, delay) => { browser.setTimeout(action, delay); },
+    });
+  }
 
   rememberServerAddress({
     origin: browser.location.origin,
