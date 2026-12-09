@@ -19,7 +19,8 @@ You build one ticket of a spec, in your own worktree on your own branch, and han
 ## Rules
 
 - **Migrations.** Your migration's schema version is the number of entries in `householdMigrations` (`src/household-migrations.ts`) on the integration branch, plus one. Record its database as `test/recorded/databases/schema-version-<n>.sql`, alongside the schema `npm run record` rewrites.
-- **Git.** Run each git command on its own line, one command per call. Set work aside with a temporary commit on your branch. Commit with plain `git commit`: the commit hook runs `npm run check`, and that command's own time limit bounds the commit.
+- **Git.** Run each git command on its own line, one command per call. Set work aside with a temporary commit on your branch. Commit without a `timeout` wrapper: the commit hook runs `npm run check`, and that command's own time limit bounds the commit.
 - **Tests.** Run every other test command under `timeout --signal=TERM --kill-after=10s <limit>`; exit status 124 is a timeout, a failure to report.
+- **Node.** Run the check, and commit, under a Node major CI runs (`.github/workflows/`), for example `mise exec node@24 -- git commit ...`: another major's date formatting fails the byte-for-byte wall page recordings.
 - **Commits.** Write messages in the style `git log` shows: one sentence saying what the change does for the household or administrator, ending with `(#<ticket>)`. End each with the attribution line the session gives.
 - **Scope.** Your ticket is yours alone: the merger merges into the integration branch, and the orchestrator closes issues.
