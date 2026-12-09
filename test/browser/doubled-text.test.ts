@@ -10,10 +10,13 @@ import { allowWallEditing, claimAndPairWall, replaceWithNewPage, unclaimedHouseh
  * reaches outside a box that clips what overflows it, a field too narrow for what it holds, two lines of text that
  * cross, and a control that crosses another control or a line of text. Text a screen reader alone is given, and text
  * laid over a control on purpose that lets presses through to it, such as an event's time over its link, are not
- * looked at for that.
+ * looked at for that. The page is measured scrolled to its top and then scrolled back, as a toolbar that stays in
+ * sight lies over what is scrolled under it by design, whatever the text size.
  */
 async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
   const findings = await page.evaluate(() => {
+    const [restoreLeft, restoreTop] = [scrollX, scrollY];
+    scrollTo({ left: 0, top: 0, behavior: "instant" });
     type Box = { left: number; top: number; right: number; bottom: number };
     const describe = (element: Element) => `${element.localName}${element.classList.length ? `.${[...element.classList].join(".")}` : ""} "${
       (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40)}"`;
@@ -95,6 +98,7 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
         }
       }
     }
+    scrollTo({ left: restoreLeft, top: restoreTop, behavior: "instant" });
     return [...new Set(found)];
   });
   assert.deepEqual(findings.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected nothing cut off or drawn over at doubled text size`);
@@ -139,6 +143,10 @@ test("at doubled text size in Firefox, nothing on the month view or an event for
   });
   await wall.locator(".events summary").press("Enter");
   await wall.getByText("Bring the reading log", { exact: true }).waitFor();
+  // Scrolled down, as pressing an entry near the window's bottom edge scrolls it, the glass toolbar lies over the
+  // month by design; that is not doubled text drawing anything over anything else.
+  await wall.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+  assert.ok(await wall.evaluate(() => scrollY > 0), "Expected the month scrolled under the glass toolbar");
   await assertNothingClippedOrOverlapped(wall, "month view");
   // The month is taller than the window now, so Tab scrolls it under the glass toolbar, which leaves focus in sight.
   assert.ok(await wall.evaluate(() => document.documentElement.scrollHeight > innerHeight), "Expected a month taller than the window");
