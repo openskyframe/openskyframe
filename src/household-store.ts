@@ -79,8 +79,10 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
  */
 export function openHouseholdStore(
   directory: string,
-  { migrations = householdMigrations, log, credentials = credentialRegistry }: {
+  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now }: {
     migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
+    /** The clock that pairing codes expire by and a restore's settings are recorded as put back at. */
+    now?: () => number;
   } = {},
 ) {
   requireOnlineBackup();
@@ -115,14 +117,14 @@ export function openHouseholdStore(
     `);
     const quickCheck = database.prepare("PRAGMA quick_check(1)");
 
-    const displays = prepareDisplayPairing(database);
+    const displays = prepareDisplayPairing(database, now);
     const nativeCalendar = prepareNativeCalendar(database);
     const backups = prepareBackups(database);
     const updates = prepareUpdateRecords(database);
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
-    restored.putSettingsBack(credentials, Date.now());
+    restored.putSettingsBack(credentials, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);

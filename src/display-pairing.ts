@@ -24,7 +24,7 @@ export function pairedDisplayCount(database: DatabaseSync) {
   return Number(database.prepare("SELECT COUNT(*) AS count FROM wall_display WHERE pairing_code IS NULL").get()?.count ?? 0);
 }
 
-export function prepareDisplayPairing(database: DatabaseSync) {
+export function prepareDisplayPairing(database: DatabaseSync, now: () => number) {
   const prune = database.prepare("DELETE FROM wall_display WHERE pairing_expires_at <= ?");
   const insert = database.prepare(`
     INSERT INTO wall_display (credential_hash, pairing_code, pairing_expires_at)
@@ -43,15 +43,15 @@ export function prepareDisplayPairing(database: DatabaseSync) {
 
   return {
     request(credentialHash: string) {
-      const now = Date.now();
-      prune.run(now);
+      const requestedAt = now();
+      prune.run(requestedAt);
       for (;;) {
         const code = randomBytes(6).toString("hex").toUpperCase();
-        if (insert.run(credentialHash, code, now + pairingDurationMinutes * 60_000).changes === 1) return;
+        if (insert.run(credentialHash, code, requestedAt + pairingDurationMinutes * 60_000).changes === 1) return;
       }
     },
     pendingCode(credentialHash: string) {
-      const code = pending.get(credentialHash, Date.now())?.pairing_code;
+      const code = pending.get(credentialHash, now())?.pairing_code;
       return typeof code === "string" ? code : undefined;
     },
     paired(credentialHash: string) {
@@ -59,7 +59,7 @@ export function prepareDisplayPairing(database: DatabaseSync) {
     },
     approve(submittedCode: string) {
       const code = submittedCode.toUpperCase().replace(/[\s-]/g, "");
-      return /^[A-F0-9]{12}$/.test(code) && approve.run(code, Date.now()).changes === 1;
+      return /^[A-F0-9]{12}$/.test(code) && approve.run(code, now()).changes === 1;
     },
     list() {
       return list.all().map(({ id }) => Number(id));
