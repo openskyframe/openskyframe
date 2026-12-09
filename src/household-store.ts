@@ -19,6 +19,7 @@ import {
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
 import { prepareWallLayout, wallLayoutTables } from "./wall-layout.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
@@ -64,6 +65,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...householdProfileTables,
   ...integrationSecretTables,
   ...wallLayoutTables,
+  ...sharedListTables,
 ];
 
 /**
@@ -134,6 +136,7 @@ export function openHouseholdStore(
     const profiles = prepareHouseholdProfiles(database);
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
     const wallLayout = prepareWallLayout(database);
+    const sharedLists = prepareSharedLists(database);
     restored.putSettingsBack(credentials, directory, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
@@ -228,6 +231,25 @@ export function openHouseholdStore(
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
+      },
+      /**
+       * The household's shared lists and the layout their pages are drawn in, as a paired wall display may see them,
+       * or nothing when the display is not paired. With a list's identity, that list too, which is absent when there
+       * is no such list.
+       */
+      readWallLists(display: string, listId?: string) {
+        return transaction("DEFERRED", () => {
+          if (!displays.paired(display)) return undefined;
+          return { lists: sharedLists.lists(), layout: wallLayout.read(), list: listId === undefined ? undefined : sharedLists.find(listId) };
+        });
+      },
+      /** Creates a shared list for a paired wall display: the pairing check and the change are one transaction. */
+      createWallList(display: string, id: string, name: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.create(id, name) : { status: "unpaired" } as const);
+      },
+      /** Adds an item to a shared list for a paired wall display: the pairing check and the change are one transaction. */
+      addWallListItem(display: string, listId: string, id: string, text: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.addItem(listId, id, text) : { status: "unpaired" } as const);
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));

@@ -18,6 +18,17 @@ export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
 export const wallEventEditPath = wallEventsPath + "/edit";
 export const wallEventDeletePath = wallEventsPath + "/delete";
+/** Lists: the index of the household's shared lists, which a new list is posted to, a list's page, and where an item is posted. */
+export const wallListsPath = wallRootPath + "/lists";
+export const wallListPath = wallListsPath + "/view";
+export const wallListItemsPath = wallListsPath + "/items";
+/** The query parameter of a list's page that names the list. */
+export const listParameter = "list";
+
+/** The page of one shared list. */
+export function wallListUrl(id: string) {
+  return wallListPath + "?" + new URLSearchParams({ [listParameter]: id });
+}
 
 /** The live month view of one month (YYYY-MM). */
 export function wallCalendarUrl(month: string) {

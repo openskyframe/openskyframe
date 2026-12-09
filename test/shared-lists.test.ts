@@ -1,0 +1,392 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { openAdministration } from "../src/administration.ts";
+import { updateHoldFile } from "../src/updates.ts";
+import { recordedDatabase } from "./database-recording.ts";
+import { privateDataDirectory, recordedPasswordCost, recordedWall, writeDatabase } from "./recorded-household.ts";
+import { linksOf, origin, password, postedBy, withFields, type Fields } from "./series-fixture.ts";
+
+const lists = "/wall/lists";
+
+/** A claimed household with one paired wall display and nothing on its lists. */
+async function listsHousehold(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
+  const open = () => openAdministration({ directory, origin, passwordCost: 1024 });
+  let app = open();
+  t.after(() => {
+    app.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  const post = (path: string, fields: Record<string, string> | Fields, cookie = "") => app.handle(new Request(origin + path, {
+    method: "POST", headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams(fields),
+  }));
+  await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
+  const admin = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(admin);
+  const wall = (await post("/wall/connect", { serverUrl: origin })).headers.get("set-cookie")?.split(";")[0];
+  assert.ok(wall);
+  const code = (await (await send("/wall", wall)).text()).match(/<code>([A-F0-9-]+)<\/code>/)?.[1];
+  assert.ok(code);
+  assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
+
+  /** Opens a page with a form and reads what its form would post. */
+  async function open_(path: string) {
+    const opened = await send(path, wall);
+    assert.equal(opened.status, 200, path);
+    const page = await opened.text();
+    return { page, ...postedBy(page) };
+  }
+  /** Fills the index's create form with a name and posts it. */
+  async function createList(name: string) {
+    const { path, fields } = await open_(lists);
+    return post(path, withFields(fields, { name }), wall);
+  }
+  /** Creates a list and gives its page's address. */
+  async function listAddress(name: string) {
+    const created = await createList(name);
+    assert.equal(created.status, 303, name);
+    return created.headers.get("location") ?? "";
+  }
+  /** Fills a list page's add form with a text and posts it. */
+  async function addItem(address: string, text: string) {
+    const { path, fields } = await open_(address);
+    return post(path, withFields(fields, { text }), wall);
+  }
+
+  return {
+    directory, admin, wall, send, post, open: open_, createList, listAddress, addItem,
+    index: async () => (await send(lists, wall)).text(),
+    restart() {
+      app.close();
+      app = open();
+    },
+  };
+}
+
+/** The lists the index shows: each one's name and what it says about its unchecked items. */
+function listsShown(page: string) {
+  return Array.from(page.matchAll(/<span class="list-name">([^<]*)<\/span> <span class="unchecked-count">([^<]*)<\/span>/g),
+    ([, name, count]) => ({ name, count }));
+}
+
+/** A list page's unchecked items, in the order shown. */
+function itemsShown(page: string) {
+  const list = page.match(/<ol class="list-items">([\s\S]*?)<\/ol>/)?.[1] ?? "";
+  return Array.from(list.matchAll(/<li>([^<]*)<\/li>/g), ([, text]) => text);
+}
+
+/** The value of the field with a name on a page. */
+function fieldValue(page: string, name: string) {
+  return page.match(new RegExp(`<input name="${name}"[^>]* value="([^"]*)"`))?.[1];
+}
+
+function errorOf(page: string) {
+  return page.match(/<p class="error" role="alert">([^<]*)<\/p>/)?.[1];
+}
+
+test("Lists from a paired wall display is the index, which says there are no lists when there are none", async (t) => {
+  const home = await listsHousehold(t);
+
+  const response = await home.send(lists, home.wall);
+  const page = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(page, /<h1>Lists<\/h1>/);
+  assert.match(page, /The household has no lists yet\./);
+  assert.deepEqual(listsShown(page), []);
+});
+
+test("a valid name creates a list and redirects to its page, and the index then shows it with no unchecked items", async (t) => {
+  const home = await listsHousehold(t);
+
+  const created = await home.createList("  Groceries ");
+
+  assert.equal(created.status, 303);
+  const address = created.headers.get("location") ?? "";
+  assert.match(address, /^\/wall\/lists\/view\?list=[0-9a-f-]{36}$/);
+  const page = await (await home.send(address, home.wall)).text();
+  assert.match(page, /<h1>Groceries<\/h1>/);
+  assert.match(page, /This list has no items yet\./);
+  assert.deepEqual(listsShown(await home.index()), [{ name: "Groceries", count: "0 unchecked items" }]);
+  assert.match(await home.index(), new RegExp(`<a href="${address.replace("?", "\\?")}"><span class="list-name">Groceries</span>`));
+});
+
+test("a name that is empty after trimming, longer than 80 characters or another list's name in another case is refused with status 400, the name kept, and no list created", async (t) => {
+  const home = await listsHousehold(t);
+  await home.listAddress("Groceries");
+  const longest = "L".repeat(79) + "é";
+
+  for (const [typed, error] of [
+    ["   ", "Enter a list name of 1 to 80 characters."],
+    [longest + "x", "Enter a list name of 1 to 80 characters."],
+    ["GROCERIES", "Another list is already named Groceries. Choose a name no other list has."],
+  ]) {
+    const refused = await home.createList(typed);
+    const page = await refused.text();
+    assert.equal(refused.status, 400, typed);
+    assert.equal(fieldValue(page, "name"), typed, typed);
+    assert.equal(errorOf(page), error, typed);
+  }
+  assert.deepEqual(listsShown(await home.index()).map(({ name }) => name), ["Groceries"]);
+  // Eighty characters, one of them outside ASCII, is a name a list can have.
+  assert.equal((await home.createList(longest)).status, 303);
+});
+
+test("the create form posted twice with one request identifier and name creates one list, and with another name is refused with status 409 and the name kept", async (t) => {
+  const home = await listsHousehold(t);
+  const { path, fields } = await home.open(lists);
+
+  const first = await home.post(path, withFields(fields, { name: "Packing" }), home.wall);
+  const second = await home.post(path, withFields(fields, { name: "Packing" }), home.wall);
+  const other = await home.post(path, withFields(fields, { name: "Holiday" }), home.wall);
+
+  assert.equal(first.status, 303);
+  assert.equal(second.status, 303);
+  assert.equal(second.headers.get("location"), first.headers.get("location"));
+  assert.equal(other.status, 409);
+  const page = await other.text();
+  assert.equal(fieldValue(page, "name"), "Holiday");
+  assert.equal(errorOf(page), "This form already created a different list. Review the name before creating it again.");
+  assert.notEqual(postedBy(page).fields.find(([name]) => name === "requestId")?.[1], fields.find(([name]) => name === "requestId")?.[1]);
+  assert.deepEqual(listsShown(await home.index()).map(({ name }) => name), ["Packing"]);
+});
+
+test("an item posted to a list is added after every item there, and the list page it redirects to has an empty add field", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+
+  for (const text of ["Milk", "Bread", "  Eggs  "]) {
+    const added = await home.addItem(address, text);
+    assert.equal(added.status, 303, text);
+    assert.equal(added.headers.get("location"), address, text);
+  }
+
+  const page = await (await home.send(address, home.wall)).text();
+  assert.deepEqual(itemsShown(page), ["Milk", "Bread", "Eggs"]);
+  assert.equal(fieldValue(page, "text"), "");
+  assert.match(page, /3 unchecked items/);
+  assert.deepEqual(listsShown(await home.index()), [{ name: "Groceries", count: "3 unchecked items" }]);
+});
+
+test("an item that is empty after trimming or longer than 200 characters is refused with status 400, the text kept, and nothing added", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const longest = "m".repeat(199) + "ü";
+
+  for (const typed of [" \t ", longest + "!"]) {
+    const refused = await home.addItem(address, typed);
+    const page = await refused.text();
+    assert.equal(refused.status, 400, typed);
+    assert.equal(fieldValue(page, "text"), typed, typed);
+    assert.equal(errorOf(page), "Enter an item of 1 to 200 characters.", typed);
+    assert.deepEqual(itemsShown(page), []);
+  }
+  assert.deepEqual(itemsShown(await (await home.send(address, home.wall)).text()), []);
+  assert.equal((await home.addItem(address, longest)).status, 303);
+});
+
+test("the add form posted twice with one request identifier and text adds one item, and with another text is refused with status 409 and the text kept", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const { path, fields } = await home.open(address);
+
+  const first = await home.post(path, withFields(fields, { text: "Milk" }), home.wall);
+  const second = await home.post(path, withFields(fields, { text: "Milk" }), home.wall);
+  const other = await home.post(path, withFields(fields, { text: "Cheese" }), home.wall);
+
+  assert.equal(first.status, 303);
+  assert.equal(second.status, 303);
+  assert.equal(second.headers.get("location"), address);
+  assert.equal(other.status, 409);
+  const page = await other.text();
+  assert.equal(fieldValue(page, "text"), "Cheese");
+  assert.equal(errorOf(page), "This form already added a different item. Review the text before adding it again.");
+  assert.deepEqual(itemsShown(await (await home.send(address, home.wall)).text()), ["Milk"]);
+});
+
+test("the 101st list and the 501st item of a list are refused with status 400 and a message naming the limit", async (t) => {
+  const home = await listsHousehold(t);
+  let address = "";
+  for (let count = 1; count <= 100; count += 1) address = await home.listAddress(`List ${count}`);
+  for (let count = 1; count <= 500; count += 1) assert.equal((await home.addItem(address, `Item ${count}`)).status, 303);
+
+  const list = await home.createList("List 101");
+  const item = await home.addItem(address, "Item 501");
+
+  assert.equal(list.status, 400);
+  const listPage = await list.text();
+  assert.equal(errorOf(listPage), "The household has the largest number of lists, 100, so no other list can be created.");
+  assert.equal(fieldValue(listPage, "name"), "List 101");
+  assert.equal(item.status, 400);
+  const itemPage = await item.text();
+  assert.equal(errorOf(itemPage), "This list has the largest number of items, 500, so no other item can be added.");
+  assert.equal(fieldValue(itemPage, "text"), "Item 501");
+  assert.equal(listsShown(await home.index()).length, 100);
+  assert.equal(itemsShown(await (await home.send(address, home.wall)).text()).length, 500);
+});
+
+test("every lists address answers a wall display that is not paired, one whose pairing was revoked, and a household that is not claimed, as the calendar's addresses do", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const create = await home.open(lists);
+  const add = await home.open(address);
+  const requests = () => [
+    home.send(lists, home.wall), home.send(address, home.wall),
+    home.post(create.path, withFields(create.fields, { name: "Packing" }), home.wall),
+    home.post(add.path, withFields(add.fields, { text: "Milk" }), home.wall),
+  ];
+  const calendar = () => home.send("/wall/calendar", home.wall);
+  const answer = async (response: Response | Promise<Response>) => {
+    const sent = await response;
+    const page = await sent.text();
+    return { status: sent.status, location: sent.headers.get("location"), clears: page.includes("data-clear-calendar-snapshot"), groceries: page.includes("Groceries") };
+  };
+
+  // Without a wall display's credential at all.
+  for (const [path, fields] of [[lists, undefined], [address, undefined], [create.path, create.fields], [add.path, add.fields]] as const) {
+    const sent = await answer(fields ? home.post(path, fields) : home.send(path));
+    assert.deepEqual(sent, { ...await answer(home.send("/wall/calendar")), groceries: false }, path);
+  }
+  // A paired display whose pairing is revoked between rendering a form and posting it.
+  assert.equal((await home.post("/admin/displays/revoke", { displayId: "1" }, home.admin)).status, 303);
+  const revokedCalendar = await answer(calendar());
+  assert.deepEqual(revokedCalendar, { status: 303, location: "/wall", clears: false, groceries: false });
+  const [index, page, created, added] = await Promise.all(requests().map(answer));
+  assert.deepEqual(index, revokedCalendar);
+  assert.deepEqual(page, revokedCalendar);
+  for (const refused of [created, added]) assert.deepEqual(refused, { status: 403, location: null, clears: true, groceries: false });
+  assert.deepEqual(listsShown(await home.index()), []);
+});
+
+test("a household that is not claimed answers every lists address as it answers the calendar", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
+  const app = openAdministration({ directory, origin, passwordCost: 1024 });
+  t.after(() => {
+    app.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const answer = async (request: Request) => {
+    const sent = await app.handle(request);
+    return { status: sent.status, clears: (await sent.text()).includes("data-clear-calendar-snapshot") };
+  };
+  const calendar = await answer(new Request(origin + "/wall/calendar"));
+
+  assert.deepEqual(calendar, { status: 403, clears: true });
+  for (const path of [lists, "/wall/lists/view?list=00000000-0000-4000-8000-000000000000"]) {
+    assert.deepEqual(await answer(new Request(origin + path)), calendar, path);
+  }
+  for (const [path, fields] of [[lists, { requestId: "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", name: "Groceries" }],
+    ["/wall/lists/items", { list: "00000000-0000-4000-8000-000000000000", requestId: "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", text: "Milk" }]] as const) {
+    assert.deepEqual(await answer(new Request(origin + path, { method: "POST", headers: { Origin: origin }, body: new URLSearchParams(fields) })), calendar, path);
+  }
+});
+
+test("a list page or an item posted to a list that does not exist is answered with status 404 and a link back to Lists", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const { path, fields } = await home.open(address);
+
+  for (const response of [
+    await home.send("/wall/lists/view?list=00000000-0000-4000-8000-000000000000", home.wall),
+    await home.send("/wall/lists/view", home.wall),
+    await home.post(path, withFields(fields, { list: "00000000-0000-4000-8000-000000000000", text: "Milk" }), home.wall),
+  ]) {
+    assert.equal(response.status, 404);
+    const page = await response.text();
+    assert.deepEqual(linksOf(page), [{ name: "Return to Lists", href: "/wall/lists" }]);
+    assert.doesNotMatch(page, /Groceries/);
+  }
+  assert.deepEqual(itemsShown(await (await home.send(address, home.wall)).text()), []);
+});
+
+test("a list or an item posted while writes are paused is refused with status 503, the draft kept, and nothing stored", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+
+  const list = await home.createList("Packing");
+  const item = await home.addItem(address, "Milk");
+
+  assert.equal(list.status, 503);
+  assert.equal(fieldValue(await list.text(), "name"), "Packing");
+  assert.equal(item.status, 503);
+  assert.equal(fieldValue(await item.text(), "text"), "Milk");
+  rmSync(join(home.directory, updateHoldFile));
+  assert.deepEqual(listsShown(await home.index()), [{ name: "Groceries", count: "0 unchecked items" }]);
+});
+
+test("after the store is closed and opened again, the index and a list page are rendered as before", async (t) => {
+  const home = await listsHousehold(t);
+  const groceries = await home.listAddress("Groceries");
+  await home.listAddress("Packing");
+  for (const text of ["Milk", "Bread", "Eggs"]) await home.addItem(groceries, text);
+  const comparable = (page: string) => page.replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"');
+  const before = { index: comparable(await home.index()), list: comparable(await (await home.send(groceries, home.wall)).text()) };
+
+  home.restart();
+
+  assert.equal(comparable(await home.index()), before.index);
+  assert.equal(comparable(await (await home.send(groceries, home.wall)).text()), before.list);
+  assert.deepEqual(itemsShown(before.list), ["Milk", "Bread", "Eggs"]);
+});
+
+test("a database at the schema version before shared lists is brought forward at start and then shows an empty index", async (t) => {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-10"));
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  const response = await app.handle(new Request(origin + lists, { headers: { Cookie: recordedWall } }));
+
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /The household has no lists yet\./);
+});
+
+test("the recorded database at the schema version of shared lists serves its lists, their unchecked counts and their items in order", async (t) => {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-11"));
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+  const send = async (path: string) => (await app.handle(new Request(origin + path, { headers: { Cookie: recordedWall } }))).text();
+
+  const index = await send(lists);
+
+  assert.deepEqual(listsShown(index), [{ name: "Groceries", count: "2 unchecked items" }, { name: "Packing", count: "0 unchecked items" }]);
+  const groceries = index.match(/<a href="([^"]+)"><span class="list-name">Groceries</)?.[1] ?? "";
+  assert.deepEqual(itemsShown(await send(groceries)), ["Milk", "Bread"]);
+});
+
+test("the month view links to Lists in its navigation bar, and the lists pages are main screens on which Lists is the current destination", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+
+  assert.equal(bar(await (await home.send("/wall/calendar", home.wall)).text()),
+    '<a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/lists">Lists</a>');
+  for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
+    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a>');
+  }
+});
+
+test("no lists page has a style element or a style attribute, and each is served with the policy of the wall display's other pages", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  await home.addItem(address, "Milk");
+  const policy = (await home.send("/wall/calendar", home.wall)).headers.get("content-security-policy");
+  assert.ok(policy);
+
+  for (const response of [
+    await home.send(lists, home.wall), await home.send(address, home.wall),
+    await home.createList(""), await home.addItem(address, ""),
+    await home.send("/wall/lists/view?list=00000000-0000-4000-8000-000000000000", home.wall),
+  ]) {
+    const page = await response.text();
+    assert.doesNotMatch(page, /<style|\sstyle=/i);
+    assert.match(page, /<link rel="stylesheet" href="\/styles.css">/);
+    assert.equal(response.headers.get("content-security-policy"), policy);
+  }
+});
