@@ -1,4 +1,4 @@
-import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage, escapeHtml } from "./admin-view.ts";
 import {
   changeScopes, wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl,
   wallScriptPath,
@@ -9,7 +9,7 @@ import {
   eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, noSuchStartOrEnd, recurrenceRuleText,
   weekdayNames, type OccurrenceTiming, type RecurrenceFields, type UnmatchedReason,
 } from "./event-timing.ts";
-import { administratorPasswordLength, householdTimezones } from "./household.ts";
+import { householdTimezones } from "./household.ts";
 import { revealedWithoutScripts } from "./page-shell.ts";
 import type { NativeEvent, NativeRecurrenceException, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
 
@@ -243,8 +243,7 @@ function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: { 
  * wall display's setup turns that off (README, "Pair a wall display").
  */
 function passwordField(authorizes: string) {
-  return `<label>Administrator password<input type="password" name="${seriesFormFields.password}" required maxlength="${administratorPasswordLength.max}" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="password-help"></label>
-      <div id="password-help" class="help">The password authorizes ${authorizes} only. It does not sign this wall display in.</div>`;
+  return administratorPasswordField(seriesFormFields.password, authorizes);
 }
 
 function mutationError(error?: string) {

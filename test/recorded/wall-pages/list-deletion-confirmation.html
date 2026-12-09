@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delete list · OpenSkyframe</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/wall/client.js" defer></script>
+</head>
+<body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Delete list</h1>
+    
+    <p>Delete Groceries &amp; &quot;essentials&quot;? This removes the list and its 3 items. None of them can be restored.</p>
+    <form method="post" action="/wall/lists/delete">
+      <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
+      <input type="hidden" name="revision" value="random">
+      <label>Administrator password<input type="password" name="password" required maxlength="256" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="password-help"></label>
+      <div id="password-help" class="help">The password authorizes this deletion only. It does not sign this wall display in.</div>
+      <button type="submit">Delete list</button>
+      <a class="cancel" href="/wall/lists/view?list=6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">Cancel</a>
+    </form></section></main></body>
+</html>

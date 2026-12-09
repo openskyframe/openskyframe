@@ -1,14 +1,16 @@
 // The lists pages of the wall display: the index of the household's shared lists, where a list is created, a list's
 // page, where items are added, checked off, unchecked, moved and removed, the forms that rename a list and edit an
-// item, and the confirmation that removes the checked items. The index and a list's page are main screens of the
-// wall frame with the navigation bar, and the forms and the confirmation are sheets;
+// item, the confirmation that removes the checked items, and the one that deletes the list with the administrator
+// password. The index and a list's page are main screens of the wall frame with the navigation bar, and the forms
+// and the confirmations are sheets;
 // all are drawn with the one stylesheet and no style of their own, and every form is sent by the browser and works
 // without scripts.
 import { createHash } from "node:crypto";
-import { adminPage, errorMessage } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage } from "./admin-view.ts";
 import {
   wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
-  wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl,
+  wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl, wallListDeletePath,
+  wallListDeleteUrl,
   wallListsPath, wallListUrl, wallScriptPath,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -208,6 +210,7 @@ export function listPage(
       ${contentPart("heading", parts.heading)}
       <nav aria-label="List navigation">
         <a href="${escapeHtml(wallListRenameUrl(list.id))}">Rename list</a>
+        <a href="${escapeHtml(wallListDeleteUrl(list.id))}">Delete list</a>
         <a href="${wallListsPath}">All lists</a>
       </nav>
     </header>
@@ -304,6 +307,50 @@ export function removeCheckedPage(list: SharedList) {
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
       <button type="submit">Remove ${count}</button>
+      <a class="cancel" href="${escapeHtml(wallListUrl(list.id))}">Cancel</a>
+    </form>`, wallScriptPath);
+}
+
+/** What the confirmation that deletes a list says when the list changed after it was drawn. */
+export const staleListDeletionMessage = "Another wall display changed this list. Review it before confirming deletion.";
+
+/**
+ * Why the administrator password posted with a list deletion did not authorize it, as the lists pages word it: the
+ * password was wrong, a refusal period of this wall display is running with so many minutes left, or another
+ * password was being checked.
+ */
+export type ListDeletionRefusal = { reason: "wrong" } | { reason: "refusal-period"; minutes: number } | { reason: "busy" };
+
+export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
+  switch (refusal.reason) {
+    case "wrong": return "The administrator password is incorrect. Nothing was deleted.";
+    case "refusal-period": {
+      const { minutes } = refusal;
+      return `Too many wrong passwords were entered at this wall display. Nothing was deleted. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+    }
+    case "busy": return "Another password is being checked. Nothing was deleted. Try again.";
+  }
+}
+
+/**
+ * The confirmation that deletes an entire list: it names the list, says how many items go with it, holds the list's
+ * revision, so that a confirmation drawn before the list changed deletes nothing, and asks for the administrator
+ * password, which authorizes this one deletion and signs nothing in. Cancel returns to the list.
+ */
+export function deleteListPage(list: SharedList, { error }: { error?: string } = {}) {
+  const count = list.unchecked.length + list.checked.length;
+  const name = escapeHtml(list.name);
+  const removes = count
+    ? `Delete ${name}? This removes the list and its ${count} ${count === 1 ? "item" : "items"}. None of them can be restored.`
+    : `Delete ${name}? The list has no items. It cannot be restored.`;
+  return adminPage("Delete list", `
+    ${errorMessage(error)}
+    <p>${removes}</p>
+    <form method="post" action="${wallListDeletePath}">
+      <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
+      <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
+      ${administratorPasswordField(listFormFields.password, "this deletion")}
+      <button type="submit">Delete list</button>
       <a class="cancel" href="${escapeHtml(wallListUrl(list.id))}">Cancel</a>
     </form>`, wallScriptPath);
 }

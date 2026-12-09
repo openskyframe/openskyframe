@@ -12,7 +12,7 @@ import {
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath, listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
-  wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListsReplyPath, contentParameter,
+  wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
 } from "./browser/wall-addresses.ts";
 import type { ListsReply } from "./browser/lists-reply.ts";
 import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -63,7 +63,7 @@ import {
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
   currentItemContent, currentNameContent, editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listContent, listPage,
-  listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, missingItemPage, missingListPage, removeCheckedPage,
+  listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
   renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft,
 } from "./lists-view.ts";
 import type { SharedList } from "./shared-lists.ts";
@@ -71,7 +71,7 @@ import type { WallFrame } from "./wall-frame.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
-  wallListsPath, wallListPath, wallListRenamePath, wallListItemEditPath, wallListRemoveCheckedPath,
+  wallListsPath, wallListPath, wallListRenamePath, wallListItemEditPath, wallListRemoveCheckedPath, wallListDeletePath,
 ], [
   // The one-press controls of a list's page and the confirmation that removes the checked items: pressed as the
   // server is lost, each lands on the disconnected calendar, and nothing is queued or sent again.
@@ -627,48 +627,40 @@ export function openAdministration({
   }
 
   /**
-   * Whether the administrator password posted with a series edit or a series deletion authorizes that one action
-   * at this wall display, and when it does not, what the display is told and the status it is told with. Nothing
-   * is kept of an authorization: no session is created, and the next action needs the password again.
+   * Whether the administrator password posted with an action at a wall display that needs it authorizes that one
+   * action: a series edit, a series deletion or a list deletion. When it does not, it says why, and the caller says
+   * what the display is told and with what status. Nothing is kept of an authorization: no session is created, and
+   * the next action needs the password again.
    *
-   * Wrong passwords are counted for each wall display, so failures at a wall display never reach the sign-in page.
-   * The fifth consecutive one starts a refusal period, and each one after it the next, longer period. During a
-   * period the password is not checked at all, and a refused post neither counts nor extends the period: it is told
-   * how many seconds of the period are left. An empty password and one of a length no administrator password has
-   * count as wrong. A correct one clears the count.
+   * Wrong passwords are counted for each wall display, one count for every such action there, so that switching
+   * action does not sidestep the limit, and failures at a wall display never reach the sign-in page. The fifth
+   * consecutive one starts a refusal period, and each one after it the next, longer period. During a period the
+   * password is not checked at all, and a refused post neither counts nor extends the period: it is told how much
+   * of the period is left. An empty password and one of a length no administrator password has count as wrong. A
+   * correct one clears the count.
    *
    * The check waits its turn when another password is being checked: for at most ten seconds, one check for each
    * wall display and four in all. A wall display in its refusal period is refused before that, so it never waits and
    * never costs a check, and one whose period began while its check waited is refused when its turn comes. A check
    * that cannot wait, or waits out the limit, is told to try again shortly: nothing was checked, so nothing is counted.
    */
-  async function authorizeSeriesChange(display: string, password: string) {
+  async function authorizeAtWallDisplay(display: string, password: string) {
     const refusedInPeriod = () => {
       const remaining = wrongPasswords.refusalPeriodLeft(display);
-      if (remaining <= 0) return undefined;
-      const minutes = Math.ceil(remaining / 60_000);
-      return {
-        refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
-        status: 429,
-        headers: retryAfter(Math.ceil(remaining / 1000)),
-      } as const;
+      return remaining > 0 ? { reason: "refusal-period", remaining } as const : undefined;
     };
     // The count is read when the password has been found wrong, after its check and whatever wait came before it:
     // another wrong password at this wall display may have been counted meanwhile, and both count.
     const countWrongPassword = () => {
       wrongPasswords.countWrongPassword(display);
-      return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401, headers: {} } as const;
+      return { reason: "wrong" } as const;
     };
     const refused = refusedInPeriod();
     if (refused) return refused;
     const administrator = checkableAgainst(password);
     if (!administrator) return countWrongPassword();
-    if (!await passwordTurn.takeOrWait(display)) {
-      // Nothing was checked, so nothing is counted.
-      return {
-        refusal: "Another password is being checked. Nothing was changed. Try again.", status: 503, headers: retryAfter(busyRetrySeconds),
-      } as const;
-    }
+    // Nothing was checked, so nothing is counted.
+    if (!await passwordTurn.takeOrWait(display)) return { reason: "busy" } as const;
     try {
       const refusedSince = refusedInPeriod();
       if (refusedSince) return refusedSince;
@@ -679,6 +671,33 @@ export function openAdministration({
       return "authorized" as const;
     } finally {
       passwordTurn.pass();
+    }
+  }
+
+  /** The status, and the wait in whole seconds, that a password refused at a wall display is answered with. */
+  function wallPasswordRefusal(refused: Exclude<Awaited<ReturnType<typeof authorizeAtWallDisplay>>, "authorized">) {
+    switch (refused.reason) {
+      case "wrong": return { status: 401, headers: {} } as const;
+      case "refusal-period": return { status: 429, headers: retryAfter(Math.ceil(refused.remaining / 1000)) } as const;
+      case "busy": return { status: 503, headers: retryAfter(busyRetrySeconds) } as const;
+    }
+  }
+
+  /** Whether the administrator password posted with a series edit or a series deletion authorizes it, and if not, what the display is told. */
+  async function authorizeSeriesChange(display: string, password: string) {
+    const authorized = await authorizeAtWallDisplay(display, password);
+    if (authorized === "authorized") return authorized;
+    const { status, headers } = wallPasswordRefusal(authorized);
+    switch (authorized.reason) {
+      case "wrong": return { refusal: "The administrator password is incorrect. Nothing was changed.", status, headers };
+      case "refusal-period": {
+        const minutes = Math.ceil(authorized.remaining / 60_000);
+        return {
+          refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+          status, headers,
+        };
+      }
+      case "busy": return { refusal: "Another password is being checked. Nothing was changed. Try again.", status, headers };
     }
   }
 
@@ -1207,7 +1226,8 @@ export function openAdministration({
     const editing = renaming || path === wallListItemEditPath;
     const movingOrRemoving = path === wallListItemMoveUpPath || path === wallListItemMoveDownPath || path === wallListItemRemovePath
       || path === wallListRemoveCheckedPath;
-    const aboutOneList = path === wallListPath || path === wallListItemsPath || marking || editing || movingOrRemoving
+    const deleting = path === wallListDeletePath;
+    const aboutOneList = path === wallListPath || path === wallListItemsPath || marking || editing || movingOrRemoving || deleting
       || (replying && url.searchParams.has(listParameter));
     const listId = !aboutOneList ? undefined : (form ? form.get(listFormFields.list) : url.searchParams.get(listParameter)) ?? "";
     // A rename or item form the wall display's script sends, or its request for the list or item as it is now.
@@ -1227,6 +1247,7 @@ export function openAdministration({
     if (aboutOneList && !list) return sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingListPage(), 404);
     if (editing && list) return editListOrItem(form, url, display, list, renaming, sentByScript);
     if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation);
+    if (deleting && list) return deleteList(form, display, list);
     const page = (draft: ListDraft, error?: string) =>
       list ? listPage(list, navigation, { draft, error }) : listsIndexPage(lists, navigation, { draft, error });
     if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
@@ -1363,6 +1384,42 @@ export function openAdministration({
     }
   }
 
+  /**
+   * The confirmation that deletes an entire list, and its post. The answers come in the order: a revision that is not
+   * the list's, writes paused, the administrator password, and the deletion, so that a password is checked and
+   * counted only on a post that would delete. A refused post is answered with the confirmation, the password field
+   * empty; one refused because the list changed shows the list as it is now.
+   */
+  async function deleteList(form: URLSearchParams | undefined, display: string, list: SharedList) {
+    if (!form) return wallHtml(deleteListPage(list));
+    const revision = form.get(listFormFields.revision) ?? "";
+    const stale = (current: SharedList) => wallHtml(deleteListPage(current, { error: staleListDeletionMessage }), 409);
+    if (revision !== list.revision) return stale(list);
+    // Nothing would be stored, so the password is neither checked nor counted.
+    const paused = refusedWhilePaused({ wall: true, page: (error) => deleteListPage(list, { error }) });
+    if (paused) return paused;
+    const authorized = await authorizeAtWallDisplay(display, form.get(listFormFields.password) ?? "");
+    if (authorized !== "authorized") {
+      const { status, headers } = wallPasswordRefusal(authorized);
+      const refusal = authorized.reason === "refusal-period"
+        ? { reason: authorized.reason, minutes: Math.ceil(authorized.remaining / 60_000) }
+        : authorized;
+      return wallHtml(deleteListPage(list, { error: listDeletionRefusalMessage(refusal) }), status, headers);
+    }
+    const result = store.deleteWallList(display, list.id, revision);
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "missing": return wallHtml(missingListPage(), 404);
+      case "stale": {
+        // The list changed while the password was checked: it is read again to be shown as it is now.
+        const current = store.readWallLists(display, list.id);
+        if (!current) return displayAccessRequired();
+        return current.list ? stale(current.list) : wallHtml(missingListPage(), 404);
+      }
+      case "deleted": return redirect(wallListsPath);
+    }
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -1395,10 +1452,11 @@ export function openAdministration({
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
     const aboutLists = (request.method === "GET" && (path === wallListsPath || path === wallListPath || path === wallListsReplyPath
-        || path === wallListRenamePath || path === wallListItemEditPath || path === wallListRemoveCheckedPath))
+        || path === wallListRenamePath || path === wallListItemEditPath || path === wallListRemoveCheckedPath || path === wallListDeletePath))
       || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath
         || path === wallListItemCheckPath || path === wallListItemUncheckPath || path === wallListRenamePath || path === wallListItemEditPath
-        || path === wallListItemMoveUpPath || path === wallListItemMoveDownPath || path === wallListItemRemovePath || path === wallListRemoveCheckedPath));
+        || path === wallListItemMoveUpPath || path === wallListItemMoveDownPath || path === wallListItemRemovePath || path === wallListRemoveCheckedPath
+        || path === wallListDeletePath));
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
