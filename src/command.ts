@@ -617,7 +617,7 @@ export const commandNames: readonly string[] = Object.keys(commands);
  * supported range it refuses before anything else, whatever was asked.
  */
 export async function runCommand(args: readonly string[], options: CommandOptions): Promise<CommandResult> {
-  const refusal = options.nodeVersion === undefined ? undefined : nodeVersionRefusal(options.nodeVersion, options.version);
+  const refusal = nodeVersionRefusal(options.nodeVersion, options.version);
   if (refusal) return { status: 1, output: refusal };
   const [name, ...rest] = args;
   const command = name === undefined ? undefined : Object.hasOwn(commands, name) ? commands[name] : undefined;

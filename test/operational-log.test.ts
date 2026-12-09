@@ -199,15 +199,18 @@ async function serverStoppedOnceAvailable(t: TestContext) {
 
 // The entry point checks the Node running it, which refuses to start the server outside the supported range: on such
 // a Node, as in CI's job on the current Node release line, there is no server to start.
-const entryPointRuns = { skip: nodeVersionRefusal(process.versions.node) };
+const skippedWhereNodeIsUnsupported = { skip: nodeVersionRefusal(process.versions.node) };
 
-test("the server started from its entry point prints its version as it says where it is available", entryPointRuns, async (t) => {
+test("the server started from its entry point prints its version as its first line, before the household database is migrated, and again as it says where it is available", skippedWhereNodeIsUnsupported, async (t) => {
   const { output, port } = await serverStoppedOnceAvailable(t);
+  const lines = output.split("\n");
 
+  assert.equal(lines[0], "OpenSkyframe 0.1.0-dev is starting.");
+  assert.match(lines[1] ?? "", /^\S+ step=migration outcome=applied number=1 /);
   assert.match(output, new RegExp(`^OpenSkyframe 0\\.1\\.0-dev is available at https://127\\.0\\.0\\.1:${port}/$`, "m"));
 });
 
-test("the server started from its entry point on an unclaimed household writes the one-time setup code to standard error, and no line of the operational log on standard output holds it", entryPointRuns, async (t) => {
+test("the server started from its entry point on an unclaimed household writes the one-time setup code to standard error, and no line of the operational log on standard output holds it", skippedWhereNodeIsUnsupported, async (t) => {
   const { output, errors } = await serverStoppedOnceAvailable(t);
 
   const setupCode = errors.match(/^One-time administrator setup code: (\S+)$/m)?.[1];
@@ -217,7 +220,7 @@ test("the server started from its entry point on an unclaimed household writes t
   assert.doesNotMatch(output, /setup code/i);
 });
 
-test("the server started from its entry point and sent SIGTERM as soon as it says it is available stops: it writes the stop line and exits zero", entryPointRuns, async (t) => {
+test("the server started from its entry point and sent SIGTERM as soon as it says it is available stops: it writes the stop line and exits zero", skippedWhereNodeIsUnsupported, async (t) => {
   const { output, code, signal } = await serverStoppedOnceAvailable(t);
 
   assert.deepEqual({ code, signal }, { code: 0, signal: null }, "Expected the server to stop, not to be ended by the signal");

@@ -1,13 +1,13 @@
 // The supported Node runtime: the range the server and every command check the running version against, and the one
 // exact version a supported installation runs, recorded in .node-version.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { nodeVersionRefusal, supportedNodeRange } from "../src/node-runtime.ts";
-import { operationalLog } from "../src/operational-log.ts";
-import { startAdministrationServer } from "../src/server.ts";
 import { serverCertificates } from "./update-household.ts";
 
 const manifest: { engines: { node: string } } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -30,35 +30,81 @@ test("a Node version inside the supported range is accepted", () => {
   }
 });
 
-/** Starts the server on a Node version, with its log captured, on a data directory that is not there yet. */
-async function startedOn(t: TestContext, nodeVersion: string) {
+test("with no Node version to check, as when a test drives an entry point's function without one, nothing is refused", () => {
+  assert.equal(nodeVersionRefusal(undefined), undefined);
+});
+
+/** A data directory's path that is not there yet, removed when the test ends. */
+function absentDataDirectory(t: TestContext) {
   const scratch = mkdtempSync(join(tmpdir(), "openskyframe-node-runtime-"));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
-  const directory = join(scratch, "household");
-  const lines: string[] = [];
-  const started = startAdministrationServer({
-    nodeVersion, directory, host: "127.0.0.1", port: 0, ...serverCertificates(), log: operationalLog((line) => lines.push(line)),
-  });
-  return { directory, lines, started };
+  return join(scratch, "household");
 }
 
-test("starting the server on a Node version outside the supported range is refused before the household's data is opened", async (t) => {
-  for (const nodeVersion of ["22.17.1", "26.13.1"]) {
-    const { directory, lines, started } = await startedOn(t, nodeVersion);
+/**
+ * Runs an entry point of `src/` as a program, as a service manager does, with the settings given and nothing else.
+ * Given a Node version, the program sees that version as the one running it: a module loaded before it replaces the
+ * version Node reports, which stands in for running it on that Node.
+ */
+function runAsProgram(entryPoint: string, args: string[], environment: Record<string, string>, nodeVersion?: string) {
+  const injected = nodeVersion === undefined ? [] : [
+    `--import=data:text/javascript,Object.defineProperty(process.versions,"node",{value:${JSON.stringify(nodeVersion)}})`,
+  ];
+  const { status, stdout, stderr } = spawnSync(process.execPath, [
+    ...injected, fileURLToPath(new URL(`../src/${entryPoint}`, import.meta.url)), ...args,
+  ], { env: { PATH: process.env.PATH, ...environment }, encoding: "utf8", timeout: 20_000, input: "" });
+  // Node warns on standard error when the server's modules strip browser source; that warning is Node's, not ours.
+  const errors = stderr.split("\n").filter((line) => line !== "" && !/ExperimentalWarning|--trace-warnings/.test(line));
+  return { status, output: stdout.split("\n").filter((line) => line !== ""), errors };
+}
 
-    await assert.rejects(started, { message: `OpenSkyframe 0.1.0-dev cannot run on Node ${nodeVersion}: it runs on Node >=22.18.0 <25.` });
-    assert.equal(existsSync(directory), false, "The data directory was made");
-    assert.deepEqual(lines, []);
+const refusedOn = (nodeVersion: string) => `OpenSkyframe 0.1.0-dev cannot run on Node ${nodeVersion}: it runs on Node >=22.18.0 <25.`;
+
+test("the server's entry point started as a program on a Node version outside the supported range exits with status 1 and the refusal, before it reads its settings or opens the household's data", (t) => {
+  const directory = absentDataDirectory(t);
+  const { certPath, keyPath } = serverCertificates();
+  const settings = {
+    "with no TLS settings": { OPENSKYFRAME_DATA_DIR: directory },
+    "with every setting": {
+      OPENSKYFRAME_DATA_DIR: directory, OPENSKYFRAME_HOST: "127.0.0.1", OPENSKYFRAME_PORT: "0",
+      OPENSKYFRAME_TLS_CERT: certPath, OPENSKYFRAME_TLS_KEY: keyPath,
+    },
+  };
+
+  for (const nodeVersion of ["22.17.1", "25.0.0", "26.13.1"]) {
+    for (const [name, environment] of Object.entries(settings)) {
+      const started = runAsProgram("server.ts", [], environment, nodeVersion);
+
+      assert.deepEqual(started, { status: 1, output: [], errors: [refusedOn(nodeVersion)] }, `On Node ${nodeVersion} ${name}`);
+      assert.equal(existsSync(directory), false, `On Node ${nodeVersion} ${name} the data directory was made`);
+    }
   }
 });
 
-test("starting the server on a Node version inside the supported range opens the household's data", async (t) => {
-  const { directory, lines, started } = await startedOn(t, "24.23.0");
-  const running = await started;
-  t.after(() => running.close());
+test("the command entry point run as a program on a Node version outside the supported range exits with status 1 and the refusal", (t) => {
+  const directory = absentDataDirectory(t);
 
-  assert.equal(existsSync(directory), true);
-  assert.match(lines.join("\n"), /step=start outcome=started version=0\.1\.0-dev /);
+  for (const nodeVersion of ["22.17.1", "26.13.1"]) {
+    for (const args of [["diagnostics"], ["prepare-update"], []]) {
+      const run = runAsProgram("command.ts", args, { OPENSKYFRAME_DATA_DIR: directory }, nodeVersion);
+
+      assert.deepEqual(run, { status: 1, output: [], errors: [refusedOn(nodeVersion)] }, `${args.join(" ")} on Node ${nodeVersion}`);
+    }
+  }
+  assert.equal(existsSync(directory), false);
+});
+
+// On a Node outside the supported range, as in CI's job on the current Node release line, the server refuses to start.
+const skippedWhereNodeIsUnsupported = { skip: nodeVersionRefusal(process.versions.node) };
+
+test("the server's entry point prints its version as its first line, so a start that fails still shows it", skippedWhereNodeIsUnsupported, (t) => {
+  const started = runAsProgram("server.ts", [], { OPENSKYFRAME_DATA_DIR: absentDataDirectory(t) });
+
+  assert.deepEqual(started, {
+    status: 1,
+    output: ["OpenSkyframe 0.1.0-dev is starting."],
+    errors: ["Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY and use a valid OPENSKYFRAME_PORT."],
+  });
 });
 
 test("the package manifest's supported range is the one the runtime check holds", () => {
@@ -75,8 +121,12 @@ test("the README states the supported runtime and the range, and that Node 22.18
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   const readme = read("../README.md");
 
-  assert.match(readme, /The supported runtime is the one Node\.js 24 version pinned in \[`\.node-version`\]/);
+  assert.match(readme, /The supported runtime is the one Node\.js 24 version pinned in \[`\.node-version`\]\(\.node-version\), which the runtime image and the native server package carry\./);
   assert.match(readme, /Node\.js 22\.18 or later is a development configuration/);
+  assert.match(readme, /A Node\.js too old to load the server's TypeScript sources fails in Node's own module loader before the check runs/);
+  const decision = read("../docs/adr/0016-supported-node-versions-are-pinned-and-bounded.md");
+  assert.match(decision, /the one the runtime image and the native server package carry, so the container-free installation path/);
+  assert.match(decision, /A Node too old to load the TypeScript sources, one without type stripping, fails in Node's own module loader before the check runs/);
   for (const path of ["../README.md", "../docs/adr/0013-browser-source-is-type-stripped-typescript.md", "../docs/adr/0016-supported-node-versions-are-pinned-and-bounded.md"]) {
     assert.deepEqual([...read(path).matchAll(/`(>=[^`]*)`/g)].map((match) => match[1]), [manifest.engines.node], path);
   }

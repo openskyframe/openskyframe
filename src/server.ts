@@ -11,11 +11,6 @@ import { standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 
 interface ServerOptions {
-  /**
-   * The running Node version, checked against the supported range before anything else: `process.versions.node` from
-   * the server's own main. A test brings its own to stand in for an unsupported runtime; without it nothing is checked.
-   */
-  nodeVersion?: string;
   directory: string;
   host: string;
   port: number;
@@ -53,8 +48,6 @@ function reject(response: ServerResponse, status: number, message: string) {
 }
 
 export async function startAdministrationServer(options: ServerOptions) {
-  const refusal = options.nodeVersion === undefined ? undefined : nodeVersionRefusal(options.nodeVersion, options.version);
-  if (refusal) throw new Error(refusal);
   const server = createServer({
     cert: readFileSync(options.certPath),
     key: readFileSync(options.keyPath),
@@ -134,13 +127,18 @@ export async function startAdministrationServer(options: ServerOptions) {
 }
 
 async function main() {
+  // Before anything else: on a Node outside the supported range the server reads no setting and opens no data.
+  const refusal = nodeVersionRefusal(process.versions.node);
+  if (refusal) throw new Error(refusal);
+  // The first line, before the settings are read and the household database is migrated, so a start that fails
+  // still shows which version failed.
+  console.log(`OpenSkyframe ${applicationVersion} is starting.`);
   const { directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination } = readServerSettings(process.env);
   if (!certPath || !keyPath || port === undefined) {
     throw new Error("Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY and use a valid OPENSKYFRAME_PORT.");
   }
   const running = await startAdministrationServer({
-    nodeVersion: process.versions.node, directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination,
-    log: standardOutputLog,
+    directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination, log: standardOutputLog,
   });
   const stop = () => {
     process.removeListener("SIGINT", stop);
