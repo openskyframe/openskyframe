@@ -25,12 +25,26 @@ export const wallListItemsPath = wallListsPath + "/items";
 /** Where one press checks an item off, and where one press unchecks it. */
 export const wallListItemCheckPath = wallListItemsPath + "/check";
 export const wallListItemUncheckPath = wallListItemsPath + "/uncheck";
-/** The query parameter of a list's page that names the list. */
+/** The form that renames a list, which the new name is posted to, and the form that edits an item's text, likewise. */
+export const wallListRenamePath = wallListsPath + "/rename";
+export const wallListItemEditPath = wallListItemsPath + "/edit";
+/** The query parameter of a list's page that names the list, and of an item's form that names the item. */
 export const listParameter = "list";
+export const itemParameter = "item";
 
 /** The page of one shared list. */
 export function wallListUrl(id: string) {
   return wallListPath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+
+/** The form that renames a shared list. */
+export function wallListRenameUrl(id: string) {
+  return wallListRenamePath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+
+/** The form that edits the text of an item of a shared list. */
+export function wallListItemEditUrl(listId: string, itemId: string) {
+  return wallListItemEditPath + "?" + new URLSearchParams({ [listParameter]: listId, [itemParameter]: itemId });
 }
 
 /** The live month view of one month (YYYY-MM). */

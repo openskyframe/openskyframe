@@ -85,6 +85,8 @@ export function prepareSharedLists(database: DatabaseSync) {
     VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM shared_list_items WHERE list_id = ?))
   `);
   const revise = database.prepare("UPDATE shared_lists SET revision = ? WHERE id = ?");
+  const writeName = database.prepare("UPDATE shared_lists SET name = ? WHERE id = ?");
+  const writeText = database.prepare("UPDATE shared_list_items SET text = ? WHERE id = ?");
 
   function inTransaction() {
     if (!database.isTransaction) throw new Error("A shared list is changed inside a transaction.");
@@ -169,6 +171,44 @@ export function prepareSharedLists(database: DatabaseSync) {
       insertItem.run(id, listId, text, listId);
       revise.run(randomUUID(), listId);
       return { status: "added" } as const;
+    },
+    /**
+     * Renames a list from a form that held the revision given. A list that changed since then is stale and nothing
+     * is stored; a name that is the list's already, once normalised, stores nothing and keeps the revision. A list
+     * may take its own name in another case, and no other list's.
+     */
+    rename(listId: string, revision: string, typedName: string) {
+      inTransaction();
+      const list = readList.get(listId);
+      if (!list) return { status: "missing" } as const;
+      if (list.revision !== revision) return { status: "stale" } as const;
+      const name = normalisedListText(typedName);
+      if (!lengthWithin(name, listNameLength)) return { status: "refused", refusal: { reason: "name-length" } } as const;
+      if (name === list.name) return { status: "unchanged" } as const;
+      const taken = lists().find((other) => other.id !== listId && sameName(other.name, name));
+      if (taken) return { status: "refused", refusal: { reason: "name-taken", taken: taken.name } } as const;
+      writeName.run(name, listId);
+      revise.run(randomUUID(), listId);
+      return { status: "renamed" } as const;
+    },
+    /**
+     * Replaces an item's text from a form that held the revision given, leaving its place in the manual order and
+     * its check alone. A list that changed since then is stale and nothing is stored; a text that is the item's
+     * already, once normalised, stores nothing and keeps the revision.
+     */
+    editItem(listId: string, itemId: string, revision: string, typedText: string) {
+      inTransaction();
+      const list = readList.get(listId);
+      if (!list) return { status: "missing" } as const;
+      const item = readItem.get(itemId);
+      if (!item || item.list_id !== listId) return { status: "item-missing" } as const;
+      if (list.revision !== revision) return { status: "stale" } as const;
+      const text = normalisedListText(typedText);
+      if (!lengthWithin(text, itemTextLength)) return { status: "refused", refusal: { reason: "text-length" } } as const;
+      if (text === item.text) return { status: "unchanged" } as const;
+      writeText.run(text, itemId);
+      revise.run(randomUUID(), listId);
+      return { status: "edited" } as const;
     },
     /** Checks an item of a list off at the time given. Checking an item that is checked already stores nothing. */
     check(listId: string, itemId: string, at: number) {

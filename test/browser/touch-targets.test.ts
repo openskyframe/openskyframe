@@ -279,7 +279,7 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 
   // Lists, from the navigation bar: the index with no list, the index with one, and the list's page with an item, then
-  // with an unchecked and a checked one.
+  // with an unchecked and a checked one, and the forms that rename the list and edit an item.
   await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Lists" }).click();
   await wall.getByText("The household has no lists yet.").waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "lists index without lists");
@@ -298,6 +298,16 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("heading", { name: "Checked items", exact: true }).waitFor();
   await wall.getByRole("button", { name: "Uncheck Bread" }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "list page with a checked item");
+  // The forms that rename the list and edit an item, each left by its Cancel.
+  await wall.getByRole("link", { name: "Rename list" }).click();
+  await wall.getByRole("heading", { name: "Rename list" }).waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "rename list form");
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.getByRole("link", { name: "Edit Milk" }).click();
+  await wall.getByRole("heading", { name: "Edit item" }).waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "item form");
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.getByRole("button", { name: "Uncheck Bread" }).waitFor();
   await wall.getByRole("link", { name: "All lists" }).click();
   await wall.getByRole("link", { name: "Groceries 1 unchecked item" }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "lists index");

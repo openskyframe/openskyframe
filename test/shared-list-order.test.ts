@@ -135,3 +135,83 @@ test("checking or unchecking an item outside a transaction is refused", (t) => {
   assert.throws(() => sharedLists.check(list, "A", 2_000), /inside a transaction/);
   assert.throws(() => sharedLists.uncheck(list, "A"), /inside a transaction/);
 });
+
+test("every stored change to a list or to one of its items replaces the list's revision: add, check, uncheck, rename and edit", (t) => {
+  const { sharedLists, inTransaction, steps, revision } = sharedListsFixture(t);
+  const seen = [revision()];
+  const changes: [string, () => { status: string }][] = [
+    ["add", () => steps.add("A")],
+    ["check", () => steps.check("A", 2_000)],
+    ["uncheck", () => steps.uncheck("A")],
+    ["rename", () => inTransaction(() => sharedLists.rename(list, revision() ?? "", "Saturday market"))],
+    ["edit", () => inTransaction(() => sharedLists.editItem(list, "A", revision() ?? "", "2 litres of milk"))],
+  ];
+
+  for (const [change, run] of changes) {
+    assert.notEqual(run().status, "unchanged", change);
+    assert.ok(!seen.includes(revision()), change);
+    seen.push(revision());
+  }
+
+  assert.deepEqual(sharedLists.find(list)?.name, "Saturday market");
+  assert.deepEqual(sharedLists.find(list)?.unchecked, [{ id: "A", text: "2 litres of milk" }]);
+});
+
+test("a rename or an item edit answers a missing list, then a missing item, then a stale revision, then an invalid draft, in that order", (t) => {
+  const { sharedLists, inTransaction, steps, revision } = sharedListsFixture(t);
+  const other = "1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b";
+  inTransaction(() => sharedLists.create(other, "Packing"));
+  inTransaction(() => sharedLists.addItem(other, "Passport", "Passport"));
+  steps.add("A");
+  const current = revision() ?? "";
+  const gone = "00000000-0000-4000-8000-000000000000";
+  const rename = (id: string, at: string, name: string) => inTransaction(() => sharedLists.rename(id, at, name));
+  const edit = (item: string, at: string, text: string, id = list) => inTransaction(() => sharedLists.editItem(id, item, at, text));
+
+  assert.deepEqual(rename(gone, "out-of-date", ""), { status: "missing" });
+  assert.deepEqual(rename(list, "out-of-date", ""), { status: "stale" });
+  assert.deepEqual(rename(list, current, " "), { status: "refused", refusal: { reason: "name-length" } });
+  assert.deepEqual(rename(list, current, "PACKING"), { status: "refused", refusal: { reason: "name-taken", taken: "Packing" } });
+  assert.deepEqual(edit("A", "out-of-date", "", gone), { status: "missing" });
+  assert.deepEqual(edit("Passport", "out-of-date", ""), { status: "item-missing" });
+  assert.deepEqual(edit("A", "out-of-date", ""), { status: "stale" });
+  assert.deepEqual(edit("A", current, "x".repeat(201)), { status: "refused", refusal: { reason: "text-length" } });
+
+  assert.equal(revision(), current);
+  assert.equal(sharedLists.find(list)?.name, "Groceries");
+  assert.deepEqual(sharedLists.find(list)?.unchecked, [{ id: "A", text: "A" }]);
+});
+
+test("a rename or an item edit to what is stored already, once trimmed and on one line, stores nothing and keeps the revision", (t) => {
+  const { sharedLists, inTransaction, steps, revision } = sharedListsFixture(t);
+  steps.add("A");
+  const current = revision() ?? "";
+
+  assert.deepEqual(inTransaction(() => sharedLists.rename(list, current, "  Groceries ")), { status: "unchanged" });
+  assert.deepEqual(inTransaction(() => sharedLists.editItem(list, "A", current, "\tA\n")), { status: "unchanged" });
+
+  assert.equal(revision(), current);
+});
+
+test("a list renamed to its own name in another case is renamed, and an edited item keeps its place and its check", (t) => {
+  const { sharedLists, inTransaction, steps, revision, shown } = sharedListsFixture(t);
+  steps.add("A");
+  steps.add("B");
+  steps.add("C");
+  steps.check("C", 2_000);
+
+  assert.deepEqual(inTransaction(() => sharedLists.rename(list, revision() ?? "", "GROCERIES")), { status: "renamed" });
+  assert.deepEqual(inTransaction(() => sharedLists.editItem(list, "A", revision() ?? "", "A edited")), { status: "edited" });
+  assert.deepEqual(inTransaction(() => sharedLists.editItem(list, "C", revision() ?? "", "C edited")), { status: "edited" });
+
+  assert.equal(sharedLists.find(list)?.name, "GROCERIES");
+  assert.deepEqual(shown(), { unchecked: ["A edited", "B"], checked: ["C edited"] });
+});
+
+test("renaming a list or editing an item outside a transaction is refused", (t) => {
+  const { sharedLists, steps, revision } = sharedListsFixture(t);
+  steps.add("A");
+
+  assert.throws(() => sharedLists.rename(list, revision() ?? "", "Other"), /inside a transaction/);
+  assert.throws(() => sharedLists.editItem(list, "A", revision() ?? "", "B"), /inside a transaction/);
+});

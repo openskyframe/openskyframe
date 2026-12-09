@@ -128,6 +128,14 @@ export async function wallRenderings() {
     assert.equal((await post("/wall/lists/items/check", { list: groceries, item: eggs }, wall)).status, 303);
     await page("lists-index", send("/wall/lists", wall));
     await page("list-page", send(`/wall/lists/view?list=${groceries}`, wall));
+    // The forms that rename a list and edit an item, then each after a save from a page that held an older revision.
+    const milk = "3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d";
+    await page("rename-list-form", send(`/wall/lists/rename?list=${groceries}`, wall));
+    await page("item-form", send(`/wall/lists/items/edit?list=${groceries}&item=${milk}`, wall));
+    await page("rename-list-form-after-stale-save",
+      post("/wall/lists/rename", { list: groceries, revision: "out-of-date", name: "Saturday <market>" }, wall), 409);
+    await page("item-form-after-stale-save",
+      post("/wall/lists/items/edit", { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" }, wall), 409);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

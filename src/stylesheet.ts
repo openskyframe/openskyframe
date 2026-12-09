@@ -133,7 +133,10 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .unchecked-count { color: var(--color-text-secondary); font-size: var(--type-label); }
 .list-items li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
   padding: var(--space-8) var(--space-16); font-size: var(--type-event); overflow-wrap: anywhere; }
-/* An item's one-press control, outlined beside its text; a checked item's text is struck through and quieter. */
+/* An item's link to its form and its one-press control, outlined after its text; a checked item's text is struck
+   through and quieter. */
+.list-items .item-text { flex: 1 1 auto; }
+.list-items a { flex: none; }
 .list-items form { display: block; flex: none; }
 .list-items button { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
 .list-items button:hover { background: var(--fill-accent); }
@@ -279,7 +282,7 @@ ${weekdays} label.checkbox { flex-direction: column; gap: var(--space-4); font-s
 ${weekdays} .help { grid-column: 1 / -1; margin-top: 0; }
 
 /* Controls: a filled pill for what a page is for, an outlined pill for the ways out of it. */
-button, .cancel, .event-actions a, section > a, .actions a { display: inline-flex; align-items: center; justify-content: center;
+button, .cancel, .event-actions a, section > a, .actions a, .list-items a { display: inline-flex; align-items: center; justify-content: center;
   min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-32);
   border: 1.5px solid transparent; border-radius: var(--radius-pill);
   font-family: inherit; font-size: var(--type-body); font-weight: 600; line-height: 1.2; text-decoration: none; cursor: pointer; }
@@ -289,10 +292,10 @@ button:active { background: var(--accent-pressed); }
 button.delete-event { background: var(--color-error); }
 button.delete-event:hover { background: var(--error-hover); }
 button.delete-event:active { background: var(--error-pressed); }
-button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button {
+button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, .list-items a {
   border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
-button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover { background: var(--fill-accent); }
-button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active { background: var(--fill-accent-pressed); }
+button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover, .list-items a:hover { background: var(--fill-accent); }
+button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active, .list-items a:active { background: var(--fill-accent-pressed); }
 .event-actions a.delete-event { color: var(--color-error); }
 .event-actions a.delete-event:hover, .event-actions a.delete-event:active { background: var(--fill-error); }
 button:disabled, button:disabled:hover { border-color: transparent; background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
