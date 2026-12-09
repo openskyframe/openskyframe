@@ -142,3 +142,11 @@ test("the runtime image copies exactly the pinned Node version, and both its bas
   ]);
   assert.match(dockerfile, /^COPY --from=node \/usr\/local\/bin\/node \/usr\/local\/bin\/node$/m);
 });
+
+test("the runtime image's health check is the health command, run as the server's own settings configure it, with a limit longer than the command's own wait", () => {
+  const healthChecks = [...dockerfile.matchAll(/^HEALTHCHECK (.+)$/gm)].map((match) => match[1]);
+
+  assert.deepEqual(healthChecks, [
+    "--start-period=60s --start-interval=1s --interval=30s --timeout=10s --retries=3 CMD [\"node\", \"src/command.ts\", \"health\", \"--wait\", \"5\"]",
+  ]);
+});
