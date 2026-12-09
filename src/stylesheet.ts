@@ -108,7 +108,8 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 .events li > details:first-child > summary { padding-right: var(--space-32); border-radius: var(--radius-compact); }
 .events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
-.events li:not(:has(time)) summary { color: inherit; }
+/* On a filled entry the disclosure takes the entry's own text colour, over the accent the rule above gives it. */
+.events li:not(:has(time)) details summary { color: inherit; }
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
