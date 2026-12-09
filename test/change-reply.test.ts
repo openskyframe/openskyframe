@@ -334,10 +334,10 @@ test("a post asking for JSON that names no scope of a change to a series, or mor
   assert.deepEqual(stored(household), before);
 });
 
-// The review request (#105): a GET to the form's own address that asks for JSON. It sends no change, and is
-// answered with the change reply a change at another revision would be answered with.
+// The request for the current event (#105): a GET to the form's own address that asks for JSON. It sends no
+// change, and is answered with the change reply a change at another revision would be answered with.
 
-/** Asks a form's address as the wall display's script does for a review, or as the browser does when `accept` says so. */
+/** Asks a form's address as the wall display's script does for the current event, or as the browser does when `accept` says so. */
 function ask(household: SeriesHousehold, path: string, { display = household.wall, accept = "application/json" } = {}) {
   return household.app.handle(new Request(origin + path, { headers: { Cookie: display, ...(accept ? { Accept: accept } : {}) } }));
 }
@@ -349,13 +349,13 @@ for (const form of forms) {
     const revision = await revisionNow(household, form.details);
     const before = stored(household);
 
-    const review = await changeReply(await ask(household, form.path), "stale", "the review");
+    const reply = await changeReply(await ask(household, form.path), "stale", "the current event");
 
     // What the stale page shows for the same event: its error line and the content of its current-event panel.
     const stalePage = await page(await send(household, form.path, withFields(fields, { ...form.change, revision: "out-of-date" }), { accept: "" }), 409, "the stale page");
     assert.ok(stalePage.includes(`<p class="error" role="alert" data-mutation-error>${form.staleMessage}</p>`));
-    assert.deepEqual(review, { outcome: "stale", message: form.staleMessage, currentEventHtml: currentEventPanel(stalePage), revision });
-    assert.match(review.currentEventHtml, form.shows);
+    assert.deepEqual(reply, { outcome: "stale", message: form.staleMessage, currentEventHtml: currentEventPanel(stalePage), revision });
+    assert.match(reply.currentEventHtml, form.shows);
     assert.deepEqual(stored(household), before);
     assert.equal(await revisionNow(household, form.details), revision);
   });
@@ -374,7 +374,7 @@ for (const form of forms) {
     assert.deepEqual(stored(household), before);
   });
 
-  test(`the review request to the address of ${form.name} is answered missing (404) once what it is about is gone, and not-permitted (403) once the calendar is read-only`, async (t) => {
+  test(`the request for the current event to the address of ${form.name} is answered missing (404) once what it is about is gone, and not-permitted (403) once the calendar is read-only`, async (t) => {
     const household = await seriesHousehold(t);
     const before = stored(household);
 

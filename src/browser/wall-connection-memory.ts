@@ -91,9 +91,9 @@ export type InMemoryRequest = {
   timeout: number;
   /** "POST" for a change request, which posts a form. Every other request is a "GET". */
   method: "GET" | "POST";
-  /** The fields a change request posted. Undefined for a snapshot request and for a review request. */
+  /** The fields a change request posted. Undefined for a snapshot request and for a request for the current event. */
   form: string | undefined;
-  /** Whether the request asks for the reply as JSON: a change request does, and so does a review request. */
+  /** Whether the request asks for the reply as JSON: a change request does, and so does a request for the current event. */
   asksForJson: boolean;
   /** The display's clock when the request was sent. */
   sentAt: number;
