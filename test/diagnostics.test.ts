@@ -220,6 +220,23 @@ test("the diagnostics command prints the report for a database at a schema versi
   assert.deepEqual(field(sections, "Household", "Household timezone"), ["America/Chicago"]);
 });
 
+test("while the update command has an update under way, diagnostics say so with its stage and the version it installs, and nothing else of where it stands", async (t) => {
+  const directory = recordedDirectory(t);
+  opened(t, directory).close();
+  const before = await runCommand(["diagnostics"], { environment: { OPENSKYFRAME_DATA_DIR: directory } });
+  writeFileSync(join(directory, "update-progress.json"),
+    JSON.stringify({ to: "0.2.0", stage: "installing", left: "MARKER-LEFT-VERSION-77c1", notStarted: "MARKER-NOT-STARTED-1b2f" }), { mode: 0o600 });
+
+  const during = await runCommand(["diagnostics"], { environment: { OPENSKYFRAME_DATA_DIR: directory } });
+
+  assert.deepEqual(field(reportSections(before.output), "Last update", "Update in progress"), ["no"]);
+  const sections = reportSections(during.output);
+  assert.deepEqual(field(sections, "Last update", "Update in progress"), ["yes"]);
+  assert.deepEqual(field(sections, "Last update", "Update in progress stage"), ["installing"]);
+  assert.deepEqual(field(sections, "Last update", "Update in progress to version"), ["0.2.0"]);
+  assert.doesNotMatch(during.output, /MARKER/);
+});
+
 test("the diagnostics command refuses a data directory with no household database, with a one-line reason", async (t) => {
   const { status, output } = await runCommand(["diagnostics"], { environment: { OPENSKYFRAME_DATA_DIR: privateDataDirectory(t) } });
 

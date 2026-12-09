@@ -41,6 +41,10 @@ export type LogEntry =
   | { step: "prepare-update"; outcome: "not-started"; reason: UpdateNotStartedReason; backupReason?: BackupFailureReason }
   | { step: "prepare-update" | "complete-update" | "roll-back-update"; outcome: "refused"; reason: UpdateRefusalReason }
   | { step: "complete-update"; outcome: "completed"; version: string; schemaVersion: number }
+  /** A part of the update the caller of the update command performed, as it told the command. */
+  | { step: "update-part"; outcome: "succeeded" | "failed"; part: "stop" | "install" | "start" | "check-health" }
+  /** The update command finished the update, completed or not, or stopped with it unfinished, to be run again. */
+  | { step: "update"; outcome: "completed" | "not-completed" | "stopped-unfinished" }
   | { step: "roll-back-update"; outcome: "rolled-back"; reason: UpdateRolledBackReason; version: string; schemaVersion: number };
 
 /** Writes one line of the operational log. */

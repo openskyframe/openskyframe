@@ -23,6 +23,8 @@ interface ServerOptions {
   migrations?: readonly Migration[];
   /** The operational log. The server's own main brings standard output; without one nothing is logged. */
   log?: OperationalLog;
+  /** The version this build reports. A test brings its own to stand in for another build. */
+  version?: string;
 }
 
 const maxFormBytes = 8 * 1024;
@@ -73,7 +75,8 @@ export async function startAdministrationServer(options: ServerOptions) {
     const origin = parsed.origin;
     const application = openAdministration({
       directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
-      backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination, log: options.log,
+      version: options.version, backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
+      log: options.log,
     });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {

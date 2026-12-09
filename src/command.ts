@@ -7,15 +7,19 @@ import { request } from "node:https";
 import { Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { pathToFileURL } from "node:url";
+import { applicationVersion } from "./application-version.ts";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
 import { healthPath, type HealthReply } from "./health.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 import type { Migration } from "./household-migrations.ts";
 import { noOperationalLog, standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import type { DiagnosticsSectionSource } from "./diagnostics.ts";
+import type { InstallStep, InstallStepPartName, InstallStepPartResult } from "./update-sequence.ts";
 import {
   isUpdateRolledBackReason, updateEndingCommands, updateNotStartedReasons, updateRolledBackReasons, type LeftVersion,
 } from "./updates.ts";
+
+export type { InstallStep } from "./update-sequence.ts";
 
 export interface CommandOptions {
   /**
@@ -30,10 +34,17 @@ export interface CommandOptions {
   /** The free space at a path, in bytes, for preparing an update. A test brings its own to stand in for a full disk. */
   freeSpace?: (path: string) => number;
   /**
-   * The migrations of the installed version, for preparing and completing an update and for diagnostics. A test
-   * brings its own to stand in for another build.
+   * The migrations of the installed version, for preparing and completing an update, for the schema version the
+   * update command expects of it, and for diagnostics. A test brings its own to stand in for another build.
    */
   migrations?: readonly Migration[];
+  /** The version installed. A test brings its own to stand in for another build. */
+  version?: string;
+  /**
+   * The install step of the installation path, when the update command calls its parts from Node. Without it, the
+   * update command answers a caller that performs the parts: it names the next part and is told the result.
+   */
+  installStep?: InstallStep;
   /**
    * The operational log, where each update step writes its line: standard output when run from a shell. Without
    * one nothing is logged.
@@ -59,7 +70,10 @@ const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "open-archive <backup archive> <output file>, with the recovery key asked for at the prompt or read from standard input; "
   + "prepare-update, with the server stopped; "
   + "complete-update, with the new version, once it passes the health command; "
-  + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped.`;
+  + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped; `
+  + "update --to <version> [--part <stop | install | start | check-health> --result <succeeded | failed>], with the installed version, "
+  + "which prints the next part as its last line (next-part: stop | install <version> | start | check-health <version> <schema version>), "
+  + "or the outcome after \"finished: \" once the update is finished.";
 
 /** A failure the command reports as its one-line reason. Waiting longer would not change it. */
 class CommandFailure extends Error {}
@@ -314,14 +328,14 @@ const at = ({ version, schemaVersion }: LeftVersion) => `version ${version} at s
  * Completes an update with the new version, once it has migrated and passed the health command: the outcome is
  * recorded, the rollback copy and the update hold removed, and the running server accepts changes again.
  */
-const completeUpdateCommand: Command = async (args, { environment = {}, migrations, log = noOperationalLog }) => {
+const completeUpdateCommand: Command = async (args, { environment = {}, migrations, version, log = noOperationalLog }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const { completeUpdate } = await import("./update-ending.ts");
   let completed;
   try {
-    completed = completeUpdate({ directory, migrations });
+    completed = completeUpdate({ directory, migrations, version });
   } catch {
     log({ step: "complete-update", outcome: "refused", reason: "household-database-not-opened" });
     return { status: 1, output: "The update could not be completed: the household database could not be opened. Nothing was changed." };
@@ -400,14 +414,14 @@ const rollBackUpdateCommand: Command = async (args, { environment = {}, log = no
  * The household database is read, never changed or migrated. A database newer than this version supports is reported
  * as far as this version can read it, and the command says so and fails.
  */
-const diagnosticsCommand: Command = async (args, { environment = {}, migrations, diagnosticsSections }) => {
+const diagnosticsCommand: Command = async (args, { environment = {}, migrations, version, diagnosticsSections }) => {
   if (args.length !== 0) return { status: 2, output: usage };
   const { directory, backupDestination, buildIdentity } = readServerSettings(environment);
   // Loaded only for the commands that open the household database, so that the others load no database module.
   const { diagnosticsReport, readDiagnostics } = await import("./diagnostics.ts");
   let diagnostics;
   try {
-    diagnostics = readDiagnostics({ directory, migrations, backupDestination, buildIdentity, sections: diagnosticsSections });
+    diagnostics = readDiagnostics({ directory, migrations, version, backupDestination, buildIdentity, sections: diagnosticsSections });
   } catch (error) {
     if (error instanceof Error && error.message === "There is no household database in the data directory.") return { status: 1, output: error.message };
     return { status: 1, output: "The household database could not be read." };
@@ -415,9 +429,56 @@ const diagnosticsCommand: Command = async (args, { environment = {}, migrations,
   return { status: diagnostics.newerThanSupported ? 1 : 0, output: diagnosticsReport(diagnostics) };
 };
 
+/** A version as the update command is told it: one word, so that it stays one word in every line printed. */
+const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
+
+function readUpdateArguments(args: readonly string[]) {
+  const asked: { to?: string; part?: InstallStepPartName; result?: InstallStepPartResult } = {};
+  for (let index = 0; index < args.length; index += 2) {
+    const [flag, value] = [args[index], args[index + 1]];
+    if (value === undefined) return undefined;
+    if (flag === "--to" && asked.to === undefined && versionPattern.test(value)) asked.to = value;
+    else if (flag === "--part" && asked.part === undefined && ["stop", "install", "start", "check-health"].includes(value)) asked.part = value as InstallStepPartName;
+    else if (flag === "--result" && asked.result === undefined && (value === "succeeded" || value === "failed")) asked.result = value;
+    else return undefined;
+  }
+  const { to, part, result } = asked;
+  if (to === undefined || (part === undefined) !== (result === undefined)) return undefined;
+  return { to, told: part && result ? { part, result } : undefined };
+}
+
+/**
+ * The update command: runs the update sequence to a version end to end. Given an installation path's install step,
+ * it calls its parts from Node; otherwise it answers one question of a caller that performs them: told the result
+ * of the last part, it runs the steps that follow with the installed version and names the next part, or says that
+ * the update is finished. It exits zero only after a completed update, or when it names a part.
+ */
+const updateCommand: Command = async (args, options) => {
+  const asked = readUpdateArguments(args);
+  if (!asked || (options.installStep && asked.told)) return { status: 2, output: usage };
+  const { askUpdate, finishedPrefix, nextPartLine, updateThrough } = await import("./update-sequence.ts");
+  if (options.installStep) return updateThrough(options.installStep, asked.to);
+  const { environment = {}, freeSpace, migrations, version = applicationVersion, log = noOperationalLog } = options;
+  const { directory } = readServerSettings(environment);
+  const { householdMigrations } = await import("./household-migrations.ts");
+  if (asked.told) log({ step: "update-part", outcome: asked.told.result, part: asked.told.part });
+  const answer = await askUpdate({
+    directory, to: asked.to, told: asked.told, version, schemaVersion: (migrations ?? householdMigrations).at(-1)?.number ?? 0,
+    run: (steps) => runCommand(steps, { environment, freeSpace, migrations, version, log }),
+  });
+  if ("next" in answer) return { status: 0, output: [...answer.lines, nextPartLine(answer.next)].join("\n") };
+  if ("finished" in answer) {
+    log({ step: "update", outcome: answer.status === 0 ? "completed" : "not-completed" });
+    return { status: answer.status, output: [...answer.lines, finishedPrefix + answer.finished].join("\n") };
+  }
+  log({ step: "update", outcome: "stopped-unfinished" });
+  return { status: 1, output: [...answer.lines, answer.stopped].join("\n") };
+};
+
 const commands: Record<string, Command> = {
   health,
   diagnostics: diagnosticsCommand,
+  update: updateCommand,
   "open-archive": openArchive,
   "prepare-update": prepareUpdateCommand,
   [updateEndingCommands.complete]: completeUpdateCommand,

@@ -14,7 +14,7 @@ import { householdMigrations, type Migration } from "../src/household-migrations
 import { completeUpdate, rollBackUpdate } from "../src/update-ending.ts";
 import { recordedWall, withDatabase } from "./recorded-household.ts";
 import {
-  acceptsAnEvent, destination, hold, manifest, opened, prepare, rollbackCopy, served, stoppedHousehold, updatesNotice, type Requests,
+  acceptsAnEvent, destination, hold, manifest, opened, prepare, rollbackCopy, served, stoppedHousehold, updatesNotice, wallMonths, type Requests,
 } from "./update-household.ts";
 
 const previousSchemaVersion = householdMigrations.length;
@@ -69,20 +69,6 @@ const failingMigration: Migration = {
     throw new Error("The failing build's migration failed.");
   },
 };
-
-/**
- * What the paired wall display is served of the months that hold the recorded household's events, but for the time
- * each page was made.
- */
-async function wallMonths(household: Requests) {
-  const months = [];
-  for (const month of ["2027-05", "2027-06"]) {
-    const reply = await household.send(`/wall/calendar?month=${month}`, recordedWall);
-    assert.equal(reply.status, 200, `Expected the paired wall display to be served ${month}`);
-    months.push((await reply.text()).replace(/ data-refreshed-at="\d+"/, ""));
-  }
-  return months;
-}
 
 const recordedTitles = ["Family picnic", "Dentist", "Piano lesson"];
 const savedUnderTheHold = "Saved under the hold";

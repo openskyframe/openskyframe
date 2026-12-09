@@ -14,6 +14,7 @@ import { prepareBackups } from "./backups.ts";
 import { householdMigrations, type Migration } from "./household-migrations.ts";
 import { prepareRecoveryKeyChecks } from "./recovery-key-check.ts";
 import { prepareUpdateRecords, readUpdateHold } from "./updates.ts";
+import { updateInProgress } from "./update-sequence.ts";
 
 export const diagnosticsPaths = { page: "/admin/diagnostics", report: "/admin/diagnostics/report" } as const;
 
@@ -109,6 +110,14 @@ function householdSections(database: DatabaseSync, directory: string, configured
 
   const hold = readUpdateHold(directory);
   const updateFields: DiagnosticsField[] = [{ name: "Unfinished update", value: hold ? "yes" : "no" }];
+  const progress = updateInProgress(directory);
+  updateFields.push({ name: "Update in progress", value: progress === undefined ? "no" : progress === "unreadable" ? "yes, unreadable" : "yes" });
+  if (progress !== undefined && progress !== "unreadable") {
+    updateFields.push(
+      { name: "Update in progress stage", value: progress.stage },
+      { name: "Update in progress to version", value: /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/.test(progress.to) ? progress.to : "not a version" },
+    );
+  }
   const last = has("update_records") ? prepareUpdateRecords(database).latest() : undefined;
   if (last) {
     updateFields.push(
@@ -138,6 +147,8 @@ export interface DiagnosticsReading {
   migrations?: readonly Migration[];
   /** The backup destination the deployment configured, if any. Only whether one is configured is shown, never its path. */
   backupDestination?: string;
+  /** The version this build reports. A test brings its own to stand in for another build. */
+  version?: string;
   buildIdentity?: string;
   /** How long the server has run, in milliseconds, when a running server reads its diagnostics; the command has none. */
   runningFor?: number;
@@ -151,7 +162,7 @@ export interface DiagnosticsReading {
  * its tables. Throws when there is no household database.
  */
 export function readDiagnostics({
-  directory, migrations = householdMigrations, backupDestination, buildIdentity, runningFor, sections = [],
+  directory, migrations = householdMigrations, backupDestination, version = applicationVersion, buildIdentity, runningFor, sections = [],
 }: DiagnosticsReading): Diagnostics & { newerThanSupported: boolean } {
   const path = join(directory, "household.sqlite3");
   if (!existsSync(path)) throw new Error("There is no household database in the data directory.");
@@ -163,7 +174,7 @@ export function readDiagnostics({
     const installation: DiagnosticsSection = {
       title: "Installation",
       fields: [
-        { name: "Application version", value: applicationVersion },
+        { name: "Application version", value: version },
         { name: "Build identity", value: buildIdentity ?? "not supplied" },
         { name: "Schema version", value: schemaVersion },
         { name: "Schema version supported", value: supported },

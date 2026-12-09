@@ -50,8 +50,8 @@ export function householdPage(
   timezone: string,
   displays: number[],
   calendar: CalendarSettings,
-  { error, approved, calendarSaved, backups = "", updates = "" }: {
-    error?: string; approved?: boolean; calendarSaved?: boolean; backups?: string; updates?: string;
+  { error, approved, calendarSaved, backups = "", updates = "", version = applicationVersion }: {
+    error?: string; approved?: boolean; calendarSaved?: boolean; backups?: string; updates?: string; version?: string;
   } = {},
 ) {
   return adminPage("Household administration", `
@@ -84,7 +84,7 @@ export function householdPage(
         </form>
       </li>`).join("")}</ul>` : ""}
     ${backups}
-    <p>OpenSkyframe version: <strong>${escapeHtml(applicationVersion)}</strong></p>
+    <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
     <p><a href="/admin/diagnostics">Diagnostics</a></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }

@@ -231,3 +231,19 @@ test("an update that is not started, and update commands that are refused, each 
   assert.deepEqual(nothingToRollBack.lines, ["step=roll-back-update outcome=refused reason=no-update"]);
   for (const result of [notStarted, noUpdate, nothingToRollBack]) assert.equal(result.status, 1);
 });
+
+test("the update command writes a line for each part its caller tells it the result of, the lines of the steps it runs, and one when the update is finished", async (t) => {
+  const directory = await stoppedHousehold(t);
+  const to = ["update", "--to", "0.1.0-dev"];
+
+  const asked = await loggedCommand(to, directory);
+  const stopped = await loggedCommand([...to, "--part", "stop", "--result", "succeeded"], directory);
+  const notInstalled = await loggedCommand([...to, "--part", "install", "--result", "failed"], directory);
+
+  assert.equal(asked.status, 0);
+  assert.deepEqual(asked.lines, []);
+  assert.deepEqual(stopped.lines, [
+    "step=update-part outcome=succeeded part=stop", "step=backup outcome=succeeded kind=pre-update", `step=prepare-update outcome=prepared ${at}`,
+  ]);
+  assert.equal(notInstalled.lines[0], "step=update-part outcome=failed part=install");
+});
