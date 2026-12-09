@@ -28,7 +28,8 @@ a, button, summary, input, select, textarea {
   transition: background-color var(--motion), border-color var(--motion), color var(--motion), box-shadow var(--motion); }
 :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 3px; }
 
-/* The month view and the disconnected calendar page: a toolbar of glass over a calendar that fills the frame. */
+/* The wall frame (wall-frame.ts), whose centre fills the frame, and the calendar in it on the month view and the disconnected
+   calendar page: a toolbar of glass over a calendar. */
 .wall-calendar main { display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap);
   min-height: calc(100dvh - 2 * var(--frame-margin)); }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
