@@ -6,6 +6,7 @@ import {
   largestCount, occurrenceDatesIn, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames,
   type EventTiming, type OccurrenceTiming, type Period, type RecurrenceException, type RecurrenceRule, type Weekday,
 } from "./event-timing.ts";
+import { wallCanEdit as calendarWallCanEdit, type CalendarEvent } from "./wall-calendar.ts";
 
 export const calendarVisibilityLabels = {
   public: "Full details",
@@ -39,15 +40,8 @@ export type NativeEvent = EventTiming & EventDetails & { id: string; timezone: s
 /** A stored event at its revision. A series may be read with the recurrence exception of one of its occurrences. */
 export type SavedNativeEvent = NativeEvent & { revision: string; exceptions?: readonly NativeRecurrenceException[] };
 
-export type WallCalendarEvent = EventTiming & (
-  | { visibility: "busy-only" }
-  | ({ visibility: "public"; id: string; exceptions?: readonly NativeRecurrenceException[] } & EventDetails)
-);
-
-export interface WallCalendar {
-  canEdit: boolean;
-  events: WallCalendarEvent[];
-}
+/** The native calendar's name, as the pages about one of its events show it. */
+export const nativeCalendarName = "Native calendar";
 
 function validEndpoint(value: unknown, kind: EventTiming["kind"]): value is string {
   if (typeof value !== "string") return false;
@@ -138,6 +132,7 @@ export function nativeCalendarCounts(database: DatabaseSync) {
   return { events: count("recurrence_frequency IS NULL"), series: count("recurrence_frequency IS NOT NULL") };
 }
 
+/** The native calendar: a calendar the wall's calendar is read from, and the one a wall display adds events to. */
 export function prepareNativeCalendar(database: DatabaseSync) {
   const readSettings = database.prepare("SELECT visibility, wall_editing FROM native_calendar WHERE singleton = 1");
   const saveSettings = database.prepare("UPDATE native_calendar SET visibility = ?, wall_editing = ? WHERE singleton = 1");
@@ -233,8 +228,9 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     return { visibility: row.visibility, wallEditing: row.wall_editing === 1 };
   }
 
-  function wallCanEdit({ visibility, wallEditing } = settings()) {
-    return visibility === "public" && wallEditing;
+  /** Whether a wall display may edit the native calendar, and so add an event to it. */
+  function wallCanEdit() {
+    return calendarWallCanEdit(settings());
   }
 
   /**
@@ -257,6 +253,7 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   }
 
   return {
+    name: nativeCalendarName,
     settings,
     wallCanEdit,
     findEvent(id: string): SavedNativeEvent | undefined {
@@ -339,16 +336,14 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       return true;
     },
     /**
-     * The calendar as a wall display may see it: the single events that overlap the period, every series that
+     * The events of a period with all their details: the single events that overlap the period, every series that
      * starts before the period ends and has not ended before it begins, and every series one of whose changed
-     * occurrences overlaps the period by the replacement's own start and end, in the order of their starts. A
-     * series comes with the recurrence exceptions the period can show or leave out, and with no other.
+     * occurrences overlaps the period by the replacement's own start and end, in the order of their starts and then
+     * of their ids. A series comes with the recurrence exceptions the period can show or leave out, and with no
+     * other. How much of them a wall display sees is for the wall calendar read path to decide.
      */
-    wallView(period: Period): WallCalendar {
+    eventsIn(period: Period): CalendarEvent[] {
       const { firstDate, lastDate, startsAt, endsAt } = period;
-      const policy = settings();
-      const { visibility } = policy;
-      if (visibility === "hidden") return { canEdit: false, events: [] };
       const rows = readEvents.all({ firstDate, lastDate, startsAt, endsAt });
       // The replacements in the period, by their series. A series that the period lies outside of is read for them.
       const replacements = new Map<string, EventRow[]>();
@@ -374,26 +369,19 @@ export function prepareNativeCalendar(database: DatabaseSync) {
           });
         }
       }
-      const events: WallCalendarEvent[] = [];
+      const events: CalendarEvent[] = [];
       for (const row of rows) {
         const timing = rowTiming(row);
         if (!timing) continue;
         const id = String(row.id);
         const exceptions = timing.recurrence ? seriesExceptions(id, timing, period, replacements.get(id) ?? []) : undefined;
         if (exceptions === "none in the period") continue;
-        if (visibility === "busy-only") {
-          // A busy-only calendar shows when an occurrence is, and none of its details.
-          const timings = exceptions?.map(({ occurrenceDate, replacement }) =>
-            replacement ? { occurrenceDate, replacement: { startsAt: replacement.startsAt, endsAt: replacement.endsAt } } : { occurrenceDate });
-          events.push({ visibility, ...timing, ...(timings?.length ? { exceptions: timings } : {}) });
-          continue;
-        }
         const details = rowDetails(row);
         if (typeof row.id === "string" && details) {
-          events.push({ visibility, ...timing, id: row.id, ...details, ...(exceptions?.length ? { exceptions } : {}) });
+          events.push({ ...timing, id: row.id, ...details, ...(exceptions?.length ? { exceptions } : {}) });
         }
       }
-      return { canEdit: wallCanEdit(policy), events };
+      return events;
     },
     saveSettings({ visibility, wallEditing }: CalendarSettings) {
       saveSettings.run(visibility, Number(wallEditing));
