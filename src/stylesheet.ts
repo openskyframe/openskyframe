@@ -118,6 +118,14 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .entry-now { font-weight: 700; }
 .entry-title { font-size: var(--type-event); font-weight: 600; line-height: 1.25; }
 .widget-empty { color: var(--color-text-secondary); }
+/* The agenda (agenda-widget.ts): its heading and its last line are links to today in the calendar, each at least the
+   touch size tall, reaching into the widget's padding so that its four entries keep their room. */
+.widget h2 > a { display: flex; align-items: center; min-height: var(--touch); margin: calc(-1 * var(--space-12)) 0 0;
+  border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.entries-more { display: flex; align-items: center; flex: none; min-height: var(--touch); margin: 0 0 calc(-1 * var(--space-12));
+  padding: 0 var(--space-8); border-radius: var(--radius-compact); color: var(--color-text-secondary); font-weight: 600; text-decoration: none; }
+.widget h2 > a:hover, .entries-more:hover { background: var(--fill-accent); }
+.widget h2 > a:active, .entries-more:active { background: var(--fill-accent-pressed); }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);

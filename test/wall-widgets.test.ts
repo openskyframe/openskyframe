@@ -29,8 +29,13 @@ function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, 
 
 const textOf = (markup: string) => markup.replace(/<[^>]*\shidden[^>]*><\/[a-z]+>/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
-/** The accessible names of the page's landmarks and of its links and buttons, by kind. */
-function accessibleNames(page: string) {
+/**
+ * The accessible names of the page's landmarks and of its links and buttons, by kind. An entry marked not shown is
+ * hidden, and so has none: the agenda keeps tomorrow's occurrence of a daily series, named as today's is, for the
+ * clock to show once today's has ended.
+ */
+function accessibleNames(markup: string) {
+  const page = markup.replace(/<li [^>]*\shidden[^>]*>[\s\S]*?<\/li>/g, "");
   const headings = new Map(Array.from(page.matchAll(/<h\d id="([^"]+)">([\s\S]*?)<\/h\d>/g), ([, id, text]) => [id, textOf(text)]));
   const landmarks = Array.from(page.matchAll(/<(aside|nav|section)\b([^>]*)>/g), ([, , attributes]) =>
     attributes.match(/aria-label="([^"]*)"/)?.[1] ?? headings.get(attributes.match(/aria-labelledby="([^"]*)"/)?.[1] ?? "") ?? "").filter(Boolean);
@@ -52,7 +57,8 @@ for (const type of registeredWidgetTypes) {
           const widget = region.match(/<section class="widget"[^>]*>([\s\S]*)<\/section>/);
           assert.ok(widget, about);
           assert.match(widget[0], new RegExp(`data-widget-state="${example.state}"`), about);
-          assert.match(widget[1], new RegExp(`^<h2 id="[^"]+">${type.title}`), about);
+          // The heading is the type's title, or a link whose text is the title.
+          assert.match(widget[1], new RegExp(`^<h2 id="[^"]+">(<a href="/wall/[^"]*"[^>]*>)?${type.title}`), about);
           assert.notEqual(textOf(widget[1].replace(/^<h2[\s\S]*?<\/h2>/, "")), "", `${about}: no visible text beside the heading`);
           assert.doesNotMatch(widget[0], /\sstyle=/, about);
           const { landmarks, controls } = accessibleNames(page);

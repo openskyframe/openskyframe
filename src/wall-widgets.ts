@@ -2,6 +2,7 @@
 // widget type is built into the server and registered here; there are no external or executable add-ons (PRD §5).
 // The layout module (wall-layout.ts) validates placements against these declarations, places the widgets in their
 // regions and draws each one inside the same outer element, a section headed by the type's display title.
+import { agendaWidget } from "./agenda-widget.ts";
 import { clockWidget } from "./clock-widget.ts";
 import type { Period } from "./event-timing.ts";
 import type { WallCalendar } from "./native-calendar.ts";
@@ -70,6 +71,11 @@ export interface WidgetRendering {
   state: WidgetState;
   /** Markup with visible text, and no style attribute: sizes are the frame's, given by the stylesheet. */
   content: string;
+  /**
+   * When the heading is a link: where it leads, a wall address, and its accessible name, which begins with the title
+   * and tells it apart from the page's other links.
+   */
+  heading?: { href: string; name: string };
 }
 
 /** One placement and the state its rendering is in, which the conformance check renders and asserts. */
@@ -120,7 +126,7 @@ export interface WidgetType {
  * layout editor offers it, and the conformance check (test/wall-widgets.test.ts) runs it in every orientation and size
  * it declares.
  */
-export const registeredWidgetTypes: readonly WidgetType[] = [clockWidget, upcomingWidget];
+export const registeredWidgetTypes: readonly WidgetType[] = [clockWidget, upcomingWidget, agendaWidget];
 
 /** The units a type's widget takes at a size in an orientation, or nothing when the type does not declare that size there. */
 export function widgetUnits(type: WidgetType, orientation: Orientation, size: string) {

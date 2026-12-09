@@ -66,8 +66,10 @@ export const wallHooks = {
   entryDate: "data-entry-date",
   entryDay: "data-entry-day",
   entryNow: "data-entry-now",
-  // Beside the list: the widget's empty state, hidden while an entry is shown.
+  // Beside the list: the widget's empty state, hidden while an entry is shown, and the agenda's last line, which says
+  // how many more of today's entries remain and is hidden when none do.
   entriesEmpty: "data-entries-empty",
+  entriesMore: "data-entries-more",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",

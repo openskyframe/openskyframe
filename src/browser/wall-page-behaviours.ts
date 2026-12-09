@@ -7,7 +7,7 @@ import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { runWallClock } from "./wall-clock.ts";
-import { runUpcomingEntries } from "./widget-entries.ts";
+import { runWidgetEntries } from "./widget-entries.ts";
 import type { EntryElements } from "./widget-entries.ts";
 import { rememberServerAddress } from "./server-address.ts";
 import { connectBrowserWallDisplay, installDisconnectedCalendarPage } from "./wall-connection-browser.ts";
@@ -49,18 +49,23 @@ export function startWallPage(browser: WallPageWindow) {
   }
 
   // The calendar widgets' entries, which move with the same server's clock: each minute, those that have ended
-  // give way to the next, and their days are labelled again.
+  // give way to the next, and their days are labelled again. A list that looks ahead is Up next's; one without is the
+  // agenda's, which shows today's alone and says in its last line how many more remain.
   const entryLists = Array.from(find("body")?.querySelectorAll(hookSelector(wallHooks.entries)) ?? []);
   if (entryLists.length > 0 && refreshed && Number.isFinite(serverTime)) {
     const data = (element: PageElement, hook: WallHook) => element.dataset[hookDataKey(hook)];
     const widgets = entryLists.flatMap((list): EntryElements[] => {
-      const empty = list.closest(hookSelector(wallHooks.widget))?.querySelector(hookSelector(wallHooks.entriesEmpty));
+      const widget = list.closest(hookSelector(wallHooks.widget));
+      const empty = widget?.querySelector(hookSelector(wallHooks.entriesEmpty));
       const householdTimezone = data(list, wallHooks.entries);
-      if (!empty || !householdTimezone) return [];
+      const lookAhead = data(list, wallHooks.entriesLookAhead);
+      const more = widget?.querySelector(hookSelector(wallHooks.entriesMore));
+      const rule = lookAhead !== undefined ? { lookAheadDays: Number(lookAhead) } : more ? { more } : undefined;
+      if (!empty || !householdTimezone || !rule) return [];
       const entries = Array.from(list.querySelectorAll(hookSelector(wallHooks.entry))).flatMap((element) => {
         const day = element.querySelector(hookSelector(wallHooks.entryDay));
         const now = element.querySelector(hookSelector(wallHooks.entryNow));
-        if (!day) return [];
+        if (!day && lookAhead !== undefined) return [];
         const entry = {
           startsAt: Number(data(element, wallHooks.entryStartsAt)),
           endsAt: Number(data(element, wallHooks.entryEndsAt)),
@@ -68,15 +73,14 @@ export function startWallPage(browser: WallPageWindow) {
           // An all-day entry carries no "Now" mark.
           allDay: now === null,
         };
-        return [{ entry, element, day, now }];
+        return [{ entry, element, day: day ?? null, now }];
       });
       return [{
-        householdTimezone, empty, entries,
-        lookAheadDays: Number(data(list, wallHooks.entriesLookAhead)),
+        householdTimezone, empty, entries, rule,
         count: Number(data(list, wallHooks.entriesShown)),
       }];
     });
-    runUpcomingEntries({
+    runWidgetEntries({
       widgets, serverTime, displayTimeAtRefresh,
       displayTime: () => browser.Date.now(),
       later: (action, delay) => { browser.setTimeout(action, delay); },
