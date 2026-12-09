@@ -163,6 +163,13 @@ jobs:
           assert.equal(process.versions.node, process.env.PINNED_NODE_VERSION);
           assert.equal(process.arch, process.env.NODE_ARCHITECTURE);
           JS
+          # The image carries OpenSSL, and the certificate setup command issues with it a server certificate that
+          # verifies against the certificate authority it issued.
+          command -v openssl
+          export OPENSKYFRAME_TLS_CERT=/tmp/tls/server.pem OPENSKYFRAME_TLS_KEY=/tmp/tls/server.key \
+            OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=/tmp/certificate-authority OPENSKYFRAME_DATA_DIR=/tmp/household
+          node src/command.ts set-up-certificates 192.168.50.20
+          openssl verify -CAfile /tmp/tls/ca.pem -verify_ip 192.168.50.20 /tmp/tls/server.pem
           SH
       # The server started from the image, with a certificate made for the check, is healthy by the image's own
       # health check within a fixed limit, and its health reply over HTTPS and its diagnostics report the
