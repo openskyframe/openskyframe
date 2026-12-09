@@ -1,4 +1,20 @@
 #!/bin/sh
 # Enabled by `npm ci` / `npm install` (the `prepare` script sets core.hooksPath).
-# Checks the working tree with the same command CI runs.
-exec npm run check
+# Checks the working tree with the same command CI runs. Its full output goes to a log in the git directory, which is
+# never committed; when the check fails the hook prints the failing tests and type errors and where the log is, so a
+# terminal that cuts the output off still shows what failed. The commit is refused with the check's exit status.
+log="$(git rev-parse --absolute-git-dir)/pre-commit-check.log"
+echo "pre-commit: running npm run check, full output in $log"
+npm run check >"$log" 2>&1
+status=$?
+if [ "$status" -ne 0 ]; then
+  echo "pre-commit: npm run check failed with exit status $status."
+  [ "$status" -eq 124 ] && echo "pre-commit: the check ran out of time."
+  # The type errors, then the failing tests: the spec reporter lists them after "failing tests:", each after the
+  # file and line it starts at; the TAP reporter marks each with "not ok".
+  grep 'error TS' "$log"
+  sed -n '/failing tests:$/,$p' "$log" | grep -E '^test at |^[[:space:]]*✖ ' | grep -v 'failing tests:$'
+  grep -E '^[[:space:]]*not ok ' "$log"
+  echo "pre-commit: full output in $log"
+fi
+exit "$status"

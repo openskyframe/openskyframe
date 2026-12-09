@@ -50,6 +50,7 @@ import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
 import { restoredPaths, restoredSection } from "./restore-view.ts";
+import { systemClock } from "./system-clock.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -223,8 +224,8 @@ interface AdministrationOptions {
   /**
    * The clock, in milliseconds, that the limit on wrong passwords at a wall display and the backup scheduler run on,
    * and that backup runs, the backup public key, recovery key checks, backup destination confirmations and the
-   * dismissal of the restored notice are recorded by. A test drives it. Sessions, receipts and the calendar read the
-   * system clock.
+   * dismissal of the restored notice are recorded by, and that sessions, receipts, pairing codes and the calendar's
+   * today are decided by. A test drives it.
    */
   now?: () => number;
   /**
@@ -272,7 +273,7 @@ interface AdministrationOptions {
 }
 
 export function openAdministration({
-  directory, origin, now = Date.now, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
+  directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
   log = noOperationalLog, diagnosticsSections = [],
 }: AdministrationOptions) {
@@ -287,7 +288,7 @@ export function openAdministration({
   }
   let store: ReturnType<typeof openHouseholdStore>;
   try {
-    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials] });
+    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now });
   } catch (error) {
     releaseDataDirectory();
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
@@ -321,7 +322,7 @@ export function openAdministration({
   /** The administrator session a request carries, when it is one that has not expired. */
   function sessionOf(request: Request) {
     const id = credentialHash(request, sessionCookie);
-    return id !== undefined && (sessions.get(id) ?? 0) > Date.now() ? id : undefined;
+    return id !== undefined && (sessions.get(id) ?? 0) > now() ? id : undefined;
   }
 
   function activeSession(request: Request) {
@@ -581,14 +582,14 @@ export function openAdministration({
       passwordTurn.pass();
     }
     if (!correct) return html(signInPage("The password is incorrect."), 401);
-    const now = Date.now();
+    const signedInAt = now();
     for (const [id, expiry] of sessions) {
-      if (expiry <= now) sessions.delete(id);
+      if (expiry <= signedInAt) sessions.delete(id);
     }
     const previousSession = credentialHash(request, sessionCookie);
     if (previousSession) sessions.delete(previousSession);
     const token = randomBytes(32).toString("base64url");
-    sessions.set(digest(token).toString("hex"), now + sessionDuration * 1000);
+    sessions.set(digest(token).toString("hex"), signedInAt + sessionDuration * 1000);
     return redirect("/admin", cookie(sessionCookie, token, sessionDuration));
   }
 
@@ -675,17 +676,17 @@ export function openAdministration({
 
   // Returns the calendar address that shows the display its receipt once.
   function issueEventReceipt(display: string, month: string, kind: EventReceiptKind) {
-    const now = Date.now();
+    const issuedAt = now();
     for (const [token, receipt] of eventReceipts) {
-      if (receipt.expires <= now) eventReceipts.delete(token);
+      if (receipt.expires <= issuedAt) eventReceipts.delete(token);
     }
     const token = randomUUID();
-    eventReceipts.set(token, { display, expires: now + 60_000, kind });
+    eventReceipts.set(token, { display, expires: issuedAt + 60_000, kind });
     return `${wallCalendarUrl(month)}&saved=${token}`;
   }
 
   async function createWallEvent(request: Request, url: URL, display: string, timezone: string) {
-    const today = calendarDateFormat(timezone).format(new Date());
+    const today = calendarDateFormat(timezone).format(now());
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const month = calendarMonth(form ? form.get(wallFormFields.month) : url.searchParams.get("month"), today);
     if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(month, false);
@@ -861,7 +862,7 @@ export function openAdministration({
     request: Request, url: URL, display: string, timezone: string,
     respond: (opened: SavedEventRequest, access: StoredWallEvent) => Response | Promise<Response>,
   ) {
-    const month = calendarMonth(url.searchParams.get("month"), calendarDateFormat(timezone).format(new Date()));
+    const month = calendarMonth(url.searchParams.get("month"), calendarDateFormat(timezone).format(now()));
     const id = url.searchParams.get("event") ?? "";
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const sentByScript = sendsChangeFromScript(request, form) || asksForCurrentEvent(request, url);
@@ -1201,7 +1202,7 @@ export function openAdministration({
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       // The clock is read once for the request: the month it shows, the date it marks as today and the revision
       // of what it shows must not come from either side of a household midnight.
-      const refreshedAt = Date.now();
+      const refreshedAt = now();
       const today = calendarDateFormat(household.timezone).format(refreshedAt);
       const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), household.timezone);
       const occurrenceDate = url.searchParams.get(occurrenceParameter);
@@ -1235,7 +1236,7 @@ export function openAdministration({
       const receipt = eventReceipts.get(token);
       const matches = receipt?.display === display;
       if (matches) eventReceipts.delete(token);
-      const shownReceipt = calendar.canEdit && matches && Date.now() < receipt.expires ? receipt.kind : undefined;
+      const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
       return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
     }
     if (!household) {
