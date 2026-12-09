@@ -150,8 +150,9 @@ async function main() {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   console.log(`OpenSkyframe ${applicationVersion} is available at ${running.origin}/`);
-  // Standard output carries the operational log, which is collected and kept: the setup code is written apart from it.
-  if (running.setupCode) console.error(`One-time administrator setup code: ${running.setupCode}`);
+  // The setup code is never printed: the log a service manager or container runtime collects would keep it. It is
+  // kept in an owner-only file in the data directory, which the setup-code command shows.
+  if (running.setupCode) console.log("The first administrator is not claimed yet. Show the one-time setup code with: node src/command.ts setup-code");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

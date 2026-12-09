@@ -6,37 +6,39 @@ OpenSkyframe is a self-hosted family calendar for a shared wall display. The fir
 
 The supported runtime is the one Node.js 24 version pinned in [`.node-version`](.node-version), which the runtime image and the native server package carry. Running from source on Node.js 22.18 or later is a development configuration, not a supported installation. The server and every command refuse to run on a Node.js version outside `>=22.18.0 <25`, naming the version found and that range, before they read a setting or open the household's data ([ADR-0016](docs/adr/0016-supported-node-versions-are-pinned-and-bounded.md)). A Node.js too old to load the server's TypeScript sources fails in Node's own module loader before the check runs, with Node's error instead of that message, and never opens the household's data either. The server uses Node's built-in HTTPS and SQLite support and runs without installing npm packages. Its first line at start is its version.
 
-Provide a TLS certificate and key for the LAN address that a browser will open. If you already have a trusted certificate for that address, use it in the start command below. Otherwise, run this on the server to issue a certificate from a private CA. Substitute the server's actual LAN address in `server_ip`.
+Provide a TLS certificate and key for the LAN address that a browser will open. If you already have a trusted certificate for that address, use it in the start command below. Otherwise, issue a private certificate authority and a server certificate for the server's LAN address (an IP address or a host name) with the certificate setup command, which runs `openssl` and needs it on the `PATH`:
 
 ```bash
 server_ip=192.168.1.25
-(
-  umask 077
-  mkdir -p .openskyframe/tls
-  cd .openskyframe/tls
-  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 \
-    -subj '/CN=OpenSkyframe LAN CA' -keyout ca.key -out ca.pem \
-    -addext 'basicConstraints=critical,CA:TRUE' \
-    -addext 'keyUsage=critical,keyCertSign,cRLSign'
-  openssl req -new -newkey rsa:2048 -nodes -subj '/CN=OpenSkyframe LAN server' \
-    -keyout server.key -out server.csr
-  printf 'subjectAltName=IP:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' \
-    "$server_ip" > server.ext
-  openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
-    -days 365 -extfile server.ext -out server.pem
-)
+export OPENSKYFRAME_TLS_CERT=.openskyframe-tls/server.pem
+export OPENSKYFRAME_TLS_KEY=.openskyframe-tls/server.key
+export OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=.openskyframe-certificate-authority
+node src/command.ts set-up-certificates "$server_ip"
 ```
 
-Copy `ca.pem` to the administrator's device over a trusted channel and import it into the browser or system trust store. In Firefox, open **Settings → Privacy & Security → Certificates → View Certificates → Authorities**. Import the CA and trust it to identify websites. Keep `ca.key` and `server.key` private on the server. [Firefox certificate authority setup](https://support.mozilla.org/en-US/kb/setting-certificate-authorities-firefox)
+The command writes the server certificate and its key where `OPENSKYFRAME_TLS_CERT` and `OPENSKYFRAME_TLS_KEY` say, each key readable only by the account that owns it. The certificate authority's key and certificate go in `OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR`, a directory only the account running the command can enter, which must lie apart from the certificate directory and the data directory, so that the server's account cannot read the key. Run as root, the command gives the server certificate and its key to the account that owns the certificate directory, which should be the server's. Its output names the certificate authority file, `ca.pem` beside the server certificate. Run again, it changes no key or certificate and says so.
+
+Copy the certificate authority file to the administrator's device over a trusted channel and trust it in the browser or system trust store. In Firefox, open **Settings → Privacy & Security → Certificates → View Certificates → Authorities**. Import the certificate authority and trust it to identify websites. [Firefox certificate authority setup](https://support.mozilla.org/en-US/kb/setting-certificate-authorities-firefox)
+
+The server certificate is valid for 365 days and the certificate authority for ten years. Renew the server certificate before it expires, with the same settings:
 
 ```bash
-OPENSKYFRAME_HOST="$server_ip" \
-OPENSKYFRAME_TLS_CERT=.openskyframe/tls/server.pem \
-OPENSKYFRAME_TLS_KEY=.openskyframe/tls/server.key \
-npm start
+node src/command.ts renew-certificate --restart systemctl restart openskyframe
 ```
 
-On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Enter the one-time setup code from the server console, choose an administrator password and household timezone, and sign in. The server writes the setup code to standard error, never to standard output, which carries the operational log: a service manager or container runtime that collects the log does not keep the code. Under Docker Compose, `docker compose logs` shows both streams. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
+Renewal issues a new server certificate and key from the same certificate authority, so a device that already trusts it needs no change. `--address <address>` issues it for another address. With `--restart`, the rest of the line is the program, and its arguments, that restarts the server through the installation's service manager; the command runs it and then runs the health check, which accepts exactly the new certificate. Without `--restart`, restart the server yourself: it presents the new certificate only once restarted.
+
+```bash
+OPENSKYFRAME_HOST="$server_ip" npm start
+```
+
+On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Show the one-time setup code on the server, with the same settings and as the account the server runs as or as root:
+
+```bash
+node src/command.ts setup-code
+```
+
+Enter it, choose an administrator password and household timezone, and sign in. The server never prints the setup code: it keeps it in a file in the data directory readable only by the server's account, and deletes the file once the first administrator is claimed. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 

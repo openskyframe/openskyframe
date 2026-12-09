@@ -13,10 +13,11 @@ WORKDIR /source
 COPY . .
 RUN node packaging/release-tree.ts /release --version-tag "$OPENSKYFRAME_VERSION_TAG" --commit "$OPENSKYFRAME_COMMIT"
 
+# OpenSSL is what the certificate setup and renewal commands issue certificates with, in a one-off setup container.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 RUN apt-get update \
     && apt-get upgrade -y --with-new-pkgs \
-    && apt-get install -y --no-install-recommends ca-certificates libatomic1 libstdc++6 \
+    && apt-get install -y --no-install-recommends ca-certificates libatomic1 libstdc++6 openssl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node \
     && useradd --uid 1000 --gid node --create-home node \
