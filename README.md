@@ -54,6 +54,17 @@ It needs no browser and no certificate setup: it accepts exactly the certificate
 
 A running server holds its data directory. A second server started on the same directory stops with "A server is already using this data directory."
 
+### Commands
+
+Run each command from the server's shell as `node src/command.ts <command>`, with the same environment variables as the server. Each exits with status 0 when it did what was asked, 2 when it was not asked properly, and 1 with a one-line reason otherwise. Run with no command, it lists them all.
+
+- `health`: asks the running server whether it is working, as described above.
+- `diagnostics`: prints the diagnostics report without a running server.
+- `back-up-now`: with the server stopped, writes an on-demand backup archive to the backup destination, as **Back up now** in administration does, and prints the archive's name. While the server is running it refuses: use **Back up now** in administration instead. It refuses until backups are set up.
+- `open-archive <backup archive> <output file>`: opens a backup archive with the recovery key, asked for at the prompt or read from standard input, and writes the household database it holds.
+- `restore <backup archive> [--replace-household]`: with the server stopped, restores a backup archive onto the data directory.
+- `update --to <version>`, `prepare-update`, `complete-update` and `roll-back-update --reason <reason>`: update the installation, or end an update that did not finish.
+
 ## Deploy a hosted preview with Coolify
 
 Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can build the application from `src/`. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
