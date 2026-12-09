@@ -1271,14 +1271,31 @@ for (const [name, rendered] of [
   });
 }
 
-test("an event details page reached from the agenda goes to the disconnected agenda at its date when the connection is lost", async () => {
-  const { network, moments } = openPage(wallDisplay(), {
-    kind: "event details", month: "2027-06", returnView: agendaOfJune20, event: "event-7", revision: "revision-1", canEdit: true,
-  }, {});
-  await settled();
+const agendaPages = [
+  ["an event details page", { kind: "event details", month: "2027-06", returnView: agendaOfJune20, event: "event-7", revision: "revision-1", canEdit: true }],
+  ["a delete confirmation", { kind: "form", action: "Deleting", month: "2027-06", returnView: agendaOfJune20, event: "event-7", address: deleteAddress }],
+  ["an add form", { kind: "form", action: "Saving", month: "2027-06", returnView: agendaOfJune20, event: undefined, address: "/wall/events" }],
+] as const;
 
-  network.requests[0].fail();
-  await settled();
+for (const [name, rendered] of agendaPages) {
+  for (const [loss, lose] of [
+    ["its snapshot request fails", (opened: ReturnType<typeof openPage>) => opened.network.requests[0].fail()],
+    ["the offline signal arrives", (opened: ReturnType<typeof openPage>) => opened.network.goOffline()],
+  ] as const) {
+    test(`when ${loss}, ${name} reached from the agenda marks the display disconnected and goes once to the disconnected agenda at its date`, async () => {
+      const opened = openPage(wallDisplay(), rendered, {});
+      await settled();
 
-  assert.deepEqual(told(moments), ["reveal", "hide", "go to /wall/calendar?disconnected=1&view=agenda&date=2027-06-20"]);
-});
+      lose(opened);
+      await settled();
+
+      assert.deepEqual(told(opened.moments).filter((each) => each !== "show form"), [
+        "reveal", "hide", "go to /wall/calendar?disconnected=1&view=agenda&date=2027-06-20",
+      ]);
+      assert.equal(opened.moments.at(-1)?.markedDisconnected, true);
+      opened.display.clock.advance(60_000);
+      await settled();
+      assert.equal(opened.network.requests.length, 1);
+    });
+  }
+}

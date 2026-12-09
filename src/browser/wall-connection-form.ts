@@ -1,10 +1,12 @@
 // A form's part in the connection behaviour, for the add form, the edit form and the delete confirmation: what the
 // form shows about the connection and the event, whether its button can be pressed, and how its change is sent.
-// The draft stays as the household typed it throughout.
+// The draft stays as the household typed it while the form is open. A form reached from a calendar view other
+// than the month view leaves for that view's disconnected page when the connection is lost.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readChangeReply } from "./change-reply.ts";
 import {
-  calendarViewParameters, calendarViewUrl, changeScopes, occurrenceParameter, returnViewOf, scopeParameter,
+  calendarViewParameters, calendarViewUrl, changeScopes, disconnectedCalendarViewUrl, occurrenceParameter, returnViewOf,
+  scopeParameter,
 } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
@@ -96,8 +98,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       }
       return "stay";
     },
-    /** The draft stays as visible as it was: the household can read it and go on typing through an outage. */
+    /**
+     * A form reached from a calendar view other than the month view leaves for that view's disconnected page, as
+     * the details it was reached through do. Any other form stays, with the draft as visible as it was: the
+     * household can read it and go on typing through an outage.
+     */
     afterConnectionLoss() {
+      if (view.returnView !== undefined) return { goTo: disconnectedCalendarViewUrl(view.returnView) };
       show("Calendar connection lost. " + view.action + " is unavailable.", { showsDraft, showsCurrentEvent: false });
       return "stay";
     },
