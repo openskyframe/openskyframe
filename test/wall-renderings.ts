@@ -205,6 +205,8 @@ export async function wallRenderings() {
     // The agenda of the four weeks from June 20: the holiday, the lesson's occurrences with the recital in place of
     // July 7's, and the birthday. The lesson cancelled on July 19 is outside them.
     await page("agenda-view", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
+    // The snapshot reply for that agenda, which names it by its view and date.
+    await reply("agenda", "view=agenda&date=2027-06-20");
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence

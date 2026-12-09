@@ -245,6 +245,40 @@ test("a snapshot request for an agenda is answered with its calendar and the pag
   assert.notEqual(nextDay.revision, reply.revision);
 });
 
+// #129: the snapshot reply names the agenda, so that a wall display keeps it and returns to it.
+test("a snapshot reply for an agenda carries its view and date and contains no link, and a reply for a month has exactly the keys it has today", async (t) => {
+  const { send, wall } = await seriesHousehold(t);
+  const ask = async (query: string) => (await send("/wall/snapshot?" + query, wall)).json();
+  const page = await (await send("/wall/calendar?view=agenda&date=2027-06-01", wall)).text();
+  assert.match(page, /href="\/wall\/events\/view\?/);
+
+  const agenda = await ask("view=agenda&date=2027-06-01");
+  assert.deepEqual(Object.keys(agenda), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+  assert.deepEqual([agenda.version, agenda.view, agenda.date], [1, "agenda", "2027-06-01"]);
+  assert.deepEqual(sectionDates(agenda.calendarHtml), lessonDates.filter((date) => date <= "2027-06-28"));
+  assert.doesNotMatch(agenda.calendarHtml, /<a\b|href=/);
+
+  const month = await ask("month=2027-06");
+  assert.deepEqual(Object.keys(month), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+  assert.deepEqual([month.version, month.month], [1, "2027-06"]);
+});
+
+test("after calendar visibility is changed to hidden, the next snapshot reply for the agenda holds no event and has a different revision", async (t) => {
+  const { send, wall, setAccess } = await seriesHousehold(t);
+  const ask = async () => (await send("/wall/snapshot?view=agenda&date=2027-06-01", wall)).json();
+  const shown = await ask();
+  assert.match(shown.calendarHtml, /Piano lesson/);
+
+  await setAccess("hidden", false);
+  const hidden = await ask();
+
+  assert.deepEqual(sectionDates(hidden.calendarHtml), []);
+  assert.match(hidden.calendarHtml, /No events in these four weeks\./);
+  assert.doesNotMatch(hidden.calendarHtml, /Piano lesson|Busy/);
+  assert.deepEqual([hidden.view, hidden.date], ["agenda", "2027-06-01"]);
+  assert.notEqual(hidden.revision, shown.revision);
+});
+
 test("a receipt is shown once on the agenda when the agenda is the page its address lands on", async (t) => {
   const household = await seriesHousehold(t);
   const saved = await household.post("/wall/events", {
