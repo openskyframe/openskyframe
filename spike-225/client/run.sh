@@ -150,6 +150,28 @@ see() {
   done
 }
 
+log "what the engine supports: the wall stylesheet's unprefixed backdrop-filter"
+# A local page that writes, in large words OCR can read, whether CSS.supports accepts each spelling of the blur.
+cat > "$home/probe.html" <<'HTML'
+<!doctype html><body style="font: 64px sans-serif; background: white; color: black">
+<p id="a"></p><p id="b"></p>
+<script>
+const yes = (v) => (v ? "yes" : "no");
+document.getElementById("a").textContent = "blur " + yes(CSS.supports("backdrop-filter", "blur(4px)"));
+document.getElementById("b").textContent = "prefixed " + yes(CSS.supports("-webkit-backdrop-filter", "blur(4px)"));
+</script>
+HTML
+chown wall: "$home/probe.html"
+wall_launch=("${launch[@]}")
+launch=("${wall_launch[@]/#$url/file://$home/probe.html}")
+launch=("${launch[@]/#WALL_URL=$url/WALL_URL=file://$home/probe.html}")
+start_kiosk probe
+if see 00-backdrop-filter 60 "blur"; then
+  echo "Backdrop filter support as the engine reports it: $(tr -s ' ' < "$out/00-backdrop-filter.txt")"
+fi
+stop_kiosk
+launch=("${wall_launch[@]}")
+
 log "first start of the $client client at $url"
 start_kiosk first
 see 01-connect 90 "Connect this wall display"
