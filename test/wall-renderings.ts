@@ -158,6 +158,14 @@ export async function wallRenderings() {
     // The list page after a move from a page that held an older revision, and the confirmation that removes the checked items.
     await page("list-page-after-stale-move", post("/wall/lists/items/move-down", { list: groceries, item: milk, revision: "out-of-date" }, wall), 409);
     await page("remove-checked-confirmation", send(`/wall/lists/remove-checked?list=${groceries}`, wall));
+    // The confirmation that deletes the list, then after a post from a confirmation drawn before the list changed,
+    // and after a wrong password, which is the wall display's first. After too many wrong passwords is below, once
+    // the series pages have added theirs to the same count.
+    await page("list-deletion-confirmation", send(`/wall/lists/delete?list=${groceries}`, wall));
+    await page("list-deletion-confirmation-after-stale-deletion",
+      post("/wall/lists/delete", { list: groceries, revision: "out-of-date", password: "" }, wall), 409);
+    await page("list-deletion-confirmation-after-wrong-password",
+      post("/wall/lists/delete", { list: groceries, revision: listRevision, password: "" }, wall), 401);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {
@@ -267,15 +275,18 @@ export async function wallRenderings() {
     // Cancel on the review: the series form again, holding the draft.
     await page("series-form-after-review-cancel", post("/wall/events/edit?" + seriesChange, { ...tuesdays, back: "form" }, wall));
     // A series edit that needs no review, and a series deletion, each posted without the password. With the review
-    // above, the second of these is the wall display's fifth wrong password, which starts a refusal period.
+    // and the list deletion above, the third of these is the wall display's fifth wrong password, which starts a
+    // refusal period.
     const renamed = { ...tuesdays, title: "Cello lesson", startsAt: "2027-07-05T16:00", endsAt: "2027-07-05T17:00", weekdays: "wednesday", password: "" };
     await page("series-form-after-wrong-password", post("/wall/events/edit?" + seriesChange, renamed, wall), 401);
     await page("series-deletion-confirmation-after-wrong-password", post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall), 401);
-    for (const failure of [4, 5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
+    for (const failure of [5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
     await page("series-form-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...renamed, password }, wall), 429);
     await page("series-review-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...reviewed, password }, wall), 429);
     await page("series-deletion-confirmation-after-too-many-wrong-passwords",
       post("/wall/events/delete?" + seriesChange, { ...series, password }, wall), 429);
+    await page("list-deletion-confirmation-after-too-many-wrong-passwords",
+      post("/wall/lists/delete", { list: groceries, revision: await listRevisionNow(), password }, wall), 429);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
     // The four changes the wall display's script sends, each refused because event details are restricted now, and

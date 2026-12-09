@@ -144,8 +144,9 @@ export const seriesFormFields = {
  * The form fields of the lists pages: the list a form is about, hidden, which the wall scripts read on a list's page
  * to ask the lists reply about it; the item a one-press action or an item's form is about, hidden; the request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
  * form store nothing more; the revision of the list that a rename or item form was rendered from, hidden, which is
- * the calendar forms' field of that name; a list's name; and an item's text, which the wall scripts read to tell
- * whether a draft is in progress.
+ * the calendar forms' field of that name; a list's name; an item's text, which the wall scripts read to tell
+ * whether a draft is in progress; and the administrator password typed into the confirmation that deletes a list,
+ * which is the series pages' field of that name and is sent with that one deletion.
  */
 export const listFormFields = {
   list: "list",
@@ -154,6 +155,7 @@ export const listFormFields = {
   revision: "revision",
   name: "name",
   text: "text",
+  password: "password",
 } as const;
 
 /** The selector that finds the element carrying a hook. */

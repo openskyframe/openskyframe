@@ -91,6 +91,8 @@ export function prepareSharedLists(database: DatabaseSync) {
   const writePosition = database.prepare("UPDATE shared_list_items SET position = ? WHERE id = ?");
   const deleteItem = database.prepare("DELETE FROM shared_list_items WHERE id = ?");
   const deleteChecked = database.prepare("DELETE FROM shared_list_items WHERE list_id = ? AND checked_at IS NOT NULL");
+  const deleteItems = database.prepare("DELETE FROM shared_list_items WHERE list_id = ?");
+  const deleteList = database.prepare("DELETE FROM shared_lists WHERE id = ?");
 
   function inTransaction() {
     if (!database.isTransaction) throw new Error("A shared list is changed inside a transaction.");
@@ -273,6 +275,19 @@ export function prepareSharedLists(database: DatabaseSync) {
       const count = Number(deleteChecked.run(listId).changes);
       if (count) revise.run(randomUUID(), listId);
       return { status: "removed", count } as const;
+    },
+    /**
+     * Deletes a list with every one of its items, from a confirmation that held the revision given. Nothing is kept
+     * of it: a later change about the list or its items finds it missing.
+     */
+    delete(listId: string, revision: string) {
+      inTransaction();
+      const list = readList.get(listId);
+      if (!list) return { status: "missing" } as const;
+      if (list.revision !== revision) return { status: "stale" } as const;
+      deleteItems.run(listId);
+      deleteList.run(listId);
+      return { status: "deleted" } as const;
     },
     /** Checks an item of a list off at the time given. Checking an item that is checked already stores nothing. */
     check(listId: string, itemId: string, at: number) {

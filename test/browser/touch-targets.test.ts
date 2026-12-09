@@ -318,6 +318,11 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("heading", { name: "Edit item" }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "item form");
   await wall.getByRole("link", { name: "Cancel" }).click();
+  // The confirmation that deletes the list with the administrator password, left by its Cancel.
+  await wall.getByRole("link", { name: "Delete list" }).click();
+  await wall.getByRole("heading", { name: "Delete list" }).waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "list deletion confirmation");
+  await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("button", { name: "Uncheck Bread" }).waitFor();
   await wall.getByRole("link", { name: "All lists" }).click();
   await wall.getByRole("link", { name: "Groceries 2 unchecked items" }).waitFor();

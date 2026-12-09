@@ -288,6 +288,9 @@ export function openHouseholdStore(
       removeCheckedWallListItems(display: string, listId: string, revision: string) {
         return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.removeChecked(listId, revision) : { status: "unpaired" } as const);
       },
+      deleteWallList(display: string, listId: string, revision: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.delete(listId, revision) : { status: "unpaired" } as const);
+      },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));
       },

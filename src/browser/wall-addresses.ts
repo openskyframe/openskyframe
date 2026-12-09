@@ -34,6 +34,8 @@ export const wallListItemMoveDownPath = wallListItemsPath + "/move-down";
 export const wallListItemRemovePath = wallListItemsPath + "/remove";
 /** The confirmation that removes every checked item of a list, which the confirmation is posted to. */
 export const wallListRemoveCheckedPath = wallListsPath + "/remove-checked";
+/** The confirmation that deletes an entire list with the administrator password, which the confirmation is posted to. */
+export const wallListDeletePath = wallListsPath + "/delete";
 /**
  * The lists reply (lists-reply.ts): the revision of what the index or a list's page shows, which an open one of them
  * asks for to learn whether what it shows has changed, and asked with the content parameter, what it shows. Asked
@@ -68,6 +70,11 @@ export function wallListRenameUrl(id: string) {
 /** The confirmation that removes every checked item of a shared list. */
 export function wallListRemoveCheckedUrl(id: string) {
   return wallListRemoveCheckedPath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+
+/** The confirmation that deletes an entire shared list. */
+export function wallListDeleteUrl(id: string) {
+  return wallListDeletePath + "?" + new URLSearchParams({ [listParameter]: id });
 }
 
 /** The form that edits the text of an item of a shared list. */

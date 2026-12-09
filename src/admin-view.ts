@@ -26,6 +26,15 @@ export function errorMessage(error?: string) {
   return error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : "";
 }
 
+/**
+ * The administrator password field of a page at the wall display that asks for it, with a line saying what it
+ * authorizes. Nothing fills it in: a page answering a refused post shows it empty.
+ */
+export function administratorPasswordField(name: string, authorizes: string) {
+  return `<label>Administrator password<input type="password" name="${name}" required maxlength="${administratorPasswordLength.max}" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="password-help"></label>
+      <div id="password-help" class="help">The password authorizes ${authorizes} only. It does not sign this wall display in.</div>`;
+}
+
 export function setupPage(error?: string) {
   const { min, max } = administratorPasswordLength;
   return adminPage("Claim this installation", `
