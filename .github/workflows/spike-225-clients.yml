@@ -1,0 +1,45 @@
+# Spike #225, throwaway and never merged: build and launch each short-listed packaged-client option on AMD64 and ARM64.
+name: Spike 225 clients
+
+on:
+  push:
+    branches: [spike-225-packaging]
+    paths: ["spike-225/client/**", ".github/workflows/spike-225-clients.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    name: ${{ matrix.client }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        client: [firefox, webkitgtk, cog, electron]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Ubuntu 24.04 and later forbid unprivileged user namespaces to programs without an AppArmor profile. Debian 13,
+      # where the client is meant to run, does not; the engines' sandboxes need them, so the host is set as Debian is.
+      - name: Allow unprivileged user namespaces as Debian 13 does
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Client check in Debian 13
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          timeout --signal=TERM --kill-after=10s 1500s docker run --rm \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined --shm-size=1g \
+            -e GITHUB_TOKEN -v "$PWD:/repo:ro" -v "$PWD/out:/out" debian:trixie \
+            bash /repo/spike-225/client/run.sh ${{ matrix.client }} /repo /out
+      - name: Keep the screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-${{ matrix.client }}-${{ matrix.runner }}
+          path: out/

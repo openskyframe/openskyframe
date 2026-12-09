@@ -1,0 +1,63 @@
+# Spike #225, throwaway and never merged: build, install and start each short-listed native server option on AMD64
+# and ARM64.
+name: Spike 225 servers
+
+on:
+  push:
+    branches: [spike-225-packaging]
+    paths: ["spike-225/server/**", ".github/workflows/spike-225-servers.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.kind }} in ${{ matrix.image }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        kind: [deb, archive]
+        image: ["debian:trixie", "ubuntu:26.04"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stage the tree with the bundled Node runtime and build the ${{ matrix.kind }}
+        run: |
+          timeout --signal=TERM --kill-after=10s 300s spike-225/server/stage.sh "$PWD" "$RUNNER_TEMP/stage"
+          timeout --signal=TERM --kill-after=10s 300s spike-225/server/${{ matrix.kind }}/build.sh "$RUNNER_TEMP/stage" "$PWD/artefacts"
+      - name: Install, start by systemd, first request
+        run: timeout --signal=TERM --kill-after=10s 900s spike-225/server/check-in-systemd.sh "${{ matrix.image }}" ${{ matrix.kind }} "$PWD/artefacts" "$PWD/out"
+      - name: Keep the artefact and the replies
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-${{ matrix.kind }}-${{ matrix.runner }}-${{ strategy.job-index }}
+          path: |
+            artefacts/
+            out/
+
+  snap:
+    name: snap on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, install and start the snap
+        run: timeout --signal=TERM --kill-after=10s 1500s spike-225/server/snap/check.sh "$PWD" "$PWD/out"
+      - name: Keep the snap and the replies
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-snap-${{ matrix.runner }}
+          path: out/

@@ -1,0 +1,28 @@
+# Spike #225, throwaway: the server as a strictly confined snap whose daemon snapd hands to systemd.
+name: openskyframe-spike225
+base: core24
+version: "0.1.0-spike225"
+summary: OpenSkyframe household server (spike 225, not a release)
+description: Throwaway snap built to compare sandboxed packaging of the server.
+license: AGPL-3.0-only
+grade: devel
+confinement: strict
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  server:
+    command: start.sh
+    daemon: simple
+    restart-condition: on-failure
+    plugs: [network, network-bind]
+
+parts:
+  tree:
+    plugin: dump
+    source: stage/
+    stage-packages: [openssl]
+  launcher:
+    plugin: dump
+    source: launcher/
