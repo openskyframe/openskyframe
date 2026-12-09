@@ -402,3 +402,34 @@ test("a database from before recovery key checks, at schema version 3, is brough
   assert.equal(schemaVersion, householdMigrations.length);
   assert.deepEqual(tables, ["recovery_key_checks"]);
 });
+
+/** What the Backups section of the administration page says about the last recovery key check, if anything. */
+async function lastCheckShown(household: Household) {
+  const page = await (await household.send("/admin", household.admin)).text();
+  return page.match(/<p class="last-check">([\s\S]*?)<\/p>/)?.[1];
+}
+
+test("the Backups section shows the time and outcome of the last recovery key check, and nothing before the first", async (t) => {
+  const household = await recordedHousehold(t);
+  await setUpBackups(household);
+  await backUpNow(household);
+  assert.equal(await lastCheckShown(household), undefined);
+
+  assert.equal((await checkRecoveryKey(household, generateRecoveryKey())).status, 200);
+  const [{ checked_at: checkedAt }] = checkRecords(household);
+
+  assert.match(await lastCheckShown(household) ?? "", new RegExp(
+    `^The recovery key was last checked at <time datetime="${new Date(Number(checkedAt)).toISOString()}">[^<]+</time>: `
+    + "the key checked opens no backup archive held\\.$"));
+});
+
+test("after a later check with the correct recovery key, the Backups section shows that one: the key opens the newest backup archive", async (t) => {
+  const household = await recordedHousehold(t);
+  const recoveryKey = await setUpBackups(household);
+  await backUpNow(household);
+  assert.equal((await checkRecoveryKey(household, generateRecoveryKey())).status, 200);
+
+  assert.equal((await checkRecoveryKey(household, recoveryKey)).status, 200);
+
+  assert.match(await lastCheckShown(household) ?? "", /: the key checked opens the newest backup archive\.$/);
+});

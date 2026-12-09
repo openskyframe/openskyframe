@@ -3,7 +3,7 @@
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
 import type { BackupDestination, DestinationAvailability } from "./backup-destination.ts";
 import { backupFailureReasons, type BackupArchiveRecord, type BackupRunRecord } from "./backups.ts";
-import type { RecoveryKeyCheck } from "./recovery-key-check.ts";
+import { recoveryKeyCheckOutcomes, type RecoveryKeyCheck, type RecoveryKeyCheckRecord } from "./recovery-key-check.ts";
 
 export const backupPaths = {
   /** Shows a new recovery key, once. */
@@ -26,6 +26,8 @@ export interface BackupsState {
   /** When the last successful backup was written, of any kind, if one has been. */
   lastSucceededAt?: number;
   latestRun?: BackupRunRecord;
+  /** The last check of the recovery key, if one has been made. */
+  lastCheck?: RecoveryKeyCheckRecord;
   destination: BackupDestination & { availability: DestinationAvailability };
 }
 
@@ -103,6 +105,8 @@ export function backupsSection(state: BackupsState, timezone: string, notice?: B
     </form>
     <h3>Backup archives</h3>
     ${archives}
+    ${state.lastCheck === undefined ? "" : `<p class="last-check">The recovery key was last checked at ${time(state.lastCheck.checkedAt, timezone)}: ${
+      escapeHtml(recoveryKeyCheckOutcomes[state.lastCheck.outcome])}</p>`}
     ${checkForm()}
     ${setUp("Replace recovery key")}`;
 }

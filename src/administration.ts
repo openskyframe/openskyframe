@@ -356,6 +356,7 @@ export function openAdministration({
       archives: recorded.filter((archive) => existsSync(join(backupDestination.path, archive.name))),
       lastSucceededAt: recorded[0]?.madeAt,
       latestRun: store.backups.latestRun(),
+      lastCheck: store.recoveryKeyChecks.latest(),
       destination: { ...backupDestination, availability: destinationAvailability(store.backupDestinations, backupDestination) },
     };
   }
