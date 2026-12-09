@@ -74,6 +74,13 @@ export const wallHooks = {
   entriesEmpty: "data-entries-empty",
   entriesMore: "data-entries-more",
 
+  // The layout editor, whose script adds a drag handle to each widget of the draft. A region's fieldset: its value is
+  // the region's name. A widget of the draft, in order: its value is its name as the editor lists it, and beside it the
+  // names of the other regions it can be moved to, separated by spaces.
+  layoutRegion: "data-layout-region",
+  layoutWidget: "data-layout-widget",
+  layoutMovesTo: "data-layout-moves-to",
+
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
   detailsEvent: "data-event",
@@ -133,6 +140,8 @@ export const wallFormFields = {
   count: "count",
   // The connect page's server address field, which is offered the address the wall display last used.
   serverUrl: "serverUrl",
+  // The layout editor's action: the step of the draft that a button, or a drag that its script posts, asks for (layout-drag.ts).
+  layoutAction: "action",
 } as const;
 
 /**

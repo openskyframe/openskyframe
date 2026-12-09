@@ -11,12 +11,12 @@ import { testCertificates } from "../test-certificates.ts";
 
 export { testCertificates };
 
-export function launchTrustedFirefox(profile: string, caPath: string) {
+export function launchTrustedFirefox(profile: string, caPath: string, options: { javaScriptEnabled?: boolean } = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
-  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false });
+  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, ...options });
 }
 
 /**
@@ -112,6 +112,15 @@ export async function pairedEditingWall(t: TestContext) {
       const other = await context.newPage();
       await pairWall(admin, other, origin);
       return other;
+    },
+    /** Signs the administrator in again, in a browser of its own that runs no script. */
+    async adminWithoutJavaScript() {
+      const context = await launchTrustedFirefox(join(directory, `admin-${contexts.length}`), certificates.caPath, { javaScriptEnabled: false });
+      contexts.push(context);
+      const page = await context.newPage();
+      await page.goto(origin + "/sign-in");
+      await signInTestAdministrator(page);
+      return page;
     },
     /** Stops the server, which then answers nothing, as a wall display that lost it sees. */
     async stopServer() {

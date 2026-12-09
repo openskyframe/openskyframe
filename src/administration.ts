@@ -57,7 +57,7 @@ import { calendarDestination, navigationBar, type NavigationDestination } from "
 import {
   calendarPageRevision, disconnectedRegions, periodKey, wallLayoutPaths, wallRegions, widgetPeriods, type WidgetPage,
 } from "./wall-layout.ts";
-import { applyStep, layoutEditorPage, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
+import { applyStep, layoutEditorPage, layoutEditorScript, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
@@ -1368,11 +1368,14 @@ export function openAdministration({
   async function editLayout(request: Request, url: URL) {
     const household = store.household();
     if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    // The editor's page runs its own script, from its address, which adds the drag handles.
+    const editorPolicy = headers["Content-Security-Policy"] + "; script-src 'self'";
+    const editorHtml = (body: string, status = 200) => html(body, status, { "Content-Security-Policy": editorPolicy });
     if (request.method === "GET") {
       const stored = store.wallLayout.read();
       const shown = url.searchParams.get("layout");
       const notice: EditorNotice | undefined = shown === "saved" || shown === "unchanged" ? shown : undefined;
-      return html(layoutEditorPage(stored, stored.revision, widgetTypes, { notice }));
+      return editorHtml(layoutEditorPage(stored, stored.revision, widgetTypes, { notice }));
     }
     const stored = store.wallLayout.read();
     const keptTypes = new Set(Object.values(stored.regions).flatMap(({ placements }) => placements.map(({ type }) => type)));
@@ -1381,15 +1384,18 @@ export function openAdministration({
     const { layout, revision, step, adding } = posted;
     if (step.kind !== "save") {
       const next = applyStep(layout, step, adding, widgetTypes);
-      return html(layoutEditorPage(next.layout, revision, widgetTypes, { error: next.error }), next.error ? 400 : 200);
+      return editorHtml(layoutEditorPage(next.layout, revision, widgetTypes, { error: next.error }), next.error ? 400 : 200);
     }
     const paused = refusedWhilePaused({ page: (error) => layoutEditorPage(layout, revision, widgetTypes, { error }) });
-    if (paused) return paused;
+    if (paused) {
+      paused.headers.set("Content-Security-Policy", editorPolicy);
+      return paused;
+    }
     const saved = store.saveWallLayout(layout, revision, widgetTypes);
     switch (saved.outcome) {
       case "saved": case "unchanged": return redirect(`${wallLayoutPaths.editor}?layout=${saved.outcome}`);
-      case "stale": return html(layoutEditorPage(layout, saved.stored.revision, widgetTypes, { notice: "stale" }), 409);
-      case "refused": return html(layoutEditorPage(layout, revision, widgetTypes), 400);
+      case "stale": return editorHtml(layoutEditorPage(layout, saved.stored.revision, widgetTypes, { notice: "stale" }), 409);
+      case "refused": return editorHtml(layoutEditorPage(layout, revision, widgetTypes), 400);
     }
   }
 
@@ -1426,6 +1432,9 @@ export function openAdministration({
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
+      if (request.method === "GET" && url.pathname === wallLayoutPaths.editorScript) {
+        return new Response(layoutEditorScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
+      }
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
       }

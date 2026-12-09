@@ -5,6 +5,9 @@
 // page: each region with its switch, its size, its units used and its widgets, an "Add widget" choice, the problems
 // the draft has, and a schematic of the frame drawn from the draft.
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
+import { linkBrowserScript } from "./browser-script.ts";
+import { cannotBePlacedSentence, dropAction } from "./browser/layout-drag.ts";
+import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   defaultLayout, endRegionSizes, isNavigationPosition, layoutPresets, layoutProblems, navigationPositions, orientationOf, regionCapacity, regionNames, regionUnitsUsed,
   sideRegionSizes, wallLayoutPaths, widgetTitle,
@@ -13,11 +16,17 @@ import {
 import { optionsWithDefaults, optionValues, widgetSizes, widgetUnits, type Orientation, type WidgetSize, type WidgetType } from "./wall-widgets.ts";
 
 /**
+ * The editor page's script, which is browser source (ADR-0013): the drag handles, linked with the line that hands
+ * them the page. The editor works without it.
+ */
+export const layoutEditorScript = linkBrowserScript("layout-editor-page.ts") + "\nstartLayoutEditor(globalThis);\n";
+
+/**
  * The editor's form fields: the held revision, the navigation bar's position and the action of the button pressed,
  * then for each region `<region>.on`, `<region>.size` and `<region>.add` (the type chosen to add), and for each of its
  * placements, numbered from 1 in order, `<region>.<n>.type`, `<region>.<n>.size` and `<region>.<n>.option.<name>`.
  */
-export const layoutEditorFields = { revision: "revision", navigation: "navigation", action: "action" } as const;
+export const layoutEditorFields = { revision: "revision", navigation: "navigation", action: wallFormFields.layoutAction } as const;
 
 const regionField = (region: RegionName, part: "on" | "size" | "add") => `${region}.${part}`;
 const placementField = (region: RegionName, index: number, part: "type" | "size") => `${region}.${index + 1}.${part}`;
@@ -33,6 +42,7 @@ export type EditorStep =
   | { kind: "turn-on" | "turn-off" | "add"; region: RegionName }
   | { kind: "remove" | "move-earlier" | "move-later"; region: RegionName; index: number }
   | { kind: "move"; region: RegionName; index: number; to: RegionName }
+  | { kind: "drop"; region: RegionName; index: number; to: RegionName; position: number }
   | { kind: "preset"; preset: LayoutPreset }
   | { kind: "restore-default" }
   | { kind: "save" };
@@ -43,6 +53,7 @@ const stepValue = (step: EditorStep) => {
     case "preset": return `preset:${step.preset.name}`;
     case "remove": case "move-earlier": case "move-later": return `${step.kind}:${step.region}:${step.index + 1}`;
     case "move": return `move:${step.region}:${step.index + 1}:${step.to}`;
+    case "drop": return dropAction(step.region, step.index, step.to, step.position);
     default: return `${step.kind}:${step.region}`;
   }
 };
@@ -137,6 +148,7 @@ function readStep(value: string, regions: Record<RegionName, RegionLayout>): Edi
     return preset && { kind: "preset", preset };
   }
   const [kind, region, position, to, ...more] = value.split(":");
+  if (kind === "drop") return readDrop(region, position, to, more, regions);
   if (!isRegionName(region ?? "") || more.length > 0) return undefined;
   const named = region as RegionName;
   if ((kind === "turn-on" || kind === "turn-off" || kind === "add") && position === undefined) return { kind, region: named };
@@ -149,6 +161,23 @@ function readStep(value: string, regions: Record<RegionName, RegionLayout>): Edi
   if (kind === "move-earlier" && index > 0) return { kind, region: named, index };
   if (kind === "move-later" && index < count - 1) return { kind, region: named, index };
   return undefined;
+}
+
+/**
+ * The step a drag in the editor posts (layout-drag.ts): the widget at a place in one region, and the place it takes in
+ * the same region or another, counted as the places are after the move. A drop that would leave the draft as it is,
+ * or a place outside the region, is no step.
+ */
+function readDrop(region: string | undefined, position: string | undefined, to: string | undefined, more: string[], regions: Record<RegionName, RegionLayout>) {
+  const [place, ...beyond] = more;
+  if (!isRegionName(region ?? "") || !isRegionName(to ?? "") || beyond.length > 0) return undefined;
+  const [from, into] = [region as RegionName, to as RegionName];
+  const [index, target] = [Number(position) - 1, Number(place) - 1];
+  const count = regions[from].placements.length;
+  const places = from === into ? count : regions[into].placements.length + 1;
+  if (!Number.isInteger(index) || index < 0 || index >= count || !Number.isInteger(target) || target < 0 || target >= places) return undefined;
+  if (from === into && target === index) return undefined;
+  return { kind: "drop", region: from, index, to: into, position: target } as const;
 }
 
 /** One widget the "Add widget" choice of a region offers: the field's value, its label, and the placement it adds. */
@@ -212,10 +241,19 @@ export function applyStep(
     case "remove": return changed({ placements: region.placements.filter((_, index) => index !== step.index) });
     case "move-earlier": return swapped(step.index - 1, step.index);
     case "move-later": return swapped(step.index, step.index + 1);
+    case "drop": {
+      // The buttons pressed in turn: "Move to" the other region, which places the widget last, then "Move earlier" or
+      // "Move later" until it has its place.
+      let next = step.to === step.region ? { layout } : applyStep(layout, { kind: "move", region: step.region, index: step.index, to: step.to }, adding, registry);
+      let at = step.to === step.region ? step.index : next.layout.regions[step.to].placements.length - 1;
+      for (; !next.error && at > step.position; at -= 1) next = applyStep(next.layout, { kind: "move-earlier", region: step.to, index: at }, adding, registry);
+      for (; !next.error && at < step.position; at += 1) next = applyStep(next.layout, { kind: "move-later", region: step.to, index: at }, adding, registry);
+      return next.error ? { layout, error: next.error } : next;
+    }
     case "move": {
       const placement = region.placements[step.index];
       const size = movedSize(placement, step.to, registry);
-      if (!size) return { layout, error: `${capitalised(placementName(placement, registry))} cannot be placed in the ${regionLabel(step.to)}.` };
+      if (!size) return { layout, error: cannotBePlacedSentence(placementName(placement, registry), step.to) };
       const target = layout.regions[step.to];
       return changed({ placements: region.placements.filter((_, index) => index !== step.index) }, {
         [step.to]: { ...target, placements: [...target.placements, { ...placement, size }] },
@@ -315,13 +353,13 @@ function regionFieldset(layout: LayoutArrangement, region: RegionName, registry:
     const units = type && widgetUnits(type, orientation, placement.size);
     const sizeText = units === undefined ? `${placement.size}` : `${placement.size}, ${unitsText(units)}`;
     const where = `${name} in the ${label}`;
+    const movesTo = type ? regionNames.filter((to) => to !== region && movedSize(placement, to, [type]) !== undefined) : [];
     const order = [
       index > 0 ? button({ kind: "move-earlier", region, index }, "Move earlier", `Move ${name} earlier in the ${label}`) : "",
       index < placements.length - 1 ? button({ kind: "move-later", region, index }, "Move later", `Move ${name} later in the ${label}`) : "",
-      ...(type ? regionNames.filter((to) => to !== region && movedSize(placement, to, [type]) !== undefined).map((to) =>
-        button({ kind: "move", region, index, to }, `Move to ${to}`, `Move ${name} from the ${label} to the ${regionLabel(to)}`)) : []),
+      ...movesTo.map((to) => button({ kind: "move", region, index, to }, `Move to ${to}`, `Move ${name} from the ${label} to the ${regionLabel(to)}`)),
     ].join("");
-    return `<li><span class="layout-widget-name">${escapeHtml(type ? `${name}, ${sizeText}` : capitalised(name))}</span>`
+    return `<li ${wallHooks.layoutWidget}="${escapeHtml(name)}" ${wallHooks.layoutMovesTo}="${movesTo.join(" ")}"><span class="layout-widget-name">${escapeHtml(type ? `${name}, ${sizeText}` : capitalised(name))}</span>`
       + hidden(placementField(region, index, "type"), placement.type)
       + (type ? placementSettings(type, placement, region, index, where) : hidden(placementField(region, index, "size"), placement.size)
         + Object.entries(placement.options).map(([option, value]) => hidden(optionField(region, index, option), value)).join(""))
@@ -332,7 +370,7 @@ function regionFieldset(layout: LayoutArrangement, region: RegionName, registry:
     : select(regionField(region, "add"), `Widget to add to the ${label}`, choices)
       + button({ kind: "add", region }, "Add widget", `Add widget to the ${label}`);
   return `
-      <fieldset class="layout-region">
+      <fieldset class="layout-region" ${wallHooks.layoutRegion}="${region}">
         <legend>${capitalised(label)}</legend>
         ${hidden(regionField(region, "on"), on ? "on" : "off")}
         <p class="layout-units">${on ? "On" : "Off"}: ${regionUnitsUsed(layout, region, registry)} of ${regionCapacity(layout, region)} units used</p>
@@ -404,7 +442,7 @@ export function layoutEditorPage(
         ${button({ kind: "save" }, "Save wall layout", "Save wall layout")}
         <a class="cancel" href="/admin">Cancel</a>
       </p>
-    </form>`);
+    </form>`, wallLayoutPaths.editorScript);
 }
 
 /** The answer to a draft that names something the layout does not know: nothing is shown of it, and nothing is stored. */
