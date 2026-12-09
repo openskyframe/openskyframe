@@ -9,6 +9,7 @@ import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from 
 import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import { householdProfileTables, prepareHouseholdProfiles } from "./household-profiles.ts";
+import { integrationSecretTables, prepareIntegrationSecretStore } from "./integration-secret-store.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
@@ -60,6 +61,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...backupDestinationTables,
   ...restoredHouseholdTables,
   ...householdProfileTables,
+  ...integrationSecretTables,
 ];
 
 /**
@@ -128,7 +130,8 @@ export function openHouseholdStore(
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
     const profiles = prepareHouseholdProfiles(database);
-    restored.putSettingsBack(credentials, now());
+    const integrationSecrets = prepareIntegrationSecretStore(database, directory);
+    restored.putSettingsBack(credentials, directory, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -183,6 +186,13 @@ export function openHouseholdStore(
       backupDestinations,
       /** The household profiles, which administration keeps. */
       profiles,
+      /**
+       * The integration secret store, for server code alone: it refuses, in plain words, when its key file is there
+       * and any account but the server's may read it. Nothing else of the household store depends on it.
+       */
+      integrationSecrets() {
+        return integrationSecrets.open();
+      },
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**

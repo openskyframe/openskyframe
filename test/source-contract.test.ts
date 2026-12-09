@@ -180,9 +180,11 @@ test("the system clock is read only where a clock is brought in or the wall cloc
 });
 
 // The data directory's file names, each spelled once, in the module that declares it.
-const declaredFileNames: Record<string, string> = { "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts" };
+const declaredFileNames: Record<string, string> = {
+  "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts", "integration-secrets.key": "integration-secret-store.ts",
+};
 
-test("the household database's and the server lock's file names are spelled only where they are declared", () => {
+test("the household database's, the server lock's and the integration secret store's key file names are spelled only where they are declared", () => {
   const files = sourceFiles();
   const found = Object.entries(declaredFileNames).flatMap(([name, declaration]) => {
     const pattern = new RegExp(name.replaceAll(".", String.raw`\.`), "g");
