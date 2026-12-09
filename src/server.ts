@@ -3,12 +3,19 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import { pathToFileURL } from "node:url";
 import { openAdministration } from "./administration.ts";
+import { applicationVersion } from "./application-version.ts";
+import { nodeVersionRefusal } from "./node-runtime.ts";
 import { systemBackupScheduleTimer } from "./backup-schedule.ts";
 import type { Migration } from "./household-migrations.ts";
 import { standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 
 interface ServerOptions {
+  /**
+   * The running Node version, checked against the supported range before anything else: `process.versions.node` from
+   * the server's own main. A test brings its own to stand in for an unsupported runtime; without it nothing is checked.
+   */
+  nodeVersion?: string;
   directory: string;
   host: string;
   port: number;
@@ -46,6 +53,8 @@ function reject(response: ServerResponse, status: number, message: string) {
 }
 
 export async function startAdministrationServer(options: ServerOptions) {
+  const refusal = options.nodeVersion === undefined ? undefined : nodeVersionRefusal(options.nodeVersion, options.version);
+  if (refusal) throw new Error(refusal);
   const server = createServer({
     cert: readFileSync(options.certPath),
     key: readFileSync(options.keyPath),
@@ -129,7 +138,9 @@ async function main() {
   if (!certPath || !keyPath || port === undefined) {
     throw new Error("Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY and use a valid OPENSKYFRAME_PORT.");
   }
-  const running = await startAdministrationServer({ directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination, log: standardOutputLog,
+  const running = await startAdministrationServer({
+    nodeVersion: process.versions.node, directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination,
+    log: standardOutputLog,
   });
   const stop = () => {
     process.removeListener("SIGINT", stop);
@@ -140,7 +151,7 @@ async function main() {
   // power cut does, and the stop line is never written.
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  console.log(`OpenSkyframe is available at ${running.origin}/`);
+  console.log(`OpenSkyframe ${applicationVersion} is available at ${running.origin}/`);
   // Standard output carries the operational log, which is collected and kept: the setup code is written apart from it.
   if (running.setupCode) console.error(`One-time administrator setup code: ${running.setupCode}`);
 }

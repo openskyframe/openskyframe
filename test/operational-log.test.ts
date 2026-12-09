@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { openAdministration } from "../src/administration.ts";
 import { runCommand } from "../src/command.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
+import { nodeVersionRefusal } from "../src/node-runtime.ts";
 import { operationalLog } from "../src/operational-log.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, withDatabase, writeDatabase } from "./recorded-household.ts";
@@ -187,16 +188,26 @@ async function serverStoppedOnceAvailable(t: TestContext) {
   await new Promise<void>((resolve, reject) => {
     server.stdout.on("data", (chunk: Buffer) => {
       output += chunk;
-      if (output.includes("OpenSkyframe is available at")) resolve();
+      if (/ is available at https:/.test(output)) resolve();
     });
     server.on("exit", () => reject(new Error(`The server stopped before it was available: ${errors}`)));
   });
   server.kill("SIGTERM");
   const ended = await exited;
-  return { output, errors, ...ended };
+  return { output, errors, port, ...ended };
 }
 
-test("the server started from its entry point on an unclaimed household writes the one-time setup code to standard error, and no line of the operational log on standard output holds it", async (t) => {
+// The entry point checks the Node running it, which refuses to start the server outside the supported range: on such
+// a Node, as in CI's job on the current Node release line, there is no server to start.
+const entryPointRuns = { skip: nodeVersionRefusal(process.versions.node) };
+
+test("the server started from its entry point prints its version as it says where it is available", entryPointRuns, async (t) => {
+  const { output, port } = await serverStoppedOnceAvailable(t);
+
+  assert.match(output, new RegExp(`^OpenSkyframe 0\\.1\\.0-dev is available at https://127\\.0\\.0\\.1:${port}/$`, "m"));
+});
+
+test("the server started from its entry point on an unclaimed household writes the one-time setup code to standard error, and no line of the operational log on standard output holds it", entryPointRuns, async (t) => {
   const { output, errors } = await serverStoppedOnceAvailable(t);
 
   const setupCode = errors.match(/^One-time administrator setup code: (\S+)$/m)?.[1];
@@ -206,7 +217,7 @@ test("the server started from its entry point on an unclaimed household writes t
   assert.doesNotMatch(output, /setup code/i);
 });
 
-test("the server started from its entry point and sent SIGTERM as soon as it says it is available stops: it writes the stop line and exits zero", async (t) => {
+test("the server started from its entry point and sent SIGTERM as soon as it says it is available stops: it writes the stop line and exits zero", entryPointRuns, async (t) => {
   const { output, code, signal } = await serverStoppedOnceAvailable(t);
 
   assert.deepEqual({ code, signal }, { code: 0, signal: null }, "Expected the server to stop, not to be ended by the signal");

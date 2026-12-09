@@ -8,6 +8,7 @@ import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.
 import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { supportedNodeRange } from "./node-runtime.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
 import {
@@ -66,7 +67,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
 export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
   if (typeof runtime.backup !== "function") {
     throw new Error(`Node.js ${process.versions.node} does not offer SQLite's online backup function, which OpenSkyframe needs. `
-      + "Use Node.js 24 LTS, or Node.js 22.18 at the least.");
+      + `Use a Node.js version in ${supportedNodeRange}.`);
   }
 }
 

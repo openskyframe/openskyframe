@@ -11,8 +11,9 @@ import { PassThrough, Readable } from "node:stream";
 import { after, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { backupPublicKey, generateRecoveryKey, writeBackupArchive } from "../src/backup-archive.ts";
-import { runCommand } from "../src/command.ts";
+import { commandNames, runCommand } from "../src/command.ts";
 import { householdMigrations } from "../src/household-migrations.ts";
+import { nodeVersionRefusal } from "../src/node-runtime.ts";
 import { startAdministrationServer } from "../src/server.ts";
 import { operationalLog } from "../src/operational-log.ts";
 import { databaseFile, privateDataDirectory } from "./recorded-household.ts";
@@ -283,7 +284,9 @@ test("open an archive at a terminal asks for the recovery key at a prompt and do
   assert.ok(!result.output.includes(recoveryKey));
 });
 
-test("the command run as a program opens an archive from standard input and exits zero, and exits non-zero on a wrong recovery key", async (t) => {
+// Run as a program, the command checks the Node running it and refuses outside the supported range, as in CI's job on
+// the current Node release line.
+test("the command run as a program opens an archive from standard input and exits zero, and exits non-zero on a wrong recovery key", { skip: nodeVersionRefusal(process.versions.node) }, async (t) => {
   const { archive, recoveryKey, to } = await archived(t);
   const program = fileURLToPath(new URL("../src/command.ts", import.meta.url));
   const run = (input: string) => spawnSync(process.execPath, [program, "open-archive", archive, to], { input, encoding: "utf8", timeout: 20_000 });
@@ -376,4 +379,60 @@ test("back-up-now refuses, changing nothing, with no household database in the d
   assert.deepEqual(destinationFiles(directory), before);
   assert.equal(misused.status, 2);
   assert.match(misused.output, /back-up-now/);
+});
+
+/** Every file under a directory, by its path inside it, with its contents. */
+function filesUnder(directory: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const name of readdirSync(directory, { recursive: true, encoding: "utf8" }).sort()) {
+    const path = join(directory, name);
+    files[name] = statSync(path).isDirectory() ? "(directory)" : readFileSync(path).toString("base64");
+  }
+  return files;
+}
+
+test("each command the release carries refuses to run on a Node version outside the supported range, naming the version found and the range, before it does anything else", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const elsewhere = join(scratch, "refused-on-unsupported-node");
+  // Arguments each command would act on, run where it would act: on a stopped household with backups set up.
+  const invocations: Record<string, string[]> = {
+    health: ["--wait", "0"],
+    diagnostics: [],
+    "open-archive": [join(elsewhere, "archive.age"), join(elsewhere, "opened.sqlite3")],
+    restore: [join(elsewhere, "archive.age"), "--replace-household"],
+    "back-up-now": [],
+    "prepare-update": [],
+    "complete-update": [],
+    "roll-back-update": ["--reason", "health-check-failed"],
+    update: ["--to", "0.2.0"],
+  };
+  assert.deepEqual(Object.keys(invocations).sort(), [...commandNames].sort());
+  const before = filesUnder(directory);
+
+  for (const [name, args] of Object.entries(invocations)) {
+    for (const nodeVersion of ["22.17.1", "25.0.0", "26.13.1"]) {
+      const lines: string[] = [];
+      let read = false;
+      const input = new Readable({ read() { read = true; this.push(null); } });
+      const result = await runCommand([name, ...args], {
+        nodeVersion, input, environment: { OPENSKYFRAME_DATA_DIR: directory }, log: operationalLog((line) => lines.push(line)),
+      });
+
+      assert.deepEqual(result, {
+        status: 1, output: `OpenSkyframe ${manifest.version} cannot run on Node ${nodeVersion}: it runs on Node >=22.18.0 <25.`,
+      }, `${name} on Node ${nodeVersion}`);
+      assert.deepEqual(lines, [], `${name} on Node ${nodeVersion} wrote to the operational log`);
+      assert.equal(read, false, `${name} on Node ${nodeVersion} read its input`);
+    }
+  }
+  assert.deepEqual(filesUnder(directory), before);
+  assert.equal(existsSync(elsewhere), false);
+});
+
+test("a command run on a Node version inside the supported range is not refused", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+
+  const result = await runCommand(["prepare-update"], { nodeVersion: "24.23.0", environment: { OPENSKYFRAME_DATA_DIR: directory } });
+
+  assert.equal(result.status, 0, result.output);
 });
