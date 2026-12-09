@@ -52,6 +52,8 @@ node src/command.ts health
 
 It needs no browser and no certificate setup: it accepts exactly the certificate in `OPENSKYFRAME_TLS_CERT`. It waits up to 10 seconds for the server to answer (`--wait <seconds>` changes that), and exits with status 0 when the server is working and a non-zero status with a one-line reason otherwise. `--expect-version <version>` and `--expect-schema-version <number>` also require the server to report that version. The signed-in **Household administration** page shows the running version.
 
+To say which build is running, set `OPENSKYFRAME_BUILD_IDENTITY` to the commit the build was made from, for the server and for its commands alike. The health reply carries it, and the diagnostics report shows it, or says that none was supplied.
+
 A running server holds its data directory. A second server started on the same directory stops with "A server is already using this data directory."
 
 ### Commands

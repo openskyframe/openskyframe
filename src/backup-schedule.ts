@@ -86,7 +86,7 @@ export interface ScheduledBackupSource {
 
 /**
  * Starts the scheduler. It checks at start and once a minute whether the most recent due moment has a successful
- * scheduled backup, and runs one when it has not: that one rule gives the nightly backup and a single catch-up
+ * scheduled backup, and runs one when it has not: that one rule gives the scheduled backup and a single catch-up
  * backup after any number of missed due moments. After a failed run it waits fifteen minutes before trying again,
  * until a run succeeds or the next due moment arrives. It runs nothing before the household is claimed, before
  * backups are set up, or during a write pause; those checks record nothing.
