@@ -102,6 +102,57 @@ test("text that is not a recovery key or a backup public key is refused as malfo
   }
 });
 
+// Bech32 written here a second time, apart from the module, so that texts it would never write can be made.
+
+const bech32Characters = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+function bech32Polymod(values: readonly number[]) {
+  let checksum = 1;
+  for (const value of values) {
+    const top = checksum >>> 25;
+    checksum = ((checksum & 0x1ffffff) << 5) ^ value;
+    [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((generator, bit) => { if ((top >>> bit) & 1) checksum ^= generator; });
+  }
+  return checksum;
+}
+
+/** Bech32 text, in lower case, with a valid checksum over the 5-bit values given, whatever they spell. */
+function bech32WithChecksum(prefix: string, values: readonly number[]) {
+  const codes = [...prefix].map((character) => character.charCodeAt(0));
+  const checksum = bech32Polymod([...codes.map((code) => code >> 5), 0, ...codes.map((code) => code & 31), ...values, 0, 0, 0, 0, 0, 0]) ^ 1;
+  const checked = [...values, ...[25, 20, 15, 10, 5, 0].map((shift) => (checksum >>> shift) & 31)];
+  return `${prefix}1${checked.map((value) => bech32Characters[value]).join("")}`;
+}
+
+/** The 5-bit values a Bech32 text carries, without its checksum. */
+function bech32Values(text: string) {
+  const lower = text.toLowerCase();
+  return [...lower.slice(lower.lastIndexOf("1") + 1, -6)].map((character) => bech32Characters.indexOf(character));
+}
+
+/** The bytes that 5-bit values spell, the padding bits at the end left out. */
+function bech32Bytes(values: readonly number[]) {
+  let bits = "";
+  for (const value of values) bits += value.toString(2).padStart(5, "0");
+  return Buffer.from(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)));
+}
+
+test("key text whose Bech32 padding is not zero, or is longer than it need be, is refused as malformed", () => {
+  // The texts below differ from good ones only as named: the same writing gives the good ones back.
+  assert.equal(bech32WithChecksum("age", bech32Values(specificationPublicKey)), specificationPublicKey);
+  assert.equal(bech32WithChecksum("age-secret-key-", bech32Values(specificationRecoveryKey)).toUpperCase(), specificationRecoveryKey);
+  // 32 bytes are 52 values of five bits: the last four bits are padding, and must be zero.
+  const nonZeroPadding = (values: readonly number[]) => values.map((value, index) => (index === values.length - 1 ? value ^ 1 : value));
+  const overLongPadding = (values: readonly number[]) => [...values, 0];
+  for (const pad of [nonZeroPadding, overLongPadding]) {
+    const publicKey = bech32WithChecksum("age", pad(bech32Values(specificationPublicKey)));
+    assert.throws(() => ageEncryption(publicKey), MalformedKey, `${pad.name}: ${publicKey}`);
+    const recoveryKey = bech32WithChecksum("age-secret-key-", pad(bech32Values(specificationRecoveryKey))).toUpperCase();
+    assert.throws(() => backupPublicKey(recoveryKey), MalformedKey, `${pad.name}: ${recoveryKey}`);
+    assert.throws(() => ageDecryption(recoveryKey), MalformedKey, `${pad.name}: ${recoveryKey}`);
+  }
+});
+
 /** A public key of low order: 32 zero bytes, in Bech32 with a valid checksum. No shared secret can be agreed with it. */
 const lowOrderPublicKey = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq5cu47z";
 
@@ -431,4 +482,37 @@ test("the recorded backup archive, encrypted to the fixed test key, still opens 
   const to = join(privateDataDirectory(t), "opened");
   await openBackupArchive({ archive: fileURLToPath(new URL("fixed-test-key.age", recordedArchives)), recoveryKey: recordedRecoveryKey, to });
   assert.ok(readFileSync(to).equals(readFileSync(new URL("fixed-test-key.content", recordedArchives))));
+});
+
+/**
+ * What a backup archive's header gives up to the recovery key that opens it, found here apart from the module: the
+ * ephemeral share, the file key its stanza wraps, and the payload's nonce. The recovery key's bytes come from its text.
+ */
+function unwrapped(file: Buffer, recoveryKey: string) {
+  const privateKey = nodeCrypto.createPrivateKey({
+    key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), bech32Bytes(bech32Values(recoveryKey))]), format: "der", type: "pkcs8",
+  });
+  const recipient = nodeCrypto.createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(-32);
+  const [, stanza, body] = file.toString("latin1", 0, headerParts(file).payload).split("\n");
+  const share = Buffer.from(stanza!.slice("-> X25519 ".length), "base64");
+  const sharedSecret = nodeCrypto.diffieHellman({
+    privateKey, publicKey: nodeCrypto.createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b656e032100", "hex"), share]), format: "der", type: "spki" }),
+  });
+  const wrapping = Buffer.from(nodeCrypto.hkdfSync("sha256", sharedSecret, Buffer.concat([share, recipient]), "age-encryption.org/v1/X25519", 32));
+  const wrapped = Buffer.from(body!, "base64");
+  const decipher = nodeCrypto.createDecipheriv("chacha20-poly1305", wrapping, Buffer.alloc(12), { authTagLength: 16 });
+  decipher.setAuthTag(wrapped.subarray(16));
+  const fileKey = Buffer.concat([decipher.update(wrapped.subarray(0, 16)), decipher.final()]);
+  const payload = headerParts(file).payload;
+  return { share, fileKey, payloadNonce: file.subarray(payload, payload + 16) };
+}
+
+test("two backup archives of the same content to the same key have their own file key, ephemeral share and payload nonce", async (t) => {
+  const original = content(5000);
+  const first = unwrapped(readFileSync((await writtenArchive(t, original, recordedRecoveryKey)).archive), recordedRecoveryKey);
+  const second = unwrapped(readFileSync((await writtenArchive(t, original, recordedRecoveryKey)).archive), recordedRecoveryKey);
+  assert.equal(first.fileKey.length, 16);
+  assert.ok(!first.fileKey.equals(second.fileKey), "file keys");
+  assert.ok(!first.share.equals(second.share), "ephemeral shares");
+  assert.ok(!first.payloadNonce.equals(second.payloadNonce), "payload nonces");
 });
