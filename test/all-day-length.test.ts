@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keepAllDayLength } from "../src/browser/all-day-length.ts";
+import { isCalendarDate } from "../src/event-timing.ts";
 
 type Listener = () => void;
 
@@ -92,4 +93,21 @@ test("a page the browser restores with its fields filled keeps the length those 
   assert.deepEqual([editor.firstDay.value, editor.lastDay.value], ["2027-08-30", "2027-09-03"]);
 
   assert.equal(editor.changeFirstDay("2027-09-01"), "2027-09-05");
+});
+
+test("a first day in the year 999, which the server refuses as a calendar date, leaves the last day as it was, and the next first day the server accepts moves it by the length the event had before", () => {
+  assert.equal(isCalendarDate("0999-12-30"), false);
+  const editor = allDayEditor("2027-06-18", "2027-06-20");
+
+  assert.equal(editor.changeFirstDay("0999-12-30"), "2027-06-20");
+  assert.equal(editor.changeFirstDay("1000-01-01"), "1000-01-03");
+});
+
+test("the last day is not moved to a date in the year 999, which the server refuses as a calendar date", () => {
+  assert.equal(isCalendarDate("0999-12-29"), false);
+  // Restored with its last day before its first day, so moving the first day back three days would take the last
+  // day into the year 999.
+  const editor = allDayEditor("1000-01-05", "1000-01-01");
+
+  assert.equal(editor.changeFirstDay("1000-01-02"), "1000-01-01");
 });
