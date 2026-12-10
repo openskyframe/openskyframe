@@ -37,7 +37,8 @@ type FocusStop = {
   index: number | null; control: string; focusVisible: boolean; outlineStyle: string; outlineWidth: number; outlineAlpha: number;
   rect: { left: number; top: number; right: number; bottom: number }; covered: string[];
   // A box that scrolls what it holds, which Firefox gives a stop of its own so that its content can be scrolled from
-  // the keyboard: the wall frame's centre with regions. It is not a control.
+  // the keyboard. It is not a control. The wall frame's centre is not one: it takes focus from the skip link alone
+  // (wall-frame.ts).
   scrolls: boolean;
 };
 
