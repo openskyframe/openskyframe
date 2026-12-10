@@ -1,6 +1,8 @@
 // The walk of every page and state, wall and administration, that touch-targets.test.ts runs in a light colour scheme
 // and touch-targets-dark.test.ts in a dark one: the two walks are in different groups of the Firefox suite (#303).
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { themes, type Theme } from "../../src/design-tokens.ts";
@@ -528,6 +530,37 @@ const entries: Entry[] = [
     await wall.getByText("Event saved.", { exact: true }).waitFor();
     assert.deepEqual(await wall.getByRole("link", { name: "Chess club" }).evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")?.replace(/\s/g, " "))),
       ["Chess club, Tuesday, June 22, starting 4:00 PM", "Chess club, Wednesday, June 23, starting 4:00 PM"]);
+    return wall;
+  } },
+
+  // A crowded date: seven timed events on Wednesday June 30, stored straight into the household, and the month
+  // opened again in a new page, so that the live page does not replace itself under the walk. The cell draws two and
+  // "+5 more", a touch target of its own below the date's number and the two event links.
+  { screen: "month view with a crowded date", sizes: monthSizes, async arrive(walk) {
+    const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
+    try {
+      const insert = database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')`);
+      // 1:00 PM to 7:00 PM UTC is 8:00 AM to 2:00 PM in America/Chicago.
+      for (let hour = 13; hour <= 19; hour++) {
+        insert.run(`4d5e6f7a-00${hour}-4f60-8a9b-1c2d3e4f5a6b`, `2027-06-30T${hour}:00:00.000Z`, `2027-06-30T${hour}:30:00.000Z`, `Errand ${hour - 12}`);
+      }
+    } finally {
+      database.close();
+    }
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
+    const wall = walk.wall;
+    await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    const more = wall.getByRole("link", { name: "5 more events, Wednesday, June 30", exact: true });
+    assert.equal(await more.innerText(), "+5 more");
+    const moreBox = await target(more);
+    assertTouchSized(moreBox);
+    const others = [wall.getByRole("link", { name: "Wednesday, June 30, 2027", exact: true }), wall.getByRole("link", { name: /^Errand [12],/ })];
+    for (const other of await Promise.all([others[0], ...await others[1].all()].map(target))) {
+      const apart = Math.max(other.x - (moreBox.x + moreBox.width), moreBox.x - (other.x + other.width),
+        other.y - (moreBox.y + moreBox.height), moreBox.y - (other.y + other.height));
+      assert.ok(apart >= 0, "Expected \"+5 more\" apart from the date's number and its event links");
+    }
     return wall;
   } },
 

@@ -203,6 +203,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view 
     "event-details": wallScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
+    "month-view-with-crowded-dates": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
     "occurrence-cancellation": wallScriptAtItsAddress,

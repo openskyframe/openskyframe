@@ -19,6 +19,7 @@ const mutationStatus = `[${wallHooks.mutationStatus}]`;
 const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
 const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
+const moreOnDate = `[${wallHooks.moreOnDate}]`;
 const region = (name?: string, size?: string) =>
   `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
 const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
@@ -262,6 +263,15 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+/* A date's "+N more" in the month view: an outlined entry, as the week's "N more" is, no taller than a card, which
+   opens the date's day view. It is told from a card by its outline, its centred words and having no time. */
+.events > li${moreOnDate} { display: block; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
+  color: var(--color-text-primary); font-weight: 600; }
+.events > li${moreOnDate} > a, .events > li${moreOnDate} > span { display: flex; align-items: center; justify-content: center; min-height: var(--touch);
+  padding: 0 var(--space-16); border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.events > li${moreOnDate} > a:hover { background: var(--fill-accent); text-decoration: underline; }
+.events > li${moreOnDate} > a:active { background: var(--fill-accent-pressed); }
+.events > li${moreOnDate} > a:focus-visible { outline-color: var(--color-accent); outline-offset: 2px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
 
 /* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
@@ -537,7 +547,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 @media (forced-colors: active) {
   .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, ${reviewed}, output,
   td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
-  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
+  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
   td > a, .week h2 a, .agenda h2 a { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .skip-link, .widget > a.clock { border: 1px solid; }
