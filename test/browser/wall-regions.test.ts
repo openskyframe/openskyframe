@@ -148,5 +148,5 @@ test("Tab from the skip link reaches the centre's first control and focus stays 
   await wall.keyboard.press("Tab");
   assert.equal(await focused(), 'a "Skip to main content"');
   await wall.keyboard.press("Tab");
-  assert.equal(await focused(), 'a "Previous month"');
+  assert.equal(await focused(), 'a "Month"');
 });
