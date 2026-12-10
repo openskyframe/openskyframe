@@ -30,9 +30,14 @@ function calendarOf(page: string) {
   return page.match(/<div class="calendar"[^>]*>([\s\S]*?)<\/div>\s*<\/main>/)?.[1] ?? "";
 }
 
-/** The dates of the week, in the order of the markup: each one's date and heading. */
+/** The dates of the week, in the order of the markup: each one's date and its heading's name. */
 function datesOf(page: string) {
-  return Array.from(calendarOf(page).matchAll(/<h2><time datetime="([^"]+)"[^>]*>([^<]+)<\/time><\/h2>/g), ([, date, heading]) => [date, heading]);
+  return Array.from(calendarOf(page).matchAll(/<h2 aria-label="([^"]+)"><time datetime="([^"]+)"[^>]*>[^<]+<\/time><\/h2>/g), ([, name, date]) => [date, name]);
+}
+
+/** What the dates' headings show, in the order of the markup. */
+function shownDatesOf(page: string) {
+  return Array.from(calendarOf(page).matchAll(/<h2 [^>]*><time [^>]*>([^<]+)<\/time><\/h2>/g), ([, shown]) => shown);
 }
 
 test("a week view with a Wednesday date holds the seven dates from the Sunday before to the Saturday after and is headed by that range; a week across New Year names both years", async (t) => {
@@ -45,6 +50,7 @@ test("a week view with a Wednesday date holds the seven dates from the Sunday be
     ["2027-06-16", "Wednesday, June 16"], ["2027-06-17", "Thursday, June 17"], ["2027-06-18", "Friday, June 18"],
     ["2027-06-19", "Saturday, June 19"],
   ]);
+  assert.deepEqual(shownDatesOf(page), ["Sun 13", "Mon 14", "Tue 15", "Wed 16", "Thu 17", "Fri 18", "Sat 19"]);
 
   const newYear = await weekPage(household, "2027-12-29");
   assert.match(newYear, /<h1>December 26, 2027 – January 1, 2028<\/h1>/);
@@ -199,7 +205,7 @@ test("the markup reads in order: for each date its heading, its all-day entries,
   const order = Array.from(calendarOf(page).matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})"[^>]*>|<span class="event-title">([^<]+)/g),
     ([, date, title]) => date ?? title);
   assert.deepEqual(order, ["2027-01-03", "2027-01-04", "Club", "2027-01-05", "Bin day", "Morning swim", "Afternoon walk", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]);
-  assert.match(calendarOf(page), /<time datetime="2027-01-04" aria-current="date">Monday, January 4<\/time>/);
+  assert.match(calendarOf(page), /<h2 aria-label="Monday, January 4"><time datetime="2027-01-04" aria-current="date">Mon 4<\/time><\/h2>/);
   assert.equal(calendarOf(page).match(/aria-current/g)?.length, 1);
   assert.equal(await weekPage(household, "2027-01-06"), page.replace("/wall/calendar?view=week&amp;date=2027-01-04", "/wall/calendar?view=week&amp;date=2027-01-06")
     .replaceAll("view=week&amp;date=2027-01-04", "view=week&amp;date=2027-01-06").replace('data-paired-calendar="week:2027-01-04"', 'data-paired-calendar="week:2027-01-06"'));
@@ -244,7 +250,7 @@ test("with calendar visibility busy-only every block and entry reads Busy with i
 
   await household.setAccess("hidden", false);
   const hidden = await weekPage(household, "2027-06-16");
-  const anyWeek = (markup: string) => markup.replace(/\d{4}-\d{2}-\d{2}|[A-Z][a-z]+day, [A-Z][a-z]+ \d+|[A-Z][a-z]+ \d+ – \d+, \d{4}/g, "…");
+  const anyWeek = (markup: string) => markup.replace(/\d{4}-\d{2}-\d{2}|[A-Z][a-z]+day, [A-Z][a-z]+ \d+|[A-Z][a-z]+ \d+ – \d+, \d{4}|[A-Z][a-z]{2} \d+/g, "…");
   assert.equal(anyWeek(calendarOf(hidden)), anyWeek(emptyWeek));
   assert.match(hidden, /No events this week\./);
   assert.doesNotMatch(hidden, /Busy|Add event/);

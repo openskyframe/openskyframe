@@ -19,6 +19,9 @@ import { arrangedBlocks, drawnExtent, hoursShown } from "./timed-region.ts";
 
 const { mostColumns, mostLanes, daysInAWeek } = weekRegion;
 const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+// A date's heading shows its weekday short and its day of the month, "Tue 8", which fits a narrow column at any text
+// size; the heading is named with the date in full, "Tuesday, June 8".
+const shortWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
 // A clock time as the step it is drawn at gives it, for the name of a "N more" entry: "9:15 AM".
 const stepTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
 // A timed occurrence this long or longer is an entry of the all-day region and has no block.
@@ -150,7 +153,8 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
     });
 
     const current = date === today ? ' aria-current="date"' : "";
-    return `<li ${wallHooks.dayOfWeek}="${dayOfWeek}"><h2><time datetime="${date}"${current}>${shownDate}</time></h2>
+    const shortDate = `${shortWeekday.format(new Date(date))} ${Number(date.slice(8))}`;
+    return `<li ${wallHooks.dayOfWeek}="${dayOfWeek}"><h2 aria-label="${shownDate}"><time datetime="${date}"${current}>${shortDate}</time></h2>
           ${spanning.length ? `<ul class="lanes" aria-label="All day, ${shownDate}">${spanning.join("")}</ul>` : ""}
           <ol class="blocks" ${wallHooks.firstHour}="${hours.first}" aria-label="Timed events, ${shownDate}">${blocks.join("")}</ol></li>`;
   });

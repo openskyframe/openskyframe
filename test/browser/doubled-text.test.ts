@@ -38,12 +38,13 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
     const describe = (element: Element) => `${element.localName}${element.classList.length ? `.${[...element.classList].join(".")}` : ""} "${
       (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40)}"`;
     const crosses = (a: Box, b: Box) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
-    // Every box between an element and the page that cuts off what overflows it.
+    // The box between an element and the nearest box that scrolls it that cuts off what overflows it. What a box that
+    // scrolls holds beyond its edges is scrolled to, not cut off, so the search stops there.
     const clippedBy = (element: Element, box: Box) => {
       for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
         const style = getComputedStyle(ancestor);
         if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-        if (/auto|scroll/.test(style.overflowY) && /auto|scroll/.test(style.overflowX)) continue;
+        if (/auto|scroll/.test(style.overflowY) && /auto|scroll/.test(style.overflowX)) return null;
         const outer = ancestor.getBoundingClientRect();
         const left = outer.left + ancestor.clientLeft, top = outer.top + ancestor.clientTop;
         if (box.left < left - 1 || box.top < top - 1 || box.right > left + ancestor.clientWidth + 1 || box.bottom > top + ancestor.clientHeight + 1) return ancestor;
@@ -66,6 +67,17 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
       }
       return shown.right > shown.left && shown.bottom > shown.top ? shown : null;
     };
+    // The one exemption: a block of a timed region, or a bar of the week's all-day region, may cut its text short with a
+    // visible ellipsis, as its link's name and its event's details give the text whole. The box that does so, if any.
+    const ellipsizedBy = (owner: Element) => {
+      const block = owner.closest(".blocks > li, .lanes > li");
+      if (!block) return null;
+      for (let element: Element | null = owner; element && element !== block; element = element.parentElement) {
+        const style = getComputedStyle(element);
+        if (style.textOverflow === "ellipsis" && style.overflowX !== "visible" && element.scrollWidth > element.clientWidth) return element;
+      }
+      return null;
+    };
     const found: string[] = [];
 
     const lines: { node: Text; owner: Element; box: Box }[] = [];
@@ -75,8 +87,11 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
       if (!node.textContent?.trim() || !owner || !owner.checkVisibility() || owner.closest(`option, noscript, script, ${screenReaderOnly}`)) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
-      for (const box of range.getClientRects()) {
-        if (box.width === 0 || box.height === 0) continue;
+      const ellipsis = ellipsizedBy(owner)?.getBoundingClientRect();
+      for (const drawn of range.getClientRects()) {
+        // Text cut short with an ellipsis is drawn as far as the box that cuts it, across it and no further.
+        const box = ellipsis ? { left: Math.max(drawn.left, ellipsis.left), top: drawn.top, right: Math.min(drawn.right, ellipsis.right), bottom: drawn.bottom } : drawn;
+        if (box.right - box.left <= 0 || box.bottom - box.top <= 0) continue;
         const clip = clippedBy(owner, box);
         if (clip) found.push(`the text ${describe(owner)} is cut off by ${describe(clip)}`);
         const shown = shownPart(owner, box);
@@ -204,6 +219,16 @@ test("at doubled text size in Firefox, nothing on the month view or an event for
     return scroller.scrollHeight > scroller.clientHeight;
   }, scrollerOf.toString()), "Expected a month taller than what shows it");
   await assertKeyboardReachesEveryControl(wall, "month view at doubled text size");
+
+  // The week of those events, whose headings and lanes stay in place over its timed regions as they scroll.
+  await wall.getByRole("link", { name: "Week", exact: true }).click();
+  await wall.getByRole("heading", { name: "May 30 – June 5, 2027" }).waitFor();
+  await wall.getByRole("link", { name: "Next week", exact: true }).click();
+  await wall.getByRole("heading", { name: "June 6 – 12, 2027" }).waitFor();
+  await assertNothingClippedOrOverlapped(wall, "week view");
+  await assertKeyboardReachesEveryControl(wall, "week view at doubled text size");
+  await wall.getByRole("link", { name: "Month", exact: true }).click();
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 
   // The add form with every control the recurrence controls can show, then with the all-day fields.
   await wall.getByRole("link", { name: "Add event" }).click();
