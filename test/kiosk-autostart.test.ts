@@ -223,6 +223,8 @@ function kioskAccount(t: TestContext, idleMinutes?: number, serverAddress: strin
   const environment = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: home };
   return {
     lib,
+    bin,
+    machine: directory,
     run(program: string, ...args: string[]) {
       const run = spawnSync(join(lib, program), args, { env: environment, encoding: "utf8", timeout: 30_000 });
       return { status: run.status, output: run.stdout + run.stderr };
@@ -262,6 +264,7 @@ test("an idle time saved before any server address, as on a machine prepared for
 
 test("blanking hides the wall display's window before the display powers down, so that the waking touch reaches no page, and waking powers the display up before the window is shown again", (t) => {
   const session = kioskAccount(t);
+  labwcWindows(session, 1);
   assert.equal(session.run("display-power", "off").status, 0);
   assert.equal(session.run("display-power", "on").status, 0);
   assert.deepEqual(session.asked(), [
@@ -269,8 +272,59 @@ test("blanking hides the wall display's window before the display powers down, s
     "wlopm --off *",
     "wlopm --on *",
     "wlrctl toplevel focus state:minimized",
+    "wlrctl toplevel focus state:minimized",
+    "wlrctl toplevel find state:minimized",
   ]);
   assert.equal(session.run("display-power", "sideways").status, 2);
+});
+
+/**
+ * Makes the session's wlrctl a stand-in for labwc with the windows given, all shown: minimize minimizes every one, and
+ * focus on a minimized window shows one of them again, as wlrctl 0.2.2 activates only the first window it matches. With
+ * `stuck`, an activated window stays minimized. Returns how many windows are shown and minimized.
+ */
+function labwcWindows(session: ReturnType<typeof kioskAccount>, windows: number, stuck = false) {
+  writeFileSync(join(session.machine, "shown"), String(windows));
+  writeFileSync(join(session.machine, "minimized"), "0");
+  standIn(session.bin, "wlrctl", `echo "wlrctl $*" >>"$MACHINE/asked"
+shown=$(cat "$MACHINE/shown"); minimized=$(cat "$MACHINE/minimized")
+case "$*" in
+  "toplevel minimize")
+    [ "$shown" -gt 0 ] || exit 1
+    echo $((minimized + shown)) >"$MACHINE/minimized"; echo 0 >"$MACHINE/shown" ;;
+  "toplevel find state:minimized")
+    [ "$minimized" -gt 0 ] || exit 1 ;;
+  "toplevel focus state:minimized")
+    [ "$minimized" -gt 0 ] || exit 1
+    ${stuck ? "exit 0" : `echo $((minimized - 1)) >"$MACHINE/minimized"; echo $((shown + 1)) >"$MACHINE/shown"`} ;;
+esac`);
+  const read = (name: string) => Number(readFileSync(join(session.machine, name), "utf8"));
+  return () => ({ shown: read("shown"), minimized: read("minimized") });
+}
+
+test("waking the display shows again every window that blanking hid, not only the first that wlrctl finds, and says how many", (t) => {
+  const session = kioskAccount(t);
+  const windows = labwcWindows(session, 2);
+  assert.equal(session.run("display-power", "off").status, 0);
+  assert.deepEqual(windows(), { shown: 0, minimized: 2 });
+  const woken = session.run("display-power", "on");
+  assert.equal(woken.status, 0, woken.output);
+  assert.deepEqual(windows(), { shown: 2, minimized: 0 });
+  assert.match(woken.output, /display-power: 2 window\(s\) shown again\./);
+});
+
+test("waking the display with no window minimized, or with a window that stays minimized when activated, says so and ends", (t) => {
+  const none = kioskAccount(t);
+  labwcWindows(none, 1);
+  const nothingHidden = none.run("display-power", "on");
+  assert.equal(nothingHidden.status, 0, nothingHidden.output);
+  assert.match(nothingHidden.output, /display-power: no minimized window was shown again\./);
+  const stuck = kioskAccount(t);
+  labwcWindows(stuck, 1, true);
+  assert.equal(stuck.run("display-power", "off").status, 0);
+  const woken = stuck.run("display-power", "on");
+  assert.equal(woken.status, 0, woken.output);
+  assert.match(woken.output, /display-power: a window is still minimized after \d+ activations\./);
 });
 
 test("the kiosk session leaves the wall display's window listed for the session's own programs, so that blanking can hide it", () => {

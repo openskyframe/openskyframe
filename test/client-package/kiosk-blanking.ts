@@ -88,15 +88,17 @@ async function sessionJournal(since: number) {
 }
 
 /**
- * What the session reports about the blank display, for a failure message: its power now, the windows labwc lists, and
- * what display-power wrote to the journal since the time given.
+ * What the session reports about its display, for a failure message: its power now, the windows labwc lists and whether
+ * one is minimized, and what display-power wrote to the journal since the time given.
  */
 async function blankingState(since: number) {
   const power = await displayPower().catch((error) => `unknown (${error instanceof Error ? error.message : error})`);
   const windows = (await inSession(["wlrctl", "toplevel", "list"]).catch(() => "")).trim().split("\n").filter(Boolean);
+  const minimized = await windowMinimized();
   const said = (await sessionJournal(since).catch(() => "")).split("\n").filter((line) => line.startsWith("display-power:"));
   return `the display is now reported ${power}, labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""},`
-    + ` and display-power wrote ${said.length ? said.map((line) => `"${line}"`).join(", ") : "nothing"}`;
+    + ` ${minimized ? "one or more of them" : "none of them"} minimized, and display-power wrote`
+    + ` ${said.length ? said.map((line) => `"${line}"`).join(", ") : "nothing"}`;
 }
 
 /** Removes the saved idle time from the kiosk account's configuration, keeping the saved server address. */
@@ -129,12 +131,27 @@ async function attachKiosk(directory: string) {
   });
 }
 
-/** Opens the current month on the kiosk's wall display, paired and allowed to edit. */
+/**
+ * Opens the current month on the kiosk's wall display, paired and allowed to edit, in the kiosk's own window, so that the
+ * session has the one window a household's kiosk has. A page Playwright opens is a window of its own (WebDriver BiDi's
+ * browsingContext.create of type "window"), which display-power minimizes and shows again beside the kiosk's.
+ */
 async function kioskMonth(context: BrowserContext) {
-  const wall = await context.newPage();
-  await wall.goto(monthUrl);
-  await wall.getByRole("link", { name: "Add event" }).waitFor({ timeout: 60_000 });
-  return wall;
+  const [wall, ...others] = context.pages();
+  if (!wall) throw new Error("the kiosk's Firefox shows no page");
+  if (others.length) throw new Error(`the kiosk's Firefox shows ${context.pages().length} pages: ${context.pages().map((page) => page.url()).join(", ")}`);
+  // The restarted session's client may still be taking its window to the wall page, and a navigation of its own may
+  // abort or replace the month, so the month is opened again until it stays.
+  for (let tries = 1; ; tries += 1) {
+    try {
+      await wall.goto(monthUrl);
+      await wall.getByRole("link", { name: "Add event" }).waitFor({ timeout: 60_000 });
+      return wall;
+    } catch (error) {
+      if (tries === 3) throw new Error(`the kiosk's window did not stay on the month: it shows ${wall.url()} (${error instanceof Error ? error.message : error})`);
+      await pause(2_000);
+    }
+  }
 }
 
 /**
@@ -212,6 +229,7 @@ async function recordPresses(wall: Page) {
   return async () => JSON.parse(await wall.evaluate("JSON.stringify(globalThis.kioskPresses ?? null)") as string) as string[] | null;
 }
 
+const partStart = Math.floor(Date.now() / 1_000) - 1;
 const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-blanking-"));
 const contexts: BrowserContext[] = [];
 let kiosk: BrowserContext | undefined;
@@ -276,7 +294,7 @@ try {
     return elapsed;
   });
   if (blankAfter < 55) throw new Error(`the display was powered down ${blankAfter} seconds after the last input, before the 1 minute idle time`);
-  if (!await windowMinimized()) throw new Error(`the wall display's window is still shown on the blank display: ${await blankingState(Math.floor(lastInput / 1_000) - 1)}`);
+  if (!await windowMinimized()) throw new Error("the wall display's window is still shown on the blank display");
   report(`Passed: the display is reported powered down ${blankAfter.toFixed(0)} seconds after the last input, and was on ${lastOn.toFixed(0)} seconds after it.`);
 
   // While the display is blank, another wall display creates an event.
@@ -328,6 +346,7 @@ try {
   report("Passed: with the idle time set to 0, the display stays powered up 90 seconds after the last input.");
 } catch (error) {
   console.error(`FAILED: ${error instanceof Error ? error.message : error}`);
+  console.error(`When it failed, ${await blankingState(partStart).catch((reason) => `the session's state could not be read (${reason instanceof Error ? reason.message : reason})`)}.`);
   process.exitCode = 1;
 } finally {
   await kiosk?.close().catch(() => undefined);
