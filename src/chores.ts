@@ -2,17 +2,21 @@
 // schedule; each household date its schedule falls on has one stored occurrence, created by catching up to the
 // household's current date whenever chores are read or changed, and never beyond it, so there is no timer (ADR-0007).
 // An occurrence nobody completed stays open, and is overdue once its date is before the household's current date.
-// Every definition so far is a shared chore. This module owns the rules and the two tables and knows nothing about
-// pages, wall displays or the clock: the caller gives it the household date, the instant and how to read the
-// household date of an instant. It makes no outbound request.
+// An archived chore produces no occurrence after the date it was archived on and keeps the ones it has, which stay
+// completable. Every definition so far is a shared chore. This module owns the rules and the two tables and knows
+// nothing about pages, wall displays or the clock: the caller gives it the household date, the instant and how to read
+// the household date of an instant. It makes no outbound request.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { dateOf, dayOf, isCalendarDate, placedDays, weekdayNames, type Weekday } from "./calendar-date.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { notesLimit, titleLimit } from "./text-limits.ts";
 
-/** Where administration keeps the chore definitions: the page with the list and the form that adds one. */
-export const choresPaths = { page: "/admin/chores" } as const;
+/**
+ * Where administration keeps the chore definitions: the page with the lists and the form that adds one, and the
+ * confirmation that archives one.
+ */
+export const choresPaths = { page: "/admin/chores", archive: "/admin/chores/archive" } as const;
 
 /** The most characters a chore title and chore notes have, once trimmed: as many as an event's. */
 export const choreTitleLimit = titleLimit;
@@ -104,6 +108,13 @@ export interface ChoreDefinition {
   title: string;
   notes: string;
   schedule: ChoreSchedule;
+  /** The household date it was archived on, absent while it is current. */
+  archivedOn?: string;
+}
+
+/** A one-time chore whose date has passed: it stays current, marked finished, until the administrator archives it. */
+export function isFinished({ schedule, archivedOn }: ChoreDefinition, today: string) {
+  return archivedOn === undefined && schedule.kind === "once" && schedule.date < today;
 }
 
 /** A chore occurrence as the wall display shows it: its definition's title and notes, its due date and its completion. */
@@ -164,8 +175,9 @@ function earliestInstantOn(date: string) {
  * own transaction, with the pairing check, as the household store does; a read or change refuses to run outside one.
  */
 export function prepareChores(database: DatabaseSync) {
-  const definitions = database.prepare("SELECT id, title, notes, schedule, first_date, weekdays FROM chore_definitions ORDER BY title, id");
-  const caughtUpTo = database.prepare("SELECT id, schedule, first_date, weekdays, caught_up_to FROM chore_definitions");
+  const definitions = database.prepare("SELECT id, title, notes, schedule, first_date, weekdays, archived_on FROM chore_definitions ORDER BY title, id");
+  // An archived definition is not caught up again: it was caught up to the date it was archived on.
+  const caughtUpTo = database.prepare("SELECT id, schedule, first_date, weekdays, caught_up_to FROM chore_definitions WHERE archived_on IS NULL");
   const createOccurrence = database.prepare(`
     INSERT INTO chore_occurrences (definition_id, due_date) VALUES (?, ?) ON CONFLICT (definition_id, due_date) DO NOTHING
   `);
@@ -182,6 +194,8 @@ export function prepareChores(database: DatabaseSync) {
       OR (occurrence.due_date < :today AND (occurrence.completed_at IS NULL OR occurrence.completed_at >= :earliest))
     ORDER BY occurrence.due_date = :today DESC, occurrence.due_date, definition.title, definition.id
   `);
+  const archival = database.prepare("SELECT title, archived_on FROM chore_definitions WHERE id = ?");
+  const markArchived = database.prepare("UPDATE chore_definitions SET archived_on = ?, revision = ? WHERE id = ?");
   const occurrence = database.prepare("SELECT completed_at FROM chore_occurrences WHERE definition_id = ? AND due_date = ?");
   const setCompletedAt = database.prepare("UPDATE chore_occurrences SET completed_at = ? WHERE definition_id = ? AND due_date = ?");
 
@@ -222,13 +236,16 @@ export function prepareChores(database: DatabaseSync) {
 
   return {
     /**
-     * Every chore definition, by title, after catching up to the household's current date unless writes are paused,
-     * when nothing is created.
+     * Every chore definition, current and archived, by title, after catching up to the household's current date unless
+     * writes are paused, when nothing is created.
      */
     definitions(today: string, writesPaused = false): ChoreDefinition[] {
       if (writesPaused) inTransaction();
       else catchUp(today);
-      return definitions.all().map((row) => ({ id: text(row.id), title: text(row.title), notes: text(row.notes), schedule: storedSchedule(row) }));
+      return definitions.all().map((row) => ({
+        id: text(row.id), title: text(row.title), notes: text(row.notes), schedule: storedSchedule(row),
+        ...(row.archived_on === null ? {} : { archivedOn: text(row.archived_on) }),
+      }));
     },
     /**
      * Stores a new shared chore with the schedule drafted, and catches it up, so it has today's occurrence at once
@@ -242,6 +259,19 @@ export function prepareChores(database: DatabaseSync) {
       insertDefinition.run(id, read.title, read.notes, ...scheduleColumns(read.schedule), randomUUID());
       catchUp(today);
       return { status: "created", id } as const;
+    },
+    /**
+     * Archives a definition on the household's current date, after catching it up to that date, so today's occurrence
+     * stays when its schedule falls on today and no later one is created. Its occurrences are kept. A definition that
+     * does not exist, or that is already archived, is left as it is.
+     */
+    archive(id: string, today: string) {
+      catchUp(today);
+      const row = archival.get(id);
+      if (!row) return { status: "missing" } as const;
+      if (row.archived_on !== null) return { status: "already-archived", title: text(row.title) } as const;
+      markArchived.run(today, randomUUID(), id);
+      return { status: "archived" } as const;
     },
     /**
      * The occurrences the wall display shows on the household's current date: every one due today, by its chore's

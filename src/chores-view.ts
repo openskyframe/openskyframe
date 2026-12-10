@@ -1,13 +1,14 @@
 // The chores pages: the wall display's chores page, a main screen of the wall frame with the navigation bar, where
 // today's and overdue chore occurrences are completed and undone with one press each, and the chores page of
-// household administration, which lists the chore definitions and adds one. All are drawn with the one stylesheet and
-// no style of their own; every form is sent by the browser and works without scripts.
+// household administration, which lists the current chore definitions apart from the archived ones and adds one, and
+// the confirmation that archives one. All are drawn with the one stylesheet and no style of their own; every form is
+// sent by the browser and works without scripts.
 import { adminPage, errorMessage } from "./admin-view.ts";
 import { wallChoreCompletionPath, wallChoresPath } from "./browser/wall-addresses.ts";
 import { choreFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { weekdayNames } from "./calendar-date.ts";
 import {
-  choreNotesLimit, choresPaths, choreTitleLimit, emptyChoreDraft,
+  choreNotesLimit, choresPaths, choreTitleLimit, emptyChoreDraft, isFinished,
   type ChoreDefinition, type ChoreDraft, type ChoreOccurrence, type ChoreRefusal, type ChoreSchedule,
 } from "./chores.ts";
 import type { NavigationDestination } from "./navigation-bar.ts";
@@ -26,6 +27,9 @@ export const choresDestination: NavigationDestination = {
 export const choreDefinitionFields = {
   title: "title", notes: "notes", schedule: "schedule", date: "date", weekdays: wallFormFields.weekdays,
 } as const;
+
+/** The field of the archive confirmation, and of the address that asks for it, that names the chore to archive. */
+export const choreArchiveField = "chore";
 
 /** How every chore definition so far is assigned, in words. */
 const householdAssignment = "Household";
@@ -145,14 +149,24 @@ function choices(offered: Record<string, string>, chosen: string) {
 export function choreDefinitionsPage(
   definitions: readonly ChoreDefinition[], today: string, { draft = emptyChoreDraft, error }: { draft?: ChoreDraft; error?: string } = {},
 ) {
-  const list = definitions.length ? `<ul class="chore-definitions">${definitions.map(({ title, schedule }) => `
-      <li><span class="chore-title">${escapeHtml(title)}</span> <span class="chore-assignment">${householdAssignment}</span> <span class="chore-schedule">${scheduleWords(schedule)}</span></li>`).join("")}
-    </ul>` : "<p>The household has no chores yet.</p>";
+  const current = definitions.filter(({ archivedOn }) => archivedOn === undefined);
+  const archived = definitions.filter(({ archivedOn }) => archivedOn !== undefined);
+  const described = ({ title, schedule }: ChoreDefinition) =>
+    `<span class="chore-title">${escapeHtml(title)}</span> <span class="chore-assignment">${householdAssignment}</span> <span class="chore-schedule">${scheduleWords(schedule)}</span>`;
+  const list = current.length ? `<ul class="chore-definitions" aria-labelledby="chores-current">${current.map((definition) => `
+      <li>${described(definition)}${isFinished(definition, today) ? ' <span class="chore-finished">Finished</span>' : ""} <a href="${choresPaths.archive}?${choreArchiveField}=${encodeURIComponent(definition.id)}" aria-label="Archive ${escapeHtml(definition.title)}">Archive</a></li>`).join("")}
+    </ul>` : archived.length ? "<p>The household has no current chores.</p>" : "<p>The household has no chores yet.</p>";
+  const archivedList = archived.length ? `
+    <h2 id="chores-archived">Archived chores</h2>
+    <p>An archived chore has no new occurrence after the date it was archived on, and cannot be edited.</p>
+    <ul class="chore-definitions" aria-labelledby="chores-archived">${archived.map((definition) => `
+      <li>${described(definition)} <span class="chore-archived">Archived <time datetime="${definition.archivedOn}">${fullDate(definition.archivedOn ?? "")}</time></span></li>`).join("")}
+    </ul>` : "";
   const fields = choreDefinitionFields;
   return adminPage("Chores", `
     <p>A chore is work that comes round. Each date its schedule falls on has its own chore occurrence, which anyone at a paired wall display can mark completed.</p>
-    <h2>Chore definitions</h2>
-    ${list}
+    <h2 id="chores-current">Chore definitions</h2>
+    ${list}${archivedList}
     <h2>Add a chore</h2>
     ${errorMessage(error)}
     <form method="post" action="${choresPaths.page}">
@@ -173,4 +187,33 @@ export function choreDefinitionsPage(
       <button type="submit">Add chore</button>
     </form>
     <p class="actions"><a href="/admin">Return to administration</a></p>`);
+}
+
+/**
+ * The confirmation that archives a chore definition: it names the chore and says what stays, which is today's and
+ * every earlier occurrence, still completable, and what does not, which is any new occurrence.
+ */
+export function choreArchivePage({ id, title }: ChoreDefinition, { error }: { error?: string } = {}) {
+  const named = escapeHtml(title);
+  return adminPage(`Archive ${named}?`, `
+    ${errorMessage(error)}
+    <p class="archive-consequence">Today's and earlier occurrences of ${named} are kept, and can still be completed at a wall display.</p>
+    <p class="archive-consequence">No new occurrence of it will appear from tomorrow. An archived chore cannot be edited or restored.</p>
+    <form method="post" action="${choresPaths.archive}">
+      <input type="hidden" name="${choreArchiveField}" value="${escapeHtml(id)}">
+      <button type="submit">Archive ${named}</button>
+      <a class="cancel" href="${choresPaths.page}">Cancel</a>
+    </form>`);
+}
+
+/** The words an archive of a chore already archived is answered with. */
+export function alreadyArchivedMessage(title: string) {
+  return `${title} is already archived. Nothing was changed.`;
+}
+
+/** The answer about a chore definition the household does not have, or about one already archived. */
+export function choreNotArchivablePage({ error }: { error?: string } = {}) {
+  return adminPage(error ? "Chore already archived" : "Chore not found", `
+    ${error ? errorMessage(error) : "<p>That chore is not in the household.</p>"}
+    <p class="actions"><a href="${choresPaths.page}">Return to chores</a></p>`);
 }

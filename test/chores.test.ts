@@ -17,6 +17,7 @@ import { origin, password } from "./series-fixture.ts";
 const chores = "/wall/chores";
 const completion = "/wall/chores/completion";
 const definitionsPage = "/admin/chores";
+const archivePage = "/admin/chores/archive";
 // Thursday, June 10, 2027, at noon in America/Chicago.
 const thursdayNoon = Date.UTC(2027, 5, 10, 17);
 const hour = 60 * 60 * 1000;
@@ -63,6 +64,12 @@ async function choresHousehold(t: TestContext, { now = thursdayNoon } = {}) {
 
   return {
     directory, admin, wall, clock, send, post, create,
+    /** Signs the administrator in again, as after the session ran out, and gives the new session. */
+    async signIn() {
+      const session = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+      assert.ok(session);
+      return session;
+    },
     page: async (path = chores) => (await send(path, wall)).text(),
     complete: (chore: string, date: string, state = "completed") => post(completion, { chore, date, state }, wall),
     restart() {
@@ -125,10 +132,49 @@ function choresShown(page: string) {
   };
 }
 
-/** The chore definitions as the chores page of administration lists them. */
+interface ListedDefinition {
+  title: string;
+  assignment: string;
+  schedule: string;
+  finished?: true;
+  archivedOn?: string;
+  actions: string[];
+}
+
+/** Each chore definition a list of the chores page of administration holds, with every action it offers. */
+function definitionsIn(list: string): ListedDefinition[] {
+  return Array.from(list.matchAll(/<li>([\s\S]*?)<\/li>/g), ([, item]) => {
+    const archivedOn = item.match(/<span class="chore-archived">([\s\S]*?)<\/span>/)?.[1].replace(/<[^>]+>/g, "");
+    return {
+      title: item.match(/<span class="chore-title">([^<]*)<\/span>/)?.[1] ?? "",
+      assignment: item.match(/<span class="chore-assignment">([^<]*)<\/span>/)?.[1] ?? "",
+      schedule: item.match(/<span class="chore-schedule">([^<]*)<\/span>/)?.[1] ?? "",
+      ...(item.includes('<span class="chore-finished">Finished</span>') ? { finished: true as const } : {}),
+      ...(archivedOn ? { archivedOn } : {}),
+      actions: Array.from(item.matchAll(/<(?:a|button)\b[^>]*>[^<]*<\/(?:a|button)>/g), ([control]) => control),
+    };
+  });
+}
+
+function listOf(page: string, heading: string) {
+  return page.match(new RegExp(`<ul class="chore-definitions" aria-labelledby="${heading}">([\\s\\S]*?)</ul>`))?.[1];
+}
+
+/** The current chore definitions as the chores page of administration lists them, without the actions each offers. */
 function definitionsShown(page: string) {
-  return Array.from(page.matchAll(/<li><span class="chore-title">([^<]*)<\/span> <span class="chore-assignment">([^<]*)<\/span> <span class="chore-schedule">([^<]*)<\/span><\/li>/g),
-    ([, title, assignment, schedule]) => ({ title, assignment, schedule }));
+  return definitionsIn(listOf(page, "chores-current") ?? "").map(({ title, assignment, schedule }) => ({ title, assignment, schedule }));
+}
+
+/** The current and the archived chore definitions as the chores page of administration lists them apart. */
+function definitionListsShown(page: string) {
+  const archived = listOf(page, "chores-archived");
+  assert.equal(page.includes('<h2 id="chores-archived">Archived chores</h2>'), archived !== undefined);
+  return { current: definitionsIn(listOf(page, "chores-current") ?? ""), archived: definitionsIn(archived ?? "") };
+}
+
+function archivedOn(directory: string) {
+  return withDatabase(directory, (database) => Object.fromEntries(database.prepare("SELECT title, archived_on FROM chore_definitions ORDER BY title").all()
+    .map(({ title, archived_on }) => [String(title), archived_on])));
 }
 
 function storedDefinitions(directory: string) {
@@ -631,6 +677,188 @@ test("no chore page has a style element or a style attribute, and each is served
   }
 });
 
+/** The archive confirmation as it is read: its heading, what it says, and its form's fields, button and cancel link. */
+function archiveConfirmationShown(page: string) {
+  const form = page.match(new RegExp(`<form method="post" action="${archivePage}">([\\s\\S]*?)</form>`))?.[1] ?? "";
+  return {
+    heading: page.match(/<h1>([^<]*)<\/h1>/)?.[1],
+    says: Array.from(page.matchAll(/<p class="archive-consequence">([^<]*)<\/p>/g), ([, words]) => words),
+    fields: Object.fromEntries(Array.from(form.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, name, value]) => [name, value])),
+    button: form.match(/<button type="submit">([^<]*)<\/button>/)?.[1],
+    cancel: form.match(/<a class="cancel" href="([^"]*)">Cancel<\/a>/)?.[1],
+  };
+}
+
+test("the archive confirmation names the chore and says that today's and earlier occurrences are kept and no new ones will appear", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat & \"fish\"", "Half a scoop");
+
+  const response = await home.send(`${archivePage}?chore=${id}`, home.admin);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(archiveConfirmationShown(await response.text()), {
+    heading: "Archive Feed the cat &amp; &quot;fish&quot;?",
+    says: [
+      "Today's and earlier occurrences of Feed the cat &amp; &quot;fish&quot; are kept, and can still be completed at a wall display.",
+      "No new occurrence of it will appear from tomorrow. An archived chore cannot be edited or restored.",
+    ],
+    fields: { chore: id },
+    button: "Archive Feed the cat &amp; &quot;fish&quot;",
+    cancel: definitionsPage,
+  });
+  assert.deepEqual(archivedOn(home.directory), { "Feed the cat & \"fish\"": null });
+});
+
+test("the archive confirmation, and confirming it, without an administrator session archive nothing and are answered as the profiles pages are without one", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  const answer = async (response: Response | Promise<Response>) => {
+    const sent = await response;
+    return { status: sent.status, heading: (await sent.text()).match(/<h1>([^<]*)<\/h1>/)?.[1] };
+  };
+
+  for (const cookie of ["", home.wall]) {
+    assert.deepEqual(await answer(home.send(`${archivePage}?chore=${id}`, cookie)), { status: 403, heading: "Administrator access required" });
+    assert.deepEqual(await answer(home.post(archivePage, { chore: id }, cookie)), { status: 403, heading: "Administrator access required" });
+  }
+  assert.deepEqual(archivedOn(home.directory), { "Feed the cat": null });
+});
+
+test("confirming the archive stores the date of archival and redirects to the chores page of administration; on that date the chores page still shows today's occurrence, and a completion post for it is stored", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+
+  const archived = await home.post(archivePage, { chore: id }, home.admin);
+
+  assert.equal(archived.status, 303);
+  assert.equal(archived.headers.get("location"), definitionsPage);
+  assert.deepEqual(archivedOn(home.directory), { "Feed the cat": "2027-06-10" });
+  assert.deepEqual(choresShown(await home.page()).occurrences.map(({ title, state, fields }) => [title, state, fields.date]), [
+    ["Feed the cat", "Due today", "2027-06-10"],
+  ]);
+  assert.equal((await home.complete(id, "2027-06-10")).status, 303);
+  assert.deepEqual(storedOccurrences(home.directory), [{ definition_id: id, due_date: "2027-06-10", completed_at: thursdayNoon }]);
+  assert.deepEqual(choresShown(await home.page()).occurrences.map(({ state }) => state), ["Completed at 12:00 PM"]);
+});
+
+test("on the dates after its archival, an archived chore has no new occurrence, even across a restart, and its occurrence left open on the date of archival is shown as overdue and can still be completed", async (t) => {
+  const home = await choresHousehold(t);
+  const archived = await home.create("Feed the cat");
+  await home.create("Water the plants");
+  assert.equal((await home.post(archivePage, { chore: archived }, home.admin)).status, 303);
+
+  home.clock.now += day;
+  const shown = choresShown(await home.page());
+  assert.deepEqual(shown.occurrences.map(({ title }) => title), ["Water the plants"]);
+  assert.deepEqual(shown.overdue.map(({ title, state, fields }) => [title, state, fields.date]), [
+    ["Feed the cat", "Overdue", "2027-06-10"], ["Water the plants", "Overdue", "2027-06-10"],
+  ]);
+
+  home.restart();
+  home.clock.now += 2 * day;
+  await home.page();
+  assert.deepEqual(storedOccurrences(home.directory).filter(({ definition_id }) => definition_id === archived).map(({ due_date }) => due_date), ["2027-06-10"]);
+  assert.equal((await home.complete(archived, "2027-06-10")).status, 303);
+  assert.deepEqual(choresShown(await home.page()).overdue.filter(({ title }) => title === "Feed the cat").map(({ state, fields }) => [state, fields.date]), [
+    ["Completed at 12:00 PM", "2027-06-10"],
+  ]);
+});
+
+test("the chores page of administration lists an archived chore in an archived section of its own, with its date of archival and no edit or archive action, and not among the current ones, which each offer to archive", async (t) => {
+  const home = await choresHousehold(t);
+  const archived = await home.create("Feed the cat");
+  const current = await home.create("Water the plants");
+  const before = definitionListsShown(await (await home.send(definitionsPage, home.admin)).text());
+  assert.deepEqual(before.archived, []);
+  assert.deepEqual(before.current.map(({ title, actions }) => [title, actions]), [
+    ["Feed the cat", [`<a href="${archivePage}?chore=${archived}" aria-label="Archive Feed the cat">Archive</a>`]],
+    ["Water the plants", [`<a href="${archivePage}?chore=${current}" aria-label="Archive Water the plants">Archive</a>`]],
+  ]);
+
+  assert.equal((await home.post(archivePage, { chore: archived }, home.admin)).status, 303);
+  home.clock.now += day;
+  const after = definitionListsShown(await (await home.send(definitionsPage, await home.signIn())).text());
+
+  assert.deepEqual(after.current.map(({ title }) => title), ["Water the plants"]);
+  assert.deepEqual(after.archived, [{
+    title: "Feed the cat", assignment: "Household", schedule: "Every day", archivedOn: "Archived Thursday, June 10, 2027", actions: [],
+  }]);
+});
+
+test("archiving a chore that is not in the household, or one already archived, stores nothing and says so", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  assert.equal((await home.post(archivePage, { chore: id }, home.admin)).status, 303);
+  home.clock.now += day;
+  const admin = await home.signIn();
+
+  for (const response of [home.send(`${archivePage}?chore=${id}`, admin), home.post(archivePage, { chore: id }, admin)]) {
+    const sent = await response;
+    assert.equal(sent.status, 409);
+    assert.equal(errorOf(await sent.text()), "Feed the cat is already archived. Nothing was changed.");
+  }
+  for (const response of [home.send(`${archivePage}?chore=missing`, admin), home.send(archivePage, admin), home.post(archivePage, { chore: "missing" }, admin)]) {
+    const sent = await response;
+    assert.equal(sent.status, 404);
+    assert.equal((await sent.text()).match(/<h1>([^<]*)<\/h1>/)?.[1], "Chore not found");
+  }
+  assert.deepEqual(archivedOn(home.directory), { "Feed the cat": "2027-06-10" });
+});
+
+test("a one-time chore whose date has passed is shown as finished in the current list, with the archive action offered, and is not archived by itself", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-12"]]);
+  await home.create("Feed the cat");
+  const listed = async () => definitionListsShown(await (await home.send(definitionsPage, await home.signIn())).text());
+
+  home.clock.now += 2 * day;
+  assert.deepEqual((await listed()).current.map(({ title, finished }) => [title, finished ?? false]), [["Feed the cat", false], ["Tidy the spare room", false]]);
+
+  home.clock.now += day;
+  const shown = await listed();
+  assert.deepEqual(shown.current.map(({ title, finished }) => [title, finished ?? false]), [["Feed the cat", false], ["Tidy the spare room", true]]);
+  assert.deepEqual(shown.current[1].actions, [`<a href="${archivePage}?chore=${id}" aria-label="Archive Tidy the spare room">Archive</a>`]);
+  assert.deepEqual(shown.archived, []);
+  assert.deepEqual(archivedOn(home.directory), { "Feed the cat": null, "Tidy the spare room": null });
+
+  assert.equal((await home.post(archivePage, { chore: id }, await home.signIn())).status, 303);
+  assert.deepEqual((await listed()).archived.map(({ title, archivedOn }) => [title, archivedOn]), [["Tidy the spare room", "Archived Sunday, June 13, 2027"]]);
+});
+
+test("an archive posted while writes are paused is refused with status 503 and the confirmation, and nothing is stored", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+
+  const refused = await home.post(archivePage, { chore: id }, home.admin);
+  const page = await refused.text();
+
+  assert.equal(refused.status, 503);
+  assert.equal(archiveConfirmationShown(page).button, "Archive Feed the cat");
+  assert.ok(errorOf(page));
+  rmSync(join(home.directory, updateHoldFile));
+  assert.deepEqual(archivedOn(home.directory), { "Feed the cat": null });
+});
+
+test("no archive page has a style element or a style attribute, and each is served with the policy of the other administration pages", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  const adminPolicy = (await home.send("/admin/profiles", home.admin)).headers.get("content-security-policy");
+  assert.ok(adminPolicy);
+
+  const confirmation = await home.send(`${archivePage}?chore=${id}`, home.admin);
+  const missing = await home.send(`${archivePage}?chore=missing`, home.admin);
+  assert.equal((await home.post(archivePage, { chore: id }, home.admin)).status, 303);
+  const listed = await home.send(definitionsPage, home.admin);
+  const already = await home.post(archivePage, { chore: id }, home.admin);
+  for (const response of [confirmation, missing, listed, already]) {
+    const page = await response.text();
+    assert.doesNotMatch(page, /<style|\sstyle=/i);
+    assert.match(page, /<link rel="stylesheet" href="\/styles.css">/);
+    assert.equal(response.headers.get("content-security-policy"), adminPolicy);
+  }
+});
+
 test("a database from before chores is brought forward at start: it has both chore tables and every event it held, and opening it again changes nothing", async (t) => {
   const directory = privateDataDirectory(t);
   writeDatabase(directory, recordedDatabase("schema-version-12"));
@@ -702,6 +930,44 @@ test("the recorded database at the schema version of chore schedules serves each
   ]);
 });
 
+test("a database from before chore archival is brought forward at start with every chore and occurrence it held unchanged, and none of its chores archived", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
+  t.after(() => mock.timers.reset());
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-14"));
+  const rows = (table: string, columns: string) => withDatabase(directory, (database) =>
+    database.prepare(`SELECT ${columns} FROM ${table} ORDER BY 1, 2`).all().map((row) => ({ ...row })));
+  const definitionColumns = "id, title, notes, first_date, caught_up_to, revision, schedule, weekdays";
+  const held = { definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "*") };
+  assert.equal(held.definitions.length, 3);
+
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  assert.deepEqual({ definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "*") }, held);
+  assert.deepEqual(rows("chore_definitions", "archived_on, id"), held.definitions.map(({ id }) => ({ archived_on: null, id })));
+});
+
+test("the recorded database at the schema version of chore archival serves its archived chore's open occurrence as overdue, creates no later one, and lists it as archived", async (t) => {
+  // Monday, June 14, 2027: Take the bins out, archived on June 10, would fall on it.
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 14, 17) });
+  t.after(() => mock.timers.reset());
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-15"));
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  const shown = choresShown(await (await app.handle(new Request(origin + chores, { headers: { Cookie: recordedWall } }))).text());
+
+  assert.deepEqual(shown.occurrences.map(({ title }) => title), ["Feed the cat"]);
+  assert.ok(shown.overdue.some(({ title, fields }) => title === "Take the bins out" && fields.date === "2027-06-10"));
+  assert.deepEqual(withDatabase(directory, (database) => database.prepare(
+    "SELECT due_date FROM chore_occurrences JOIN chore_definitions ON id = definition_id WHERE title = 'Take the bins out'",
+  ).all().map(({ due_date }) => due_date)), ["2027-06-10"]);
+  assert.deepEqual(withDatabase(directory, (database) => database.prepare("SELECT title, archived_on FROM chore_definitions WHERE archived_on IS NOT NULL").all()
+    .map((row) => ({ ...row }))), [{ title: "Take the bins out", archived_on: "2027-06-10" }]);
+});
+
 /** The chore module on a household database of its own, each read and change in its own transaction. */
 function choreModule() {
   const database = new DatabaseSync(":memory:");
@@ -762,6 +1028,26 @@ test("catching up across a year boundary creates an occurrence on each date a sc
       chores.database.close();
     });
   }
+});
+
+test("archiving a definition catches it up to the date of archival first, and from then on catching up creates no occurrence of it, while the definitions read give its date of archival", () => {
+  const chores = choreModule();
+  const archived = chores.create({}, "2027-06-10");
+  const current = chores.create({ title: "Water the plants" }, "2027-06-10");
+
+  assert.deepEqual(chores.inTransaction(() => chores.module.archive(archived, "2027-06-12")), { status: "archived" });
+  assert.deepEqual(chores.dates(archived), ["2027-06-10", "2027-06-11", "2027-06-12"]);
+  chores.inTransaction(() => chores.module.shown(chores.household("2027-06-15")));
+
+  assert.deepEqual(chores.dates(archived), ["2027-06-10", "2027-06-11", "2027-06-12"]);
+  assert.equal(chores.dates(current).length, 6);
+  assert.deepEqual(chores.inTransaction(() => chores.module.definitions("2027-06-15")).map(({ title, archivedOn }) => [title, archivedOn]), [
+    ["Feed the cat", "2027-06-12"], ["Water the plants", undefined],
+  ]);
+  assert.deepEqual(chores.inTransaction(() => chores.module.archive(archived, "2027-06-15")), { status: "already-archived", title: "Feed the cat" });
+  assert.deepEqual(chores.inTransaction(() => chores.module.archive("missing", "2027-06-15")), { status: "missing" });
+  assert.throws(() => chores.module.archive(current, "2027-06-15"), /inside a transaction/);
+  chores.database.close();
 });
 
 test("catching up creates nothing and removes nothing when the household date moves backwards, and a date already caught up to is not visited again", () => {

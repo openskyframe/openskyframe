@@ -69,7 +69,10 @@ import {
   changedSlotMessage, clearedSlotMessage, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination, missingMealSlotPage,
 } from "./meals-view.ts";
 import { choresPaths, isCompletionState } from "./chores.ts";
-import { choreDefinitionFields, choreDefinitionsPage, choreRefusalMessage, choresDestination, choresPage, missingOccurrenceMessage } from "./chores-view.ts";
+import {
+  alreadyArchivedMessage, choreArchiveField, choreArchivePage, choreDefinitionFields, choreDefinitionsPage, choreNotArchivablePage,
+  choreRefusalMessage, choresDestination, choresPage, missingOccurrenceMessage,
+} from "./chores-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -1304,13 +1307,36 @@ export function openAdministration({
   }
 
   /**
-   * The chores page of administration and the post that adds a chore definition. Every request needs the
-   * administrator session and is refused without one as the profiles pages are.
+   * The archive confirmation of a chore definition and the post that confirms it. A chore the household does not have
+   * is answered with status 404, and one already archived with status 409, and neither changes anything.
    */
-  async function manageChoreDefinitions(request: Request) {
+  async function archiveChore(request: Request, url: URL, today: string) {
+    const id = request.method === "GET"
+      ? url.searchParams.get(choreArchiveField) ?? ""
+      : new URLSearchParams(await request.text()).get(choreArchiveField) ?? "";
+    const definition = store.chores.definitions(today).find((stored) => stored.id === id);
+    if (!definition) return html(choreNotArchivablePage(), 404);
+    if (definition.archivedOn !== undefined) return html(choreNotArchivablePage({ error: alreadyArchivedMessage(definition.title) }), 409);
+    if (request.method === "GET") return html(choreArchivePage(definition));
+    const paused = refusedWhilePaused({ page: (error) => choreArchivePage(definition, { error }) });
+    if (paused) return paused;
+    const archived = store.chores.archive(id, today);
+    switch (archived.status) {
+      case "missing": return html(choreNotArchivablePage(), 404);
+      case "already-archived": return html(choreNotArchivablePage({ error: alreadyArchivedMessage(archived.title) }), 409);
+      case "archived": return redirect(choresPaths.page);
+    }
+  }
+
+  /**
+   * The chores page of administration, the post that adds a chore definition, and the confirmation that archives one.
+   * Every request needs the administrator session and is refused without one as the profiles pages are.
+   */
+  async function manageChoreDefinitions(request: Request, url: URL) {
     const household = store.household();
     if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
     const today = calendarDateFormat(household.timezone).format(now());
+    if (url.pathname === choresPaths.archive) return archiveChore(request, url, today);
     if (request.method === "GET") return showChoreDefinitions(today);
     const form = new URLSearchParams(await request.text());
     const draft = {
@@ -1563,7 +1589,9 @@ export function openAdministration({
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if (request.method === "POST" && url.pathname === wallLayoutPaths.navigation) return moveNavigationBar(request);
-      if ((request.method === "GET" || request.method === "POST") && url.pathname === choresPaths.page) return manageChoreDefinitions(request);
+      if ((request.method === "GET" || request.method === "POST") && (Object.values(choresPaths) as string[]).includes(url.pathname)) {
+        return manageChoreDefinitions(request, url);
+      }
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
       }
