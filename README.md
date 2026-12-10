@@ -122,6 +122,8 @@ On first launch, **OpenSkyframe wall display** (or `openskyframe-client`) opens 
 
 To change the server address, close the wall display and open **OpenSkyframe wall display setup** (or run `openskyframe-client --setup`). The setup screen shows the saved address; the address saved there is the one the next launch opens. `openskyframe-client --help` lists these options. The client keeps its configuration in `~/.config/openskyframe-client` and its profile in `~/.local/share/openskyframe-client/profile`, and serves its own start page and setup screen on `127.0.0.1:47380` while it runs; a second launch while one is running says so and exits.
 
+Kiosk autostart is off after installation. `sudo openskyframe-client-kiosk-autostart on` makes the machine boot straight into the wall display from the next boot, with no login and no desktop, as the unprivileged `openskyframe-kiosk` account; `sudo openskyframe-client-kiosk-autostart off` gives the previous login back from the next boot. The kiosk has a setup screen of its own, shown on its first start, where its server address and the idle time before the display blanks are saved. For maintenance, attach a keyboard and press Ctrl+Alt+F2 to switch to a console, and sign in there as an administrator of this machine; Ctrl+Alt+F1 returns to the kiosk. To change the kiosk's server address or idle time, run `sudo openskyframe-client-kiosk-setup` on that console: the kiosk starts again showing its setup screen, with the saved address and idle time. Left without saving, the kiosk keeps its saved address.
+
 ## Check setup and pairing
 
 ```bash

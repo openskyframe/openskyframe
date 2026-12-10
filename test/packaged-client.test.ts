@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pinnedNodeVersion } from "../packaging/server-package.ts";
 import { applicationVersion } from "../src/application-version.ts";
-import { clientDirectories, readClientConfiguration, savedIdleMinutes } from "../src/client/client-configuration.ts";
+import { clientDirectories, readClientConfiguration, savedIdleMinutes, setupRequestFile } from "../src/client/client-configuration.ts";
 import { clientProfilePreferences } from "../src/client/client-profile.ts";
 import { readClientArguments, runClient } from "../src/client/launcher.ts";
 import { serverOrigin, testServerAddress } from "../src/client/server-address-test.ts";
@@ -190,6 +190,55 @@ test("an address saved on the setup screen is opened on later launches, and the 
     assert.equal((await submitSetup(screen, second.origin, second.caPath)).status, 200);
   });
   await client.launch([], async (start) => assert.equal(await wallPageOpened(start), handedOver(second.origin)));
+});
+
+test("a setup request left in the client's configuration opens the setup screen at the next launch only, and an address changed there is the one the launches after it open", async (t) => {
+  const first = await householdServer(t);
+  const second = await householdServer(t);
+  const client = clientAccount();
+  await client.launch([], async (start) => assert.equal((await submitSetup(new URL("/setup", start).href, first.origin, first.caPath)).status, 200));
+  const request = join(client.directories.configuration, setupRequestFile);
+
+  // Left without saving, the setup screen opened by the request is not opened again.
+  writeFileSync(request, "");
+  await client.launch([], async (screen) => assert.equal(new URL(screen).pathname, "/setup"));
+  assert.equal(existsSync(request), false);
+  await client.launch([], async (start) => assert.equal(await wallPageOpened(start), handedOver(first.origin)));
+
+  // Saved there, a changed address hands over to its own wall page, and later launches open it.
+  writeFileSync(request, "");
+  const reopened = await client.launch([], async (screen) => {
+    assert.equal(new URL(screen).pathname, "/setup");
+    const saved = await submitSetup(screen, second.origin, second.caPath);
+    assert.equal(saved.status, 200);
+    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(second.origin)}">`));
+  });
+  assert.equal(reopened.status, 0);
+  assert.match(reopened.reported[0] ?? "", /opening the setup screen/);
+  const later = await client.launch([], async (start) => assert.equal(await wallPageOpened(start), handedOver(second.origin)));
+  assert.deepEqual(later.reported, [`OpenSkyframe client ${applicationVersion}: opening the wall display at ${second.origin}.`]);
+});
+
+test("a setup request is kept by a launch that finds the client running already, for the launch that opens Firefox", async () => {
+  const client = clientAccount();
+  mkdirSync(client.directories.configuration, { recursive: true });
+  const request = join(client.directories.configuration, setupRequestFile);
+  writeFileSync(request, "");
+  const listener = createServer();
+  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  const { port } = listener.address() as { port: number };
+  try {
+    const status = await runClient([], {
+      environment: { ...client.environment, OPENSKYFRAME_CLIENT_PORT: String(port) }, nodeVersion: packagedNodeVersion, report: () => undefined,
+      certificateTool: async () => undefined, firefox: async () => assert.fail("no Firefox is started"),
+    });
+    assert.equal(status, 1);
+  } finally {
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+  }
+  assert.equal(existsSync(request), true);
+  await client.launch([], async (screen) => assert.equal(new URL(screen).pathname, "/setup"));
+  assert.equal(existsSync(request), false);
 });
 
 test("the setup screen offers to blank the display after 10 idle minutes, saves another idle time with the address, takes 0 for never, and refuses one that is not a whole number of minutes up to a day", async (t) => {

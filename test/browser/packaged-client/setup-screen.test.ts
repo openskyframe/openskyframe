@@ -1,7 +1,7 @@
 // The packaged client's setup screen as Firefox shows it, in a profile the client created, against a server whose
 // certificate comes from a private certificate authority that the profile does not trust until it is given it.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +35,7 @@ async function clientBeforeSetup(t: TestContext) {
   t.after(() => client.close());
   const wall = await client.newPage();
   await wall.goto(screen.origin + "/");
-  return { server, certificates, configuration, wall, directory };
+  return { server, certificates, configuration, wall, directory, screen: screen.origin };
 }
 
 async function testAndSave(wall: Page, address: string, certificateAuthority?: string) {
@@ -87,6 +87,34 @@ test("the setup screen saves a reachable address whose certificate verifies agai
   assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin, idleMinutes: 10 });
   assert.deepEqual(connectRequests, [{ serverUrl: server.origin }]);
   // The code shown is the one administration approves.
+  await approveShownPairingCode(admin, wall);
+});
+
+test("the setup screen reopened on a kiosk with a saved address offers it and the idle time, and a changed address saved there hands over to the new server's wall page, which shows its pairing code without the address being entered on it", { timeout: 60_000 }, async (t) => {
+  const { server: first, configuration, wall, directory, screen } = await clientBeforeSetup(t);
+  // The kiosk's configuration, as its setup screen saved it: the first server's address and the idle time chosen.
+  mkdirSync(configuration, { recursive: true });
+  writeFileSync(join(configuration, "client.json"), JSON.stringify({ serverAddress: first.origin, idleMinutes: 25 }));
+
+  // The household's new server, with a certificate authority of its own.
+  const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
+  const moved = join(directory, "new-server");
+  mkdirSync(moved);
+  const newCertificates = testCertificates(moved, host);
+  const second = await startAdministrationServer({ directory: join(moved, "data"), host, port: 0, ...newCertificates });
+  t.after(() => second.close());
+  const admin = await administrator(t, moved, newCertificates.caPath, second.origin, second.setupCode ?? assert.fail("no setup code"));
+
+  // What the kiosk's client opens at its next start after openskyframe-client-kiosk-setup: the setup screen.
+  await wall.goto(`${screen}/setup`);
+  assert.equal(await wall.getByLabel("Server address").inputValue(), first.origin);
+  assert.equal(await wall.getByLabel("Blank the display after this many idle minutes").inputValue(), "25");
+  const connectRequests = connectRequestsOf(wall);
+  await testAndSave(wall, second.origin, newCertificates.caPath);
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  assert.equal(new URL(wall.url()).origin, second.origin);
+  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: second.origin, idleMinutes: 25 });
+  assert.deepEqual(connectRequests, [{ serverUrl: second.origin }]);
   await approveShownPairingCode(admin, wall);
 });
 

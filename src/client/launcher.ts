@@ -5,6 +5,9 @@
 //   openskyframe-client           opens the wall display, or the setup screen on first launch
 //   openskyframe-client --setup   opens the setup screen, to change the server address; the next launch uses it
 //
+// A launch also opens the setup screen once when a setup request was left in the client's configuration, as
+// openskyframe-client-kiosk-setup leaves one for the kiosk account, whose client the kiosk session starts.
+//
 // Firefox opens the client's own start page, which sends it on to the saved server's wall page. Any other option
 // starting with "-" is passed to Firefox, such as --headless. A --profile option and its value are
 // left out: the client always runs on its own profile. The install check starts the client the way it starts a
@@ -13,7 +16,7 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { applicationVersion } from "../application-version.ts";
 import { nodeVersionRefusal } from "../node-runtime.ts";
-import { clientDirectories, readClientConfiguration, savedCertificateAuthority } from "./client-configuration.ts";
+import { clientDirectories, readClientConfiguration, savedCertificateAuthority, takeSetupRequest } from "./client-configuration.ts";
 import { certutil, prepareClientProfile, trustCertificateAuthority, type CertificateTool } from "./client-profile.ts";
 import { clientPages, clientPort, startSetupScreen } from "./setup-screen.ts";
 
@@ -97,10 +100,12 @@ export async function runClient(args: readonly string[], {
     return 1;
   }
   try {
+    // A request is used only by a launch that opens Firefox: not by one that found the client running already.
+    const setup = takeSetupRequest(configuration) || asked.setup;
     const saved = readClientConfiguration(configuration);
-    if (asked.setup || !saved) report(`OpenSkyframe client ${applicationVersion}: opening the setup screen at ${pages.origin}.`);
+    if (setup || !saved) report(`OpenSkyframe client ${applicationVersion}: opening the setup screen at ${pages.origin}.`);
     else report(`OpenSkyframe client ${applicationVersion}: opening the wall display at ${saved.serverAddress}.`);
-    return await firefox(firefoxArgs(pages.origin + (asked.setup ? clientPages.setup : clientPages.start)));
+    return await firefox(firefoxArgs(pages.origin + (setup ? clientPages.setup : clientPages.start)));
   } finally {
     await pages.close();
   }
