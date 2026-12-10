@@ -102,7 +102,8 @@ test("a keyboard alone, with no pointer, claims the installation, signs in, appr
   await wall.getByRole("status").filter({ hasText: "Occurrence saved." }).waitFor();
 
   // The series, deleted from that occurrence with the administrator password.
-  await tabTo(wall, wall.getByRole("link", { name: "Chess club final" }));
+  // The month's entry, which comes first: an occurrence today is also an entry of the right region's widgets.
+  await tabTo(wall, wall.getByRole("link", { name: "Chess club final" }).first());
   await wall.keyboard.press("Enter");
   await tabTo(wall, wall.getByRole("link", { name: "Delete entire series" }));
   await wall.keyboard.press("Enter");
