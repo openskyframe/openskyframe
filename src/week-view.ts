@@ -1,0 +1,207 @@
+// The week view: the calendar view of the seven household dates from Sunday to Saturday, as columns against one
+// shared set of hours. Its all-day region draws each all-day occurrence as one entry across the dates it occupies in
+// the week, in lanes; below it each date has the day view's timed region, with at most two columns of blocks.
+import { createHash } from "node:crypto";
+import { escapeHtml } from "./admin-view.ts";
+import { dateOf, dayOf } from "./browser/calendar-date.ts";
+import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
+import { timedRegion, wallHooks, weekRegion } from "./browser/wall-markup.ts";
+import { dateRangeText } from "./calendar-date.ts";
+import type { CalendarViewKind } from "./calendar-view.ts";
+import { continuesText, placed } from "./day-view.ts";
+import { eventCard } from "./event-card.ts";
+import {
+  allDayLastDate, clockParts, hourLabels, householdPeriod, inDayOrder, occurrencesIn, type ClockPart, type Occurrence, type Period,
+} from "./event-timing.ts";
+import { firstDateOfWeek } from "./month-view.ts";
+import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
+import { arrangedBlocks, drawnExtent, hoursShown } from "./timed-region.ts";
+
+const { mostColumns, mostLanes, daysInAWeek } = weekRegion;
+const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+// A date's heading shows its weekday short and its day of the month, "Tue 8", which fits a narrow column at any text
+// size; the heading is named with the date in full, "Tuesday, June 8".
+const shortWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
+// A clock time as the step it is drawn at gives it, for the name of a "N more" entry: "9:15 AM".
+const stepTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+// A timed occurrence this long or longer is an entry of the all-day region and has no block.
+const longestBlock = 24 * 60 * 60 * 1000;
+const stepsInAnHour = 60 / timedRegion.stepMinutes;
+// The dates a wall display can show: those of the years 1000 to 9999.
+const firstShownDay = dayOf("1000-01-01");
+const lastShownDay = dayOf("9999-12-31");
+
+/** The first and last day counts of the week that contains a date, of which only those a wall display can show. */
+function weekDays(date: string) {
+  const sunday = dayOf(firstDateOfWeek(date));
+  return { sunday, first: Math.max(sunday, firstShownDay), last: Math.min(sunday + daysInAWeek - 1, lastShownDay) };
+}
+
+/** The week's view period: the seven household dates from the Sunday of its anchor date's week, cut to the dates shown. */
+function weekPeriod({ date }: CalendarViewAddress, householdTimezone: string) {
+  const { first, last } = weekDays(date);
+  return householdPeriod(dateOf(first), dateOf(last), householdTimezone);
+}
+
+type WallOccurrence = Occurrence<WallCalendarEvent>;
+
+/** An entry of the all-day region: its occurrence, the place in the week of its first date and of its last, and its lane. */
+interface Spanning {
+  occurrence: WallOccurrence;
+  first: number;
+  last: number;
+  lane: number;
+}
+
+/**
+ * The lanes of the all-day region. Entries are taken in order of their first date in the week, then the longer
+ * first, then the order of the calendar's answer, and each takes the first lane free on all its dates. An entry
+ * in a lane past the last, or in the last lane on a date with more entries than there are lanes, is not drawn: each
+ * date it occupies counts it in its "N more" entry, which takes the last lane there.
+ */
+function laidInLanes(occurrences: readonly WallOccurrence[], sunday: number) {
+  const entries = occurrences.map((occurrence, order) => ({
+    occurrence, order, first: dayOf(occurrence.dates[0]) - sunday, last: dayOf(occurrence.dates.at(-1) ?? "") - sunday,
+  })).sort((one, other) => one.first - other.first || (other.last - other.first) - (one.last - one.first) || one.order - other.order);
+  const taken: boolean[][] = [];
+  const laid: Spanning[] = entries.map(({ occurrence, first, last }) => {
+    const dates = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+    let lane = 0;
+    while (dates.some((day) => taken[lane]?.[day])) lane++;
+    for (const day of dates) (taken[lane] ??= [])[day] = true;
+    return { occurrence, first, last, lane };
+  });
+  const covering = (day: number, entries: readonly Spanning[]) => entries.filter(({ first, last }) => first <= day && day <= last);
+  const crowded = (day: number) => covering(day, laid).length > mostLanes;
+  const hidden = (entry: Spanning) => entry.lane >= mostLanes
+    || (entry.lane === mostLanes - 1 && Array.from({ length: entry.last - entry.first + 1 }, (_, index) => entry.first + index).some(crowded));
+  const drawn = laid.filter((entry) => !hidden(entry));
+  const more = Array.from({ length: daysInAWeek }, (_, day) => covering(day, laid.filter(hidden)).length);
+  const lanes = Math.max(0, ...drawn.map(({ lane }) => lane + 1), ...more.map((count) => count ? mostLanes : 0));
+  return { drawn, more, lanes };
+}
+
+/** What an entry of the all-day region that began before the week, or continues after it, says in words. */
+function continuesOutside(startsBefore: boolean, endsAfter: boolean) {
+  if (startsBefore && endsAfter) return "Continues from before the week and after it";
+  if (startsBefore) return "Continues from before the week";
+  return endsAfter ? "Continues after the week" : undefined;
+}
+
+/**
+ * The week view of a calendar that was read for its week. For each date in order: its heading, the entries of the
+ * all-day region whose first date in the week it is, then its timed region, in which every timed occurrence shorter
+ * than 24 hours is a block from the clock time it starts on that date to the clock time it ends there. The seven
+ * timed regions share one set of hours. Today is the household date the request read; with `linksBackTo` the
+ * full-detail blocks and entries link to their details.
+ */
+export function wallWeek(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
+  const timezone = period.householdTimezone;
+  const sunday = dayOf(firstDateOfWeek(period.firstDate));
+  const days = Array.from({ length: dayOf(period.lastDate) - dayOf(period.firstDate) + 1 }, (_, index) => dayOf(period.firstDate) + index);
+  const occurrences = occurrencesIn(calendar.events, period);
+  const long = ({ event, startsAt, endsAt }: WallOccurrence) =>
+    event.kind === "all-day" || Date.parse(endsAt) - Date.parse(startsAt) >= longestBlock;
+
+  const { drawn, more, lanes } = laidInLanes(occurrences.filter(long), sunday);
+  const startsBefore = ({ event, startsAt }: WallOccurrence) => event.kind === "all-day"
+    ? dayOf(startsAt) < dayOf(period.firstDate) : Date.parse(startsAt) < Date.parse(period.startsAt);
+  const endsAfter = ({ event, endsAt }: WallOccurrence) => event.kind === "all-day"
+    ? dayOf(allDayLastDate({ endsAt })) > dayOf(period.lastDate) : Date.parse(endsAt) > Date.parse(period.endsAt);
+
+  // Each timed occurrence's part on each date it is shown on, with what it says when it continues past that date.
+  const timed = inDayOrder(occurrences.filter((occurrence) => !long(occurrence)));
+  const partsOn = new Map<string, { occurrence: WallOccurrence; part: ClockPart; continues: string | undefined }[]>();
+  for (const occurrence of timed) {
+    const parts = clockParts(occurrence, timezone);
+    parts.forEach((part, index) => {
+      const words = continuesText(part, index > 0 || Date.parse(occurrence.startsAt) < Date.parse(period.startsAt),
+        index < parts.length - 1 || Date.parse(occurrence.endsAt) > Date.parse(period.endsAt));
+      (partsOn.get(part.date) ?? partsOn.set(part.date, []).get(part.date))?.push({ occurrence, part, continues: words });
+    });
+  }
+  const hours = hoursShown([...partsOn.values()].flat().map(({ part }) => drawnExtent(part)));
+
+  const dates = days.map((day) => {
+    const date = dateOf(day);
+    const dayOfWeek = day - sunday;
+    const shownDate = dateHeading.format(new Date(date));
+    const link = { date, returnView: linksBackTo };
+    const dayView = escapeHtml(calendarViewUrl({ kind: "day", date }));
+    const moreEntry = (hooks: string, count: number, name: string) => linksBackTo
+      ? `<li class="more"${hooks}><a href="${dayView}" aria-label="${count} more ${name}, ${shownDate}">${count} more</a></li>`
+      : `<li class="more"${hooks}><span>${count} more</span></li>`;
+
+    const spanning = drawn.filter(({ first }) => first === dayOfWeek).map(({ occurrence, first, last, lane }) => eventCard(occurrence, link, {
+      allDayDates: true,
+      block: {
+        hooks: ` ${wallHooks.lane}="${lane}" ${wallHooks.days}="${last - first + 1}"`,
+        continues: continuesOutside(startsBefore(occurrence), endsAfter(occurrence)),
+        withoutLocation: true,
+      },
+    }));
+    if (more[dayOfWeek]) {
+      spanning.push(moreEntry(` ${wallHooks.lane}="${mostLanes - 1}" ${wallHooks.days}="1"`, more[dayOfWeek], "all-day events"));
+    }
+
+    const parts = partsOn.get(date) ?? [];
+    const blocks = arrangedBlocks(parts.map(({ part }) => part), mostColumns).map((entry) => {
+      const hooks = placed(entry, entry.column, entry.columns);
+      if ("more" in entry) return moreEntry(hooks, entry.more, `from ${stepTime.format(entry.start * timedRegion.stepMinutes * 60_000)}`);
+      const { occurrence, continues } = parts[entry.part];
+      return eventCard(occurrence, link, { block: { hooks, continues, withoutLocation: true } });
+    });
+
+    const current = date === today ? ' aria-current="date"' : "";
+    const shortDate = `${shortWeekday.format(new Date(date))} ${Number(date.slice(8))}`;
+    return `<li ${wallHooks.dayOfWeek}="${dayOfWeek}"><h2 aria-label="${shownDate}"><time datetime="${date}"${current}>${shortDate}</time></h2>
+          ${spanning.length ? `<ul class="lanes" aria-label="All day, ${shownDate}">${spanning.join("")}</ul>` : ""}
+          <ol class="blocks" ${wallHooks.firstHour}="${hours.first}" aria-label="Timed events, ${shownDate}">${blocks.join("")}</ol></li>`;
+  });
+
+  // The hours are labelled as any date of the week writes them: an hour the clocks skip on one date is there on another.
+  const labelsOfDates = days.map((day) => hourLabels(dateOf(day), timezone));
+  const labels = Array.from({ length: hours.last - hours.first }, (_, index) => {
+    const hour = hours.first + index;
+    const label = labelsOfDates.map((labels) => labels[hour]).find((each) => each !== undefined);
+    return `<li ${wallHooks.startStep}="${hour * stepsInAnHour}">${label ?? ""}</li>`;
+  });
+  const heading = dateRangeText(period.firstDate, period.lastDate);
+  const calendarHtml = `
+      <div class="week-view" ${wallHooks.lanes}="${lanes}">
+        <ol class="week" aria-label="Week, ${heading}">
+          ${dates.join("\n          ")}
+        </ol>
+        <ol class="hours" ${wallHooks.firstHour}="${hours.first}" aria-hidden="true">${labels.join("")}</ol>
+      </div>
+      ${occurrences.length ? "" : '<p class="empty">No events this week.</p>'}`;
+  const calendarRevision = createHash("sha256").update(JSON.stringify({
+    view: "week", period: [period.firstDate, period.lastDate], today, timezone, canEdit: calendar.canEdit,
+    events: occurrences.map(({ event }) => event),
+  })).digest("hex");
+  return { heading, calendarHtml, calendarRevision };
+}
+
+/**
+ * The week `weeks` weeks from the anchor date's, anchored on its Sunday. A week that begins before the first date a
+ * wall display can show and ends after it is anchored on that date; a week wholly outside the dates shown is anchored
+ * on a date no address can name, so that no link leads to it.
+ */
+function weeksFrom({ date }: CalendarViewAddress, weeks: number): CalendarViewAddress {
+  const sunday = dayOf(firstDateOfWeek(date)) + weeks * daysInAWeek;
+  const partlyShown = sunday < firstShownDay && sunday + daysInAWeek - 1 >= firstShownDay;
+  return { kind: "week", date: dateOf(partlyShown ? firstShownDay : sunday) };
+}
+
+export const weekView: CalendarViewKind = {
+  period: weekPeriod,
+  calendar: wallWeek,
+  previous: (view) => ({ view: weeksFrom(view, -1), name: "Previous week" }),
+  next: (view) => ({ view: weeksFrom(view, 1), name: "Next week" }),
+  showing: (date) => ({ kind: "week", date }),
+  // Today when the week contains it, and otherwise the week's first date.
+  addFormDate: ({ date }, today) => {
+    const { first, last } = weekDays(date);
+    return first <= dayOf(today) && dayOf(today) <= last ? today : dateOf(first);
+  },
+};

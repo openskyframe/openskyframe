@@ -18,12 +18,12 @@ const longestBlock = 24 * 60 * 60 * 1000;
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
 /** The markup hooks that place a block, or a "N more" entry, on the timed region's grid. */
-function placed({ start, end }: Extent, column: number, columns: number) {
+export function placed({ start, end }: Extent, column: number, columns: number) {
   return ` ${wallHooks.startStep}="${start}" ${wallHooks.endStep}="${end}" ${wallHooks.column}="${column}" ${wallHooks.columns}="${columns}"`;
 }
 
 /** What a part that continues from the day before, or into the next, says in words. */
-function continuesText({ start, end }: { start: number; end: number }, startsBefore: boolean, endsAfter: boolean) {
+export function continuesText({ start, end }: { start: number; end: number }, startsBefore: boolean, endsAfter: boolean) {
   const before = startsBefore && start === 0;
   const after = endsAfter && end === minutesInADay;
   if (before && after) return "Continues from the day before and into the next day";

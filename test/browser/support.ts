@@ -120,6 +120,17 @@ export async function unclaimedHousehold(t: TestContext, preferences: BrowserPre
       await pairWall(admin, other, origin);
       return other;
     },
+    /** Stops the server, which a test that ends without it does not start again. */
+    async stopServer() {
+      await server?.close();
+      server = undefined;
+    },
+    /** Closes the wall display's browser and starts it again on the same profile, and returns a new page of it. */
+    async restartWallBrowser() {
+      await contexts[1].close();
+      contexts[1] = await firefox.launchPersistentContext(join(directory, "wall"), { ignoreHTTPSErrors: false });
+      return contexts[1].newPage();
+    },
     async restartServer() {
       await server?.close();
       server = undefined;

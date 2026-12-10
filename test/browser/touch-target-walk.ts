@@ -471,7 +471,16 @@ const entries: Entry[] = [
     await wall.getByRole("heading", { name: "Tuesday, June 1, 2027" }).waitFor();
     return wall;
   } },
+  // The week view, opened from the day view's selector: the week containing that day, which begins in May.
+  { screen: "week view", sizes: { h1: 36, ".week h2": 24, "nav a": 16 }, async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Week", exact: true }).click();
+    await wall.getByRole("heading", { name: "May 30 – June 5, 2027" }).waitFor();
+    return wall;
+  } },
   { screen: "event details", async arrive({ wall }) {
+    // The week before begins in May, so the month view of June is opened from the week after it.
+    await wall.getByRole("link", { name: "Next week", exact: true }).click();
+    await wall.getByRole("heading", { name: "June 6 – 12, 2027" }).waitFor();
     await wall.getByRole("link", { name: "Month", exact: true }).click();
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
     await wall.getByRole("link", { name: "Picnic" }).click();

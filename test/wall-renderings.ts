@@ -109,6 +109,15 @@ export async function wallRenderings() {
                ('1a2b3c4d-0005-4e5f-8a9b-0c1d2e3f4a55', 'timed', '2027-08-13T04:00:00.000Z', '2027-08-13T06:00:00.000Z', 'Stargazing', '', '', 'America/Chicago'),
                ('1a2b3c4d-0006-4e5f-8a9b-0c1d2e3f4a56', 'all-day', '2027-08-12', '2027-08-13', 'Summer fair', '', '', NULL),
                ('1a2b3c4d-0007-4e5f-8a9b-0c1d2e3f4a57', 'timed', '2027-08-12T13:00:00.000Z', '2027-08-13T19:00:00.000Z', 'Camping trip', '', 'Lake', 'America/Chicago');
+        -- The rest of the week of August 8, 2027, for the week view: a beach holiday that began the week before, a
+        -- visit from Monday to Wednesday, and four more all-day events on Tuesday, which has five.
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('1a2b3c4d-0008-4e5f-8a9b-0c1d2e3f4a58', 'all-day', '2027-08-06', '2027-08-10', 'Beach holiday', '', '', NULL),
+               ('1a2b3c4d-0009-4e5f-8a9b-0c1d2e3f4a59', 'all-day', '2027-08-09', '2027-08-12', 'Grandparents visit', '', '', NULL),
+               ('1a2b3c4d-0010-4e5f-8a9b-0c1d2e3f4a60', 'all-day', '2027-08-10', '2027-08-11', 'Bin day', '', '', NULL),
+               ('1a2b3c4d-0011-4e5f-8a9b-0c1d2e3f4a61', 'all-day', '2027-08-10', '2027-08-11', 'Library books due', '', '', NULL),
+               ('1a2b3c4d-0012-4e5f-8a9b-0c1d2e3f4a62', 'all-day', '2027-08-10', '2027-08-11', 'Plant sale', '', '', NULL),
+               ('1a2b3c4d-0013-4e5f-8a9b-0c1d2e3f4a63', 'all-day', '2027-08-10', '2027-08-11', 'Street party', '', '', NULL);
         -- Two series, both from July 2027 so that June shows single events only: a lesson on Mondays and Wednesdays
         -- from 4:00 PM to 5:00 PM in America/Chicago until July 21, and a birthday every year.
         INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
@@ -225,6 +234,10 @@ export async function wallRenderings() {
     // fair and the camping trip; and its snapshot reply, which contains no link.
     await page("day-view", send("/wall/calendar?view=day&date=2027-08-12", wall));
     await reply("day", "view=day&date=2027-08-12");
+    // The week of August 8: a spanning all-day entry, one from the week before, Tuesday's "3 more", and on Thursday
+    // three overlapping blocks drawn as one and "2 more"; and its snapshot reply, which contains no link.
+    await page("week-view", send("/wall/calendar?view=week&date=2027-08-11", wall));
+    await reply("week", "view=week&date=2027-08-11");
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence
@@ -258,6 +271,7 @@ export async function wallRenderings() {
     await reply("event-restricted", eventQuery + "&revision=initial");
     await page("agenda-view-busy-only", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
     await page("day-view-busy-only", send("/wall/calendar?view=day&date=2027-08-12", wall));
+    await page("week-view-busy-only", send("/wall/calendar?view=week&date=2027-08-11", wall));
     // The four changes the wall display's script sends, each refused because event details are restricted now, and
     // then each applied once the calendar may be edited again. They are sent last: every page and every other reply
     // above was rendered before any of them changed the calendar.

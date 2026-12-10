@@ -252,6 +252,11 @@ export const sizes = {
   // The timed region of the day view: the height of one hour, at least the touch size so that every block, drawn at
   // least one hour tall, can be pressed, and the width of the column that labels the hours. Proposed values.
   timedRegion: { hour: 64, hourAxis: 88 },
+  // The week view: the height of a date's heading, which holds its weekday and its date on two lines at the heading
+  // size, and of a lane of its all-day region, each at least the touch size, and the least width of a date's column,
+  // in which two blocks side by side are each wider than the touch size at the calendar's least width (1120 less the
+  // hour axis and the padding, over seven dates). Proposed values.
+  weekView: { dateHeading: 80, lane: 56, dateColumn: 136 },
   // The reference frame of DESIGN.md §3, which a layout's fit is decided against: its outer margin and gaps, the
   // navigation bar's height, the calendar's least size, a side region's three widths and a top or bottom region's three
   // heights, a side region's unit (a top or bottom region has 12 across its width). All are proposed values, to be
@@ -317,8 +322,11 @@ export function tokenDeclarations() {
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,
-    `--hour-height: ${sizes.timedRegion.hour}px;`,
-    `--hour-axis: ${sizes.timedRegion.hourAxis}px;`,
+    `--hour-height: ${rootRem(sizes.timedRegion.hour)};`,
+    `--hour-axis: ${rootRem(sizes.timedRegion.hourAxis)};`,
+    `--week-date-heading: ${rootRem(sizes.weekView.dateHeading)};`,
+    `--week-lane: ${rootRem(sizes.weekView.lane)};`,
+    `--week-date-column: ${rootRem(sizes.weekView.dateColumn)};`,
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
     `--navigation-bar: ${sizes.frame.navigationBar}px;`,

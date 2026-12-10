@@ -12,11 +12,13 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 /**
  * An occurrence drawn as a block of a timed region rather than as an entry in a list: the markup hooks that place
  * it, written into its list item as attributes, and the words that say it continues from the day before or into
- * the next, if it does.
+ * the next, if it does. A block of the week view has room for its title, its timing and the repeat marker alone, and
+ * leaves its location out.
  */
 export interface Block {
   hooks: string;
   continues?: string;
+  withoutLocation?: true;
 }
 
 function continues({ continues }: Block) {
@@ -63,7 +65,7 @@ export function eventCard(
     : `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, shown.returnView, occurrenceDate))}" aria-label="${name}">${title}</a>`;
   if (block) {
     // A block has no room for a disclosure: it writes its location, and leaves the notes to the event's details.
-    const where = location ? `<p class="location">${escapeHtml(location)}</p>` : "";
+    const where = location && !block.withoutLocation ? `<p class="location">${escapeHtml(location)}</p>` : "";
     return `<li${block.hooks}><strong>${linked}</strong>
     <div class="event-timing">${timing}</div>${continues(block)}${where}</li>`;
   }

@@ -2,7 +2,7 @@
 // view period, its heading, the addresses of Previous, Today and Next, where Add event leads, its calendar markup and
 // its calendar revision. Request handling, the snapshot reply and the pages deal with the description and leave the
 // rest to the view's kind, so that they never ask which kind it is. The kinds are the month view (month-view.ts), the
-// day view (day-view.ts) and the agenda view (agenda-view.ts).
+// week view (week-view.ts), the day view (day-view.ts) and the agenda view (agenda-view.ts).
 import { escapeHtml } from "./admin-view.ts";
 import { agendaView } from "./agenda-view.ts";
 import {
@@ -16,6 +16,7 @@ import { monthView } from "./month-view.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 import { wallFramePage, type WallFrame } from "./wall-frame.ts";
 import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
+import { weekView } from "./week-view.ts";
 
 /** What one kind of calendar view decides for a view of that kind. */
 export type CalendarViewKind = {
@@ -43,6 +44,7 @@ export type CalendarViewKind = {
 /** The kinds of calendar view, in the order the view selector names them, with the name it gives each. */
 const kinds: Record<CalendarViewAddress["kind"], CalendarViewKind & { name: string }> = {
   month: { ...monthView, name: "Month" },
+  week: { ...weekView, name: "Week" },
   day: { ...dayView, name: "Day" },
   agenda: { ...agendaView, name: "Agenda" },
 };
