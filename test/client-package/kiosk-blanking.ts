@@ -13,7 +13,9 @@
 //   - with no idle time saved, the next session start takes the default, 10 minutes;
 //   - an idle time of 1 minute saved on the setup screen leaves the running session as it was, and the next session
 //     start takes it (criterion 6);
-//   - the display is reported powered down after 1 minute without input and not before (criterion 1);
+//   - the display is reported powered down after 1 minute without input and not before (criterion 1), the minute
+//     counted from the last move of the pointer onto the control, the display woken first in case the restarted
+//     session's own idle minute ran out before that move;
 //   - a touch over the "Add event" control powers it up (criterion 2) and activates nothing (criterion 3);
 //   - an event created by another wall display while the display was blank is shown after the wake with no other
 //     touch (criterion 5);
@@ -26,10 +28,27 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
-import { approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator } from "../browser/support.ts";
+import { approveShownPairingCode, launchTrustedFirefox, pairWall, signInTestAdministrator } from "../browser/support.ts";
 
 const run = promisify(execFile);
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+
+/**
+ * Settles as the call given does, or fails once the seconds given have passed, naming the call. Playwright's evaluate,
+ * newPage and close take no timeout, and a page.close that Firefox never answered held the check for 14 minutes, until
+ * the check's own time limit ended it (CI run 48666415949), so every such call is bounded here.
+ */
+async function within<T>(seconds: number, what: string, call: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not finish within ${seconds} seconds`)), seconds * 1_000);
+  });
+  try {
+    return await Promise.race([call, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const account = "openskyframe-kiosk";
 const session = "openskyframe-client-kiosk.service";
 const idleLabel = "Blank the display after this many idle minutes";
@@ -47,7 +66,7 @@ const report = (line: string) => console.log(line);
 
 /** Runs a command in the container as root, and resolves with what it printed. */
 async function inContainer(args: string[]) {
-  const { stdout } = await run("docker", ["exec", container as string, ...args], { timeout: 60_000 });
+  const { stdout } = await run("docker", ["exec", container as string, ...args], { timeout: 60_000, killSignal: "SIGKILL" });
   return stdout;
 }
 
@@ -57,7 +76,7 @@ async function inSession(args: string[]) {
   const wayland = (await inContainer(["sh", "-c", `cd /run/user/${uid} && ls wayland-* | grep -v lock | head -1`])).trim();
   if (!wayland) throw new Error("the kiosk session has no Wayland display");
   const { stdout } = await run("docker", ["exec", "--user", account, "--env", `XDG_RUNTIME_DIR=/run/user/${uid}`,
-    "--env", `WAYLAND_DISPLAY=${wayland}`, container as string, ...args], { timeout: 60_000 });
+    "--env", `WAYLAND_DISPLAY=${wayland}`, container as string, ...args], { timeout: 60_000, killSignal: "SIGKILL" });
   return stdout;
 }
 
@@ -107,12 +126,16 @@ async function forgetIdleTime() {
   await inContainer(["su", "--shell", "/bin/sh", "--command", `/usr/lib/openskyframe-client/node/bin/node -e '${script}'`, account]);
 }
 
+/**
+ * Reads until the reading gives a value, for the seconds given. One reading is itself bounded, to the time left and 10
+ * seconds more, so that a call in it that never settles cannot hold the wait past its time.
+ */
 async function until<T>(what: string, seconds: number, read: () => Promise<T | undefined>) {
   const deadline = Date.now() + seconds * 1_000;
   let last: unknown;
   for (;;) {
     try {
-      const value = await read();
+      const value = await within(Math.ceil(Math.max(0, deadline - Date.now()) / 1_000) + 10, `a reading of ${what}`, read());
       if (value !== undefined) return value;
     } catch (error) {
       last = error;
@@ -134,10 +157,16 @@ let attached = 0;
  * OpenSkyframe's. A session just started opens the client's start page, which the client and the server send on to
  * the wall page by redirects; until a page of the page shell's has loaded, the window has Firefox's own title.
  * Attaching while the kiosk's own window was still on its first, blank page left Playwright reporting that window too,
- * at about:blank, beside its own (CI run 48657432863), so the check waits for the window's own load first.
+ * at about:blank, beside its own (CI run 48657432863), so the check waits for the window's own load first. After a
+ * restart, given the time it began, the wait also needs the restarted session's Firefox to have said it listens for
+ * WebDriver BiDi since then, so that nothing of the last session's can end it; restartSession has already waited for
+ * the last session to end, so the windows labwc lists are the restarted session's.
  */
-async function attachKiosk(directory: string) {
+async function attachKiosk(directory: string, restartedSince?: number) {
   await until("the kiosk's own window loading a page of OpenSkyframe's", 120, async () => {
+    if (restartedSince !== undefined && !(await sessionJournal(restartedSince)).includes("WebDriver BiDi listening")) {
+      throw new Error("the restarted session's Firefox has not said it listens for WebDriver BiDi");
+    }
     const windows = await kioskWindows();
     if (windows.some((title) => title.includes(" · OpenSkyframe"))) return true;
     throw new Error(`labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""}`);
@@ -159,27 +188,26 @@ function knownPages(context: BrowserContext) {
  * Playwright 1.62's attach to a persistent context opens a window of its own (BidiBrowser.connect calls
  * doCreateNewPage, WebDriver BiDi's browsingContext.create of type "window"). Playwright learns of pages only from
  * Firefox's browsingContext.contextCreated events, and whether Firefox reports the kiosk's own window to it depends
- * on the moment of the attach: mostly it does not, and once it did, with both pages at about:blank. Left open, the
- * kiosk's own window is minimized and shown again with Playwright's, last, so that it lies over Playwright's page and
- * takes the pointer. So one page is kept, Playwright's own when it can be told apart (the last one still blank), and
- * titled with a mark. Every other page Playwright knows is closed, and every other window labwc lists is closed
- * through the compositor, by its exact title, until Playwright knows only the marked page and labwc lists only its
- * window.
+ * on the moment of the attach. Left open, the kiosk's own window is minimized and shown again with Playwright's, last,
+ * so that it lies over Playwright's page and takes the pointer. So one page is kept, Playwright's own when it can be
+ * told apart (the last one still blank), and titled with a mark, and every other window labwc lists is closed through
+ * the compositor, by its exact title, until labwc lists only the marked window and Playwright knows only the marked
+ * page. No page is closed with Playwright's page.close: closing the kiosk's own window that way was never answered
+ * (CI run 48666415949), while closing it through the compositor is what Firefox does for a household's window.
  */
 async function oneKioskWindow(context: BrowserContext) {
   const known = context.pages();
   const page = [...known].reverse().find((shown) => shown.url() === "about:blank") ?? known.at(-1);
   if (!page) throw new Error("Playwright has no page in the kiosk's Firefox");
   const mark = `OpenSkyframe kiosk check ${process.pid}-${attached}`;
-  const titled = `document.title = ${JSON.stringify(mark)}; "titled"`;
-  await page.evaluate(titled);
+  const title = () => within(10, "titling the page the check drives", page.evaluate(`document.title = ${JSON.stringify(mark)}; "titled"`));
+  await title();
   await until("the kiosk session being left with the one window the check drives", 30, async () => {
-    for (const other of context.pages()) if (other !== page) await other.close().catch(() => undefined);
     const windows = await kioskWindows();
     const listed = `labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""} and Playwright knows ${knownPages(context)}`;
     if (!windows.some((title) => title.startsWith(mark))) {
       // The page kept was sent on by a navigation of its own after it was titled: it is titled again.
-      await page.evaluate(titled).catch(() => undefined);
+      await title().catch(() => undefined);
       throw new Error(`${listed}, none titled ${mark}`);
     }
     const unmarked = windows.filter((title) => !title.startsWith(mark));
@@ -189,6 +217,18 @@ async function oneKioskWindow(context: BrowserContext) {
     throw new Error(listed);
   });
   return page;
+}
+
+/**
+ * Wakes the display before the pointer is moved over a control, with the idle time of 1 minute saved. The restarted
+ * session counts its idle time from its start, and the attach and the month's load make no input, so the blank can
+ * come before the check's first touch: a move of the session's pointer is input, which powers the display up and shows
+ * the window again, and the next blank is a whole idle time away.
+ */
+async function displayAwake() {
+  await inSession(["wlrctl", "pointer", "move", "1", "1"]);
+  await until("the display being reported powered up with no window minimized", 15, async () =>
+    (await displayPower()) === "on" && !await windowMinimized() ? true : undefined);
 }
 
 /**
@@ -216,7 +256,7 @@ async function kioskMonth(context: BrowserContext) {
  * kiosk's Firefox did not always do, so that a time typed after the saved one was saved instead (101 for 1 after 10).
  */
 async function saveIdleTime(context: BrowserContext, minutes: number) {
-  const setup = await context.newPage();
+  const setup = await within(30, "opening a page for the setup screen", context.newPage());
   await setup.goto(`http://127.0.0.1:${clientPort}${clientPages.setup}`);
   const field = setup.getByLabel(idleLabel);
   await field.focus();
@@ -230,7 +270,7 @@ async function saveIdleTime(context: BrowserContext, minutes: number) {
     setup.getByRole("button", { name: "Test and save" }).click(),
   ]);
   if (reply.status() !== 200) throw new Error(`the setup screen answered ${reply.status()} to an idle time of ${minutes} minutes`);
-  await setup.close();
+  await within(30, "closing the setup screen's page", setup.close());
 }
 
 /** The kiosk account's login sessions, as logind lists them, the user manager's left out. */
@@ -244,7 +284,8 @@ async function kioskLogins() {
  * none of its programs left behind beside the new session's.
  */
 async function restartSession(context: BrowserContext) {
-  await context.close().catch(() => undefined);
+  // Restarting the session ends this Firefox in any case, so a close that does not finish in time is left behind.
+  await within(60, "closing Playwright's hold on the kiosk's Firefox", context.close()).catch(() => undefined);
   const since = Math.floor(Date.now() / 1_000) - 1;
   await inContainer(["systemctl", "restart", session]);
   await until("the restarted kiosk session's display answering", 120, async () => (await displayPower()) === "on" ? true : undefined);
@@ -258,12 +299,12 @@ async function restartSession(context: BrowserContext) {
 
 /** Moves the session's pointer, through the compositor, until it is over the centre of the control. */
 async function pointAt(wall: Page, control: Locator) {
-  await wall.evaluate(`globalThis.kioskPointer = undefined;
-    addEventListener("pointermove", (event) => { globalThis.kioskPointer = [event.clientX, event.clientY]; }, { capture: true }); "listening"`);
+  await within(10, "listening for pointer movement in the page", wall.evaluate(`globalThis.kioskPointer = undefined;
+    addEventListener("pointermove", (event) => { globalThis.kioskPointer = [event.clientX, event.clientY]; }, { capture: true }); "listening"`));
   const box = await control.boundingBox();
   if (!box) throw new Error("the control is not shown");
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-  const scale = Number(await wall.evaluate("devicePixelRatio")) || 1;
+  const scale = Number(await within(10, "reading the page's pixel ratio", wall.evaluate("devicePixelRatio"))) || 1;
   await inSession(["wlrctl", "pointer", "move", "-100000", "-100000"]);
   let at: [number, number] = [0, 0];
   let moved = false;
@@ -271,22 +312,22 @@ async function pointAt(wall: Page, control: Locator) {
     const [dx, dy] = [Math.round((x - at[0]) * scale), Math.round((y - at[1]) * scale)];
     if (dx !== 0 || dy !== 0) await inSession(["wlrctl", "pointer", "move", String(dx), String(dy)]);
     await pause(300);
-    const reported = JSON.parse(await wall.evaluate("JSON.stringify(globalThis.kioskPointer ?? null)") as string) as [number, number] | null;
+    const reported = JSON.parse(await within(10, "reading the pointer's place in the page", wall.evaluate("JSON.stringify(globalThis.kioskPointer ?? null)")) as string) as [number, number] | null;
     if (reported) [at, moved] = [reported, true];
     if (Math.abs(at[0] - x) <= 2 && Math.abs(at[1] - y) <= 2) break;
   }
   // A page that received no pointer movement lies under another window, or its window is not shown.
   if (!moved) throw new Error(`the page received no pointer movement, the control's centre being at ${x}, ${y}; labwc lists the windows ${(await kioskWindows()).join("; ") || "none"}`);
-  const over = await control.evaluate((element, [px, py]) => element.contains(document.elementFromPoint(px as number, py as number)), at);
+  const over = await within(40, "reading what lies under the pointer", control.evaluate((element, [px, py]) => element.contains(document.elementFromPoint(px as number, py as number)), at, { timeout: 30_000 }));
   if (!over) throw new Error(`the pointer did not reach the control: it is at ${at.join(", ")}, the control's centre at ${x}, ${y}`);
 }
 
 /** Records, in the page, every press and click it receives from now on. */
 async function recordPresses(wall: Page) {
-  await wall.evaluate(`globalThis.kioskPresses = [];
+  await within(10, "recording presses in the page", wall.evaluate(`globalThis.kioskPresses = [];
     for (const type of ["pointerdown", "mousedown", "touchstart", "click"]) addEventListener(type, () => globalThis.kioskPresses.push(type), { capture: true });
-    "recording"`);
-  return async () => JSON.parse(await wall.evaluate("JSON.stringify(globalThis.kioskPresses ?? null)") as string) as string[] | null;
+    "recording"`));
+  return async () => JSON.parse(await within(10, "reading the presses the page received", wall.evaluate("JSON.stringify(globalThis.kioskPresses ?? null)")) as string) as string[] | null;
 }
 
 const partStart = Math.floor(Date.now() / 1_000) - 1;
@@ -297,21 +338,24 @@ try {
   // The kiosk's wall display paired again, and another wall display that creates an event while the kiosk's is blank.
   const administrator = await launchTrustedFirefox(join(directory, "administrator"), certificateAuthority);
   contexts.push(administrator);
-  const admin = await administrator.newPage();
+  const admin = await within(30, "opening the administrator's page", administrator.newPage());
   await admin.goto(origin + "/admin");
   await signInTestAdministrator(admin);
   kiosk = await attachKiosk(directory);
   // The kiosk's client start page opens the saved server's wall page with the address handed over, so the wall page
   // shows the pairing code without the address being entered on it (#305).
-  const kioskWall = await kiosk.newPage();
+  const kioskWall = await within(30, "opening a page in the kiosk's Firefox", kiosk.newPage());
   await kioskWall.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`);
   await approveShownPairingCode(admin, kioskWall);
   await admin.goto(origin + "/admin");
   const otherBrowser = await launchTrustedFirefox(join(directory, "other-wall-display"), certificateAuthority);
   contexts.push(otherBrowser);
-  let other = await otherBrowser.newPage();
-  await pairWall(admin, other, origin);
-  other = await replaceWithNewPage(other, monthUrl);
+  const paired = await within(30, "opening the other wall display's page", otherBrowser.newPage());
+  await pairWall(admin, paired, origin);
+  // As replaceWithNewPage does, with each call bounded.
+  const other = await within(30, "opening the other wall display's month page", otherBrowser.newPage());
+  await within(30, "closing the other wall display's pairing page", paired.close());
+  await other.goto(monthUrl);
   report("The kiosk's wall display and another wall display are paired.");
 
   // The parts before this one ran with the idle time 0.
@@ -320,25 +364,26 @@ try {
 
   // With no idle time saved, the session blanks after 10 minutes.
   await forgetIdleTime();
-  await restartSession(kiosk);
+  let restarted = await restartSession(kiosk);
   const byDefault = await until("the restarted kiosk session's idle watcher", 60, runningIdleTimeout);
   if (byDefault !== 600) throw new Error(`with no idle time saved, the session started with an idle time of ${byDefault} seconds, not the default 10 minutes`);
   report("Passed: with no idle time saved, the kiosk session blanks the display after 10 minutes.");
 
   // Criterion 6: the idle time saved on the setup screen is the next session's.
-  kiosk = await attachKiosk(directory);
+  kiosk = await attachKiosk(directory, restarted);
   await saveIdleTime(kiosk, 1);
   const unchanged = await runningIdleTimeout();
   if (unchanged !== 600) throw new Error(`saving an idle time changed the running session's to ${unchanged} seconds`);
-  await restartSession(kiosk);
-  const restarted = await until("the restarted kiosk session's idle watcher", 60, runningIdleTimeout);
-  if (restarted !== 60) throw new Error(`the next session started with an idle time of ${restarted} seconds, not the 1 minute saved`);
+  restarted = await restartSession(kiosk);
+  const saved = await until("the restarted kiosk session's idle watcher", 60, runningIdleTimeout);
+  if (saved !== 60) throw new Error(`the next session started with an idle time of ${saved} seconds, not the 1 minute saved`);
   report("Passed: an idle time changed on the setup screen takes effect on the next session start, and not before.");
 
   // Criterion 1: powered down after the idle time, and not before.
-  kiosk = await attachKiosk(directory);
+  kiosk = await attachKiosk(directory, restarted);
   let wall = await kioskMonth(kiosk);
   const addEvent = wall.getByRole("link", { name: "Add event" });
+  await displayAwake();
   await pointAt(wall, addEvent);
   const lastInput = Date.now();
   const presses = await recordPresses(wall);
@@ -374,7 +419,7 @@ try {
   await pause(3_000);
   const received = await presses();
   if (received === null || received.length !== 0) throw new Error(`the waking touch reached the page: it received ${received?.join(", ") ?? "a navigation"}`);
-  if (await wall.getByLabel("Title").count() !== 0) throw new Error("the waking touch opened the event form");
+  if (await within(10, "counting the event form's title fields", wall.getByLabel("Title").count()) !== 0) throw new Error("the waking touch opened the event form");
 
   // Criterion 5: current after the wake, with no touch beyond the waking one.
   await wall.getByText(eventTitle, { exact: true }).waitFor({ timeout: 40_000 });
@@ -394,7 +439,7 @@ try {
     (await sessionJournal(since)).includes("the display is never blanked") ? true : undefined);
   const watcher = await runningIdleTimeout();
   if (watcher !== undefined) throw new Error(`with the idle time 0, an idle watcher runs with ${watcher} seconds`);
-  kiosk = await attachKiosk(directory);
+  kiosk = await attachKiosk(directory, since);
   wall = await kioskMonth(kiosk);
   await pointAt(wall, wall.getByRole("link", { name: "Add event" }));
   const stillOnFrom = Date.now();
@@ -409,7 +454,7 @@ try {
   console.error(`When it failed, ${await blankingState(partStart).catch((reason) => `the session's state could not be read (${reason instanceof Error ? reason.message : reason})`)}.`);
   process.exitCode = 1;
 } finally {
-  await kiosk?.close().catch(() => undefined);
-  for (const context of contexts) await context.close().catch(() => undefined);
+  if (kiosk) await within(60, "closing Playwright's hold on the kiosk's Firefox", kiosk.close()).catch(() => undefined);
+  for (const context of contexts) await within(60, "closing a Firefox of the check's", context.close()).catch(() => undefined);
   rmSync(directory, { recursive: true, force: true });
 }
