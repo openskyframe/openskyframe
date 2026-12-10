@@ -4,8 +4,9 @@
  * opens the wall display and one that opens the setup screen, and kiosk autostart: its setup command
  * `openskyframe-client-kiosk-autostart` and the kiosk session it turns on, from packaging/client/. It depends on
  * Debian's Firefox ESR, which it launches and does not ship, on NSS's certutil, which imports the household's
- * certificate authority into the client's own profile, and on what the kiosk session runs: labwc, squeekboard, a login
- * session of its own (libpam-systemd) with its session bus, and adduser for the kiosk account.
+ * certificate authority into the client's own profile, and on what the kiosk session runs: labwc, squeekboard, swayidle,
+ * wlopm and wlrctl, which blank the display after idle and wake it, a login session of its own (libpam-systemd) with its
+ * session bus, and adduser for the kiosk account.
  *
  * Usage: node packaging/client-package.ts <output directory> --architecture amd64|arm64
  *          [--version-tag vX.Y.Z] [--commit <commit>] [--node-archive <file> --node-checksums <file>]
@@ -39,7 +40,7 @@ export function clientControl(version: string, architecture: DebianArchitecture,
     `Architecture: ${architecture}`,
     "Maintainer: OpenSkyframe project <https://github.com/openskyframe/openskyframe/issues>",
     `Installed-Size: ${installedKiB}`,
-    "Depends: firefox-esr, libnss3-tools, adduser, labwc, squeekboard, libpam-systemd, dbus-user-session",
+    "Depends: firefox-esr, libnss3-tools, adduser, labwc, squeekboard, swayidle, wlopm, wlrctl, libpam-systemd, dbus-user-session",
     "Section: misc",
     "Priority: optional",
     "Homepage: https://github.com/openskyframe/openskyframe",
@@ -48,7 +49,8 @@ export function clientControl(version: string, architecture: DebianArchitecture,
     " wall page full-screen in Debian's Firefox ESR, in a profile of its own. Its setup screen asks",
     " for the server's HTTPS address and, when needed, the household's certificate authority file.",
     " Kiosk autostart, off until openskyframe-client-kiosk-autostart turns it on, boots the machine",
-    " straight into the wall display in labwc, with an on-screen keyboard.",
+    " straight into the wall display in labwc, with an on-screen keyboard, and blanks the display",
+    " after an idle time chosen on the setup screen.",
     "",
   ].join("\n");
 }
@@ -126,7 +128,7 @@ export async function buildClientPackage({ source, output, architecture, version
     // Kiosk autostart: its setup command, the kiosk session's unit, its programs and labwc's configuration for it.
     file(join(root, "usr", "sbin", "openskyframe-client-kiosk-autostart"), readFileSync(join(kioskFiles, "openskyframe-client-kiosk-autostart")), 0o755);
     file(join(root, "usr", "lib", "systemd", "system", "openskyframe-client-kiosk.service"), readFileSync(join(kioskFiles, "openskyframe-client-kiosk.service")));
-    for (const program of ["kiosk-session", "kiosk-client"]) file(join(installed, program), readFileSync(join(kioskFiles, program)), 0o755);
+    for (const program of ["kiosk-session", "kiosk-client", "kiosk-idle", "display-power"]) file(join(installed, program), readFileSync(join(kioskFiles, program)), 0o755);
     for (const configuration of ["rc.xml", "menu.xml", "autostart"]) file(join(installed, "kiosk", configuration), readFileSync(join(kioskFiles, "kiosk", configuration)));
     for (const script of ["postinst", "prerm", "postrm"]) file(join(root, "DEBIAN", script), readFileSync(join(kioskFiles, script)), 0o755);
     const notices = `${readFileSync(join(installed, "app", "NOTICES"), "utf8")}\nThis package carries Node.js ${nodeVersion}, whose licence is in ${clientInstallDirectory}/node/LICENSE.\n`;

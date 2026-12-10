@@ -487,12 +487,13 @@ jobs:
 
   # Kiosk autostart (#235): the packaged client installed in Debian 13 booted with systemd, with a stand-in display
   # manager, booted with kiosk autostart off, on and off again. With it on, the install check runs against the kiosk
-  # session's own client, against a Compose server. The check runs only on CI's runners: it boots systemd in a
-  # privileged container and opens a login session on a console.
+  # session's own client, against a Compose server, and the kiosk session blanks its display after idle and wakes it on
+  # a touch (#237). The check runs only on CI's runners: it boots systemd in a privileged container and opens a login
+  # session on a console.
   kiosk-autostart:
     name: kiosk autostart (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -562,10 +563,10 @@ jobs:
         run: |
           printf 'services:\n  openskyframe:\n    ports: ["127.0.0.1:8443:8443"]\n' >"$RUNNER_TEMP/published-port.yml"
           docker compose -f docker-compose.yml -f "$RUNNER_TEMP/published-port.yml" up --no-build --wait --wait-timeout 90 openskyframe
-      - name: Boot with kiosk autostart off, on and off again, and run the install check against the kiosk session
-        timeout-minutes: 30
+      - name: Boot with kiosk autostart off, on and off again, run the install check against the kiosk session, and blank and wake its display
+        timeout-minutes: 45
         run: |
-          timeout --signal=TERM --kill-after=10s 1740s test/client-package/check-kiosk-in-systemd.sh \
+          timeout --signal=TERM --kill-after=10s 2640s test/client-package/check-kiosk-in-systemd.sh \
             "$RUNNER_TEMP/client-package" "$OPENSKYFRAME_ORIGIN" /srv/openskyframe/tls/ca.pem "$COMPOSE_PROJECT_NAME"
       - name: Show the server's log
         if: always()

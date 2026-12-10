@@ -84,7 +84,7 @@ test("the setup screen saves a reachable address whose certificate verifies agai
   // address the setup screen saved, once, by itself.
   await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
   assert.equal(new URL(wall.url()).origin, server.origin);
-  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin });
+  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin, idleMinutes: 10 });
   assert.deepEqual(connectRequests, [{ serverUrl: server.origin }]);
   // The code shown is the one administration approves.
   await approveShownPairingCode(admin, wall);
@@ -139,7 +139,8 @@ test("the setup screen says that a certificate cannot be verified and offers the
 
   await importField.setInputFiles(certificates.caPath);
   await wall.getByRole("button", { name: "Test and save" }).click();
-  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin });
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin, idleMinutes: 10 });
   await approveShownPairingCode(admin, wall);
 });
 

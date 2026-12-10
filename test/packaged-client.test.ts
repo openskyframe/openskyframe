@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { applicationVersion } from "../src/application-version.ts";
-import { clientDirectories } from "../src/client/client-configuration.ts";
+import { clientDirectories, readClientConfiguration } from "../src/client/client-configuration.ts";
 import { clientProfilePreferences } from "../src/client/client-profile.ts";
 import { readClientArguments, runClient } from "../src/client/launcher.ts";
 import { serverOrigin, testServerAddress } from "../src/client/server-address-test.ts";
@@ -84,9 +84,10 @@ async function wallPageOpened(start: string) {
 }
 
 /** Submits the setup screen's form, as Firefox sends it from the screen itself. */
-async function submitSetup(screen: string, address: string, certificateAuthority?: string) {
+async function submitSetup(screen: string, address: string, certificateAuthority?: string, idleMinutes?: string) {
   const form = new FormData();
   form.set(setupScreenFields.serverAddress, address);
+  if (idleMinutes !== undefined) form.set(setupScreenFields.idleMinutes, idleMinutes);
   form.set(setupScreenFields.certificateAuthority, certificateAuthority
     ? new File([readFileSync(certificateAuthority)], "ca.pem", { type: "application/x-x509-ca-cert" })
     : new File([], "", { type: "application/octet-stream" }));
@@ -184,6 +185,33 @@ test("an address saved on the setup screen is opened on later launches, and the 
     assert.equal((await submitSetup(screen, second.origin, second.caPath)).status, 200);
   });
   await client.launch([], async (start) => assert.equal(await wallPageOpened(start), handedOver(second.origin)));
+});
+
+test("the setup screen offers to blank the display after 10 idle minutes, saves another idle time with the address, takes 0 for never, and refuses one that is not a whole number of minutes up to a day", async (t) => {
+  const { origin, caPath } = await householdServer(t);
+  const client = clientAccount();
+  const idleField = (page: string) => /<input name="idleMinutes" type="number"[^>]*value="(\d+)"/.exec(page)?.[1];
+  await client.launch([], async (start) => {
+    const screen = new URL("/setup", start).href;
+    assert.equal(idleField(await (await fetch(screen)).text()), "10");
+    assert.equal((await submitSetup(screen, origin, caPath)).status, 200);
+    assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 10);
+
+    assert.equal((await submitSetup(screen, origin, undefined, "1")).status, 200);
+    assert.deepEqual(readClientConfiguration(client.directories.configuration), { serverAddress: origin, idleMinutes: 1 });
+    assert.equal(idleField(await (await fetch(screen)).text()), "1");
+
+    for (const refused of ["-1", "2.5", "ten", "1441", ""]) {
+      const reply = await submitSetup(screen, origin, undefined, refused);
+      assert.equal(reply.status, 400, `idle time "${refused}"`);
+      assert.match(reply.page, /role="alert">Enter the idle time as a whole number of minutes from 0 to 1440\./, `idle time "${refused}"`);
+      assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 1, `idle time "${refused}"`);
+    }
+
+    assert.equal((await submitSetup(screen, origin, undefined, "0")).status, 200);
+    assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 0);
+    assert.equal(idleField(await (await fetch(screen)).text()), "0");
+  });
 });
 
 test("a second launch while the client is running says so and starts no second Firefox", async () => {
