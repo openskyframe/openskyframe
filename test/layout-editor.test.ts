@@ -460,7 +460,7 @@ test("a widget dragged to a place in a region gives the same draft as the move b
   const refused = dropOutcome(listed(opened, "Today"), "top", 0);
   assert.deepEqual(refused, { refusal: "Today cannot be placed in the top region." });
   const byButton = await home.post(editor, [...editorFields(opened), ["action", "move:right:3:top"]], home.admin);
-  assert.match(await byButton.text(), /<p class="error" role="alert">Today cannot be placed in the top region\.<\/p>/);
+  assert.match(await byButton.text(), /<p class="error" role="alert" id="page-error">Today cannot be placed in the top region\.<\/p>/);
   // A drop step the editor's script never posts is no action the editor has.
   for (const action of ["drop:right:2:right:2", "drop:right:1:right:4", "drop:right:1:left:2", "drop:right:1:left:0", "drop:right:3:top:1"]) {
     const response = await home.post(editor, [...editorFields(opened), ["action", action]], home.admin);

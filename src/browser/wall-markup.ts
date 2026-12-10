@@ -56,6 +56,10 @@ export const wallHooks = {
   clock: "data-clock",
   clockTime: "data-clock-time",
   clockDate: "data-clock-date",
+  // On the clock, what it shows: `date` as the server writes it, with no time; then, from the script, `time-and-date`,
+  // or `time` when its widget cannot hold the two together, as at a large text size in a widget of one unit, and the
+  // date is then said to a screen reader alone.
+  clockShows: "data-clock-shows",
   // A calendar widget's list of entries that move with the clock (widget-entries.ts): its value is the household
   // timezone. The number of days it looks ahead, and how many entries it shows.
   entries: "data-entries",
@@ -73,6 +77,10 @@ export const wallHooks = {
   // how many more of today's entries remain and is hidden when none do.
   entriesEmpty: "data-entries-empty",
   entriesMore: "data-entries-more",
+
+  // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps its
+  // height in toolbarHeightProperty on the toolbar's scrolling centre, which the stylesheet keeps clear of it.
+  toolbar: "data-toolbar",
 
   // The layout editor, whose script adds a drag handle to each widget of the draft. A region's fieldset: its value is
   // the region's name. A widget of the draft, in order: its value is its name as the editor lists it, and beside it the
@@ -102,6 +110,9 @@ export const wallHooks = {
   retryWall: "data-retry-wall",
   snapshotCalendar: "data-snapshot-calendar",
 } as const;
+
+/** The custom property in which the script gives a calendar view's centre its toolbar's height, in px. */
+export const toolbarHeightProperty = "--toolbar-height";
 
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
 

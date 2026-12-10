@@ -56,7 +56,7 @@ test("a wall display edits an existing timed event, keeps the draft on invalid i
   const calendar = await display.newPage();
   await calendar.goto(origin + june);
   const unchanged = dayCell(calendar, "2027-06-05");
-  await unchanged.getByRole("link", { name: "Dentist", exact: true }).waitFor();
+  await unchanged.getByRole("link", { name: /^Dentist, / }).waitFor();
   assert.equal(await unchanged.getByText("8:30 PM", { exact: true }).getAttribute("datetime"), "2027-06-06T01:30:00.000Z");
   assert.equal(await calendar.getByText("Dentist checkup", { exact: true }).count(), 0);
   await calendar.close();

@@ -1779,7 +1779,7 @@ for (const [name, action, address] of [
 /** The default right region as the disconnected calendar page shows it: nothing in it can be tapped. */
 const rightRegion = '<aside class="region" data-region="right" data-region-size="medium" aria-label="Right region">'
   + '<section class="widget" data-widget="clock" data-widget-kept="" data-widget-units="1" data-widget-state="ready" aria-labelledby="widget-right-1">'
-  + '<h2 id="widget-right-1">Clock</h2><span class="clock" data-clock="America/Chicago"><time class="clock-time" data-clock-time="" hidden=""></time>'
+  + '<p class="widget-title" id="widget-right-1">Clock</p><span class="clock" data-clock="America/Chicago" data-clock-shows="date"><time class="clock-time" data-clock-time="" hidden=""></time>'
   + '<time class="clock-date" data-clock-date="" datetime="2027-06-01">Tuesday, June 1</time></span></section></aside>';
 
 test("a snapshot reply with perimeterHtml is kept with it, and the disconnected calendar page is given the regions with the calendar and the clock the reply was learned on", async () => {

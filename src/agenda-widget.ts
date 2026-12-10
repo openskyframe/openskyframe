@@ -1,5 +1,5 @@
 // The agenda widget (`agenda`, titled "Today"): today's occurrences that have not ended, all-day first and then by
-// start, from the wall display's authorized view of today and tomorrow. Its heading links to today in the calendar,
+// start, from the wall display's authorized view of today and tomorrow. Its title links to today in the calendar,
 // and when more remain than it shows, its last line says how many more and links the same way. It is rendered with
 // tomorrow's entries too, and the entries shown are re-decided from the clock by the wall display's script
 // (browser/widget-entries.ts), so that past a household midnight it shows the next date's.

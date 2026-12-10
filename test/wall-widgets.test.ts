@@ -36,7 +36,7 @@ const textOf = (markup: string) => markup.replace(/<[^>]*\shidden[^>]*><\/[a-z]+
  */
 function accessibleNames(markup: string) {
   const page = markup.replace(/<li [^>]*\shidden[^>]*>[\s\S]*?<\/li>/g, "");
-  const headings = new Map(Array.from(page.matchAll(/<h\d id="([^"]+)">([\s\S]*?)<\/h\d>/g), ([, id, text]) => [id, textOf(text)]));
+  const headings = new Map(Array.from(page.matchAll(/<(?:h\d|p class="widget-title") id="([^"]+)">([\s\S]*?)<\/(?:h\d|p)>/g), ([, id, text]) => [id, textOf(text)]));
   const landmarks = Array.from(page.matchAll(/<(aside|nav|section)\b([^>]*)>/g), ([, , attributes]) =>
     attributes.match(/aria-label="([^"]*)"/)?.[1] ?? headings.get(attributes.match(/aria-labelledby="([^"]*)"/)?.[1] ?? "") ?? "").filter(Boolean);
   const controls = Array.from(page.matchAll(/<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/g), ([, , attributes, content]) =>
@@ -45,7 +45,7 @@ function accessibleNames(markup: string) {
 }
 
 for (const type of registeredWidgetTypes) {
-  test(`the ${type.title} widget has its heading, visible text and accessible names unique on the page, in every orientation, size and state`, () => {
+  test(`the ${type.title} widget has its title, visible text and accessible names unique on the page, in every orientation, size and state`, () => {
     let checked = 0;
     for (const orientation of ["column", "row"] as const) {
       for (const size of widgetSizes) {
@@ -58,8 +58,8 @@ for (const type of registeredWidgetTypes) {
           assert.ok(widget, about);
           assert.match(widget[0], new RegExp(`data-widget-state="${example.state}"`), about);
           // The heading is the type's title, or a link whose text is the title.
-          assert.match(widget[1], new RegExp(`^<h2 id="[^"]+">(<a href="/wall/[^"]*"[^>]*>)?${type.title}`), about);
-          assert.notEqual(textOf(widget[1].replace(/^<h2[\s\S]*?<\/h2>/, "")), "", `${about}: no visible text beside the heading`);
+          assert.match(widget[1], new RegExp(`^<p class="widget-title" id="[^"]+">(<a href="/wall/[^"]*"[^>]*>)?${type.title}`), about);
+          assert.notEqual(textOf(widget[1].replace(/^<p class="widget-title"[\s\S]*?<\/p>/, "")), "", `${about}: no visible text beside the title`);
           assert.doesNotMatch(widget[0], /\sstyle=/, about);
           const { landmarks, controls } = accessibleNames(page);
           assert.deepEqual(landmarks.filter((name, index) => landmarks.indexOf(name) !== index), [], `${about}: landmarks ${landmarks}`);

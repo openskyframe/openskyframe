@@ -252,7 +252,7 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
   return problems;
 }
 
-/** The heading of a placed widget: its type's title, and for a repeatable type the option value that tells it apart. */
+/** The title of a placed widget, the label that names its section: its type's title, and for a repeatable type the option value that tells it apart. */
 export function widgetTitle(type: WidgetType, options: Readonly<Record<string, string>>) {
   if (type.repeatableBy === undefined) return type.title;
   const option = type.options.find(({ name }) => name === type.repeatableBy);
@@ -341,12 +341,13 @@ export function wallRegions(
           rendering = { state: "error", content: `<p class="widget-error">${title} could not be shown.</p>` };
         }
       }
-      const heading = `widget-${region}-${index + 1}`;
-      const headingText = rendering.heading
+      // The title is a label, not a heading of the page: it names the widget's section, which is its landmark.
+      const label = `widget-${region}-${index + 1}`;
+      const titleText = rendering.heading
         ? `<a href="${escapeHtml(rendering.heading.href)}" aria-label="${escapeHtml(rendering.heading.name)}">${title}</a>` : title;
       const kept = type.keptWhileDisconnected ? ` ${wallHooks.widgetKept}` : "";
       const section = `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}"${kept} ${wallHooks.widgetUnits}="${units}" `
-        + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${heading}"><h2 id="${heading}">${headingText}</h2>${rendering.content}</section>`;
+        + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${label}"><p class="widget-title" id="${label}">${titleText}</p>${rendering.content}</section>`;
       return disconnected ? withoutLinksOrForms(section) : section;
     });
     rendered[region] = `<aside class="region" ${wallHooks.region}="${region}" ${wallHooks.regionSize}="${size}" aria-label="${regionLabels[region]}">${widgets.join("")}</aside>`;

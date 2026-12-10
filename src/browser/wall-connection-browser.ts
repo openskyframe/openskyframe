@@ -36,6 +36,7 @@ export type PageElement = {
   setAttribute(name: string, value: string): void;
   addEventListener(type: string, listener: (event: { preventDefault(): void }) => void): void;
   firstElementChild: unknown;
+  focus(): void;
 };
 
 type FormElement = PageElement & {
@@ -67,6 +68,8 @@ export type BrowserWindow = {
   localStorage: Pick<WallStorage, "getItem" | "setItem" | "removeItem">;
   performance: { now(): number };
   Date: { now(): number };
+  /** Absent where the page's sizes are not followed, as in a test's browser. */
+  ResizeObserver?: new (callback: () => void) => { observe(target: unknown): void };
   AbortSignal: { timeout(duration: number): unknown };
   fetch(
     url: string,
@@ -267,7 +270,17 @@ function drawRegions(
     displayTimeAtRefresh: calendar.displayTimeAtRefresh,
     displayTime: () => browser.Date.now(),
     later: (action, delay) => { browser.setTimeout(() => { if (stillDrawn()) action(); }, delay); },
+    whenResized: browser.ResizeObserver ? resizeWatcher(browser) : undefined,
   });
+}
+
+/** Calls an action whenever one of the elements changes size, as when the text size or the font changes. */
+export function resizeWatcher(browser: Pick<BrowserWindow, "ResizeObserver">) {
+  return (elements: PageElement[]) => (action: () => void) => {
+    if (!browser.ResizeObserver) return;
+    const observer = new browser.ResizeObserver(action);
+    for (const element of elements) observer.observe(element);
+  };
 }
 
 /** Puts a screen of the disconnected calendar page into its markup. */
@@ -335,8 +348,12 @@ function browserPage(browser: BrowserWindow): WallPage {
   return {
     view,
     reveal() {
-      if (form) form.hidden = false;
-      else if (hidden) hidden.hidden = false;
+      if (form) {
+        form.hidden = false;
+        // A field the page was answered with an error about is focused once it is shown, which the browser cannot
+        // do for a field that was hidden as the page opened.
+        form.querySelector("[autofocus]")?.focus();
+      } else if (hidden) hidden.hidden = false;
     },
     hide() {
       if (formPage) formPage.hidden = true;

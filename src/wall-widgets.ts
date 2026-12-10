@@ -66,13 +66,13 @@ export interface WidgetInput {
 /** What a type that needs calendar data is told when it asks for its period. */
 export type WidgetPeriodInput = Pick<WidgetInput, "options" | "householdTimezone" | "now">;
 
-/** A widget's rendering: its state, and its content, which the frame puts under the widget's heading. */
+/** A widget's rendering: its state, and its content, which the frame puts under the widget's title. */
 export interface WidgetRendering {
   state: WidgetState;
   /** Markup with visible text, and no style attribute: sizes are the frame's, given by the stylesheet. */
   content: string;
   /**
-   * When the heading is a link: where it leads, a wall address, and its accessible name, which begins with the title
+   * When the title is a link: where it leads, a wall address, and its accessible name, which begins with the title
    * and tells it apart from the page's other links.
    */
   heading?: { href: string; name: string };
@@ -90,7 +90,7 @@ export interface WidgetExample {
 export interface WidgetType {
   /** The stable type name the stored layout holds. */
   type: string;
-  /** The widget's heading, and its name in the layout editor. */
+  /** The widget's title, the label that names its section, and its name in the layout editor. */
   title: string;
   /**
    * Where it fits: for each orientation, the sizes it supports and the units each takes. A type that declares no

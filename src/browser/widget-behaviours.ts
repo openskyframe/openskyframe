@@ -3,6 +3,7 @@
 // disconnected calendar page on the regions of the kept snapshot, with the difference between the server's clock and
 // the wall display's that was last learned, at the snapshot's refresh.
 // Browser source (ADR-0013). The Firefox suite is what proves it.
+import { fitClock } from "./text-size-fit.ts";
 import { runWallClock } from "./wall-clock.ts";
 import { runWidgetEntries } from "./widget-entries.ts";
 import type { EntryElements } from "./widget-entries.ts";
@@ -21,9 +22,13 @@ export type WidgetBehaviourStart = {
   displayTimeAtRefresh: number;
   displayTime: () => number;
   later: (action: () => void, delay: number) => void;
+  /** Calls an action whenever one of the elements changes size, as when the text size or the font changes. */
+  whenResized?: (elements: PageElement[]) => (action: () => void) => void;
 };
 
-export function startWidgetBehaviours({ find, findAll, serverTime, displayTimeAtRefresh, displayTime, later }: WidgetBehaviourStart) {
+type Overflowing = PageElement & { scrollHeight: number; clientHeight: number };
+
+export function startWidgetBehaviours({ find, findAll, serverTime, displayTimeAtRefresh, displayTime, later, whenResized }: WidgetBehaviourStart) {
   if (!Number.isFinite(serverTime)) return;
   // The clock widget, which a layout holds once.
   const clock = find(hookSelector(wallHooks.clock));
@@ -35,6 +40,9 @@ export function startWidgetBehaviours({ find, findAll, serverTime, displayTimeAt
       householdTimezone, serverTime, displayTimeAtRefresh, displayTime, later,
       date: clock.querySelector(hookSelector(wallHooks.clockDate)) as ClockPart | null,
     });
+    // Only a running clock shows its time, and so may leave its date to a screen reader.
+    const widget = clock.closest(hookSelector(wallHooks.widget)) as Overflowing | null;
+    if (widget && whenResized) fitClock({ clock, widget, attribute: wallHooks.clockShows, whenResized: whenResized([widget, clockTime]) });
   }
 
   // The calendar widgets' entries: each minute, those that have ended give way to the next, and their days are
