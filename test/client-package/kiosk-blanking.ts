@@ -122,42 +122,71 @@ async function until<T>(what: string, seconds: number, read: () => Promise<T | u
   }
 }
 
-let attached = 0;
-/** Playwright's hold on the kiosk's Firefox, once the kiosk session runs it. */
-async function attachKiosk(directory: string) {
-  attached += 1;
-  return firefox.launchPersistentContext(join(directory, `kiosk-${attached}`), {
-    channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000,
-  });
-}
-
 /** The titles of the windows labwc lists in the kiosk session. */
 async function kioskWindows() {
   const listed = await inSession(["wlrctl", "toplevel", "list"]).catch(() => "");
   return listed.split("\n").filter(Boolean).map((line) => line.slice(line.indexOf(": ") + 2));
 }
 
+let attached = 0;
+/**
+ * Playwright's hold on the kiosk's Firefox, once the kiosk session runs it and its own window has loaded a page of
+ * OpenSkyframe's. A session just started opens the client's start page, which the client and the server send on to
+ * the wall page by redirects; until a page of the page shell's has loaded, the window has Firefox's own title.
+ * Attaching while the kiosk's own window was still on its first, blank page left Playwright reporting that window too,
+ * at about:blank, beside its own (CI run 48657432863), so the check waits for the window's own load first.
+ */
+async function attachKiosk(directory: string) {
+  await until("the kiosk's own window loading a page of OpenSkyframe's", 120, async () => {
+    const windows = await kioskWindows();
+    if (windows.some((title) => title.includes(" · OpenSkyframe"))) return true;
+    throw new Error(`labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""}`);
+  });
+  attached += 1;
+  return firefox.launchPersistentContext(join(directory, `kiosk-${attached}`), {
+    channel: "moz-firefox", executablePath: launcher, headless: true, ignoreHTTPSErrors: false, timeout: 180_000,
+  });
+}
+
+/** The pages Playwright knows in the kiosk's Firefox, by address, for a failure message. */
+function knownPages(context: BrowserContext) {
+  const pages = context.pages();
+  return `${pages.length} page(s)${pages.length ? ` (${pages.map((shown) => shown.url()).join(", ")})` : ""}`;
+}
+
 /**
  * Leaves the kiosk session with one window, the page Playwright drives, as a household's kiosk has one window.
  * Playwright 1.62's attach to a persistent context opens a window of its own (BidiBrowser.connect calls
- * doCreateNewPage, WebDriver BiDi's browsingContext.create of type "window"), and Firefox does not report the kiosk's
- * own window to it, so Playwright's page is the only one it knows. Left open, the kiosk's own window is minimized and
- * shown again with Playwright's, last, so that it lies over Playwright's page and takes the pointer. The page is
- * titled with a mark, and every other window labwc lists is closed through the compositor, by its exact title.
+ * doCreateNewPage, WebDriver BiDi's browsingContext.create of type "window"). Playwright learns of pages only from
+ * Firefox's browsingContext.contextCreated events, and whether Firefox reports the kiosk's own window to it depends
+ * on the moment of the attach: mostly it does not, and once it did, with both pages at about:blank. Left open, the
+ * kiosk's own window is minimized and shown again with Playwright's, last, so that it lies over Playwright's page and
+ * takes the pointer. So one page is kept, Playwright's own when it can be told apart (the last one still blank), and
+ * titled with a mark. Every other page Playwright knows is closed, and every other window labwc lists is closed
+ * through the compositor, by its exact title, until Playwright knows only the marked page and labwc lists only its
+ * window.
  */
 async function oneKioskWindow(context: BrowserContext) {
-  const [page, ...others] = context.pages();
+  const known = context.pages();
+  const page = [...known].reverse().find((shown) => shown.url() === "about:blank") ?? known.at(-1);
   if (!page) throw new Error("Playwright has no page in the kiosk's Firefox");
-  if (others.length) throw new Error(`Playwright has ${context.pages().length} pages in the kiosk's Firefox: ${context.pages().map((shown) => shown.url()).join(", ")}`);
   const mark = `OpenSkyframe kiosk check ${process.pid}-${attached}`;
-  await page.evaluate(`document.title = ${JSON.stringify(mark)}; "titled"`);
+  const titled = `document.title = ${JSON.stringify(mark)}; "titled"`;
+  await page.evaluate(titled);
   await until("the kiosk session being left with the one window the check drives", 30, async () => {
+    for (const other of context.pages()) if (other !== page) await other.close().catch(() => undefined);
     const windows = await kioskWindows();
-    if (!windows.some((title) => title.startsWith(mark))) throw new Error(`labwc lists ${windows.length} window(s) (${windows.join("; ")}), none titled ${mark}`);
+    const listed = `labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""} and Playwright knows ${knownPages(context)}`;
+    if (!windows.some((title) => title.startsWith(mark))) {
+      // The page kept was sent on by a navigation of its own after it was titled: it is titled again.
+      await page.evaluate(titled).catch(() => undefined);
+      throw new Error(`${listed}, none titled ${mark}`);
+    }
     const unmarked = windows.filter((title) => !title.startsWith(mark));
-    if (unmarked.length === 0 && windows.length === 1) return true;
+    const pages = context.pages();
+    if (unmarked.length === 0 && windows.length === 1 && pages.length === 1 && pages[0] === page) return true;
     for (const title of unmarked) await inSession(["wlrctl", "toplevel", "close", `title:${title}`]).catch(() => undefined);
-    return undefined;
+    throw new Error(listed);
   });
   return page;
 }
