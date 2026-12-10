@@ -483,6 +483,8 @@ test("the wall script contains the clock's behaviour, and on a page with the clo
   const clock = {
     dataset: { clock: "America/Chicago" },
     querySelector: (selector: string) => ({ "[data-clock-time]": time, "[data-clock-date]": date })[selector] ?? null,
+    // Outside a widget, so nothing measures whether it holds the date.
+    closest: () => null,
   };
   const { timers } = openLiveWallPage(wallScript, {
     elements: { "[data-refreshed-at]": { dataset: { refreshedAt: String(serverTime) } }, "[data-clock]": clock },

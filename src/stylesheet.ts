@@ -2,7 +2,7 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { timedRegion, timedRegionHookValues, wallHooks } from "./browser/wall-markup.ts";
+import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
@@ -74,8 +74,9 @@ a, button, summary, input, select, textarea {
 :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 3px; }
 /* A control that Tab scrolls to stops clear of the window's edge, so its outline shows whole. */
 a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
-/* Said by a screen reader and not shown, such as the day an event's entry is on, which its place in the month shows. */
-.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+/* Said by a screen reader and not shown, such as the day an event's entry is on, which its place in the month shows,
+   or the date of a clock whose widget holds its time alone. */
+.visually-hidden, [${wallHooks.clockShows}="time"] > [${wallHooks.clockDate}] { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* The wall frame (wall-frame.ts), whose centre fills the frame, and the calendar in it on the month view and the disconnected
@@ -103,7 +104,8 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .wall-calendar:has(> ${region()}) { display: grid; height: 100dvh; gap: 0;
   grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
   grid-template-areas: "skip skip skip" "top-bar top-bar top-bar" "top top top" "left centre right" "bottom bottom bottom" "bottom-bar bottom-bar bottom-bar"; }
-.wall-calendar:has(> ${region()}) > main { grid-area: centre; min-height: 0; overflow: auto; grid-template-columns: minmax(0, 1fr); }
+.wall-calendar:has(> ${region()}) > main { grid-area: centre; min-height: 0; overflow: auto; grid-template-columns: minmax(0, 1fr);
+  scroll-padding: calc(var(--space-12) + var(${toolbarHeightProperty})) 0 var(--space-24); }
 .wall-calendar:has(> ${region()}) > .navigation-bar { grid-area: top-bar; margin-bottom: var(--frame-gap); }
 .wall-calendar:has(> ${region()}) > .skip-link:focus { margin-bottom: var(--frame-gap); }
 .wall-calendar:has(> ${region()}) > main ~ .navigation-bar { grid-area: bottom-bar; margin: var(--frame-gap) 0 0; }
@@ -128,12 +130,14 @@ ${regionsHiddenBelow("height", ["top", "bottom"], frame.endRegion, frame.calenda
   padding: var(--space-12) var(--space-16); box-shadow: var(--shadow-low); }
 .widget-title { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; line-height: 1.2; }
 .widget-error { color: var(--color-error); font-weight: 600; }
-/* The clock: the time large, the date beneath it, and the whole of it a link back to today. */
-.widget > .clock { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; flex: 1; min-height: var(--touch);
+/* The clock: the time large, the date beneath it, and the whole of it a link back to today. The time's line is the
+   font's own height, so that however tall a font draws its figures, they stay clear of the date. What its widget
+   cannot hold runs below it rather than above, where the script (text-size-fit.ts) measures it. */
+.widget > .clock { display: flex; flex-direction: column; align-items: flex-start; justify-content: safe center; flex: 1; min-height: var(--touch);
   padding: 0; border: 0; border-radius: var(--radius-compact); background: none; color: inherit; text-align: left; text-decoration: none; }
 .widget > a.clock:hover { background: var(--fill-accent); }
 .widget > a.clock:active { background: var(--fill-accent-pressed); }
-.clock-time { font-size: var(--type-display); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.clock-time { font-size: var(--type-display); font-weight: 700; line-height: normal; font-variant-numeric: tabular-nums; }
 .clock-date { font-size: var(--type-body); font-weight: 600; }
 ${units(1)} .clock-time { font-size: var(--type-heading); }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;

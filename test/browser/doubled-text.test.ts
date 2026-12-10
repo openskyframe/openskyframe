@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
+import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { sizes } from "../../src/design-tokens.ts";
 import { assertKeyboardReachesEveryControl } from "./page-semantics.ts";
-import { allowWallEditing, claimAndPairWall, replaceWithNewPage, unclaimedHousehold } from "./support.ts";
+import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
+import { withDatabase } from "../recorded-household.ts";
+import { allowWallEditing, claimAndPairWall, pairedEditingWall, replaceWithNewPage, unclaimedHousehold } from "./support.ts";
 
 /**
  * Finds what doubled text cuts off or draws over something else, as Firefox laid the page out: a line of text that
@@ -13,8 +16,12 @@ import { allowWallEditing, claimAndPairWall, replaceWithNewPage, unclaimedHouseh
  * looked at for that. The page is measured scrolled to its top and then scrolled back, as a toolbar that stays in
  * sight lies over what is scrolled under it by design, whatever the text size. What the page scrolls is the window, or,
  * when the wall frame holds regions, the centre (see scrollerOf); what lies beyond a box that scrolls is scrolled to,
- * not cut off.
+ * not cut off, and is out of sight until then, so only the part a box that scrolls shows can cross anything.
  */
+// Text a screen reader alone is given: the stylesheet's visually hidden text, and the date of a clock that shows its
+// time alone.
+const screenReaderOnly = `.visually-hidden, [${wallHooks.clockShows}="time"] > [${wallHooks.clockDate}]`;
+
 // What scrolls the page: the wall frame's centre when the frame holds regions and so the viewport (wall-frame.ts), and
 // the window otherwise. Run in the page.
 function scrollerOf() {
@@ -23,7 +30,7 @@ function scrollerOf() {
 }
 
 async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
-  const findings = await page.evaluate((scrollerOf) => {
+  const findings = await page.evaluate(({ scrollerOf, screenReaderOnly }) => {
     const scroller = (new Function(`return ${scrollerOf}`)() as () => Element)();
     const [restoreLeft, restoreTop] = [scroller.scrollLeft, scroller.scrollTop];
     scroller.scrollTo({ left: 0, top: 0, behavior: "instant" });
@@ -43,25 +50,46 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
       }
       return null;
     };
+    // The part of a box that its scrolling ancestors show: what lies beyond a box that scrolls is out of sight until it
+    // is scrolled to, so it draws over nothing there. Null when none of it shows.
+    const shownPart = (element: Element, box: Box): Box | null => {
+      let shown: Box = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+      for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        const style = getComputedStyle(ancestor);
+        if (!(/auto|scroll/.test(style.overflowY) && /auto|scroll/.test(style.overflowX))) continue;
+        const outer = ancestor.getBoundingClientRect();
+        const left = outer.left + ancestor.clientLeft, top = outer.top + ancestor.clientTop;
+        shown = {
+          left: Math.max(shown.left, left), top: Math.max(shown.top, top),
+          right: Math.min(shown.right, left + ancestor.clientWidth), bottom: Math.min(shown.bottom, top + ancestor.clientHeight),
+        };
+      }
+      return shown.right > shown.left && shown.bottom > shown.top ? shown : null;
+    };
     const found: string[] = [];
 
     const lines: { node: Text; owner: Element; box: Box }[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
       const owner = node.parentElement;
-      if (!node.textContent?.trim() || !owner || !owner.checkVisibility() || owner.closest("option, noscript, script, .visually-hidden")) continue;
+      if (!node.textContent?.trim() || !owner || !owner.checkVisibility() || owner.closest(`option, noscript, script, ${screenReaderOnly}`)) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
       for (const box of range.getClientRects()) {
         if (box.width === 0 || box.height === 0) continue;
-        lines.push({ node, owner, box });
         const clip = clippedBy(owner, box);
         if (clip) found.push(`the text ${describe(owner)} is cut off by ${describe(clip)}`);
+        const shown = shownPart(owner, box);
+        if (shown) lines.push({ node, owner, box: shown });
       }
     }
 
     const controls = [...document.querySelectorAll<HTMLElement>("a[href], button, summary, input:not([type=hidden]), select, textarea")]
       .filter((control) => control.checkVisibility());
+    const shownControls = controls.flatMap((control) => {
+      const shown = shownPart(control, control.getBoundingClientRect());
+      return shown ? [{ control, shown }] : [];
+    });
     const measure = document.createElement("span");
     measure.style.position = "absolute";
     measure.style.whiteSpace = "pre";
@@ -98,20 +126,20 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
         if (other.node !== line.node && crosses(line.box, other.box)) found.push(`the text ${describe(line.owner)} crosses the text ${describe(other.owner)}`);
       }
       if (getComputedStyle(line.owner).pointerEvents === "none") continue;
-      for (const control of controls) {
-        if (!control.contains(line.node) && crosses(line.box, control.getBoundingClientRect())) found.push(`the text ${describe(line.owner)} crosses the control ${describe(control)}`);
+      for (const { control, shown } of shownControls) {
+        if (!control.contains(line.node) && crosses(line.box, shown)) found.push(`the text ${describe(line.owner)} crosses the control ${describe(control)}`);
       }
     }
-    for (const [index, control] of controls.entries()) {
-      for (const other of controls.slice(index + 1)) {
-        if (!control.contains(other) && !other.contains(control) && crosses(control.getBoundingClientRect(), other.getBoundingClientRect())) {
-          found.push(`the control ${describe(control)} crosses the control ${describe(other)}`);
+    for (const [index, { control, shown }] of shownControls.entries()) {
+      for (const other of shownControls.slice(index + 1)) {
+        if (!control.contains(other.control) && !other.control.contains(control) && crosses(shown, other.shown)) {
+          found.push(`the control ${describe(control)} crosses the control ${describe(other.control)}`);
         }
       }
     }
     scroller.scrollTo({ left: restoreLeft, top: restoreTop, behavior: "instant" });
     return [...new Set(found)];
-  }, scrollerOf.toString());
+  }, { scrollerOf: scrollerOf.toString(), screenReaderOnly });
   assert.deepEqual(findings.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected nothing cut off or drawn over at doubled text size`);
 }
 
@@ -163,6 +191,13 @@ test("at doubled text size in Firefox, nothing on the month view or an event for
   };
   assert.ok(await wall.evaluate(scrolledTop, scrollerOf.toString()) > 0, "Expected the month scrolled under the glass toolbar");
   await assertNothingClippedOrOverlapped(wall, "month view");
+  // The centre keeps what Tab scrolls to clear of the toolbar as tall as it is drawn, not as tall as it is at the
+  // default text size.
+  const clearance = await wall.evaluate(() => {
+    const toolbar = document.querySelector("[data-toolbar]")!;
+    return { padding: getComputedStyle(toolbar.closest("main")!).scrollPaddingTop, toolbar: toolbar.getBoundingClientRect().height };
+  });
+  assert.ok(Math.abs(parseFloat(clearance.padding) - (clearance.toolbar + sizes.space[2])) < 0.5, `Expected the toolbar's height and 12 px: ${JSON.stringify(clearance)}`);
   // The month is taller than the window now, so Tab scrolls it under the glass toolbar, which leaves focus in sight.
   assert.ok(await wall.evaluate((scrollerOf) => {
     const scroller = (new Function(`return ${scrollerOf}`)() as () => Element)();
@@ -179,4 +214,25 @@ test("at doubled text size in Firefox, nothing on the month view or an event for
   await wall.getByLabel("Event type").selectOption("all-day");
   await wall.getByLabel("Last day", { exact: true }).waitFor();
   await assertNothingClippedOrOverlapped(wall, "add form for an all-day event");
+});
+
+test("at doubled text size in Firefox, a clock of one unit shows its time, with its date when the widget holds both and alone when it does not, keeps its date in its name, and nothing on the month view is cut off or drawn over anything else", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize: 200 });
+  withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
+    ...defaultRegions,
+    right: { on: true, size: "medium", placements: [{ type: "clock", size: "small", options: {} }] },
+  }));
+  const wall = await replaceWithNewPage(paired, origin + "/wall/calendar?month=2027-06");
+  assert.equal(await wall.locator(`[${wallHooks.widgetUnits}="1"] [${wallHooks.clock}]`).count(), 1, "Expected a clock of one unit");
+  await wall.locator(`[${wallHooks.clockTime}]`).waitFor();
+  // Which of the two it shows depends on the font: with DejaVu Sans, as on the CI runners, the date takes two lines
+  // and the widget holds the time alone; with a narrower font it holds both.
+  const shows = await wall.locator(`[${wallHooks.clockShows}]`).getAttribute(wallHooks.clockShows);
+  const date = String(await wall.locator(`[${wallHooks.clockDate}]`).textContent());
+  assert.match(date, /^[A-Z][a-z]+day, /);
+  assert.equal(await wall.getByRole("link", { name: date }).count(), 1, `Expected the clock's name to hold "${date}"`);
+  const dateBox = await wall.locator(`[${wallHooks.clockDate}]`).boundingBox();
+  if (shows === "time") assert.ok(dateBox && dateBox.width <= 1 && dateBox.height <= 1, `Expected the date out of sight, not ${JSON.stringify(dateBox)}`);
+  else assert.ok(shows === "time-and-date" && dateBox && dateBox.height > 20, `Expected the time and the date, not ${shows} with ${JSON.stringify(dateBox)}`);
+  await assertNothingClippedOrOverlapped(wall, `month view with a clock of one unit showing ${shows}`);
 });
