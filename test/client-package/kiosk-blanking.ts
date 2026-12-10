@@ -131,17 +131,44 @@ async function attachKiosk(directory: string) {
   });
 }
 
+/** The titles of the windows labwc lists in the kiosk session. */
+async function kioskWindows() {
+  const listed = await inSession(["wlrctl", "toplevel", "list"]).catch(() => "");
+  return listed.split("\n").filter(Boolean).map((line) => line.slice(line.indexOf(": ") + 2));
+}
+
 /**
- * Opens the current month on the kiosk's wall display, paired and allowed to edit, in the kiosk's own window, so that the
- * session has the one window a household's kiosk has. A page Playwright opens is a window of its own (WebDriver BiDi's
- * browsingContext.create of type "window"), which display-power minimizes and shows again beside the kiosk's.
+ * Leaves the kiosk session with one window, the page Playwright drives, as a household's kiosk has one window.
+ * Playwright 1.62's attach to a persistent context opens a window of its own (BidiBrowser.connect calls
+ * doCreateNewPage, WebDriver BiDi's browsingContext.create of type "window"), and Firefox does not report the kiosk's
+ * own window to it, so Playwright's page is the only one it knows. Left open, the kiosk's own window is minimized and
+ * shown again with Playwright's, last, so that it lies over Playwright's page and takes the pointer. The page is
+ * titled with a mark, and every other window labwc lists is closed through the compositor, by its exact title.
+ */
+async function oneKioskWindow(context: BrowserContext) {
+  const [page, ...others] = context.pages();
+  if (!page) throw new Error("Playwright has no page in the kiosk's Firefox");
+  if (others.length) throw new Error(`Playwright has ${context.pages().length} pages in the kiosk's Firefox: ${context.pages().map((shown) => shown.url()).join(", ")}`);
+  const mark = `OpenSkyframe kiosk check ${process.pid}-${attached}`;
+  await page.evaluate(`document.title = ${JSON.stringify(mark)}; "titled"`);
+  await until("the kiosk session being left with the one window the check drives", 30, async () => {
+    const windows = await kioskWindows();
+    if (!windows.some((title) => title.startsWith(mark))) throw new Error(`labwc lists ${windows.length} window(s) (${windows.join("; ")}), none titled ${mark}`);
+    const unmarked = windows.filter((title) => !title.startsWith(mark));
+    if (unmarked.length === 0 && windows.length === 1) return true;
+    for (const title of unmarked) await inSession(["wlrctl", "toplevel", "close", `title:${title}`]).catch(() => undefined);
+    return undefined;
+  });
+  return page;
+}
+
+/**
+ * Opens the current month on the kiosk's wall display, paired and allowed to edit, in the session's one window. A page
+ * opened with newPage would be a window of its own too, which display-power would minimize and show again beside it.
  */
 async function kioskMonth(context: BrowserContext) {
-  const [wall, ...others] = context.pages();
-  if (!wall) throw new Error("the kiosk's Firefox shows no page");
-  if (others.length) throw new Error(`the kiosk's Firefox shows ${context.pages().length} pages: ${context.pages().map((page) => page.url()).join(", ")}`);
-  // The restarted session's client may still be taking its window to the wall page, and a navigation of its own may
-  // abort or replace the month, so the month is opened again until it stays.
+  const wall = await oneKioskWindow(context);
+  // The month is opened again until it stays, in case a navigation of the page's own aborts or replaces it.
   for (let tries = 1; ; tries += 1) {
     try {
       await wall.goto(monthUrl);
@@ -210,13 +237,17 @@ async function pointAt(wall: Page, control: Locator) {
   const scale = Number(await wall.evaluate("devicePixelRatio")) || 1;
   await inSession(["wlrctl", "pointer", "move", "-100000", "-100000"]);
   let at: [number, number] = [0, 0];
+  let moved = false;
   for (let tries = 0; tries < 6; tries += 1) {
     const [dx, dy] = [Math.round((x - at[0]) * scale), Math.round((y - at[1]) * scale)];
     if (dx !== 0 || dy !== 0) await inSession(["wlrctl", "pointer", "move", String(dx), String(dy)]);
     await pause(300);
-    at = JSON.parse(await wall.evaluate("JSON.stringify(globalThis.kioskPointer ?? null)") as string) ?? at;
+    const reported = JSON.parse(await wall.evaluate("JSON.stringify(globalThis.kioskPointer ?? null)") as string) as [number, number] | null;
+    if (reported) [at, moved] = [reported, true];
     if (Math.abs(at[0] - x) <= 2 && Math.abs(at[1] - y) <= 2) break;
   }
+  // A page that received no pointer movement lies under another window, or its window is not shown.
+  if (!moved) throw new Error(`the page received no pointer movement, the control's centre being at ${x}, ${y}; labwc lists the windows ${(await kioskWindows()).join("; ") || "none"}`);
   const over = await control.evaluate((element, [px, py]) => element.contains(document.elementFromPoint(px as number, py as number)), at);
   if (!over) throw new Error(`the pointer did not reach the control: it is at ${at.join(", ")}, the control's centre at ${x}, ${y}`);
 }
