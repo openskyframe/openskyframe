@@ -9,6 +9,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
+import { pinnedNodeVersion } from "../packaging/server-package.ts";
 import { applicationVersion } from "../src/application-version.ts";
 import { clientDirectories, readClientConfiguration, savedIdleMinutes } from "../src/client/client-configuration.ts";
 import { clientProfilePreferences } from "../src/client/client-profile.ts";
@@ -17,6 +18,10 @@ import { serverOrigin, testServerAddress } from "../src/client/server-address-te
 import { setupScreenFields } from "../src/client/setup-screen.ts";
 import { startAdministrationServer } from "../src/server.ts";
 import { testCertificates } from "./test-certificates.ts";
+
+// The package runs the launcher on the pinned Node it ships, so the launcher is driven with that version whichever Node
+// runs the tests: the newest Node, which the launcher refuses, would otherwise end every launch before Firefox.
+const packagedNodeVersion = pinnedNodeVersion();
 
 const scratch = mkdtempSync(join(tmpdir(), "openskyframe-packaged-client-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -56,7 +61,7 @@ function clientAccount() {
     launch(args: string[], whileOpen: (page: string) => Promise<void> = async () => undefined) {
       const reported: string[] = [];
       return runClient(args, {
-        environment, nodeVersion: process.versions.node, report: (line) => reported.push(line),
+        environment, nodeVersion: packagedNodeVersion, report: (line) => reported.push(line),
         certificateTool: async (toolArgs) => { certificateTool.push(toolArgs); },
         firefox: async (firefoxArgs) => {
           opened.push(firefoxArgs);
@@ -236,7 +241,7 @@ test("a second launch while the client is running says so and starts no second F
     const second = clientAccount();
     const reported: string[] = [];
     const status = await runClient([], {
-      environment: { ...second.environment, OPENSKYFRAME_CLIENT_PORT: new URL(start).port }, nodeVersion: process.versions.node,
+      environment: { ...second.environment, OPENSKYFRAME_CLIENT_PORT: new URL(start).port }, nodeVersion: packagedNodeVersion,
       report: (line) => reported.push(line), certificateTool: async () => undefined, firefox: async () => assert.fail("Firefox was started"),
     });
     assert.equal(status, 1);
@@ -248,7 +253,9 @@ test("the launcher passes Firefox's options through, leaves out a profile it was
   assert.deepEqual(readClientArguments(["--remote-debugging-port=0", "--headless", "--profile", "/tmp/other", "--setup"]),
     { setup: true, help: false, firefox: ["--remote-debugging-port=0", "--headless"] });
   assert.equal(readClientArguments(["https://elsewhere.example"]), undefined);
-  const reported: string[] = [];
-  assert.equal(await runClient([], { nodeVersion: "20.19.0", report: (line) => reported.push(line), firefox: async () => assert.fail("Firefox was started") }), 1);
-  assert.match(reported[0] ?? "", /cannot run on Node 20\.19\.0/);
+  for (const nodeVersion of ["20.19.0", "26.13.1"]) {
+    const reported: string[] = [];
+    assert.equal(await runClient([], { nodeVersion, report: (line) => reported.push(line), firefox: async () => assert.fail("Firefox was started") }), 1);
+    assert.match(reported[0] ?? "", new RegExp(`cannot run on Node ${nodeVersion.replaceAll(".", "\\.")}`));
+  }
 });
