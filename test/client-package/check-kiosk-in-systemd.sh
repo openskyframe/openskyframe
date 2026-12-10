@@ -7,8 +7,11 @@
 #      with it as the wall display;
 #   3. in the kiosk session, Firefox's shortcuts for a new window, a new tab and the address bar open nothing;
 #   4. the client killed, the kiosk shows the wall display again with no manual start;
-#   5. while the kiosk runs, the machine switches to a console;
-#   6. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
+#   5. the kiosk session blanks the display after the idle time saved on its setup screen, wakes it on a touch that
+#      reaches no page, and shows the wall display current; with the idle time 0 it never blanks it (#237,
+#      kiosk-blanking.ts);
+#   6. while the kiosk runs, the machine switches to a console;
+#   7. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
 #
 # The container has no display: its drop-in starts the kiosk session's labwc on a headless output, and has the
 # client's Firefox listen for WebDriver BiDi on 127.0.0.1:9222, where this check reads what the kiosk shows. It runs
@@ -122,7 +125,7 @@ inside sh -c '. /etc/os-release; echo "$PRETTY_NAME $(uname -m)"; systemctl --ve
 
 log "install the packaged client"
 inside sh -c 'apt-get update -qq && apt-get install --yes -qq --no-install-recommends /packages/*.deb'
-inside dpkg-query --show --showformat '${Package} ${Version} ${Architecture}\n' openskyframe-client labwc squeekboard firefox-esr
+inside dpkg-query --show --showformat '${Package} ${Version} ${Architecture}\n' openskyframe-client labwc squeekboard swayidle wlopm wlrctl firefox-esr
 before=$(login_behaviour)
 echo "$before"
 
@@ -177,7 +180,12 @@ kiosk shows "$bidi" "$origin/wall" 120
 if inside kill -0 "$firefox" 2>/dev/null; then fail "the Firefox of the killed launcher still runs"; fi
 inside systemctl show --property NRestarts "$session"
 
-log "5. while the kiosk runs, the machine switches to a console"
+log "5. blank after idle and wake on touch"
+# The display is the headless output's, and labwc reports its power through the protocol a real display's goes through.
+# The touches are wlrctl's virtual pointer: the headless output has no touchscreen.
+timeout --signal=TERM --kill-after=10s 900s node test/client-package/kiosk-blanking.ts "$bidi" "$RUNNER_TEMP/kiosk-firefox" "$origin" "$ca" "$name"
+
+log "6. while the kiosk runs, the machine switches to a console"
 # The documented action is Ctrl+Alt+F2, which labwc turns into a switch to the second console on a machine with a
 # display. The container's kiosk has a headless output and no console of its own, so the check makes the same switch.
 active=$(inside cat /sys/class/tty/tty0/active)
@@ -191,7 +199,7 @@ inside openskyframe-client-kiosk-autostart off
 inside rm -r "/etc/systemd/system/$session.d"
 inside systemctl daemon-reload
 
-log "6. booted again: no kiosk session runs, and the machine boots to its display manager as before"
+log "7. booted again: no kiosk session runs, and the machine boots to its display manager as before"
 boot
 no_kiosk_session
 test "$(inside openskyframe-client-kiosk-autostart status)" = "Kiosk autostart is off."
