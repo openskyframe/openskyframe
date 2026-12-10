@@ -186,37 +186,61 @@ function knownPages(context: BrowserContext) {
 /**
  * Leaves the kiosk session with one window, the page Playwright drives, as a household's kiosk has one window.
  * Playwright 1.62's attach to a persistent context opens a window of its own (BidiBrowser.connect calls
- * doCreateNewPage, WebDriver BiDi's browsingContext.create of type "window"). Playwright learns of pages only from
- * Firefox's browsingContext.contextCreated events, and whether Firefox reports the kiosk's own window to it depends
- * on the moment of the attach. Left open, the kiosk's own window is minimized and shown again with Playwright's, last,
- * so that it lies over Playwright's page and takes the pointer. So one page is kept, Playwright's own when it can be
- * told apart (the last one still blank), and titled with a mark, and every other window labwc lists is closed through
- * the compositor, by its exact title, until labwc lists only the marked window and Playwright knows only the marked
- * page. No page is closed with Playwright's page.close: closing the kiosk's own window that way was never answered
- * (CI run 48666415949), while closing it through the compositor is what Firefox does for a household's window.
+ * doCreateNewPage, WebDriver BiDi's browsingContext.create of type "window"). Left open, the kiosk's own window is
+ * minimized and shown again with Playwright's, last, so that it lies over Playwright's page and takes the pointer.
+ *
+ * Playwright's list of pages is not a record of the windows there are. Firefox reports the kiosk's own window to it or
+ * not, depending on the moment of the attach (one page at 927834d; two, both about:blank, in CI run 48657432863), and
+ * when that window is closed through the compositor Firefox may never report it gone (CI run 48671890200). A
+ * Playwright page.close of the kiosk's own window was never answered (CI run 48666415949). So labwc's list decides:
+ * the page driven is the one whose mark labwc lists, tried first among Playwright's own (the pages still blank, the
+ * last first), each with a mark of its own, and every other window labwc lists is closed through the compositor, by
+ * its exact title. A page Playwright still lists beside it is left as it is: it is never closed through Playwright and
+ * not counted. The session is left as the check needs it once labwc lists exactly one window, that window carries the
+ * mark, and the marked page answers.
  */
 async function oneKioskWindow(context: BrowserContext) {
   const known = context.pages();
-  const page = [...known].reverse().find((shown) => shown.url() === "about:blank") ?? known.at(-1);
-  if (!page) throw new Error("Playwright has no page in the kiosk's Firefox");
-  const mark = `OpenSkyframe kiosk check ${process.pid}-${attached}`;
-  const title = () => within(10, "titling the page the check drives", page.evaluate(`document.title = ${JSON.stringify(mark)}; "titled"`));
-  await title();
+  if (known.length === 0) throw new Error("Playwright has no page in the kiosk's Firefox");
+  const blank = (shown: Page) => shown.url() === "about:blank";
+  const candidates = [...known].reverse().sort((a, b) => Number(blank(b)) - Number(blank(a)));
+  const titled = (title: string, mark: string) => title === mark || title.startsWith(`${mark} `);
+  let page: Page | undefined;
+  let mark = "";
+  const tried: string[] = [];
+  for (const [index, candidate] of candidates.entries()) {
+    const candidateMark = `OpenSkyframe kiosk check ${process.pid}-${attached}-${index + 1}`;
+    try {
+      await within(10, "titling a page in the kiosk's Firefox", candidate.evaluate(`document.title = ${JSON.stringify(candidateMark)}; "titled"`));
+      await until(`labwc listing a window titled ${candidateMark}`, 15, async () =>
+        (await kioskWindows()).some((title) => titled(title, candidateMark)) ? true : undefined);
+      [page, mark] = [candidate, candidateMark];
+      break;
+    } catch (error) {
+      tried.push(`${candidate.url()}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  if (!page) throw new Error(`no page Playwright knows in the kiosk's Firefox is a window labwc lists (${tried.join("; ")}); labwc lists the windows ${(await kioskWindows()).join("; ") || "none"}`);
+  const driven = page;
+  const title = () => within(10, "titling the page the check drives", driven.evaluate(`document.title = ${JSON.stringify(mark)}; "titled"`));
   await until("the kiosk session being left with the one window the check drives", 30, async () => {
     const windows = await kioskWindows();
     const listed = `labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""} and Playwright knows ${knownPages(context)}`;
-    if (!windows.some((title) => title.startsWith(mark))) {
+    if (!windows.some((shown) => titled(shown, mark))) {
       // The page kept was sent on by a navigation of its own after it was titled: it is titled again.
       await title().catch(() => undefined);
       throw new Error(`${listed}, none titled ${mark}`);
     }
-    const unmarked = windows.filter((title) => !title.startsWith(mark));
-    const pages = context.pages();
-    if (unmarked.length === 0 && windows.length === 1 && pages.length === 1 && pages[0] === page) return true;
-    for (const title of unmarked) await inSession(["wlrctl", "toplevel", "close", `title:${title}`]).catch(() => undefined);
+    const unmarked = windows.filter((shown) => !titled(shown, mark));
+    if (unmarked.length === 0 && windows.length === 1) {
+      const answered = await within(10, "reading the title of the page the check drives", driven.evaluate("document.title"));
+      if (answered === mark) return true;
+      throw new Error(`${listed}, and the page the check drives is titled ${String(answered)}`);
+    }
+    for (const shown of unmarked) await inSession(["wlrctl", "toplevel", "close", `title:${shown}`]).catch(() => undefined);
     throw new Error(listed);
   });
-  return page;
+  return driven;
 }
 
 /**
