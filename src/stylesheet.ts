@@ -153,8 +153,9 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 /* Chores (chores-view.ts): under the toolbar, one panel with today's chore occurrences, and one with the overdue ones
    when there are any, each a row with its title, its assignee, its due date when overdue and its state in words beside
    the one control that changes it. A completed occurrence is told by its words, a tick before them, its title struck
-   through and an outlined Undo in place of the filled Complete, and an overdue one by its words and a mark before
-   them, not by colour. */
+   through and an outlined Undo in place of the filled Complete, an overdue one by its words and a mark before them, and
+   a skipped one by its words, a dash before them and no control, not by colour. Administration lists the overdue
+   occurrences by chore and chore history by month, each entry with its state in words. */
 .wall-calendar main > .chores { align-self: start; display: grid; gap: var(--space-16); }
 .wall-calendar main:has(> .chores + .chores) { grid-template-rows: none; align-content: start; }
 .chores h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
@@ -168,11 +169,13 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .chore-assignee, .chore-due, .chore-state { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .chore-occurrence.completed .chore-title { text-decoration: line-through; }
 .chore-occurrence.completed .chore-state::before { content: "\\2713\\00a0"; }
-.chore-occurrence.overdue:not(.completed) .chore-state::before { content: "!\\00a0"; }
+.chore-occurrence.overdue:not(.completed, .skipped) .chore-state::before { content: "!\\00a0"; }
+.chore-occurrence.skipped .chore-state::before { content: "\\2013\\00a0"; }
 .chore-occurrence form { display: block; }
 .chore-occurrence form > button { margin-top: 0; }
-.chore-definitions { padding-left: var(--space-24); }
+.chore-definitions, .chore-overdue-occurrences, .chore-history { padding-left: var(--space-24); }
 .chore-assignment, .chore-schedule, .chore-archived { color: var(--color-text-secondary); }
+.chore-status { font-weight: 600; }
 .chore-finished { font-weight: 600; }
 
 nav { display: flex; align-items: center; gap: var(--space-16); }
