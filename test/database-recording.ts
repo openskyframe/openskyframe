@@ -95,6 +95,18 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('2027-06-10', 'lunch', NULL, '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e');
     `,
   },
+  13: {
+    says: "13 (chores), with one shared chore, Feed the cat, scheduled every day from June 8, 2027 and caught up to June 10:\n"
+      + "-- its occurrence on June 8 was completed at 8:00 AM in America/Chicago, and those on June 9 and June 10 are open.",
+    rows: `
+      INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision) VALUES
+        ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', 'Feed the cat', 'Half a scoop', '2027-06-08', '2027-06-10', '8f9a0b1c-2d3e-4f4a-9b5c-6d7e8f9a0b1c');
+      INSERT INTO chore_occurrences (definition_id, due_date, completed_at) VALUES
+        ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-08', 1812459600000),
+        ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-09', NULL),
+        ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-10', NULL);
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

@@ -46,6 +46,9 @@ export function wallMealPlanUrl(date: string) {
 export function wallMealSlotUrl(date: string, slot: string) {
   return wallMealSlotPath + "?" + new URLSearchParams({ [mealDateParameter]: date, [mealSlotParameter]: slot });
 }
+/** Chores: the chores page, and the address its completion and undo forms are posted to. */
+export const wallChoresPath = wallRootPath + "/chores";
+export const wallChoreCompletionPath = wallChoresPath + "/completion";
 
 /** The live month view of one month (YYYY-MM). */
 export function wallCalendarUrl(month: string) {

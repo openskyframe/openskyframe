@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 12;
+PRAGMA user_version = 13;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -201,6 +201,22 @@ CREATE TABLE meal_slots (
       entry TEXT,
       revision TEXT NOT NULL,
       PRIMARY KEY (date, slot)
+    ) STRICT;
+
+CREATE TABLE chore_definitions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      first_date TEXT NOT NULL,
+      caught_up_to TEXT,
+      revision TEXT NOT NULL
+    ) STRICT;
+
+CREATE TABLE chore_occurrences (
+      definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
+      due_date TEXT NOT NULL,
+      completed_at INTEGER,
+      PRIMARY KEY (definition_id, due_date)
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

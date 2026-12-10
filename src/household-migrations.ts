@@ -376,6 +376,32 @@ function mealPlan(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 13: chores. Each chore definition holds the identity the server drew for it, its title, its notes,
+ * the household date its schedule starts on, the last household date its occurrences were created through, or
+ * nothing before the first, and its revision. Every definition so far is a shared chore scheduled every day. Each
+ * chore occurrence is one definition on one due date, at most one for each pair, holding the time it was completed,
+ * or nothing while it is open. A household from before has no chores.
+ */
+function chores(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE chore_definitions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      first_date TEXT NOT NULL,
+      caught_up_to TEXT,
+      revision TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE chore_occurrences (
+      definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
+      due_date TEXT NOT NULL,
+      completed_at INTEGER,
+      PRIMARY KEY (definition_id, due_date)
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -393,6 +419,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 10, name: "wall layout regions", change: wallLayoutRegions },
   { number: 11, name: "shared lists", change: sharedLists },
   { number: 12, name: "meal plan", change: mealPlan },
+  { number: 13, name: "chores", change: chores },
 ];
 
 /**

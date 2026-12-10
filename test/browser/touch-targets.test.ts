@@ -311,6 +311,24 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("button", { name: "Save meal" }).click();
   await wall.getByRole("link", { name: /Dinner Tacos$/ }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "meal plan with a meal entry");
+
+  // Chores, from the navigation bar: the page with no chores, then with an open occurrence of a chore the
+  // administrator added, then with it completed.
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Chores" }).click();
+  await wall.getByText("There are no chores today.").waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "chores page without chores");
+  await admin.goto(origin + "/admin/chores");
+  await admin.getByLabel("Title").fill("Feed the cat");
+  await admin.getByRole("button", { name: "Add chore" }).click();
+  await admin.getByText("Every day", { exact: true }).waitFor();
+  await wall.reload();
+  const complete = wall.getByRole("button", { name: "Complete Feed the cat, Household" });
+  await complete.waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "chores page with an open occurrence");
+  await complete.click();
+  await wall.getByRole("button", { name: "Undo Feed the cat, Household" }).waitFor();
+  await wall.getByText(/^Completed at /).waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "chores page with a completed occurrence");
   await wall.goto(june);
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 

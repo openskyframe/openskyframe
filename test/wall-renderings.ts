@@ -21,13 +21,15 @@ const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
  * script nor a styling change touches a recorded page, and the values the server draws at random, which
- * are an add form's request id, a pairing code, and the revision of an event that was changed through the server.
+ * are an add form's request id, a pairing code, a chore definition's identity, and the revision of an event that
+ * was changed through the server.
  */
 export function comparable(page: string) {
   return page
     .replace(/(<script(?![^>]*\ssrc=)[^>]*>)[\s\S]*?(<\/script>)/g, "$1$2")
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
+    .replace(/(name="chore" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(data-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
@@ -137,6 +139,15 @@ export async function wallRenderings() {
     const lunchRevision = (await (await send(lunch, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
     assert.equal((await post(lunch, { revision: lunchRevision, entry: "" }, wall)).status, 303);
     await page("meal-slot-form-after-stale-save-against-a-cleared-slot", post(lunch, { revision: lunchRevision, entry: "Salad" }, wall), 409);
+    // Chores: the page with none, then with an open occurrence of a chore whose title and notes need escaping, then
+    // with it completed at noon in the household timezone.
+    await page("chores-empty", send("/wall/chores", wall));
+    assert.equal((await post("/admin/chores", { title: "Feed the cat & \"fish\"", notes: "Half a scoop <dry>" }, admin)).status, 303);
+    const chores = await (await send("/wall/chores", wall)).text();
+    await page("chores-open", send("/wall/chores", wall));
+    const chore = chores.match(/name="chore" value="([^"]+)"/)?.[1] ?? "";
+    assert.equal((await post("/wall/chores/completion", { chore, date: "2027-06-10", state: "completed" }, wall)).status, 303);
+    await page("chores-completed", send("/wall/chores", wall));
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

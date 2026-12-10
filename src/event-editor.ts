@@ -11,11 +11,10 @@ import {
 } from "./event-timing.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { revealedWithoutScripts } from "./page-shell.ts";
+import { notesLimit, titleLimit } from "./text-limits.ts";
 import type { NativeEvent, NativeRecurrenceException, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
 
-const titleLimit = 120;
 const locationLimit = 160;
-const notesLimit = 500;
 
 export function isEventRequestId(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);

@@ -366,9 +366,9 @@ test("the month view links to Lists in its navigation bar, and the lists pages a
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
   assert.equal(bar(await (await home.send("/wall/calendar", home.wall)).text()),
-    '<a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals">Meals</a>');
+    '<a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals">Meals</a>');
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
-    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>');
+    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>');
   }
 });
 

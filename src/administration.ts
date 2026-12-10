@@ -12,8 +12,9 @@ import {
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
   wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath, listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   mealDateParameter, mealSlotParameter, wallMealPlanUrl, wallMealSlotPath, wallMealsPath, weekParameter,
+  wallChoreCompletionPath, wallChoresPath,
 } from "./browser/wall-addresses.ts";
-import { listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { choreFormFields, listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
   occurrenceFields, readEventFields, readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, staleDeletionMessage,
@@ -67,10 +68,12 @@ import { isMealSlot, weekOf, type MealSlotName } from "./meal-plan.ts";
 import {
   changedSlotMessage, clearedSlotMessage, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination, missingMealSlotPage,
 } from "./meals-view.ts";
+import { choresPaths, isCompletionState } from "./chores.ts";
+import { choreDefinitionsPage, choreRefusalMessage, choresDestination, choresPage, missingOccurrenceMessage } from "./chores-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
-  wallListsPath, wallListPath, wallMealsPath, wallMealSlotPath,
+  wallListsPath, wallListPath, wallMealsPath, wallMealSlotPath, wallChoresPath,
 ]);
 
 const headers = {
@@ -299,7 +302,7 @@ interface AdministrationOptions {
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination], widgetTypes = registeredWidgetTypes,
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination, choresDestination], widgetTypes = registeredWidgetTypes,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -1264,6 +1267,58 @@ export function openAdministration({
     }
   }
 
+  /**
+   * The chores page and the completion and undo of a chore occurrence, for a household that is claimed and a wall
+   * display that was paired when the request arrived. The clock is read once, for the household date and the
+   * completion time. A post is answered in this order: writes are paused (503), the display is not paired, the
+   * occurrence is not one the page shows (404, with the page as it stands); otherwise it redirects to the page.
+   */
+  async function manageChores(request: Request, url: URL, display: string, timezone: string) {
+    const instant = now();
+    const today = calendarDateFormat(timezone).format(instant);
+    const page = (status: number, error?: string) => {
+      const view = store.readWallChores(display, today);
+      if (!view) return status === 200 ? redirect(wallPairingPath) : displayAccessRequired();
+      const navigation = navigationBar(navigationDestinations, choresDestination.name, view.layout.navigation);
+      return wallHtml(choresPage(view.occurrences, today, timezone, navigation, { error }), status, status === writePauseStatus ? writePauseHeaders : {});
+    };
+    if (url.pathname === wallChoresPath) return page(200);
+    const form = new URLSearchParams(await request.text());
+    if (store.writesPaused()) return page(writePauseStatus, writePauseMessage);
+    const state = form.get(choreFormFields.state);
+    const result = isCompletionState(state)
+      ? store.setWallChoreCompletion(display, form.get(choreFormFields.definition) ?? "", form.get(choreFormFields.date) ?? "", state, today, instant)
+      : { status: "not-shown" } as const;
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "not-shown": return page(404, missingOccurrenceMessage);
+      case "changed":
+      case "unchanged": return redirect(wallChoresPath);
+    }
+  }
+
+  function showChoreDefinitions(today: string, options: Parameters<typeof choreDefinitionsPage>[1] = {}, status = 200) {
+    return html(choreDefinitionsPage(store.chores.definitions(today), options), status);
+  }
+
+  /**
+   * The chores page of administration and the post that adds a chore definition. Every request needs the
+   * administrator session and is refused without one as the profiles pages are.
+   */
+  async function manageChoreDefinitions(request: Request) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const today = calendarDateFormat(household.timezone).format(now());
+    if (request.method === "GET") return showChoreDefinitions(today);
+    const form = new URLSearchParams(await request.text());
+    const draft = { title: form.get("title") ?? "", notes: form.get("notes") ?? "" };
+    const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), { draft, error }) });
+    if (paused) return paused;
+    const created = store.chores.create(draft, today);
+    if (created.status === "refused") return showChoreDefinitions(today, { draft, error: choreRefusalMessage(created.refusal) }, 400);
+    return redirect(choresPaths.page);
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -1299,7 +1354,8 @@ export function openAdministration({
       || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath));
     const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath))
       || (request.method === "POST" && path === wallMealSlotPath);
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists || aboutMeals) {
+    const aboutChores = (request.method === "GET" && path === wallChoresPath) || (request.method === "POST" && path === wallChoreCompletionPath);
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists || aboutMeals || aboutChores) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -1312,6 +1368,7 @@ export function openAdministration({
       }
       if (aboutLists) return manageLists(request, url, display);
       if (aboutMeals) return manageMeals(request, url, display, household.timezone);
+      if (aboutChores) return manageChores(request, url, display, household.timezone);
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       // The clock is read once for the request: the month it shows, the date it marks as today and the revision
@@ -1500,6 +1557,7 @@ export function openAdministration({
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if (request.method === "POST" && url.pathname === wallLayoutPaths.navigation) return moveNavigationBar(request);
+      if ((request.method === "GET" || request.method === "POST") && url.pathname === choresPaths.page) return manageChoreDefinitions(request);
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
       }
