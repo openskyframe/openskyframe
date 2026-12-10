@@ -150,6 +150,26 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .meal-entry { font-size: var(--type-event); font-weight: 600; }
 .meal-entry.empty { color: var(--color-text-secondary); font-weight: 400; }
 
+/* Chores (chores-view.ts): under the toolbar, one panel with today's chore occurrences, each a row with its title, its
+   assignee and its state in words beside the one control that changes it. A completed occurrence is told by its words,
+   a tick before them, its title struck through and an outlined Undo in place of the filled Complete, not by colour. */
+.wall-calendar main > .chores { align-self: start; display: grid; gap: var(--space-16); }
+.chores h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
+.chore-occurrences { margin: 0; padding: 0; list-style: none; }
+.chore-occurrences li + li { border-top: 1px solid var(--color-border); }
+.chore-occurrence { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-16);
+  padding: var(--space-12) var(--space-16); }
+.chore-text { display: grid; gap: var(--space-4); min-width: 0; overflow-wrap: anywhere; }
+.chore-text p { margin: 0; }
+.chore-title { font-size: var(--type-event); font-weight: 600; }
+.chore-assignee, .chore-state { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.chore-occurrence.completed .chore-title { text-decoration: line-through; }
+.chore-occurrence.completed .chore-state::before { content: "\\2713\\00a0"; }
+.chore-occurrence form { display: block; }
+.chore-occurrence form > button { margin-top: 0; }
+.chore-definitions { padding-left: var(--space-24); }
+.chore-assignment, .chore-schedule { color: var(--color-text-secondary); }
+
 nav { display: flex; align-items: center; gap: var(--space-16); }
 .month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
@@ -299,10 +319,10 @@ button:active { background: var(--accent-pressed); }
 button.delete-event { background: var(--color-error); }
 button.delete-event:hover { background: var(--error-hover); }
 button.delete-event:active { background: var(--error-pressed); }
-button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button {
+button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, button.undo {
   border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
-button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover { background: var(--fill-accent); }
-button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active { background: var(--fill-accent-pressed); }
+button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover, button.undo:hover { background: var(--fill-accent); }
+button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active, button.undo:active { background: var(--fill-accent-pressed); }
 .event-actions a.delete-event { color: var(--color-error); }
 .event-actions a.delete-event:hover, .event-actions a.delete-event:active { background: var(--fill-error); }
 button:disabled, button:disabled:hover { border-color: transparent; background: var(--color-border); color: var(--color-text-secondary); cursor: default; }

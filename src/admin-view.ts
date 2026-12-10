@@ -3,6 +3,7 @@ import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { profilesPaths } from "./household-profiles.ts";
+import { choresPaths } from "./chores.ts";
 import { escapeHtml, pageDocument } from "./page-shell.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
 
@@ -98,6 +99,7 @@ export function householdPage(
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
     <p><a href="${profilesPaths.page}">Household profiles</a></p>
+    <p><a href="${choresPaths.page}">Chores</a></p>
     <p><a href="${diagnosticsPaths.page}">Diagnostics</a></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }

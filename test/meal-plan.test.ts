@@ -435,9 +435,9 @@ test("the month view links to Meals in its navigation bar, and the plan is a mai
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
   assert.equal(bar(await home.page("/wall/calendar")),
-    '<a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals">Meals</a>');
+    '<a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals">Meals</a>');
   assert.equal(bar(await home.page()),
-    '<a href="/wall/calendar">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>');
+    '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>');
 });
 
 test("no meals page has a style element or a style attribute, and each is served with the policy of the wall display's other pages", async (t) => {

@@ -150,6 +150,16 @@ export const mealFormFields = {
   entry: "entry",
 } as const;
 
+/**
+ * The form fields of a chore occurrence's completion and undo forms, which only the server reads so far: the chore
+ * definition, the due date, and the state asked for, completed or open.
+ */
+export const choreFormFields = {
+  definition: "chore",
+  date: "date",
+  state: "state",
+} as const;
+
 /** The selector that finds the element carrying a hook. */
 export function hookSelector(hook: WallHook) {
   return "[" + hook + "]";
