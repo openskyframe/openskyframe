@@ -380,7 +380,7 @@ export function disconnectedRegions(
 
 
 /** Where administration changes the layout: the layout editor. */
-export const wallLayoutPaths = { editor: "/admin/layout" } as const;
+export const wallLayoutPaths = { editor: "/admin/layout", editorScript: "/layout-editor.js" } as const;
 
 /** The layout holds no secret. A restored household keeps it. */
 export const wallLayoutTables: readonly TableDeclaration[] = [

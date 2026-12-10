@@ -181,10 +181,11 @@ test("each page shown to a wall display without access carries the hook that cle
   assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
 });
 
-test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, and the disconnected calendar page's own", async () => {
+test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
+  const layoutEditorScriptAtItsAddress = ['<script src="/layout-editor.js" defer>'];
 
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
@@ -198,8 +199,8 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
-    "layout-editor": [],
-    "layout-editor-after-refused-save": [],
+    "layout-editor": layoutEditorScriptAtItsAddress,
+    "layout-editor-after-refused-save": layoutEditorScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],

@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import { dropOutcome } from "../src/browser/layout-drag.ts";
 import { defaultRegions, prepareWallLayout, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
 import { registeredWidgetTypes, type WidgetType } from "../src/wall-widgets.ts";
-import { editorButtons, editorFields, pressed } from "./layout-editor-form.ts";
+import { editorButtons, editorFields, editorWidgets, pressed } from "./layout-editor-form.ts";
 import { recordedPasswordCost, withDatabase } from "./recorded-household.ts";
 import { origin, password } from "./series-fixture.ts";
 
@@ -94,7 +95,7 @@ test("the layout editor is answered 403 without an administrator session, for re
 
 /** Each region as the editor shows it: whether it is on, its units used and total, its size, and its widgets' remove buttons. */
 function regionsShown(page: string) {
-  return Object.fromEntries(Array.from(page.matchAll(/<fieldset class="layout-region">\s*<legend>(\w+) region<\/legend>([\s\S]*?)<\/fieldset>/g),
+  return Object.fromEntries(Array.from(page.matchAll(/<fieldset class="layout-region"[^>]*>\s*<legend>(\w+) region<\/legend>([\s\S]*?)<\/fieldset>/g),
     ([, region, body]) => {
       const [, state, used, total] = body.match(/<p class="layout-units">(On|Off): (\d+) of (\d+) units used<\/p>/) ?? [];
       return [region.toLowerCase(), {
@@ -405,6 +406,66 @@ test("moving a widget to another region keeps its options, gives it a size its t
   const shown = await refused.text();
   assert.match(shown, /Today cannot be placed in the top region\./);
   assert.deepEqual([regionsShown(shown).right.widgets, regionsShown(shown).top.widgets], [["Today"], ["Clock"]]);
+  assert.equal(home.storedLayout().revision, "default");
+});
+
+test("a widget dragged to a place in a region gives the same draft as the move buttons pressed in turn, and dropped on a region that does not accept its type gives no step", async (t) => {
+  const home = await household(t);
+  const listed = (page: string, name: string) => {
+    const widget = editorWidgets(page).find((each) => each.name === name);
+    assert.ok(widget, `Expected the editor to list ${name}`);
+    return widget;
+  };
+  /** The draft after the drop given, posted as the editor's script posts it. */
+  async function dropped(page: string, name: string, region: string, before: number) {
+    const outcome = dropOutcome(listed(page, name), region, before);
+    assert.ok(outcome && "action" in outcome, `Expected dropping ${name} in the ${region} region before ${before} to give a step`);
+    const response = await home.post(editor, [...editorFields(page), ["action", outcome.action]], home.admin);
+    assert.equal(response.status, 200, outcome.action);
+    return response.text();
+  }
+  async function pressedInTurn(page: string, ...buttons: string[]) {
+    for (const button of buttons) page = await home.step(page, button);
+    return page;
+  }
+
+  const opened = await home.open();
+  assert.deepEqual(editorWidgets(opened).map(({ region, name, movesTo }) => [region, name, movesTo]), [
+    ["right", "Clock", ["top", "bottom", "left"]], ["right", "Up next", ["top", "bottom", "left"]], ["right", "Today", ["left"]],
+  ]);
+  const twoRegions = await home.step(opened, "Move Clock from the right region to the left region");
+  const drops: { from: string; drop: [string, string, number]; buttons: string[]; shows: Partial<Record<RegionName, string[]>> }[] = [
+    { from: opened, drop: ["Today", "right", 0], buttons: ["Move Today earlier in the right region", "Move Today earlier in the right region"],
+      shows: { right: ["Today", "Clock", "Up next"] } },
+    { from: opened, drop: ["Clock", "right", 3], buttons: ["Move Clock later in the right region", "Move Clock later in the right region"],
+      shows: { right: ["Up next", "Today", "Clock"] } },
+    { from: opened, drop: ["Clock", "right", 2], buttons: ["Move Clock later in the right region"], shows: { right: ["Up next", "Clock", "Today"] } },
+    { from: opened, drop: ["Up next", "left", 0], buttons: ["Move Up next from the right region to the left region"],
+      shows: { right: ["Clock", "Today"], left: ["Up next"] } },
+    { from: twoRegions, drop: ["Today", "left", 0], buttons: ["Move Today from the right region to the left region", "Move Today earlier in the left region"],
+      shows: { right: ["Up next"], left: ["Today", "Clock"] } },
+    { from: twoRegions, drop: ["Up next", "left", 1], buttons: ["Move Up next from the right region to the left region"],
+      shows: { right: ["Today"], left: ["Clock", "Up next"] } },
+  ];
+  for (const { from, drop, buttons, shows } of drops) {
+    const byDrag = await dropped(from, ...drop);
+    const byButtons = await pressedInTurn(from, ...buttons);
+    assert.deepEqual(editorFields(byDrag), editorFields(byButtons), drop.join(" "));
+    for (const [region, widgets] of Object.entries(shows)) assert.deepEqual(regionsShown(byDrag)[region].widgets, widgets, drop.join(" "));
+  }
+
+  // Dropped where it is, a widget asks for nothing.
+  for (const before of [1, 2]) assert.equal(dropOutcome(listed(opened, "Up next"), "right", before), undefined);
+  // The agenda's type declares no size in a row: dropped on the top region it gives no step, and the editor's own sentence.
+  const refused = dropOutcome(listed(opened, "Today"), "top", 0);
+  assert.deepEqual(refused, { refusal: "Today cannot be placed in the top region." });
+  const byButton = await home.post(editor, [...editorFields(opened), ["action", "move:right:3:top"]], home.admin);
+  assert.match(await byButton.text(), /<p class="error" role="alert">Today cannot be placed in the top region\.<\/p>/);
+  // A drop step the editor's script never posts is no action the editor has.
+  for (const action of ["drop:right:2:right:2", "drop:right:1:right:4", "drop:right:1:left:2", "drop:right:1:left:0", "drop:right:3:top:1"]) {
+    const response = await home.post(editor, [...editorFields(opened), ["action", action]], home.admin);
+    assert.equal(response.status, 400, action);
+  }
   assert.equal(home.storedLayout().revision, "default");
 });
 

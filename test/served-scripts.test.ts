@@ -38,7 +38,13 @@ async function servedToWallDisplay(t: TestContext) {
   const monthPage = await send("/wall/calendar", wall);
   assert.equal(monthPage.status, 200);
   const worker = await (await send("/wall/snapshot-worker.js")).text();
+  const editorPage = await send("/admin/layout", admin);
   return {
+    layoutEditor: {
+      script: await (await send("/layout-editor.js")).text(),
+      page: await editorPage.text(),
+      policy: editorPage.headers.get("content-security-policy") ?? "",
+    },
     wallScript: await (await send("/wall/client.js")).text(),
     monthPage: await monthPage.text(),
     worker,
@@ -81,6 +87,7 @@ test("every script sent to a wall display's browser is valid JavaScript", async 
 
   assertJavaScript(served.wallScript, "The wall script route");
   assertJavaScript(served.worker, "The service worker");
+  assertJavaScript(served.layoutEditor.script, "The layout editor's script");
   for (const script of inlineScripts(served.monthPage)) assertJavaScript(script, "The month view's script");
   for (const script of inlineScripts(served.disconnectedPage)) assertJavaScript(script, "The disconnected calendar page's script");
 
@@ -94,11 +101,27 @@ test("no script sent to a wall display's browser contains the in-memory adapters
   assert.deepEqual(names, ["inMemoryClock", "inMemoryNetwork", "inMemoryPage", "inMemoryStorage"]);
 
   // The service worker's text holds the whole disconnected calendar page, script included.
-  const scripts = { "the wall script": served.wallScript, "the month view": served.monthPage, "the service worker": served.worker };
+  const scripts = {
+    "the wall script": served.wallScript, "the month view": served.monthPage, "the service worker": served.worker,
+    "the layout editor's script": served.layoutEditor.script,
+  };
   const found = Object.entries(scripts).flatMap(([where, text]) =>
     names.filter((name) => text.includes(name)).map((name) => `${name} in ${where}`));
 
   assert.deepEqual(found, []);
+});
+
+test("the layout editor's page loads its script from its address, which contains the drag behaviour and does nothing on a page without the editor's regions", async (t) => {
+  const { layoutEditor } = await servedToWallDisplay(t);
+  assert.match(layoutEditor.page, /<script src="\/layout-editor\.js" defer><\/script>/);
+  assert.match(layoutEditor.policy, /(?:^|; )script-src 'self'(?:;|$)/);
+  assert.match(layoutEditor.script, /^function dropOutcome\(/m);
+  assert.match(layoutEditor.script, /^function startLayoutEditor\(/m);
+  assert.match(layoutEditor.script, /\nstartLayoutEditor\(globalThis\);\n$/);
+
+  const asked: string[] = [];
+  runInNewContext(layoutEditor.script, { document: { querySelectorAll: (selector: string) => (asked.push(selector), []) } });
+  assert.deepEqual(asked, ["[data-layout-region]"]);
 });
 
 test("no script sent to a wall display's browser names the page parser, and the wall script reads a change by the declared change reply", async (t) => {
