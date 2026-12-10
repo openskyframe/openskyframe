@@ -2,6 +2,7 @@ import {
   calendarDateFormat, dateOf, dayCountOf, dayOf, householdDayAt, isCalendarDate, millisecondsInADay as day, placedDays, weekdayNames,
   weekdayOf, type Weekday,
 } from "./calendar-date.ts";
+import { rangeText } from "./date-range.ts";
 
 export { isCalendarDate, weekdayNames, type Weekday };
 
@@ -573,10 +574,10 @@ export function seriesEndsBefore(series: EventTiming, period: Period) {
 export function eventTimingText({ kind, startsAt, endsAt }: EventTiming, householdTimezone: string) {
   if (kind === "all-day") {
     const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
-    return `${date.formatRange(new Date(startsAt), lastMoment(endsAt))} · All day`;
+    return `${rangeText(date, new Date(startsAt), lastMoment(endsAt))} · All day`;
   }
   const time = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: householdTimezone });
-  return `${time.formatRange(new Date(startsAt), new Date(endsAt))} (${householdTimezone})`;
+  return `${rangeText(time, new Date(startsAt), new Date(endsAt))} (${householdTimezone})`;
 }
 
 const longDate = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
