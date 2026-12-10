@@ -172,7 +172,8 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .chore-occurrence form { display: block; }
 .chore-occurrence form > button { margin-top: 0; }
 .chore-definitions { padding-left: var(--space-24); }
-.chore-assignment, .chore-schedule { color: var(--color-text-secondary); }
+.chore-assignment, .chore-schedule, .chore-archived { color: var(--color-text-secondary); }
+.chore-finished { font-weight: 600; }
 
 nav { display: flex; align-items: center; gap: var(--space-16); }
 .month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }

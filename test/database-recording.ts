@@ -119,6 +119,14 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', '2027-06-10', NULL);
     `,
   },
+  15: {
+    says: "15 (chore archival), which leaves every chore current, with Take the bins out then archived on June 10, 2027,\n"
+      + "-- keeping its open occurrence on that date.",
+    rows: `
+      UPDATE chore_definitions SET archived_on = '2027-06-10', revision = '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b'
+        WHERE id = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

@@ -414,6 +414,14 @@ function choreSchedules(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 15: chore archival. Each chore definition holds the household date it was archived on, from which
+ * it produces no further occurrence, or nothing while it is current. A household from before has no archived chore.
+ */
+function choreArchival(database: DatabaseSync) {
+  database.exec("ALTER TABLE chore_definitions ADD COLUMN archived_on TEXT;");
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -433,6 +441,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 12, name: "meal plan", change: mealPlan },
   { number: 13, name: "chores", change: chores },
   { number: 14, name: "chore schedules", change: choreSchedules },
+  { number: 15, name: "chore archival", change: choreArchival },
 ];
 
 /**
