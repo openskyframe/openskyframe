@@ -7,8 +7,10 @@
 //   node test/client-package/kiosk-blanking.ts <BiDi port> <kiosk Firefox launcher> <server address> <certificate authority file> <container>
 //
 // It expects the household the install check claimed, with wall editing allowed, the kiosk's wall display unpaired and
-// no idle time saved on the kiosk's setup screen. In order, it checks that:
-//   - the kiosk session started with the default idle time, 10 minutes;
+// the idle time 0 saved for the kiosk account, as check-kiosk-in-systemd.sh saves it so that nothing blanks the display
+// before this part. In order, it checks that:
+//   - the kiosk session started with no idle watcher, the idle time being 0;
+//   - with no idle time saved, the next session start takes the default, 10 minutes;
 //   - an idle time of 1 minute saved on the setup screen leaves the running session as it was, and the next session
 //     start takes it (criterion 6);
 //   - the display is reported powered down after 1 minute without input and not before (criterion 1);
@@ -78,6 +80,19 @@ async function runningIdleTimeout() {
   return seconds === undefined ? undefined : Number(seconds);
 }
 
+/** What the kiosk session's unit and the programs of its login session wrote to the journal since the time given. */
+async function sessionJournal(since: number) {
+  const uid = (await inContainer(["id", "-u", account])).trim();
+  const read = (match: string[]) => inContainer(["journalctl", ...match, "--output", "cat", "--no-pager", "--since", `@${since}`]);
+  return (await read(["--unit", session])) + (await read([`_UID=${uid}`]));
+}
+
+/** Removes the saved idle time from the kiosk account's configuration, keeping the saved server address. */
+async function forgetIdleTime() {
+  const script = `const f = require("os").homedir() + "/.config/openskyframe-client/client.json"; const c = JSON.parse(require("fs").readFileSync(f, "utf8")); delete c.idleMinutes; require("fs").writeFileSync(f, JSON.stringify(c))`;
+  await inContainer(["su", "--shell", "/bin/sh", "--command", `/usr/lib/openskyframe-client/node/bin/node -e '${script}'`, account]);
+}
+
 async function until<T>(what: string, seconds: number, read: () => Promise<T | undefined>) {
   const deadline = Date.now() + seconds * 1_000;
   let last: unknown;
@@ -110,11 +125,21 @@ async function kioskMonth(context: BrowserContext) {
   return wall;
 }
 
-/** Saves the idle time given on the kiosk's own setup screen, as a household member does there. */
+/**
+ * Saves the idle time given on the kiosk's own setup screen, as a household member does there: the field focused, what
+ * it holds deleted key by key, and the new time typed. It does not rely on the field's text being selected, which the
+ * kiosk's Firefox did not always do, so that a time typed after the saved one was saved instead (101 for 1 after 10).
+ */
 async function saveIdleTime(context: BrowserContext, minutes: number) {
   const setup = await context.newPage();
   await setup.goto(`http://127.0.0.1:${clientPort}${clientPages.setup}`);
-  await setup.getByLabel(idleLabel).fill(String(minutes));
+  const field = setup.getByLabel(idleLabel);
+  await field.focus();
+  await field.press("End");
+  for (let held = (await field.inputValue()).length; held > 0; held -= 1) await field.press("Backspace");
+  if (await field.inputValue() !== "") throw new Error(`the idle time field still holds ${await field.inputValue()} after what it held was deleted`);
+  await field.pressSequentially(String(minutes));
+  if (await field.inputValue() !== String(minutes)) throw new Error(`the idle time field holds ${await field.inputValue()} after ${minutes} was typed into it`);
   const [reply] = await Promise.all([
     setup.waitForResponse((response) => new URL(response.url()).pathname === clientPages.setup && response.request().method() === "POST"),
     setup.getByRole("button", { name: "Test and save" }).click(),
@@ -185,9 +210,19 @@ try {
   other = await replaceWithNewPage(other, monthUrl);
   report("The kiosk's wall display and another wall display are paired.");
 
+  // The parts before this one ran with the idle time 0.
+  const atStart = await runningIdleTimeout();
+  if (atStart !== undefined) throw new Error(`the kiosk session, started with the idle time 0, runs an idle watcher with ${atStart} seconds`);
+
+  // With no idle time saved, the session blanks after 10 minutes.
+  await forgetIdleTime();
+  await restartSession(kiosk);
+  const byDefault = await until("the restarted kiosk session's idle watcher", 60, runningIdleTimeout);
+  if (byDefault !== 600) throw new Error(`with no idle time saved, the session started with an idle time of ${byDefault} seconds, not the default 10 minutes`);
+  report("Passed: with no idle time saved, the kiosk session blanks the display after 10 minutes.");
+
   // Criterion 6: the idle time saved on the setup screen is the next session's.
-  const atStart = await until("the kiosk session's idle watcher", 60, runningIdleTimeout);
-  if (atStart !== 600) throw new Error(`the kiosk session started with an idle time of ${atStart} seconds, not the default 10 minutes`);
+  kiosk = await attachKiosk(directory);
   await saveIdleTime(kiosk, 1);
   const unchanged = await runningIdleTimeout();
   if (unchanged !== 600) throw new Error(`saving an idle time changed the running session's to ${unchanged} seconds`);
@@ -251,10 +286,8 @@ try {
   await saveIdleTime(kiosk, 0);
   const since = await restartSession(kiosk);
   kiosk = undefined;
-  await until("the kiosk session's idle watcher saying it never blanks the display", 60, async () => {
-    const journal = await inContainer(["journalctl", "--unit", session, "--output", "cat", "--no-pager", "--since", `@${since}`]);
-    return journal.includes("the display is never blanked") ? true : undefined;
-  });
+  await until("the kiosk session's idle watcher saying it never blanks the display", 60, async () =>
+    (await sessionJournal(since)).includes("the display is never blanked") ? true : undefined);
   const watcher = await runningIdleTimeout();
   if (watcher !== undefined) throw new Error(`with the idle time 0, an idle watcher runs with ${watcher} seconds`);
   kiosk = await attachKiosk(directory);

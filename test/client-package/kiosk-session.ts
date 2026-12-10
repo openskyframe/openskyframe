@@ -2,14 +2,16 @@
 // BiDi on the loopback port the CI check's drop-in gives that Firefox. Never used on a household's machine, whose
 // kiosk session opens no such port.
 //
-//   node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds>
-//     Waits until the kiosk's Firefox shows a page whose address starts with the prefix, loaded and showing text, and
-//     prints its address and its main heading. Exits 1 when it does not within the seconds given.
+//   node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading]
+//     Waits until the kiosk's Firefox shows a page whose address starts with the prefix, loaded and showing text, and,
+//     when a heading is given, with that main heading; prints its address and its main heading. Exits 1 when it does
+//     not within the seconds given.
 //
 //   node test/client-package/kiosk-session.ts shortcuts <port> <command that runs wtype in the kiosk session>
-//     The keyboard shortcuts test: types, through the compositor as a keyboard does, Firefox's shortcuts for a new
-//     window, a new tab and the address bar, and asserts that each opens nothing. After each, a letter typed must still
-//     reach the page the kiosk shows, and the kiosk must show the same pages at the same addresses.
+//     The keyboard shortcuts test: once the kiosk's window has the keyboard focus and a letter typed in the session
+//     reaches the page, types, through the compositor as a keyboard does, Firefox's shortcuts for a new window, a new
+//     tab and the address bar, and asserts that each opens nothing. After each, a letter typed must still reach the
+//     page the kiosk shows, and the kiosk must show the same pages at the same addresses.
 //
 //   node test/client-package/kiosk-session.ts attach <port>
 //     Stands in for Firefox when the install check starts its wall display: it says where the kiosk's Firefox listens,
@@ -96,7 +98,7 @@ class BiDiSession {
 }
 
 /** Waits until the kiosk shows a loaded page at an address starting with the prefix; resolves with its address and heading. */
-export async function kioskShows(port: number, prefix: string, seconds: number) {
+export async function kioskShows(port: number, prefix: string, seconds: number, wanted?: string) {
   const deadline = Date.now() + seconds * 1_000;
   let seen = "nothing";
   for (;;) {
@@ -109,7 +111,8 @@ export async function kioskShows(port: number, prefix: string, seconds: number) 
           if (!url.startsWith(prefix)) continue;
           const heading = await session.evaluate(context,
             `document.readyState === "complete" && document.body.innerText.trim() ? (document.querySelector("h1")?.textContent ?? "").trim() || "(no heading)" : ""`);
-          if (heading) return { url, heading };
+          if (heading && (wanted === undefined || heading === wanted)) return { url, heading };
+          if (heading) seen = `${url}: "${heading}"`;
         }
       } finally {
         await session.end();
@@ -117,7 +120,9 @@ export async function kioskShows(port: number, prefix: string, seconds: number) 
     } catch (error) {
       seen = error instanceof Error ? error.message : String(error);
     }
-    if (Date.now() >= deadline) throw new Error(`the kiosk did not show a page at ${prefix} within ${seconds} seconds; it showed: ${seen}`);
+    if (Date.now() >= deadline) {
+      throw new Error(`the kiosk did not show a page at ${prefix}${wanted === undefined ? "" : ` headed "${wanted}"`} within ${seconds} seconds; it showed: ${seen}`);
+    }
     await pause(2_000);
   }
 }
@@ -143,20 +148,47 @@ export async function shortcutsOpenNothing(port: number, keyboard: KioskKeyboard
     const shown = before.find(({ url }) => url !== "about:blank");
     if (!shown) throw new Error(`the kiosk's Firefox shows no page (it has ${before.map(({ url }) => url).join(", ") || "nothing"})`);
     await session.send("browsingContext.activate", { context: shown.context });
-    await session.evaluate(shown.context,
+    // What the page knows of the keyboard: whether its window has the focus, and the keys it received since the check
+    // started listening, or null once the page was replaced by another document, which has no listener.
+    const listen = () => session.evaluate(shown.context,
       `globalThis.kioskKeys = []; addEventListener("keydown", (event) => globalThis.kioskKeys.push(event.key), true); "listening"`);
-    const keysReached = () => session.evaluate(shown.context, `globalThis.kioskKeys.join(" ")`);
+    const keysReached = async () => JSON.parse(await session.evaluate(shown.context,
+      `JSON.stringify(globalThis.kioskKeys ?? null)`)) as string[] | null;
+    const focused = async () => await session.evaluate(shown.context, `String(document.hasFocus())`) === "true";
+    await listen();
+    /** Waits for the letter to reach the page, and rejects saying what the page received when it does not. */
+    async function letterReached(letter: string, after: string, seconds: number) {
+      const deadline = Date.now() + seconds * 1_000;
+      for (;;) {
+        const keys = await keysReached();
+        if (keys === null) throw new Error(`the page the kiosk shows was replaced ${after}: it is now ${(await session.pages()).map(({ url }) => url).join(", ")}`);
+        if (keys.includes(letter)) return true;
+        if (Date.now() >= deadline) return false;
+        await pause(250);
+      }
+    }
+    async function notReached(letter: string, after: string) {
+      const keys = await keysReached();
+      return new Error(`the letter ${letter} typed ${after} did not reach the page the kiosk shows (it received: ${keys?.join(" ") || "nothing"}; its window ${await focused() ? "has" : "does not have"} the keyboard focus)`);
+    }
     /** Types a letter and resolves once the page received it, or rejects saying what took the keyboard. */
     async function letterReachesThePage(letter: string, after: string) {
       await keyboard([letter]);
-      for (let tries = 0; tries < 20; tries += 1) {
-        if ((await keysReached()).split(" ").includes(letter)) return;
-        await pause(250);
-      }
-      throw new Error(`the letter ${letter} typed ${after} did not reach the page the kiosk shows (it received: ${await keysReached() || "nothing"})`);
+      if (!await letterReached(letter, after, 5)) throw await notReached(letter, after);
     }
-    // Without this, every later assertion would pass with a keyboard that reaches nothing.
-    await letterReachesThePage("x", "before any shortcut");
+    // Without this, every later assertion would pass with a keyboard that reaches nothing. The client was started a
+    // moment ago, and labwc gives its window the keyboard focus once Firefox has mapped it, which may come after the
+    // page has loaded: the check waits for the window's focus, and types the first letter again until it arrives. The
+    // letter reaching the page is what is asserted; a window that never says it has the focus is named if it does not.
+    const focusDeadline = Date.now() + 30_000;
+    while (!await focused() && Date.now() < focusDeadline) await pause(250);
+    const firstDeadline = Date.now() + 30_000;
+    for (;;) {
+      await keyboard(["x"]);
+      if (await letterReached("x", "before any shortcut", 3)) break;
+      if (Date.now() >= firstDeadline) throw await notReached("x", "before any shortcut, again for 30 seconds,");
+    }
+    await listen();
     report(`The kiosk shows ${before.map(({ url }) => url).join(", ")}, and a letter typed in the session reaches it.`);
     const letters = "abcdefghij";
     let index = 0;
@@ -191,15 +223,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (action === "attach" && Number.isInteger(port)) {
       for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => process.exit(0));
       await attach(port);
-    } else if (action === "shows" && Number.isInteger(port) && rest.length === 2) {
-      const { url, heading } = await kioskShows(port, rest[0] as string, Number(rest[1]));
+    } else if (action === "shows" && Number.isInteger(port) && (rest.length === 2 || rest.length === 3)) {
+      const { url, heading } = await kioskShows(port, rest[0] as string, Number(rest[1]), rest[2]);
       console.log(`The kiosk shows ${url}: "${heading}".`);
     } else if (action === "shortcuts" && Number.isInteger(port) && rest.length === 1) {
       const [program, ...args] = (rest[0] as string).split(/\s+/).filter(Boolean);
       await shortcutsOpenNothing(port, async (keys) => { await runProgram(program as string, [...args, ...keys], { timeout: 30_000 }); });
       console.log("The keyboard shortcuts for a new window, a new tab and the address bar open nothing in the kiosk session.");
     } else {
-      console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> | shortcuts <port> <wtype command> | attach <port>");
+      console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading] | shortcuts <port> <wtype command> | attach <port>");
       process.exitCode = 2;
     }
   } catch (error) {

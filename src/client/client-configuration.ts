@@ -42,13 +42,26 @@ export interface ClientConfiguration {
   idleMinutes: number;
 }
 
-/** The saved configuration, or nothing before the first address was saved. */
-export function readClientConfiguration(directory: string): ClientConfiguration | undefined {
+/** What the configuration file holds, unchecked, or nothing when there is none. */
+function savedFile(directory: string) {
   const file = join(directory, configurationFile);
   if (!existsSync(file)) return undefined;
-  const { serverAddress, idleMinutes } = JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown; idleMinutes?: unknown };
+  return JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown; idleMinutes?: unknown };
+}
+
+/**
+ * The saved idle time, or the default when none is saved. It is read whether or not an address is saved yet, so that a
+ * machine prepared for the kiosk with an idle time in its configuration keeps it from the first session start.
+ */
+export function savedIdleMinutes(directory: string) {
+  return readIdleMinutes(String(savedFile(directory)?.idleMinutes ?? "")) ?? defaultIdleMinutes;
+}
+
+/** The saved configuration, or nothing before the first address was saved. */
+export function readClientConfiguration(directory: string): ClientConfiguration | undefined {
+  const serverAddress = savedFile(directory)?.serverAddress;
   if (typeof serverAddress !== "string") return undefined;
-  return { serverAddress, idleMinutes: readIdleMinutes(String(idleMinutes ?? "")) ?? defaultIdleMinutes };
+  return { serverAddress, idleMinutes: savedIdleMinutes(directory) };
 }
 
 /** The saved certificate authority's file, when one was given. */

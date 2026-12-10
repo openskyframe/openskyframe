@@ -175,8 +175,11 @@ wait`);
 const packagedFiles = dirname(command);
 const repository = dirname(dirname(packagedFiles));
 
-/** The kiosk account's home with the idle time given saved on the setup screen, or none saved; and the package's files. */
-function kioskAccount(t: TestContext, idleMinutes?: number) {
+/**
+ * The kiosk account's home with the idle time given saved on the setup screen, or none saved, beside the server address
+ * given, or before any; and the package's files.
+ */
+function kioskAccount(t: TestContext, idleMinutes?: number, serverAddress: string | undefined = "https://192.168.1.20:8443") {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-idle-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const lib = join(directory, "lib");
@@ -191,7 +194,7 @@ function kioskAccount(t: TestContext, idleMinutes?: number) {
   cpSync(join(repository, "src"), join(lib, "app", "src"), { recursive: true });
   if (idleMinutes !== undefined) {
     mkdirSync(join(home, ".config", "openskyframe-client"), { recursive: true });
-    writeFileSync(join(home, ".config", "openskyframe-client", "client.json"), JSON.stringify({ serverAddress: "https://192.168.1.20:8443", idleMinutes }));
+    writeFileSync(join(home, ".config", "openskyframe-client", "client.json"), JSON.stringify({ serverAddress, idleMinutes }));
   }
   for (const tool of ["swayidle", "wlopm", "wlrctl"]) standIn(bin, tool, `echo "${tool} $*" >>"$MACHINE/asked"`);
   const environment = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: home };
@@ -221,6 +224,17 @@ test("with the idle time set to 0, the kiosk session never blanks the display", 
   const started = session.run("kiosk-idle");
   assert.equal(started.status, 0, started.output);
   assert.deepEqual(session.asked(), []);
+});
+
+test("an idle time saved before any server address, as on a machine prepared for the kiosk, is the session's from its first start", (t) => {
+  const never = kioskAccount(t, 0, undefined);
+  const started = never.run("kiosk-idle");
+  assert.equal(started.status, 0, started.output);
+  assert.match(started.output, /the display is never blanked/);
+  assert.deepEqual(never.asked(), []);
+  const one = kioskAccount(t, 1, undefined);
+  assert.equal(one.run("kiosk-idle").status, 0);
+  assert.deepEqual(one.asked(), [`swayidle -w timeout 60 ${one.lib}/display-power off resume ${one.lib}/display-power on`]);
 });
 
 test("blanking hides the wall display's window before the display powers down, so that the waking touch reaches no page, and waking powers the display up before the window is shown again", (t) => {

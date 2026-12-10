@@ -4,13 +4,13 @@
 // authority. The setup screen as Firefox shows it is tested in test/browser/packaged-client/.
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { applicationVersion } from "../src/application-version.ts";
-import { clientDirectories, readClientConfiguration } from "../src/client/client-configuration.ts";
+import { clientDirectories, readClientConfiguration, savedIdleMinutes } from "../src/client/client-configuration.ts";
 import { clientProfilePreferences } from "../src/client/client-profile.ts";
 import { readClientArguments, runClient } from "../src/client/launcher.ts";
 import { serverOrigin, testServerAddress } from "../src/client/server-address-test.ts";
@@ -212,6 +212,22 @@ test("the setup screen offers to blank the display after 10 idle minutes, saves 
     assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 0);
     assert.equal(idleField(await (await fetch(screen)).text()), "0");
   });
+});
+
+test("an idle time saved before any server address, as on a machine prepared for the kiosk, is offered on the setup screen and saved with the address, and the first launch still opens the setup screen", async (t) => {
+  const { origin, caPath } = await householdServer(t);
+  const client = clientAccount();
+  mkdirSync(client.directories.configuration, { recursive: true });
+  writeFileSync(join(client.directories.configuration, "client.json"), JSON.stringify({ idleMinutes: 0 }));
+  assert.equal(readClientConfiguration(client.directories.configuration), undefined);
+  assert.equal(savedIdleMinutes(client.directories.configuration), 0);
+  await client.launch([], async (start) => {
+    const page = await (await fetch(start)).text();
+    assert.match(page, /<h1>Set up this wall display<\/h1>/);
+    assert.match(page, /<input name="idleMinutes" type="number"[^>]*value="0"/);
+    assert.equal((await submitSetup(new URL("/setup", start).href, origin, caPath)).status, 200);
+  });
+  assert.deepEqual(readClientConfiguration(client.directories.configuration), { serverAddress: origin, idleMinutes: 0 });
 });
 
 test("a second launch while the client is running says so and starts no second Firefox", async () => {
