@@ -272,3 +272,11 @@ test("blanking hides the wall display's window before the display powers down, s
   ]);
   assert.equal(session.run("display-power", "sideways").status, 2);
 });
+
+test("the kiosk session leaves the wall display's window listed for the session's own programs, so that blanking can hide it", () => {
+  // labwc removes the foreign-toplevel handle, through which display-power's wlrctl finds the window, of every window
+  // that a rule gives skipTaskbar="yes".
+  const configuration = readFileSync(join(dirname(command), "kiosk", "rc.xml"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  assert.match(configuration, /<windowRule /);
+  assert.doesNotMatch(configuration, /skipTaskbar/i);
+});

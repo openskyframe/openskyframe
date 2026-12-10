@@ -5,6 +5,9 @@
   Firefox they open a window, a tab, the address bar or another address, and Firefox's kiosk mode does not stop all of
   them. Because the session binds keys of its own, labwc binds none of its defaults. Ctrl+Alt+F1 to F12, which switch
   to a console, are labwc's own and are not taken.
+
+  The window keeps its foreign-toplevel handle, so no window rule may set skipTaskbar: labwc removes the handle of a
+  window with skipTaskbar="yes", and display-power then finds no window to hide before blanking (#237).
 -->
 <labwc_config>
   <core>
@@ -64,6 +67,6 @@
     </context>
   </mouse>
   <windowRules>
-    <windowRule identifier="*" serverDecoration="no" skipTaskbar="yes" skipWindowSwitcher="yes"/>
+    <windowRule identifier="*" serverDecoration="no" skipWindowSwitcher="yes"/>
   </windowRules>
 </labwc_config>
