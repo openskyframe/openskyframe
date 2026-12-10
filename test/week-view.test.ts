@@ -32,12 +32,12 @@ function calendarOf(page: string) {
 
 /** The dates of the week, in the order of the markup: each one's date and its heading's name. */
 function datesOf(page: string) {
-  return Array.from(calendarOf(page).matchAll(/<h2 aria-label="([^"]+)"><time datetime="([^"]+)"[^>]*>[^<]+<\/time><\/h2>/g), ([, name, date]) => [date, name]);
+  return Array.from(calendarOf(page).matchAll(/<h2 aria-label="([^"]+)">(?:<a [^>]*>)?<time datetime="([^"]+)"[^>]*>[^<]+<\/time>(?:<\/a>)?<\/h2>/g), ([, name, date]) => [date, name]);
 }
 
 /** What the dates' headings show, in the order of the markup. */
 function shownDatesOf(page: string) {
-  return Array.from(calendarOf(page).matchAll(/<h2 [^>]*><time [^>]*>([^<]+)<\/time><\/h2>/g), ([, shown]) => shown);
+  return Array.from(calendarOf(page).matchAll(/<h2 [^>]*>(?:<a [^>]*>)?<time [^>]*>([^<]+)<\/time>(?:<\/a>)?<\/h2>/g), ([, shown]) => shown);
 }
 
 test("a week view with a Wednesday date holds the seven dates from the Sunday before to the Saturday after and is headed by that range; a week across New Year names both years", async (t) => {
@@ -205,7 +205,7 @@ test("the markup reads in order: for each date its heading, its all-day entries,
   const order = Array.from(calendarOf(page).matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})"[^>]*>|<span class="event-title">([^<]+)/g),
     ([, date, title]) => date ?? title);
   assert.deepEqual(order, ["2027-01-03", "2027-01-04", "Club", "2027-01-05", "Bin day", "Morning swim", "Afternoon walk", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]);
-  assert.match(calendarOf(page), /<h2 aria-label="Monday, January 4"><time datetime="2027-01-04" aria-current="date">Mon 4<\/time><\/h2>/);
+  assert.match(calendarOf(page), /<h2 aria-label="Monday, January 4"><a href="\/wall\/calendar\?view=day&amp;date=2027-01-04" aria-label="Monday, January 4, 2027"><time datetime="2027-01-04" aria-current="date">Mon 4<\/time><\/a><\/h2>/);
   assert.equal(calendarOf(page).match(/aria-current/g)?.length, 1);
   assert.equal(await weekPage(household, "2027-01-06"), page.replace("/wall/calendar?view=week&amp;date=2027-01-04", "/wall/calendar?view=week&amp;date=2027-01-06")
     .replaceAll("view=week&amp;date=2027-01-04", "view=week&amp;date=2027-01-06").replace('data-paired-calendar="week:2027-01-04"', 'data-paired-calendar="week:2027-01-06"'));

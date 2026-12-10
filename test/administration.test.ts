@@ -162,7 +162,7 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   // The month view's one layout check: a card sits in its day's cell and carries the occurrence's start and end.
   // Which dates and clock times an occurrence has is asserted as table rows in test/event-timing.test.ts.
   assert.match(busy, new RegExp([
-    'datetime="2027-05-14">14</time>', '<ul class="events"><li><strong><span class="event-title">Busy</span></strong><div class="event-timing">',
+    'datetime="2027-05-14">14</time></a>', '<ul class="events"><li><strong><span class="event-title">Busy</span></strong><div class="event-timing">',
     '<time datetime="2027-05-15T04:00:00\\.000Z">May 14, 11:00\\sPM</time>', '<span aria-hidden="true">–</span>',
     '<time datetime="2027-05-16T06:00:00\\.000Z">May 16, 1:00\\sAM</time>',
   ].join("\\s*")));
@@ -395,7 +395,7 @@ test("each day of an event across midnight names its details disclosure after it
   }, wall)).status, 303);
   const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
   // The picnic on May 14, and the night shift on May 20 and May 21: each entry's link, and its disclosure after it.
-  const names = Array.from(month.matchAll(/<a [^>]*aria-label="([^"]+)">[\s\S]*?<summary aria-label="([^"]+) Details">Details<\/summary>/g),
+  const names = Array.from(month.matchAll(/<a href="\/wall\/events\/[^"]*"[^>]*aria-label="([^"]+)">[\s\S]*?<summary aria-label="([^"]+) Details">Details<\/summary>/g),
     ([, link, disclosure]) => {
       assert.equal(disclosure, link);
       return link.replace(/\s/g, " ");
@@ -802,7 +802,7 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its link. */
 function cardsByDate(page: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),

@@ -212,12 +212,18 @@ th + th, td + td { border-left: 1px solid var(--color-border); }
 th:first-child, th:last-child, td:first-child, td:last-child { background: var(--fill-weekend); }
 th:first-child, th:last-child { font-weight: 400; }
 td.outside { background: var(--color-background); }
-.day-number { display: inline-grid; place-items: center; min-width: 44px; height: 44px; padding: 0 var(--space-8);
+.day-number { display: inline-grid; place-items: center; min-width: var(--touch); height: var(--touch); padding: 0 var(--space-8);
   border-radius: var(--radius-pill); font-size: var(--type-numeral); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 td:first-child .day-number, td:last-child .day-number { color: var(--color-text-secondary); font-weight: 400; }
 /* Today is told by a filled figure, heavier type and a bar across the top of its day. */
-td:has(> .day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
+td:has(.day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
 td .day-number[aria-current] { border: 2px solid transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* A date's number, a date's heading in the week and in the agenda each open the date's day view: they look as they
+   would without the link, are touch sized, and are underlined under the pointer. */
+td > a, .week h2 a, .agenda h2 a { border-radius: var(--radius-pill); color: inherit; text-decoration: none; }
+td > a { display: inline-block; vertical-align: top; }
+.week h2 a, .agenda h2 a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); max-width: 100%; }
+td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration: underline; }
 
 /* An event's entry: its time above its title. A timed event is a tinted entry with a bar. An all-day event, whose
    entry gives no clock time, is filled. The time is the entry's first row and the title its second; the title, and
@@ -530,8 +536,9 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
    control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
   .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, ${reviewed}, output,
-  td:has(> .day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
+  td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
+  td > a, .week h2 a, .agenda h2 a { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .skip-link, .widget > a.clock { border: 1px solid; }
 }

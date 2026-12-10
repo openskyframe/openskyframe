@@ -55,3 +55,43 @@ test("a day with four overlapping occurrences draws no two blocks over each othe
   }
   assert.deepEqual(visited.slice(0, 4), ["Swimming", "Optician", "Call with school", "Pick up parcel"]);
 });
+
+test("a day's number in the month view is a touch target apart from the event links in its cell, opens that date's day view, and Month there leads back to its month", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  // Two events on Wednesday June 23, 2027, the first with notes, so that its entry has a disclosure.
+  const database = new DatabaseSync(join(dataDirectory, "household.sqlite3"));
+  try {
+    database.exec(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+      ('3c4d5e6f-0001-4f60-8a9b-1c2d3e4f5a61', 'timed', '2027-06-23T14:00:00.000Z', '2027-06-23T15:00:00.000Z', 'Swimming', 'Bring a towel', 'Pool', 'America/Chicago'),
+      ('3c4d5e6f-0002-4f60-8a9b-1c2d3e4f5a62', 'timed', '2027-06-23T17:00:00.000Z', '2027-06-23T18:00:00.000Z', 'Optician', '', '', 'America/Chicago')`);
+  } finally {
+    database.close();
+  }
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar?month=2027-06");
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+
+  const dayNumber = wall.getByRole("link", { name: "Wednesday, June 23, 2027", exact: true });
+  const cell = wall.getByRole("cell").filter({ has: wall.locator('time.day-number[datetime="2027-06-23"]') });
+  const numberBox = await dayNumber.boundingBox();
+  assert.ok(numberBox);
+  assert.ok(numberBox.width >= minimumTarget && numberBox.height >= minimumTarget, `The day's number is ${numberBox.width} x ${numberBox.height}`);
+  const others = await cell.locator(".events a, .events summary").evaluateAll((controls) => controls.map((control) => {
+    const { left, top, right, bottom } = control.getBoundingClientRect();
+    return { name: control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "", left, top, right, bottom };
+  }));
+  assert.equal(others.length, 3, "Expected two event links and one disclosure in the cell");
+  for (const other of others) {
+    const overlap: boolean = numberBox.x < other.right && other.left < numberBox.x + numberBox.width
+      && numberBox.y < other.bottom && other.top < numberBox.y + numberBox.height;
+    assert.equal(overlap, false, `The day's number and ${other.name} overlap`);
+  }
+
+  await dayNumber.click();
+  await wall.getByRole("heading", { name: "Wednesday, June 23, 2027" }).waitFor();
+  assert.equal(new URL(wall.url()).search, "?view=day&date=2027-06-23");
+  await wall.getByRole("link", { name: "Month", exact: true }).click();
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+  assert.equal(await wall.getByRole("link", { name: "Wednesday, June 23, 2027", exact: true }).count(), 1);
+});

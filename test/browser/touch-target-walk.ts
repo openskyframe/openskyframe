@@ -192,7 +192,7 @@ function forcedColoursFindings(page: Page, focused = false) {
         : [`${describe(control)} has the focus outline ${style.outlineStyle} ${width}px at ${reached.toFixed(2)}:1`];
     }
     const controls = "a[href], button, summary, select, textarea, input:not([type=hidden])";
-    const marked = ".events li, td:has(> .day-number[aria-current]), [role=alert], [role=status]:not(.help)";
+    const marked = ".events li, td:has(.day-number[aria-current]), [role=alert], [role=status]:not(.help)";
     return [...document.querySelectorAll(`${controls}, ${marked}`)]
       .filter((element) => element.checkVisibility() && (element.matches(controls) || element.textContent?.trim()))
       .flatMap((element) => {
@@ -439,6 +439,10 @@ const entries: Entry[] = [
     const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure(wall))];
     assertTouchSized(linkBox, disclosureBox);
     assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
+    // The picnic's day number, in the week row its disclosure makes taller, links to its day view above the entry.
+    const dayNumberBox = await target(wall.getByRole("link", { name: "Saturday, June 19, 2027", exact: true }));
+    assertTouchSized(dayNumberBox);
+    assert.ok(linkBox.y >= dayNumberBox.y + dayNumberBox.height, "Expected the day number and the event link not to overlap");
     assert.equal(await notes(wall).isVisible(), false);
     // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it.
     const barControls = await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link").all();

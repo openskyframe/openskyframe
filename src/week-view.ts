@@ -8,7 +8,7 @@ import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addres
 import { timedRegion, wallHooks, weekRegion } from "./browser/wall-markup.ts";
 import { dateRangeText } from "./calendar-date.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
-import { continuesText, placed } from "./day-view.ts";
+import { continuesText, dayViewLink, placed } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
 import {
   allDayLastDate, clockParts, hourLabels, householdPeriod, inDayOrder, occurrencesIn, type ClockPart, type Occurrence, type Period,
@@ -93,7 +93,7 @@ function continuesOutside(startsBefore: boolean, endsAfter: boolean) {
  * all-day region whose first date in the week it is, then its timed region, in which every timed occurrence shorter
  * than 24 hours is a block from the clock time it starts on that date to the clock time it ends there. The seven
  * timed regions share one set of hours. Today is the household date the request read; with `linksBackTo` the
- * full-detail blocks and entries link to their details.
+ * full-detail blocks and entries link to their details, and each date's heading to its day view.
  */
 export function wallWeek(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const timezone = period.householdTimezone;
@@ -154,7 +154,8 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
 
     const current = date === today ? ' aria-current="date"' : "";
     const shortDate = `${shortWeekday.format(new Date(date))} ${Number(date.slice(8))}`;
-    return `<li ${wallHooks.dayOfWeek}="${dayOfWeek}"><h2 aria-label="${shownDate}"><time datetime="${date}"${current}>${shortDate}</time></h2>
+    const shown = `<time datetime="${date}"${current}>${shortDate}</time>`;
+    return `<li ${wallHooks.dayOfWeek}="${dayOfWeek}"><h2 aria-label="${shownDate}">${linksBackTo ? dayViewLink(date, shown) : shown}</h2>
           ${spanning.length ? `<ul class="lanes" aria-label="All day, ${shownDate}">${spanning.join("")}</ul>` : ""}
           <ol class="blocks" ${wallHooks.firstHour}="${hours.first}" aria-label="Timed events, ${shownDate}">${blocks.join("")}</ol></li>`;
   });
