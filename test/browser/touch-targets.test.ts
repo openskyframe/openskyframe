@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
+import { calendarDateFormat, dateOf, dayOf } from "../../src/calendar-date.ts";
+import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
@@ -104,7 +106,7 @@ async function assertReadableAndStill(page: Page, screen: string, sizes: Record<
 }
 
 test("opening, expanding, editing and deleting an event are separate touch targets, and every control on each kind of wall page is touch sized", { timeout: 120_000 }, async (t) => {
-  const { admin, wall: paired, origin, display } = await pairedEditingWall(t);
+  const { admin, wall: paired, origin, display, dataDirectory } = await pairedEditingWall(t);
   const june = origin + "/wall/calendar?month=2027-06";
   // The paired page is a live month view, so June opens in a new page (see replaceWithNewPage).
   const wall = await replaceWithNewPage(paired);
@@ -320,7 +322,7 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await admin.goto(origin + "/admin/chores");
   await admin.getByLabel("Title").fill("Feed the cat");
   await admin.getByRole("button", { name: "Add chore" }).click();
-  await admin.getByText("Every day", { exact: true }).waitFor();
+  await admin.locator(".chore-schedule").filter({ hasText: /^Every day$/ }).waitFor();
   await wall.reload();
   const complete = wall.getByRole("button", { name: "Complete Feed the cat, Household" });
   await complete.waitFor();
@@ -329,6 +331,20 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("button", { name: "Undo Feed the cat, Household" }).waitFor();
   await wall.getByText(/^Completed at /).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "chores page with a completed occurrence");
+  // Then with overdue occurrences: a chore scheduled every day from two household dates ago, which nobody read since,
+  // so that its two earlier occurrences are overdue, and one of them completed.
+  const today = calendarDateFormat("America/Chicago").format(Date.now());
+  withDatabase(dataDirectory, (database) => database.prepare(`
+    INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision)
+    VALUES ('b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e', 'Water the plants', '', 'daily', ?, '', NULL, 'c2d3e4f5-a6b7-4c8d-9e0f-1a2b3c4d5e6f')
+  `).run(dateOf(dayOf(today) - 2)));
+  await wall.reload();
+  await wall.getByRole("heading", { name: "Overdue" }).waitFor();
+  assert.equal(await wall.locator("p.chore-state").filter({ hasText: /^Overdue$/ }).count(), 2);
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "chores page with overdue occurrences");
+  await wall.getByRole("button", { name: `Complete Water the plants, Household, due ` }).first().click();
+  await wall.getByRole("button", { name: /^Undo Water the plants, Household, due / }).waitFor();
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "chores page with a completed overdue occurrence");
   await wall.goto(june);
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 

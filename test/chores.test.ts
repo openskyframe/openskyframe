@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock, test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
-import { prepareChores } from "../src/chores.ts";
+import { calendarDateFormat } from "../src/calendar-date.ts";
+import { prepareChores, type ChoreDraft, type HouseholdToday } from "../src/chores.ts";
 import { householdMigrations, migrateHouseholdDatabase } from "../src/household-migrations.ts";
+import { escapeHtml } from "../src/page-shell.ts";
 import { updateHoldFile } from "../src/updates.ts";
 import { databaseDump, recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
@@ -37,7 +39,7 @@ async function choresHousehold(t: TestContext, { now = thursdayNoon } = {}) {
     assert.equal(fetchCalls.mock.callCount(), 0, "Expected no outbound request");
   });
   const send = (path: string, cookie = "") => app.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
-  const post = (path: string, fields: Record<string, string>, cookie = "") => app.handle(new Request(origin + path, {
+  const post = (path: string, fields: Record<string, string> | [string, string][], cookie = "") => app.handle(new Request(origin + path, {
     method: "POST", headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams(fields),
   }));
   await post("/setup", { setupCode: app.setupCode ?? "", password, timezone: "America/Chicago" });
@@ -49,9 +51,12 @@ async function choresHousehold(t: TestContext, { now = thursdayNoon } = {}) {
   assert.ok(code);
   assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
 
-  /** Adds a chore definition as the administrator, and gives its identity. */
-  async function create(title: string, notes = "") {
-    const created = await post(definitionsPage, { title, notes }, admin);
+  /**
+   * Adds a chore definition as the administrator, scheduled every day unless a schedule is given, and gives its
+   * identity.
+   */
+  async function create(title: string, notes = "", schedule: [string, string][] = [["schedule", "daily"]]) {
+    const created = await post(definitionsPage, [["title", title], ["notes", notes], ...schedule], admin);
     assert.equal(created.status, 303, title);
     return withDatabase(directory, (database) => String(database.prepare("SELECT id FROM chore_definitions WHERE title = ?").get(title.trim())?.id));
   }
@@ -64,36 +69,60 @@ async function choresHousehold(t: TestContext, { now = thursdayNoon } = {}) {
       app.close();
       app = open();
     },
+    /** Closes the application, as a server that stopped running. */
+    close() {
+      app.close();
+    },
+    /** Opens the application again on the same data directory. */
+    reopen() {
+      app = open();
+    },
   };
 }
 
 interface ShownOccurrence {
   title: string;
   assignee: string;
+  due?: string;
   state: string;
   completedAt?: string;
   control: string;
   fields: Record<string, string>;
 }
 
-/** Today's chores as the chores page shows them: its heading and each occurrence with its state and its one control. */
-function choresShown(page: string) {
-  const section = page.match(/<section class="chores" aria-labelledby="chores-today">([\s\S]*?)<\/section>/)?.[1];
-  assert.ok(section, "Expected the chores section");
-  const heading = section.match(/<h2 id="chores-today">([\s\S]*?)<\/h2>/)?.[1].replace(/<[^>]+>/g, "");
-  const occurrences = Array.from(section.matchAll(/<li class="chore-occurrence[^"]*">([\s\S]*?)<\/li>/g), ([, item]): ShownOccurrence => {
+/** Each occurrence a section of the chores page lists, with its state and its one control. */
+function occurrencesIn(section: string) {
+  return Array.from(section.matchAll(/<li class="chore-occurrence[^"]*">([\s\S]*?)<\/li>/g), ([, item]): ShownOccurrence => {
     const fields = Object.fromEntries(Array.from(item.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, name, value]) => [name, value]));
     const completedAt = item.match(/<p class="chore-state">Completed at <time datetime="[^"]+">([^<]+)<\/time><\/p>/)?.[1];
+    const due = item.match(/<p class="chore-due">([\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+>/g, "");
     return {
       title: item.match(/<p class="chore-title">([^<]*)<\/p>/)?.[1] ?? "",
       assignee: item.match(/<p class="chore-assignee">([^<]*)<\/p>/)?.[1] ?? "",
+      ...(due ? { due } : {}),
       state: item.match(/<p class="chore-state">([\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+>/g, "") ?? "",
       ...(completedAt ? { completedAt } : {}),
       control: item.match(/<button type="submit"[^>]* aria-label="([^"]+)">/)?.[1] ?? "",
       fields,
     };
   });
-  return { heading, occurrences, empty: section.includes("<p>There are no chores today.</p>"), error: section.match(/<p class="error" role="alert">([^<]*)<\/p>/)?.[1] };
+}
+
+/**
+ * The chores page as it is read: the heading for today and today's occurrences, whether it says there are no
+ * chores today, its message, and the overdue occurrences under their own heading, oldest first.
+ */
+function choresShown(page: string) {
+  const section = page.match(/<section class="chores" aria-labelledby="chores-today">([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(section, "Expected the chores section");
+  const heading = section.match(/<h2 id="chores-today">([\s\S]*?)<\/h2>/)?.[1].replace(/<[^>]+>/g, "");
+  const overdueSection = page.match(/<section class="chores" aria-labelledby="chores-overdue">([\s\S]*?)<\/section>/)?.[1];
+  const overdueHeading = overdueSection?.match(/<h2 id="chores-overdue">([^<]*)<\/h2>/)?.[1];
+  assert.equal(overdueHeading, overdueSection === undefined ? undefined : "Overdue");
+  return {
+    heading, occurrences: occurrencesIn(section), overdue: occurrencesIn(overdueSection ?? ""),
+    empty: section.includes("<p>There are no chores today.</p>"), error: section.match(/<p class="error" role="alert">([^<]*)<\/p>/)?.[1],
+  };
 }
 
 /** The chore definitions as the chores page of administration lists them. */
@@ -126,7 +155,7 @@ function errorOf(page: string) {
 test("the new chore form posted with an administrator session stores a definition, listed with its title, Household as its assignment and Every day as its schedule", async (t) => {
   const home = await choresHousehold(t);
 
-  const created = await home.post(definitionsPage, { title: "  Feed the cat  ", notes: "Half a scoop" }, home.admin);
+  const created = await home.post(definitionsPage, { title: "  Feed the cat  ", notes: "Half a scoop", schedule: "daily" }, home.admin);
 
   assert.equal(created.status, 303);
   assert.equal(created.headers.get("location"), definitionsPage);
@@ -165,7 +194,7 @@ test("a title that is empty after trimming or longer than an event title may be 
     assert.equal(textareaValue(page, "notes"), "Half a scoop &lt;dry&gt;");
   }
   assert.deepEqual(storedDefinitions(home.directory), []);
-  assert.equal((await home.post(definitionsPage, { title: "x".repeat(120), notes: "" }, home.admin)).status, 303);
+  assert.equal((await home.post(definitionsPage, { title: "x".repeat(120), notes: "", schedule: "daily" }, home.admin)).status, 303);
 });
 
 test("with no chore definitions, the chores page says there are no chores today", async (t) => {
@@ -287,6 +316,221 @@ test("each household date read after a chore was created has its own occurrence,
   assert.deepEqual(storedOccurrences(home.directory).map(({ due_date, completed_at }) => [due_date, completed_at]), [
     ["2027-06-10", thursdayNoon], ["2027-06-11", null], ["2027-06-12", null],
   ]);
+});
+
+// Tuesday, June 8, 2027, at noon in America/Chicago, two dates before thursdayNoon.
+const tuesdayNoon = thursdayNoon - 2 * day;
+
+test("a weekly chore on Monday and Thursday created on a Tuesday has no occurrence that Tuesday or Wednesday and one on the Thursday, and is listed as every week on Monday and Thursday", async (t) => {
+  const home = await choresHousehold(t, { now: tuesdayNoon });
+  const id = await home.create("Take the bins out", "", [["schedule", "weekly"], ["weekdays", "thursday"], ["weekdays", "monday"]]);
+
+  assert.deepEqual(definitionsShown(await (await home.send(definitionsPage, home.admin)).text()), [
+    { title: "Take the bins out", assignment: "Household", schedule: "Every week on Monday and Thursday" },
+  ]);
+  const tuesday = choresShown(await home.page());
+  assert.equal(tuesday.heading, "Today, Tuesday, June 8, 2027");
+  assert.deepEqual([tuesday.occurrences, tuesday.overdue, tuesday.empty], [[], [], true]);
+  home.clock.now += day;
+  const wednesday = choresShown(await home.page());
+  assert.equal(wednesday.heading, "Today, Wednesday, June 9, 2027");
+  assert.deepEqual([wednesday.occurrences, wednesday.overdue, wednesday.empty], [[], [], true]);
+  home.clock.now += day;
+  const thursday = choresShown(await home.page());
+  assert.equal(thursday.heading, "Today, Thursday, June 10, 2027");
+  assert.deepEqual(thursday.occurrences.map(({ title, state, fields }) => [title, state, fields.chore, fields.date]),
+    [["Take the bins out", "Due today", id, "2027-06-10"]]);
+  assert.deepEqual(thursday.overdue, []);
+  assert.deepEqual(storedOccurrences(home.directory).map(({ due_date }) => due_date), ["2027-06-10"]);
+});
+
+test("a weekly chore posted with no weekday selected, or with a weekday that is not one, is refused with status 400 and a message, the form keeps the draft, and nothing is stored", async (t) => {
+  const home = await choresHousehold(t);
+
+  for (const weekdays of [[], [["weekdays", "someday"]]] as [string, string][][]) {
+    const refused = await home.post(definitionsPage, [["title", "Take the bins out"], ["notes", "Both bins"], ["schedule", "weekly"], ...weekdays], home.admin);
+    const page = await refused.text();
+    assert.equal(refused.status, 400, JSON.stringify(weekdays));
+    assert.equal(errorOf(page), "Select at least one weekday for a weekly chore.");
+    assert.equal(fieldValue(page, "title"), "Take the bins out");
+    assert.equal(textareaValue(page, "notes"), "Both bins");
+    assert.match(page, /<option value="weekly" selected>Every week on the weekdays selected<\/option>/);
+  }
+  assert.deepEqual(storedDefinitions(home.directory), []);
+  // Selected weekdays are kept on a form refused for another reason.
+  const refused = await (await home.post(definitionsPage, [["title", ""], ["schedule", "weekly"], ["weekdays", "monday"]], home.admin)).text();
+  assert.match(refused, /<input type="checkbox" name="weekdays" value="monday" checked>/);
+  assert.doesNotMatch(refused, /value="tuesday" checked/);
+});
+
+test("a one-time chore dated three days ahead has no occurrence until that date and exactly one from then on, and is listed as once on its date", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-13"]]);
+
+  assert.deepEqual(definitionsShown(await (await home.send(definitionsPage, home.admin)).text()), [
+    { title: "Tidy the spare room", assignment: "Household", schedule: "Once on Sunday, June 13, 2027" },
+  ]);
+  for (let date = 10; date < 13; date++) {
+    const shown = choresShown(await home.page());
+    assert.deepEqual([shown.occurrences, shown.overdue, shown.empty], [[], [], true], `June ${date}`);
+    home.clock.now += day;
+  }
+  assert.deepEqual(storedOccurrences(home.directory), []);
+  const due = choresShown(await home.page());
+  assert.equal(due.heading, "Today, Sunday, June 13, 2027");
+  assert.deepEqual(due.occurrences.map(({ fields }) => fields), [{ chore: id, date: "2027-06-13", state: "completed" }]);
+  for (let later = 0; later < 3; later++) {
+    assert.equal((await home.page()).length > 0, true);
+    home.clock.now += day;
+  }
+  assert.deepEqual(storedOccurrences(home.directory).map(({ due_date }) => due_date), ["2027-06-13"]);
+});
+
+test("a one-time chore dated before today, or with no date or one that is not a calendar date, is refused with status 400 and a message, the form keeps the draft, and nothing is stored", async (t) => {
+  const home = await choresHousehold(t);
+
+  for (const date of ["2027-06-09", "", "2027-02-30", "June 13"]) {
+    const refused = await home.post(definitionsPage, { title: "Tidy the spare room", notes: "", schedule: "once", date }, home.admin);
+    const page = await refused.text();
+    assert.equal(refused.status, 400, date);
+    assert.equal(errorOf(page), "Choose a date of today or later for a one-time chore.");
+    assert.equal(fieldValue(page, "title"), "Tidy the spare room");
+    assert.equal(fieldValue(page, "date"), escapeHtml(date));
+    assert.match(page, /<option value="once" selected>Once on a date<\/option>/);
+  }
+  assert.deepEqual(storedDefinitions(home.directory), []);
+  // Today is not before today.
+  await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-10"]]);
+  assert.deepEqual(choresShown(await home.page()).occurrences.map(({ fields }) => fields.date), ["2027-06-10"]);
+});
+
+test("a chore with a schedule that is not one of the kinds offered is refused with status 400 and a message, and nothing is stored", async (t) => {
+  const home = await choresHousehold(t);
+
+  for (const schedule of [[], [["schedule", "monthly"]]] as [string, string][][]) {
+    const refused = await home.post(definitionsPage, [["title", "Feed the cat"], ["notes", ""], ...schedule], home.admin);
+    assert.equal(refused.status, 400, JSON.stringify(schedule));
+    assert.equal(errorOf(await refused.text()), "Choose how often the chore comes round.");
+  }
+  assert.deepEqual(storedDefinitions(home.directory), []);
+});
+
+test("a daily chore left untouched for two dates shows, on the third date, today's occurrence under today and two under the overdue heading, oldest first, each with its due date and marked overdue in words", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+
+  home.clock.now += 2 * day;
+  const shown = choresShown(await home.page());
+
+  assert.equal(shown.heading, "Today, Saturday, June 12, 2027");
+  assert.deepEqual(shown.occurrences, [{
+    title: "Feed the cat", assignee: "Household", state: "Due today", control: "Complete Feed the cat, Household",
+    fields: { chore: id, date: "2027-06-12", state: "completed" },
+  }]);
+  assert.deepEqual(shown.overdue, [{
+    title: "Feed the cat", assignee: "Household", due: "Due Thursday, June 10, 2027", state: "Overdue",
+    control: "Complete Feed the cat, Household, due Thursday, June 10, 2027", fields: { chore: id, date: "2027-06-10", state: "completed" },
+  }, {
+    title: "Feed the cat", assignee: "Household", due: "Due Friday, June 11, 2027", state: "Overdue",
+    control: "Complete Feed the cat, Household, due Friday, June 11, 2027", fields: { chore: id, date: "2027-06-11", state: "completed" },
+  }]);
+});
+
+test("a page with overdue occurrences and none due today says that no chores are due today, and not that there are no chores", async (t) => {
+  const home = await choresHousehold(t);
+  await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-10"]]);
+
+  home.clock.now += day;
+  const page = await home.page();
+
+  assert.equal(choresShown(page).empty, false);
+  assert.match(page, /<p>No chores are due today\.<\/p>/);
+  assert.deepEqual(choresShown(page).overdue.map(({ title, state }) => [title, state]), [["Tidy the spare room", "Overdue"]]);
+});
+
+test("with the application closed on one date and opened two dates later on the same data, the first chores page read shows the occurrences of the dates in between as overdue, with none missing and none twice", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  home.close();
+
+  home.clock.now += 2 * day;
+  home.reopen();
+  const shown = choresShown(await home.page());
+
+  assert.deepEqual(shown.occurrences.map(({ fields }) => fields.date), ["2027-06-12"]);
+  assert.deepEqual(shown.overdue.map(({ fields, state }) => [fields.date, state]), [["2027-06-10", "Overdue"], ["2027-06-11", "Overdue"]]);
+  assert.deepEqual(storedOccurrences(home.directory).map(({ definition_id, due_date }) => [definition_id, due_date]), [
+    [id, "2027-06-10"], [id, "2027-06-11"], [id, "2027-06-12"],
+  ]);
+});
+
+test("completing today's occurrence leaves each overdue occurrence overdue on the page read next", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  home.clock.now += 2 * day;
+
+  assert.equal((await home.complete(id, "2027-06-12")).status, 303);
+  const shown = choresShown(await home.page());
+
+  assert.deepEqual(shown.occurrences.map(({ state }) => state), ["Completed at 12:00 PM"]);
+  assert.deepEqual(shown.overdue.map(({ fields, state }) => [fields.date, state]), [["2027-06-10", "Overdue"], ["2027-06-11", "Overdue"]]);
+});
+
+test("completing an overdue occurrence shows it completed under the overdue heading for the rest of that household date, where it can be undone, and removes it from the page on the next date", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  home.clock.now += day;
+
+  assert.equal((await home.complete(id, "2027-06-10")).status, 303);
+  const completed = choresShown(await home.page());
+  assert.deepEqual(completed.overdue, [{
+    title: "Feed the cat", assignee: "Household", due: "Due Thursday, June 10, 2027", state: "Completed at 12:00 PM", completedAt: "12:00 PM",
+    control: "Undo Feed the cat, Household, due Thursday, June 10, 2027", fields: { chore: id, date: "2027-06-10", state: "open" },
+  }]);
+  // At 11 PM on the same household date it is still shown, and an undo returns it to overdue.
+  home.clock.now += 11 * hour;
+  assert.deepEqual(choresShown(await home.page()).overdue.map(({ state }) => state), ["Completed at 12:00 PM"]);
+  assert.equal((await home.complete(id, "2027-06-10", "open")).status, 303);
+  assert.deepEqual(choresShown(await home.page()).overdue.map(({ state }) => state), ["Overdue"]);
+  assert.equal((await home.complete(id, "2027-06-10")).status, 303);
+
+  // Saturday, June 12, at 1 AM: gone from the page, with the completion stored.
+  home.clock.now += 2 * hour;
+  const next = choresShown(await home.page());
+  assert.equal(next.heading, "Today, Saturday, June 12, 2027");
+  assert.deepEqual(next.overdue.map(({ fields }) => fields.date), ["2027-06-11"]);
+  assert.deepEqual(next.occurrences.map(({ fields }) => fields.date), ["2027-06-12"]);
+  assert.deepEqual(storedOccurrences(home.directory).map(({ due_date, completed_at }) => [due_date, completed_at]), [
+    ["2027-06-10", thursdayNoon + day + 11 * hour], ["2027-06-11", null], ["2027-06-12", null],
+  ]);
+});
+
+test("an undo or a completion posted for an occurrence completed on an earlier date, which the page no longer shows, stores nothing and is answered with status 404", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  assert.equal((await home.complete(id, "2027-06-10")).status, 303);
+  home.clock.now += day;
+
+  for (const state of ["open", "completed"]) {
+    const refused = await home.complete(id, "2027-06-10", state);
+    assert.equal(refused.status, 404, state);
+    assert.equal(choresShown(await refused.text()).error, "That chore is not one of today's chores, so nothing was recorded.");
+  }
+  assert.deepEqual(storedOccurrences(home.directory).map(({ due_date, completed_at }) => [due_date, completed_at]), [["2027-06-10", thursdayNoon], ["2027-06-11", null]]);
+});
+
+test("a one-time chore left undone stays overdue on every later date, with no second occurrence", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-10"]]);
+
+  for (const later of [1, 2, 7, 400]) {
+    home.clock.now = thursdayNoon + later * day;
+    const shown = choresShown(await home.page());
+    assert.deepEqual(shown.occurrences, [], `${later} days on`);
+    assert.deepEqual(shown.overdue.map(({ fields, state, due }) => [fields.chore, fields.date, state, due]),
+      [[id, "2027-06-10", "Overdue", "Due Thursday, June 10, 2027"]], `${later} days on`);
+  }
+  assert.deepEqual(storedOccurrences(home.directory).map(({ due_date }) => due_date), ["2027-06-10"]);
 });
 
 test("every chores address answers a wall display that is not paired, one whose pairing was revoked, and a household that is not claimed, as the calendar's addresses do, and a completion post from it changes nothing", async (t) => {
@@ -420,7 +664,46 @@ test("the recorded database at the schema version of chores serves today's occur
   ]);
 });
 
-test("catching up creates nothing and removes nothing when the household date moves backwards, and a date already caught up to is not visited again", () => {
+test("a database from before chore schedules is brought forward at start with every chore and occurrence it held unchanged, its chore scheduled every day", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
+  t.after(() => mock.timers.reset());
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-13"));
+  const rows = (table: string, columns: string) => withDatabase(directory, (database) =>
+    database.prepare(`SELECT ${columns} FROM ${table} ORDER BY 1, 2`).all().map((row) => ({ ...row })));
+  const definitionColumns = "id, title, notes, first_date, caught_up_to, revision";
+  const held = { definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "*") };
+  assert.equal(held.occurrences.length, 3);
+
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  assert.deepEqual({ definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "*") }, held);
+  assert.deepEqual(rows("chore_definitions", "schedule, weekdays"), [{ schedule: "daily", weekdays: "" }]);
+  const shown = choresShown(await (await app.handle(new Request(origin + chores, { headers: { Cookie: recordedWall } }))).text());
+  assert.deepEqual(shown.occurrences.map(({ title, fields }) => [title, fields.date]), [["Feed the cat", "2027-06-10"]]);
+  assert.deepEqual(shown.overdue.map(({ title, fields }) => [title, fields.date]), [["Feed the cat", "2027-06-09"]]);
+});
+
+test("the recorded database at the schema version of chore schedules serves each chore on the dates its schedule falls on", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 13, 17) });
+  t.after(() => mock.timers.reset());
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-14"));
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  const shown = choresShown(await (await app.handle(new Request(origin + chores, { headers: { Cookie: recordedWall } }))).text());
+
+  assert.equal(shown.heading, "Today, Sunday, June 13, 2027");
+  assert.deepEqual(shown.occurrences.map(({ title }) => title), ["Feed the cat", "Tidy the spare room"]);
+  assert.deepEqual(shown.overdue.map(({ title, fields }) => [title, fields.date]), [
+    ["Feed the cat", "2027-06-09"], ["Feed the cat", "2027-06-10"], ["Take the bins out", "2027-06-10"], ["Feed the cat", "2027-06-11"], ["Feed the cat", "2027-06-12"],
+  ]);
+});
+
+/** The chore module on a household database of its own, each read and change in its own transaction. */
+function choreModule() {
   const database = new DatabaseSync(":memory:");
   migrateHouseholdDatabase(database, householdMigrations);
   const module = prepareChores(database);
@@ -432,20 +715,90 @@ test("catching up creates nothing and removes nothing when the household date mo
       database.exec("COMMIT");
     }
   };
-  const created = inTransaction(() => module.create({ title: "Feed the cat", notes: "" }, "2027-06-10"));
-  assert.equal(created.status, "created");
-  const dates = () => database.prepare("SELECT due_date FROM chore_occurrences ORDER BY due_date").all().map(({ due_date }) => due_date);
+  return {
+    database, module, inTransaction,
+    create(draft: Partial<ChoreDraft>, today: string) {
+      const created = inTransaction(() => module.create({ title: "Feed the cat", notes: "", schedule: "daily", date: "", weekdays: [], ...draft }, today));
+      assert.equal(created.status, "created");
+      return created.status === "created" ? created.id : "";
+    },
+    /** The household on a date in a timezone, as the caller of the module gives it. */
+    household(today: string, timezone = "America/Chicago"): HouseholdToday {
+      const householdDate = calendarDateFormat(timezone);
+      return { today, dateAt: (instant) => householdDate.format(instant) };
+    },
+    dates(definition?: string) {
+      return database.prepare("SELECT due_date FROM chore_occurrences WHERE ?1 IS NULL OR definition_id = ?1 ORDER BY due_date")
+        .all(definition ?? null).map(({ due_date }) => due_date);
+    },
+  };
+}
 
-  assert.deepEqual(inTransaction(() => module.shown("2027-06-12")).map(({ date }) => date), ["2027-06-12"]);
-  assert.deepEqual(dates(), ["2027-06-10", "2027-06-11", "2027-06-12"]);
-  database.prepare("DELETE FROM chore_occurrences WHERE due_date = '2027-06-11'").run();
+test("catching up across a year boundary creates an occurrence on each date a schedule falls on, for each kind of schedule, however the range is read", async (t) => {
+  // From Tuesday, December 28, 2027 through Monday, January 3, 2028, which takes in a Saturday, January 1.
+  const rows: { name: string; draft: Partial<ChoreDraft>; reads: string[]; dates: string[] }[] = [
+    { name: "every day", draft: { schedule: "daily" }, reads: ["2028-01-03"],
+      dates: ["2027-12-28", "2027-12-29", "2027-12-30", "2027-12-31", "2028-01-01", "2028-01-02", "2028-01-03"] },
+    { name: "every day, read on each date", draft: { schedule: "daily" },
+      reads: ["2027-12-28", "2027-12-29", "2027-12-30", "2027-12-31", "2028-01-01", "2028-01-02", "2028-01-03"],
+      dates: ["2027-12-28", "2027-12-29", "2027-12-30", "2027-12-31", "2028-01-01", "2028-01-02", "2028-01-03"] },
+    { name: "every week on Monday and Saturday", draft: { schedule: "weekly", weekdays: ["saturday", "monday"] }, reads: ["2028-01-03"],
+      dates: ["2028-01-01", "2028-01-03"] },
+    { name: "every week on Tuesday and Friday, read either side of the year", draft: { schedule: "weekly", weekdays: ["tuesday", "friday"] },
+      reads: ["2027-12-30", "2028-01-02", "2028-01-03"], dates: ["2027-12-28", "2027-12-31"] },
+    { name: "every week on Sunday, read before the first Sunday", draft: { schedule: "weekly", weekdays: ["sunday"] },
+      reads: ["2027-12-31", "2028-01-03"], dates: ["2028-01-02"] },
+    { name: "once on New Year's Day", draft: { schedule: "once", date: "2028-01-01" }, reads: ["2028-01-03"], dates: ["2028-01-01"] },
+    { name: "once on New Year's Day, read on the dates before it and on it", draft: { schedule: "once", date: "2028-01-01" },
+      reads: ["2027-12-30", "2027-12-31", "2028-01-01", "2028-01-02"], dates: ["2028-01-01"] },
+    { name: "once on its first date", draft: { schedule: "once", date: "2027-12-28" }, reads: ["2028-01-03"], dates: ["2027-12-28"] },
+  ];
+  for (const { name, draft, reads, dates } of rows) {
+    await t.test(name, () => {
+      const chores = choreModule();
+      const id = chores.create(draft, "2027-12-28");
+      for (const today of reads) chores.inTransaction(() => chores.module.shown(chores.household(today)));
+      assert.deepEqual(chores.dates(id), dates);
+      chores.database.close();
+    });
+  }
+});
 
-  // Back to June 11: nothing shown for a date whose occurrence is gone, and nothing created or removed.
-  assert.deepEqual(inTransaction(() => module.shown("2027-06-11")), []);
-  assert.deepEqual(inTransaction(() => module.shown("2027-06-12")).map(({ date }) => date), ["2027-06-12"]);
-  assert.deepEqual(dates(), ["2027-06-10", "2027-06-12"]);
-  assert.throws(() => module.shown("2027-06-13"), /inside a transaction/);
-  database.close();
+test("catching up creates nothing and removes nothing when the household date moves backwards, and a date already caught up to is not visited again", () => {
+  const chores = choreModule();
+  chores.create({}, "2027-06-10");
+  const shown = (today: string) => chores.inTransaction(() => chores.module.shown(chores.household(today))).map(({ date }) => date);
+
+  assert.deepEqual(shown("2027-06-12"), ["2027-06-12", "2027-06-10", "2027-06-11"]);
+  assert.deepEqual(chores.dates(), ["2027-06-10", "2027-06-11", "2027-06-12"]);
+  chores.database.prepare("DELETE FROM chore_occurrences WHERE due_date = '2027-06-11'").run();
+
+  // Back to June 11: nothing shown for a date whose occurrence is gone or that is later, and nothing created or removed.
+  assert.deepEqual(shown("2027-06-11"), ["2027-06-10"]);
+  assert.deepEqual(shown("2027-06-12"), ["2027-06-12", "2027-06-10"]);
+  assert.deepEqual(chores.dates(), ["2027-06-10", "2027-06-12"]);
+  assert.throws(() => chores.module.shown(chores.household("2027-06-13")), /inside a transaction/);
+  chores.database.close();
+});
+
+test("with the household timezone changed between two reads, occurrences created before the change keep their dates and the next ones are dated by the new timezone", () => {
+  const chores = choreModule();
+  const formatted = (instant: number, timezone: string) => chores.household(calendarDateFormat(timezone).format(instant), timezone);
+  // Thursday, June 10, 2027, at noon in America/Chicago, which is already 7 AM on June 11 in Pacific/Kiritimati.
+  const id = chores.create({}, "2027-06-10");
+  const completed = chores.inTransaction(() => chores.module.setCompletion(id, "2027-06-10", "completed", formatted(thursdayNoon, "America/Chicago"), thursdayNoon));
+  assert.equal(completed.status, "changed");
+
+  const read = (instant: number, timezone: string) =>
+    chores.inTransaction(() => chores.module.shown(formatted(instant, timezone))).map(({ date, completedAt }) => [date, completedAt ?? null]);
+  assert.deepEqual(read(thursdayNoon + hour, "Pacific/Kiritimati"), [["2027-06-11", null], ["2027-06-10", thursdayNoon]]);
+  // A day on, it is June 12 in the new timezone while it would still be June 11 in the old one.
+  assert.deepEqual(read(thursdayNoon + day, "Pacific/Kiritimati"), [["2027-06-12", null], ["2027-06-11", null]]);
+
+  assert.deepEqual(chores.database.prepare("SELECT due_date, completed_at FROM chore_occurrences ORDER BY due_date").all().map((row) => ({ ...row })), [
+    { due_date: "2027-06-10", completed_at: thursdayNoon }, { due_date: "2027-06-11", completed_at: null }, { due_date: "2027-06-12", completed_at: null },
+  ]);
+  chores.database.close();
 });
 
 test("the chore module makes no outbound request: it imports no network module and calls nothing that reaches the network", () => {
