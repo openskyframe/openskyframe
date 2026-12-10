@@ -4,11 +4,19 @@
 # was killed does not hold the client's profile. The group is ended with no "--" before it: the kill of dash, Debian's
 # sh, takes "--" for a process ID and ends nothing.
 #
+# The loop lasts only as long as the session's compositor, labwc, which sets its process ID in LABWC_PID for what it
+# starts. labwc starts this loop in a process session of its own, and the kiosk session's programs run in its login
+# session, not in openskyframe-client-kiosk.service, so neither labwc's end nor the unit's stop ends the loop. Without
+# this, a session started again would find the last session's loop still starting clients every 2 seconds, each
+# finding the client's port taken, with that login session kept open.
+#
 # Usage: /usr/lib/openskyframe-client/kiosk-client [Firefox option...]
-while :; do
+compositor=${LABWC_PID:?kiosk-client runs in the kiosk session, where labwc sets LABWC_PID}
+while kill -0 "$compositor" 2>/dev/null; do
   setsid openskyframe-client "$@" &
   client=$!
   wait "$client" || true
   kill -KILL "-$client" 2>/dev/null || true
+  kill -0 "$compositor" 2>/dev/null || break
   sleep 2
 done

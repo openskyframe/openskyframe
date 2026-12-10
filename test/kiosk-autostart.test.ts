@@ -123,8 +123,33 @@ test("kiosk autostart is changed only by root, and only when asked on or off", (
 });
 
 // The kiosk session's restart loop (packaging/client/kiosk-client), run by `sh` as labwc runs it: dash on Debian and on
-// CI's runners. A stand-in client starts a stand-in Firefox and waits for it, as the launcher does.
+// CI's runners, with LABWC_PID naming the compositor, as labwc sets it for what it starts. A stand-in client starts a
+// stand-in Firefox and waits for it, as the launcher does, and a long sleep stands in for the compositor.
 const restartLoop = join(dirname(command), "kiosk-client");
+
+/** Starts the restart loop under a stand-in compositor, with a stand-in client that records each start. */
+function restartLoopIn(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-client-"));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  standIn(bin, "openskyframe-client", `sleep 1000 &
+echo "$$ $!" >>"$MACHINE/clients"
+wait`);
+  const clients = () => existsSync(join(directory, "clients"))
+    ? readFileSync(join(directory, "clients"), "utf8").trim().split("\n").map((line) => line.split(" ").map(Number) as [number, number])
+    : [];
+  const compositor = spawn("sleep", ["1000"], { stdio: "ignore" });
+  const loop = spawn("sh", [restartLoop], {
+    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
+  });
+  t.after(() => {
+    for (const [client] of clients()) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
+    try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
+    compositor.kill("SIGKILL");
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return { clients, compositor, loop };
+}
 
 function alive(pid: number) {
   try {
@@ -145,27 +170,25 @@ async function until<T>(what: string, read: () => T | undefined) {
 }
 
 test("in the kiosk session, a client that is killed has its Firefox ended with it before the next client starts", async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-client-"));
-  const bin = join(directory, "bin");
-  mkdirSync(bin);
-  standIn(bin, "openskyframe-client", `sleep 1000 &
-echo "$$ $!" >>"$MACHINE/clients"
-wait`);
-  const clients = () => existsSync(join(directory, "clients"))
-    ? readFileSync(join(directory, "clients"), "utf8").trim().split("\n").map((line) => line.split(" ").map(Number) as [number, number])
-    : [];
-  const loop = spawn("sh", [restartLoop], { env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory }, detached: true, stdio: "ignore" });
-  t.after(() => {
-    for (const [client] of clients()) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
-    try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
-    rmSync(directory, { recursive: true, force: true });
-  });
-
+  const { clients } = restartLoopIn(t);
   const [client, firefox] = await until("the first client starting", () => clients()[0]);
   process.kill(client, "SIGKILL");
   const [nextClient] = await until("the next client starting", () => clients()[1]);
   assert.notEqual(nextClient, client);
   assert.equal(alive(firefox), false, "the Firefox of the killed client still runs beside the next client");
+});
+
+test("when the kiosk session's compositor has ended, the restart loop starts no client again and ends, so that a restarted session's client is the only one", async (t) => {
+  const { clients, compositor, loop } = restartLoopIn(t);
+  const ended = new Promise((resolve) => loop.once("exit", resolve));
+  const [client] = await until("the first client starting", () => clients()[0]);
+  compositor.kill("SIGKILL");
+  await until("the compositor ending", () => compositor.exitCode !== null || compositor.signalCode !== null ? true : undefined);
+  // A client loses its display with the compositor, and exits.
+  process.kill(client, "SIGKILL");
+  await until("the restart loop ending", () => loop.exitCode !== null || loop.signalCode !== null ? true : undefined);
+  await ended;
+  assert.equal(clients().length, 1, "the restart loop started a client after its compositor had ended");
 });
 
 // Blank after idle (#237): the kiosk session's idle watcher (packaging/client/kiosk-idle), started by labwc's autostart,

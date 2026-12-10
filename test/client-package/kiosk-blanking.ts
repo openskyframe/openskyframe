@@ -87,6 +87,18 @@ async function sessionJournal(since: number) {
   return (await read(["--unit", session])) + (await read([`_UID=${uid}`]));
 }
 
+/**
+ * What the session reports about the blank display, for a failure message: its power now, the windows labwc lists, and
+ * what display-power wrote to the journal since the time given.
+ */
+async function blankingState(since: number) {
+  const power = await displayPower().catch((error) => `unknown (${error instanceof Error ? error.message : error})`);
+  const windows = (await inSession(["wlrctl", "toplevel", "list"]).catch(() => "")).trim().split("\n").filter(Boolean);
+  const said = (await sessionJournal(since).catch(() => "")).split("\n").filter((line) => line.startsWith("display-power:"));
+  return `the display is now reported ${power}, labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""},`
+    + ` and display-power wrote ${said.length ? said.map((line) => `"${line}"`).join(", ") : "nothing"}`;
+}
+
 /** Removes the saved idle time from the kiosk account's configuration, keeping the saved server address. */
 async function forgetIdleTime() {
   const script = `const f = require("os").homedir() + "/.config/openskyframe-client/client.json"; const c = JSON.parse(require("fs").readFileSync(f, "utf8")); delete c.idleMinutes; require("fs").writeFileSync(f, JSON.stringify(c))`;
@@ -148,12 +160,26 @@ async function saveIdleTime(context: BrowserContext, minutes: number) {
   await setup.close();
 }
 
-/** Starts the kiosk session again, as a boot does; resolves once labwc answers again. */
+/** The kiosk account's login sessions, as logind lists them, the user manager's left out. */
+async function kioskLogins() {
+  const listed = await inContainer(["loginctl", "list-sessions", "--no-legend"]);
+  return listed.split("\n").map((line) => line.trim().split(/\s+/)).filter((columns) => columns[2] === account && columns[5] === "user");
+}
+
+/**
+ * Starts the kiosk session again, as a boot does; resolves once labwc answers again and the last session has ended,
+ * none of its programs left behind beside the new session's.
+ */
 async function restartSession(context: BrowserContext) {
   await context.close().catch(() => undefined);
   const since = Math.floor(Date.now() / 1_000) - 1;
   await inContainer(["systemctl", "restart", session]);
   await until("the restarted kiosk session's display answering", 120, async () => (await displayPower()) === "on" ? true : undefined);
+  await until("the last kiosk session ending, leaving one login session of the kiosk account", 60, async () => {
+    const logins = await kioskLogins();
+    if (logins.length === 1) return true;
+    throw new Error(`the kiosk account has ${logins.length} login sessions: ${logins.map((columns) => columns.join(" ")).join("; ")}`);
+  });
   return since;
 }
 
@@ -250,7 +276,7 @@ try {
     return elapsed;
   });
   if (blankAfter < 55) throw new Error(`the display was powered down ${blankAfter} seconds after the last input, before the 1 minute idle time`);
-  if (!await windowMinimized()) throw new Error("the wall display's window is still shown on the blank display");
+  if (!await windowMinimized()) throw new Error(`the wall display's window is still shown on the blank display: ${await blankingState(Math.floor(lastInput / 1_000) - 1)}`);
   report(`Passed: the display is reported powered down ${blankAfter.toFixed(0)} seconds after the last input, and was on ${lastOn.toFixed(0)} seconds after it.`);
 
   // While the display is blank, another wall display creates an event.

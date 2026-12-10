@@ -8,12 +8,14 @@
 # Usage: /usr/lib/openskyframe-client/display-power off|on
 case ${1-} in
   off)
-    wlrctl toplevel minimize || true
+    echo "display-power: the idle time has passed, so the display is blanked."
+    wlrctl toplevel minimize || echo "display-power: no window was minimized." >&2
     wlopm --off '*'
     ;;
   on)
+    echo "display-power: input came, so the display is woken."
     wlopm --on '*'
-    wlrctl toplevel focus state:minimized || true
+    wlrctl toplevel focus state:minimized || echo "display-power: no minimized window was shown again." >&2
     ;;
   *)
     echo "Usage: display-power off|on" >&2
