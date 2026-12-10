@@ -31,11 +31,17 @@ export function wallFramePage(
   const bar = (position: "top" | "bottom") => navigation?.position === position ? navigation.markup : "";
   const before = [bar("top"), regions.top, regions.left].join("");
   const after = [regions.right, regions.bottom, bar("bottom")].join("");
+  // The centre takes focus from the skip link, and never from Tab. With regions it scrolls what it holds, and Firefox
+  // would otherwise give it a stop of its own only while it has more to scroll than it shows: the skip link, which
+  // takes a place at the top of the frame while it has focus, can make it so, and as Tab left the skip link the centre
+  // lost the focus it had just been given, leaving focus nowhere (#306). Tab reaches each control the centre holds and
+  // scrolls it into sight; the skip link leads to the centre, and the arrow keys then scroll it.
+  const centreAttributes = ` id="${centreId}" tabindex="-1"${guardLiveView ? " hidden" : ""}`;
   return pageDocument({
     title, layout: "wall-calendar", styles,
     head: guardLiveView ? revealedWithoutScripts("page") : "",
     body: `
-  <a class="skip-link" href="#${centreId}">Skip to main content</a>${before}<main id="${centreId}"${guardLiveView ? " hidden" : ""}>${centre}</main>${after}
+  <a class="skip-link" href="#${centreId}">Skip to main content</a>${before}<main${centreAttributes}>${centre}</main>${after}
   <script>${script}</script>
 `,
   });

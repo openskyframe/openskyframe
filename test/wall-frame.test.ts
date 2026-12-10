@@ -16,7 +16,7 @@ test("content other than the calendar is rendered through the wall frame inside 
   assert.equal(page, pageDocument({ title: "Chores", layout: "wall-calendar", body }));
   assert.match(page, /<title>Chores · OpenSkyframe<\/title>/);
   assert.deepEqual(Array.from(page.matchAll(/<script>([\s\S]*?)<\/script>/g), ([, script]) => script), [wallScript]);
-  assert.deepEqual(Array.from(page.matchAll(/<main id="centre">([\s\S]*?)<\/main>/g), ([, centre]) => centre), [choresScreen]);
+  assert.deepEqual(Array.from(page.matchAll(/<main id="centre" tabindex="-1">([\s\S]*?)<\/main>/g), ([, centre]) => centre), [choresScreen]);
 });
 
 test("the wall frame places a navigation bar and four regions around its centre in the order they are seen, a top bar first and a bottom bar last", () => {

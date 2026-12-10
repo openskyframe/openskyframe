@@ -37,7 +37,8 @@ type FocusStop = {
   index: number | null; control: string; focusVisible: boolean; outlineStyle: string; outlineWidth: number; outlineAlpha: number;
   rect: { left: number; top: number; right: number; bottom: number }; covered: string[];
   // A box that scrolls what it holds, which Firefox gives a stop of its own so that its content can be scrolled from
-  // the keyboard: the wall frame's centre with regions. It is not a control.
+  // the keyboard. It is not a control. The wall frame's centre is not one: it takes focus from the skip link alone
+  // (wall-frame.ts).
   scrolls: boolean;
 };
 
@@ -123,6 +124,32 @@ function readFocus(page: Page, attribute: string) {
 }
 
 /**
+ * Resolves once what a move of focus scrolled has come to rest: the window and every box in the page that scrolls are
+ * where they were a frame before. Firefox can carry out a scroll that a move of focus asked for a frame after the
+ * move, after a key pressed meanwhile has moved focus on, which leaves the page scrolled for the control before
+ * (#306). A person sees each stop once it has come to rest, and the next Tab is pressed only then.
+ */
+function scrollingAtRest(page: Page) {
+  return page.evaluate(() => new Promise<void>((resolve) => {
+    const scrollers = [document.scrollingElement ?? document.documentElement,
+      ...[...document.querySelectorAll("*")].filter((element) => /auto|scroll/.test(getComputedStyle(element).overflowY))];
+    const where = () => scrollers.map((element) => `${element.scrollLeft},${element.scrollTop}`).join(" ");
+    let before = where();
+    // A scroll that never comes to rest is read where it is after a second, and the checks judge it there.
+    let frames = 60;
+    const compare = () => {
+      const now = where();
+      if (now === before || --frames === 0) resolve();
+      else {
+        before = now;
+        requestAnimationFrame(compare);
+      }
+    };
+    requestAnimationFrame(compare);
+  }));
+}
+
+/**
  * Tabs through the page from its start, as a person with a keyboard does, and checks that Tab reaches every control
  * once, in the order the page has them, which is the order it reads; that no step goes back up the page against the
  * reading order; and that every control shows an outline of at least 3 px, whole, when it has focus. Focus starts
@@ -152,6 +179,7 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
     // A date and time field is several stops, one for each of its parts, on the one element.
     for (let step = 0; step < controls.length * 8 + 2; step++) {
       await page.keyboard.press("Tab");
+      await scrollingAtRest(page);
       const stop = await readFocus(page, attribute);
       if (!stop) break;
       if (stop.index === null && stop.scrolls) continue;
