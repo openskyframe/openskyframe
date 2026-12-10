@@ -4,10 +4,17 @@
 // form, the edit form and the delete confirmation, or anything else the server stores.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readChangeReply } from "./change-reply.ts";
-import { changeScopes, occurrenceParameter, scopeParameter, wallCalendarUrl } from "./wall-addresses.ts";
+// The words a page shows in place of everything of a list beside a draft while the server is lost, as a widget whose
+// content is not kept shows them on the disconnected calendar page.
+import { unavailableWhileDisconnected } from "./kept-regions.ts";
+import {
+  changeScopes, disconnectedCalendarUrl, occurrenceParameter, scopeParameter, wallCalendarUrl, wallListsReplyUrl,
+} from "./wall-addresses.ts";
+import { readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
+import type { ListsState } from "./wall-connection-live-page.ts";
 import type { EventFormSubject, FormState, FormView, WallDisplayAdapters } from "./wall-connection.ts";
 
 /** What a form's messages call the event it changes: a single event, one occurrence of a series, or an entire series. */
@@ -37,16 +44,29 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   const { network } = adapters;
   // Undefined on a form about anything else the server stores.
   const event = view.subject.about === "event" ? view.subject : undefined;
+  // On the index and a list's page: what the page shows around its form, and what its messages call what it changes.
+  // Undefined on every other form.
+  const page = view.subject.about === "stored" && view.subject.page ? { ...view.subject.page, name: view.subject.name } : undefined;
   const words = serverWordsOf(view);
-  // The add form, and a form about an entire series, which carries the administrator password: the browser sends
-  // it as an ordinary form. Of such a form's fields this module reads the revision alone, for its snapshot requests:
-  // the whole form is read only where the change is sent from here, which is never the case for these.
-  const sentByBrowser = event !== undefined && (event.event === undefined || event.scope === changeScopes.series);
+  // The add form, a form about an entire series, which carries the administrator password, and the form of the
+  // index or a list's page, which adds something new: the browser sends it as an ordinary form. Of such a form's
+  // fields this module reads the revision alone, for its snapshot requests: the whole form is read only where the
+  // change is sent from here, which is never the case for these.
+  const sentByBrowser = event === undefined ? page !== undefined : event.event === undefined || event.scope === changeScopes.series;
+  // The revision of what the index or a list's page shows around the form, which the lists reply is compared with.
+  let shownRevision = page?.revision;
+  // Whether the current panel holds what the form changes as it is now: as the server rendered it, or as the module
+  // put it from a stale change reply.
+  let holdsCurrent = view.renderedCurrent;
+  // How many times the connection was lost: what was asked before a loss is not shown after it.
+  let losses = 0;
   // From the press of the button until the change has an outcome. Nothing else is asked meanwhile.
   let saving = false;
   // What the form shows now. Until the first reply it shows what the server rendered.
   let canSubmit = true;
   let showsDraft = true;
+  // What the page shows in place of its subject beside the draft: empty while it shows the subject.
+  let replacedBy = "";
   // The error line: what the server said when it refused the last change. It starts as the server rendered it: a
   // form the browser sends is refused with a whole new page, and that page's error line is all this module learns
   // of the refusal (#92).
@@ -65,10 +85,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       buttonReads: undefined,
       checksRequiredFields: true,
       offersReturn: false,
+      // What replaced the subject stays until the subject is asked for afresh.
+      subjectReplacedBy: replacedBy,
       ...shown,
     };
     canSubmit = state.canSubmit;
     showsDraft = state.showsDraft;
+    replacedBy = state.subjectReplacedBy;
     asksForCurrentEvent = state.buttonReads !== undefined;
     showAgain = () => view.show({ ...state, error });
     showAgain();
@@ -89,6 +112,40 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     show("", panels);
   }
 
+  /**
+   * The server answers again after it was lost, and the page showed "Unavailable while disconnected" in place of its
+   * subject: what the page showed of it is asked for afresh around the draft. The index and a list's page ask the
+   * lists reply for it; a form of its own whose current panel held its subject asks for its subject as it is now, as the
+   * press of "Review current event" does, and any other form showed nothing of its subject but the draft.
+   */
+  async function askForSubjectAfresh(lists: ListsState | undefined) {
+    if (page === undefined) {
+      if (holdsCurrent) await askForCurrentEvent();
+      else show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
+      return;
+    }
+    if (lists === "missing") {
+      showRefusal(page.name + " no longer available.");
+      return;
+    }
+    const lossesBefore = losses;
+    const { requestFailed } = live.sendingRequest();
+    try {
+      const reply = await network.request({ url: wallListsReplyUrl(page.list, true), timeout: serverAnswerTimeout });
+      const fresh = reply.status >= 200 && reply.status <= 299 ? readListsReply(await reply.text()) : undefined;
+      if (losses !== lossesBefore || live.isLeaving()) return;
+      if (fresh?.content === undefined) {
+        showServerUnavailable();
+        return;
+      }
+      view.putPage(fresh.content);
+      shownRevision = fresh.revision;
+      show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
+    } catch {
+      if (losses === lossesBefore) requestFailed();
+    }
+  }
+
   const live = keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery(): Record<string, string> {
       // A form about anything else the server stores asks only whether the server answers.
@@ -103,10 +160,17 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         ...(event.scope === changeScopes.series ? { [scopeParameter]: event.scope } : {}),
       };
     },
-    afterReply(reply) {
-      // The reply says nothing about anything else the server stores: that the server answered is all it tells.
+    // The index and a list's page ask the lists reply whether what they show has changed.
+    listsAbout: () => page && { list: page.list },
+    afterReply(reply, lists) {
+      // The snapshot reply says nothing about anything else the server stores: that the server answered is all it
+      // tells. The lists reply tells the index and a list's page whether what they show changed.
       if (event === undefined) {
+        const changed = lists !== undefined && (lists === "missing" || lists.revision !== shownRevision);
+        // With no draft in progress the page is replaced by what it shows now. With one, it stays as it is.
+        if (page && !view.hasDraft() && (changed || replacedBy !== "")) return "reload";
         resumeSaving({ showsDraft: true, showsCurrentEvent: true });
+        if (replacedBy !== "") void askForSubjectAfresh(lists);
         return "stay";
       }
       const names = eventNamesOf(event);
@@ -125,9 +189,19 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       }
       return "stay";
     },
-    /** The draft stays as visible as it was: the household can read it and go on typing through an outage. */
+    /**
+     * The draft stays as visible as it was: the household can read it and go on typing through an outage. Of anything
+     * else the server stores nothing else stays: the index or a list's page with no draft in progress leaves for the
+     * disconnected calendar, and every other page says "Unavailable while disconnected" in place of its subject.
+     */
     afterConnectionLoss() {
-      show(words.connectionLost, { showsDraft, showsCurrentEvent: false });
+      losses++;
+      if (event !== undefined) {
+        show(words.connectionLost, { showsDraft, showsCurrentEvent: false });
+        return "stay";
+      }
+      if (page && !view.hasDraft()) return { goTo: disconnectedCalendarUrl() };
+      show(words.connectionLost, { showsDraft, showsCurrentEvent: true, subjectReplacedBy: unavailableWhileDisconnected });
       return "stay";
     },
     afterServerError: showServerUnavailable,
@@ -178,7 +252,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         await live.askServer();
       } else if (change.outcome === "stale") {
         view.putCurrentEvent({ html: change.currentEventHtml, revision: change.revision });
-        showRefusal(change.message, () => show("", { showsDraft: true, showsCurrentEvent: true }));
+        holdsCurrent = true;
+        showRefusal(change.message, () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" }));
       } else {
         showRefusal(change.message);
       }

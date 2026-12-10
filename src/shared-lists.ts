@@ -33,12 +33,13 @@ export interface ListItem {
   checkedAt?: number;
 }
 
-/** One list with its items: the unchecked items in the manual order. */
+/** One list with its items: the unchecked items in the manual order, and the checked items by when they were checked, latest first. */
 export interface SharedList {
   id: string;
   name: string;
   revision: string;
   unchecked: ListItem[];
+  checked: ListItem[];
 }
 
 /** Why a name or a text as typed is refused. */
@@ -75,7 +76,8 @@ export function prepareSharedLists(database: DatabaseSync) {
   `);
   const readList = database.prepare("SELECT id, name, revision FROM shared_lists WHERE id = ?");
   const readItems = database.prepare("SELECT id, text, checked_at FROM shared_list_items WHERE list_id = ? ORDER BY position, id");
-  const readItem = database.prepare("SELECT list_id, text FROM shared_list_items WHERE id = ?");
+  const readItem = database.prepare("SELECT list_id, text, checked_at FROM shared_list_items WHERE id = ?");
+  const markItem = database.prepare("UPDATE shared_list_items SET checked_at = ? WHERE id = ?");
   const countItems = database.prepare("SELECT COUNT(*) AS items FROM shared_list_items WHERE list_id = ?");
   const insertList = database.prepare("INSERT INTO shared_lists (id, name, revision) VALUES (?, ?, ?)");
   const insertItem = database.prepare(`
@@ -83,6 +85,14 @@ export function prepareSharedLists(database: DatabaseSync) {
     VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM shared_list_items WHERE list_id = ?))
   `);
   const revise = database.prepare("UPDATE shared_lists SET revision = ? WHERE id = ?");
+  const writeName = database.prepare("UPDATE shared_lists SET name = ? WHERE id = ?");
+  const writeText = database.prepare("UPDATE shared_list_items SET text = ? WHERE id = ?");
+  const readOrder = database.prepare("SELECT id, checked_at FROM shared_list_items WHERE list_id = ? ORDER BY position, id");
+  const writePosition = database.prepare("UPDATE shared_list_items SET position = ? WHERE id = ?");
+  const deleteItem = database.prepare("DELETE FROM shared_list_items WHERE id = ?");
+  const deleteChecked = database.prepare("DELETE FROM shared_list_items WHERE list_id = ? AND checked_at IS NOT NULL");
+  const deleteItems = database.prepare("DELETE FROM shared_list_items WHERE list_id = ?");
+  const deleteList = database.prepare("DELETE FROM shared_lists WHERE id = ?");
 
   function inTransaction() {
     if (!database.isTransaction) throw new Error("A shared list is changed inside a transaction.");
@@ -107,7 +117,38 @@ export function prepareSharedLists(database: DatabaseSync) {
       }
       return checkedAt === null ? { id: itemId, text } : { id: itemId, text, checkedAt };
     });
-    return { id, name, revision, unchecked: items.filter((item) => item.checkedAt === undefined) };
+    // Items checked at the same moment keep the manual order among themselves.
+    const checked = items.filter((item) => item.checkedAt !== undefined).sort((one, other) => (other.checkedAt ?? 0) - (one.checkedAt ?? 0));
+    return { id, name, revision, unchecked: items.filter((item) => item.checkedAt === undefined), checked };
+  }
+
+  /**
+   * Checks an item off at the time given, or unchecks it with none, leaving its place in the manual order alone, so
+   * that an unchecked item is back where it was among the unchecked items. An item already as asked stores nothing
+   * and keeps the revision; any other change replaces it.
+   */
+  function mark(listId: string, itemId: string, checkedAt: number | undefined) {
+    inTransaction();
+    if (!readList.get(listId)) return { status: "missing" } as const;
+    const item = readItem.get(itemId);
+    if (!item || item.list_id !== listId) return { status: "item-missing" } as const;
+    if ((item.checked_at === null) === (checkedAt === undefined)) return { status: "unchanged" } as const;
+    markItem.run(checkedAt ?? null, itemId);
+    revise.run(randomUUID(), listId);
+    return { status: "marked" } as const;
+  }
+
+  /**
+   * The list and the item a move or a removal is about, from a page that held the revision given: a missing list,
+   * then a missing item, then a list that changed since that page was drawn, are answered in that order.
+   */
+  function current(listId: string, itemId: string, revision: string) {
+    const list = readList.get(listId);
+    if (!list) return { status: "missing" } as const;
+    const item = readItem.get(itemId);
+    if (!item || item.list_id !== listId) return { status: "item-missing" } as const;
+    if (list.revision !== revision) return { status: "stale" } as const;
+    return undefined;
   }
 
   return {
@@ -149,6 +190,112 @@ export function prepareSharedLists(database: DatabaseSync) {
       insertItem.run(id, listId, text, listId);
       revise.run(randomUUID(), listId);
       return { status: "added" } as const;
+    },
+    /**
+     * Renames a list from a form that held the revision given. A list that changed since then is stale and nothing
+     * is stored; a name that is the list's already, once normalised, stores nothing and keeps the revision. A list
+     * may take its own name in another case, and no other list's.
+     */
+    rename(listId: string, revision: string, typedName: string) {
+      inTransaction();
+      const list = readList.get(listId);
+      if (!list) return { status: "missing" } as const;
+      if (list.revision !== revision) return { status: "stale" } as const;
+      const name = normalisedListText(typedName);
+      if (!lengthWithin(name, listNameLength)) return { status: "refused", refusal: { reason: "name-length" } } as const;
+      if (name === list.name) return { status: "unchanged" } as const;
+      const taken = lists().find((other) => other.id !== listId && sameName(other.name, name));
+      if (taken) return { status: "refused", refusal: { reason: "name-taken", taken: taken.name } } as const;
+      writeName.run(name, listId);
+      revise.run(randomUUID(), listId);
+      return { status: "renamed" } as const;
+    },
+    /**
+     * Replaces an item's text from a form that held the revision given, leaving its place in the manual order and
+     * its check alone. A list that changed since then is stale and nothing is stored; a text that is the item's
+     * already, once normalised, stores nothing and keeps the revision.
+     */
+    editItem(listId: string, itemId: string, revision: string, typedText: string) {
+      inTransaction();
+      const list = readList.get(listId);
+      if (!list) return { status: "missing" } as const;
+      const item = readItem.get(itemId);
+      if (!item || item.list_id !== listId) return { status: "item-missing" } as const;
+      if (list.revision !== revision) return { status: "stale" } as const;
+      const text = normalisedListText(typedText);
+      if (!lengthWithin(text, itemTextLength)) return { status: "refused", refusal: { reason: "text-length" } } as const;
+      if (text === item.text) return { status: "unchanged" } as const;
+      writeText.run(text, itemId);
+      revise.run(randomUUID(), listId);
+      return { status: "edited" } as const;
+    },
+    /**
+     * Moves an unchecked item from a page that held the revision given: up, to immediately before the nearest
+     * unchecked item above it, or down, to immediately after the nearest unchecked item below it. Checked items keep
+     * their places relative to each other and to the items that did not move. A checked item, the first unchecked
+     * item moved up and the last moved down stay where they are, and nothing is stored.
+     */
+    move(listId: string, itemId: string, revision: string, direction: "up" | "down") {
+      inTransaction();
+      const refused = current(listId, itemId, revision);
+      if (refused) return refused;
+      const order = readOrder.all(listId).map(({ id, checked_at: checkedAt }) => ({ id: String(id), checked: checkedAt !== null }));
+      const from = order.findIndex(({ id }) => id === itemId);
+      if (order[from].checked) return { status: "unmoved" } as const;
+      const step = direction === "up" ? -1 : 1;
+      let to = from + step;
+      while (to >= 0 && to < order.length && order[to].checked) to += step;
+      if (to < 0 || to >= order.length) return { status: "unmoved" } as const;
+      const [moved] = order.splice(from, 1);
+      // Up, the item goes in at the place of the item it passes. Down, that item has come up a place once the moved
+      // item was taken out, so the place it had is the one just after it.
+      order.splice(to, 0, moved);
+      order.forEach(({ id }, index) => writePosition.run(index + 1, id));
+      revise.run(randomUUID(), listId);
+      return { status: "moved" } as const;
+    },
+    /** Removes an item from a page that held the revision given, leaving every other item's place alone. */
+    remove(listId: string, itemId: string, revision: string) {
+      inTransaction();
+      const refused = current(listId, itemId, revision);
+      if (refused) return refused;
+      deleteItem.run(itemId);
+      revise.run(randomUUID(), listId);
+      return { status: "removed" } as const;
+    },
+    /**
+     * Removes every checked item from a confirmation that held the revision given, so that exactly the items checked
+     * at that revision go, and says how many went. With none checked nothing is stored and the revision is kept.
+     */
+    removeChecked(listId: string, revision: string) {
+      inTransaction();
+      const list = readList.get(listId);
+      if (!list) return { status: "missing" } as const;
+      if (list.revision !== revision) return { status: "stale" } as const;
+      const count = Number(deleteChecked.run(listId).changes);
+      if (count) revise.run(randomUUID(), listId);
+      return { status: "removed", count } as const;
+    },
+    /**
+     * Deletes a list with every one of its items, from a confirmation that held the revision given. Nothing is kept
+     * of it: a later change about the list or its items finds it missing.
+     */
+    delete(listId: string, revision: string) {
+      inTransaction();
+      const list = readList.get(listId);
+      if (!list) return { status: "missing" } as const;
+      if (list.revision !== revision) return { status: "stale" } as const;
+      deleteItems.run(listId);
+      deleteList.run(listId);
+      return { status: "deleted" } as const;
+    },
+    /** Checks an item of a list off at the time given. Checking an item that is checked already stores nothing. */
+    check(listId: string, itemId: string, at: number) {
+      return mark(listId, itemId, at);
+    },
+    /** Unchecks an item of a list. Unchecking an item that is not checked stores nothing. */
+    uncheck(listId: string, itemId: string) {
+      return mark(listId, itemId, undefined);
     },
   };
 }

@@ -21,7 +21,8 @@ import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
 import { mealPlanTables, prepareMealPlan, type MealSlotName } from "./meal-plan.ts";
-import { prepareWallLayout, wallLayoutTables } from "./wall-layout.ts";
+import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
+import type { WidgetType } from "./wall-widgets.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -204,6 +205,13 @@ export function openHouseholdStore(
       },
       /** The household's layout of the wall display, which administration changes. */
       wallLayout,
+      /**
+       * Saves a layout from the layout editor, held at the revision given: the comparison with the stored layout,
+       * the check that it fits and the write are one transaction.
+       */
+      saveWallLayout(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
+        return transaction("IMMEDIATE", () => wallLayout.save(layout, heldRevision, registry));
+      },
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
@@ -225,12 +233,22 @@ export function openHouseholdStore(
       copyDatabase(to: string) {
         return sqlite.backup(database, to);
       },
-      readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
+      /**
+       * The calendar a paired wall display may see for the period, the layout, and the authorized view of each period
+       * the layout's widgets ask for, all read in one transaction, so that the widgets show nothing the calendar
+       * beside them does not.
+       */
+      readWallCalendar(
+        display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
+        widgetPeriods: (layout: WallLayout) => readonly Period[] = () => [],
+      ) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
+          const layout = wallLayout.read();
           return {
             calendar: nativeCalendar.wallView(period),
-            layout: wallLayout.read(),
+            layout,
+            widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: nativeCalendar.wallView(asked) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
@@ -268,6 +286,46 @@ export function openHouseholdStore(
       /** Saves a meal slot for a paired wall display: the pairing check, the revision check and the change are one transaction. */
       saveWallMealSlot(display: string, date: string, slot: MealSlotName, revision: string, typed: string) {
         return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.save(date, slot, revision, typed) : { status: "unpaired" } as const);
+      },
+      /**
+       * Checks an item of a shared list off at the time given, or unchecks it with none, for a paired wall display:
+       * the pairing check and the change are one transaction.
+       */
+      markWallListItem(display: string, listId: string, itemId: string, checkedAt: number | undefined) {
+        return transaction("IMMEDIATE", () => !displays.paired(display) ? { status: "unpaired" } as const
+          : checkedAt === undefined ? sharedLists.uncheck(listId, itemId) : sharedLists.check(listId, itemId, checkedAt));
+      },
+      /**
+       * Renames a shared list from a form rendered at the revision given, for a paired wall display: the pairing
+       * check, the revision check and the change are one transaction.
+       */
+      renameWallList(display: string, listId: string, revision: string, name: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.rename(listId, revision, name) : { status: "unpaired" } as const);
+      },
+      /**
+       * Edits the text of an item of a shared list from a form rendered at the revision given, for a paired wall
+       * display: the pairing check, the revision check and the change are one transaction.
+       */
+      editWallListItem(display: string, listId: string, itemId: string, revision: string, text: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.editItem(listId, itemId, revision, text) : { status: "unpaired" } as const);
+      },
+      /**
+       * Moves an item of a shared list up or down among the unchecked items, from a page rendered at the revision
+       * given, for a paired wall display: the pairing check, the revision check and the move are one transaction.
+       */
+      moveWallListItem(display: string, listId: string, itemId: string, revision: string, direction: "up" | "down") {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.move(listId, itemId, revision, direction) : { status: "unpaired" } as const);
+      },
+      /** Removes an item of a shared list from a page rendered at the revision given, for a paired wall display, in one transaction. */
+      removeWallListItem(display: string, listId: string, itemId: string, revision: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.remove(listId, itemId, revision) : { status: "unpaired" } as const);
+      },
+      /** Removes every checked item of a shared list from a confirmation rendered at the revision given, for a paired wall display, in one transaction. */
+      removeCheckedWallListItems(display: string, listId: string, revision: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.removeChecked(listId, revision) : { status: "unpaired" } as const);
+      },
+      deleteWallList(display: string, listId: string, revision: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.delete(listId, revision) : { status: "unpaired" } as const);
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));

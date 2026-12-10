@@ -109,7 +109,7 @@ function fieldValue(page: string, name: string) {
 }
 
 function errorOf(page: string) {
-  return page.match(/<p class="error" role="alert">([^<]*)<\/p>/)?.[1];
+  return page.match(/<p class="error" role="alert" id="page-error">([^<]*)<\/p>/)?.[1];
 }
 
 function currentShown(page: string) {
@@ -131,8 +131,8 @@ test("Meals from a paired wall display is the week that contains the current hou
   const page = await response.text();
 
   assert.equal(response.status, 200);
-  assert.match(page, /<h1>Meals<\/h1>/);
-  assert.match(page, /<p class="access">June 6 to 12, 2027<\/p>/);
+  assert.match(page, /<h1>Meals, [^<]+<\/h1>/);
+  assert.match(page, /<h1>Meals, June 6 to 12, 2027<\/h1>/);
   const plan = planShown(page);
   assert.deepEqual(plan.map(({ date }) => date), june6Week);
   assert.deepEqual(plan.map(({ label }) => label), [
@@ -593,6 +593,6 @@ test("the plan's title and heading state the dates its week covers", async (t) =
   ]) {
     const page = await home.page(`/wall/meals?week=${week}`);
     assert.equal(titleOf(page), `Meals, ${dates} · OpenSkyframe`, week);
-    assert.match(page, new RegExp(`<h1>Meals</h1>\\s*<p class="access">${dates}</p>`), week);
+    assert.match(page, new RegExp(`<h1>Meals, ${dates}</h1>`), week);
   }
 });

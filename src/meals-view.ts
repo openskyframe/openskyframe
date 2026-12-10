@@ -85,8 +85,7 @@ export function mealPlanPage(week: MealWeek, today: string, navigation: Navigati
   return wallFramePage({ title: `Meals, ${dates}`, navigation, centre: `
     <header>
       <div>
-        <h1>Meals</h1>
-        <p class="access">${dates}</p>
+        <h1>Meals, ${dates}</h1>
       </div>
       <nav aria-label="Meal plan navigation">
         <span class="week-steps">

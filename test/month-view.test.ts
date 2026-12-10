@@ -15,7 +15,7 @@ function calendar(...events: WallCalendarEvent[]): WallCalendar {
 function cardsByDate(calendarHtml: string) {
   const cells = calendarHtml.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) =>
-    [date, Array.from(cards.matchAll(/<strong>([^<]+)<\/strong>/g), ([, title]) => title)]));
+    [date, Array.from(cards.matchAll(/<span class="event-title">([^<]+)<\/span>/g), ([, title]) => title)]));
 }
 
 test("the month view of December 9999, the last month a wall display can show, carries its timed and all-day events", () => {
