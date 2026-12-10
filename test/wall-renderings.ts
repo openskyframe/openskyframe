@@ -238,6 +238,10 @@ export async function wallRenderings() {
     // three overlapping blocks drawn as one and "2 more"; and its snapshot reply, which contains no link.
     await page("week-view", send("/wall/calendar?view=week&date=2027-08-11", wall));
     await reply("week", "view=week&date=2027-08-11");
+    // The month of August: Tuesday the 10th has six all-day events and Thursday the 12th eight occurrences, each
+    // drawn as its first two and "+N more"; and its snapshot reply, in which "+N more" is text.
+    await page("month-view-with-crowded-dates", send("/wall/calendar?month=2027-08", wall));
+    await reply("month-with-crowded-dates", "month=2027-08");
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence

@@ -95,3 +95,58 @@ test("a day's number in the month view is a touch target apart from the event li
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "Wednesday, June 23, 2027", exact: true }).count(), 1);
 });
+
+test("\"+N more\" on a crowded date of the month view is a touch target apart from the day's number and event links, opens that date's day view, and keeps its week row no taller than one whose fullest date has three", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  // Three events on Wednesday June 9, 2027 and seven on Wednesday June 23, each half an hour from 8:00 AM in
+  // America/Chicago (UTC-5), stored from the last so that the calendar answers them in another order than their start.
+  const database = new DatabaseSync(join(dataDirectory, "household.sqlite3"));
+  try {
+    const insert = database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+      VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')`);
+    for (const [date, count] of [["2027-06-09", 3], ["2027-06-23", 7]] as const) {
+      for (let index = count - 1; index >= 0; index--) {
+        const hour = 13 + index;
+        insert.run(`5e6f7a8b-${date.slice(8)}0${index}-4f60-8a9b-1c2d3e4f5a6b`, `${date}T${hour}:00:00.000Z`, `${date}T${hour}:30:00.000Z`, `Errand ${index + 1}`);
+      }
+    }
+  } finally {
+    database.close();
+  }
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar?month=2027-06");
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+
+  const box = async (locator: ReturnType<typeof wall.locator>) => {
+    const found = await locator.boundingBox();
+    assert.ok(found);
+    return found;
+  };
+  const more = wall.getByRole("link", { name: "5 more events, Wednesday, June 23", exact: true });
+  assert.equal(await more.innerText(), "+5 more");
+  const moreBox = await box(more);
+  assert.ok(moreBox.width >= minimumTarget && moreBox.height >= minimumTarget, `"+5 more" is ${moreBox.width} x ${moreBox.height}`);
+  const cell = wall.getByRole("cell").filter({ has: wall.locator('time.day-number[datetime="2027-06-23"]') });
+  const others = await cell.locator("a").filter({ hasNotText: "+5 more" }).evaluateAll((links) => links.map((link) => {
+    const { left, top, right, bottom } = link.getBoundingClientRect();
+    return { name: link.getAttribute("aria-label") ?? "", left, top, right, bottom };
+  }));
+  assert.deepEqual(others.map(({ name }) => name),
+    ["Wednesday, June 23, 2027", "Errand 1, Wednesday, June 23, starting 8:00 AM", "Errand 2, Wednesday, June 23, starting 9:00 AM"]);
+  for (const other of others) {
+    const overlap = moreBox.x < other.right && other.left < moreBox.x + moreBox.width && moreBox.y < other.bottom && other.top < moreBox.y + moreBox.height;
+    assert.equal(overlap, false, `"+5 more" and ${other.name} overlap`);
+  }
+  // The week row of June 23, whose date has seven occurrences, against that of June 9, whose fullest date has three.
+  const rowOf = (date: string) => box(wall.getByRole("row").filter({ has: wall.locator(`time.day-number[datetime="${date}"]`) }));
+  const [crowded, three] = [await rowOf("2027-06-23"), await rowOf("2027-06-09")];
+  assert.ok(crowded.height <= three.height, `The row with seven occurrences is ${crowded.height}px high, the row with three ${three.height}px`);
+  assert.equal(await wall.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+
+  await more.click();
+  await wall.getByRole("heading", { name: "Wednesday, June 23, 2027" }).waitFor();
+  assert.equal(new URL(wall.url()).search, "?view=day&date=2027-06-23");
+  const titles = await wall.locator(".blocks .event-title").allInnerTexts();
+  assert.deepEqual(titles.sort(), ["Errand 1", "Errand 2", "Errand 3", "Errand 4", "Errand 5", "Errand 6", "Errand 7"]);
+});

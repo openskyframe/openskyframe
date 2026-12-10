@@ -79,6 +79,9 @@ export const wallHooks = {
   dayOfWeek: "data-day-of-week",
   lane: "data-lane",
   days: "data-days",
+  // The month view's "+N more", the last entry of a day's cell that has more occurrences than the cell draws
+  // (monthCell below), which the one stylesheet draws and no script reads.
+  moreOnDate: "data-more-on-date",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
@@ -136,6 +139,12 @@ export const timedRegionHookValues = {
  * of which holds a date's "N more" entry when the date has more entries than that.
  */
 export const weekRegion = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as const;
+
+/**
+ * A day's cell in the month view: at most three entries. A date with more occurrences draws its first two and, as
+ * its third entry, "+N more" for the rest.
+ */
+export const monthCell = { mostEntries: 3 } as const;
 
 /** Every value the week view's hooks can carry, for each of them. The stylesheet has a rule for each one. */
 export const weekRegionHookValues = {

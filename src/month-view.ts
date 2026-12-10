@@ -1,15 +1,30 @@
 // The month view: the calendar view whose view period is one calendar month, drawn as a grid of its weeks.
 import { createHash } from "node:crypto";
+import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
-import type { CalendarViewAddress } from "./browser/wall-addresses.ts";
+import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
+import { monthCell, wallHooks } from "./browser/wall-markup.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
-import { householdPeriod, occurrencesIn, type Period } from "./event-timing.ts";
+import { householdPeriod, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
+const dateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+
+/**
+ * The "+N more" entry of a date's cell, for `count` occurrences the cell does not draw. With `linksBackTo` it links to
+ * the date's day view, named by its count and its date without the year, "2 more events, Wednesday, June 16", so that
+ * the name differs from the date's own link's. It says nothing about the occurrences it counts.
+ */
+function moreOnDate(date: string, count: number, linksBackTo?: CalendarViewAddress) {
+  const text = `+${count} more`;
+  return linksBackTo
+    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateLabel.format(new Date(date))}">${text}</a></li>`
+    : `<li ${wallHooks.moreOnDate}><span>${text}</span></li>`;
+}
 
 /**
  * The first date of the week that contains a date: its Sunday. The one place a calendar view says which day a week
@@ -31,6 +46,8 @@ export function monthPeriod(month: string, householdTimezone: string) {
  * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
  * household date the request read when it chose the month, so that the month, the date marked as today and the
  * revision all come from one reading of the clock. With `linksBackTo` each date's number links to its day view.
+ * A date's cell lists its occurrences as the agenda lists a date, and draws at most `monthCell.mostEntries` entries:
+ * a date with more draws its first two and "+N more" for the rest.
  */
 export function wallMonth(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const timezone = period.householdTimezone;
@@ -48,8 +65,10 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       if (date.getUTCMonth() !== month) return '<td class="outside"></td>';
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
-      const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
-        .map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo }));
+      const listed = inDayOrder(occurrences.filter(({ dates }) => dates.includes(isoDate)));
+      const drawn = listed.length > monthCell.mostEntries ? listed.slice(0, monthCell.mostEntries - 1) : listed;
+      const cards = drawn.map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo }));
+      if (drawn.length < listed.length) cards.push(moreOnDate(isoDate, listed.length - drawn.length, linksBackTo));
       const dayNumber = `<time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>`;
       return `<td>${linksBackTo ? dayViewLink(isoDate, dayNumber) : dayNumber}
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
