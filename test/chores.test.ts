@@ -18,6 +18,7 @@ const chores = "/wall/chores";
 const completion = "/wall/chores/completion";
 const definitionsPage = "/admin/chores";
 const archivePage = "/admin/chores/archive";
+const editPage = "/admin/chores/edit";
 // Thursday, June 10, 2027, at noon in America/Chicago.
 const thursdayNoon = Date.UTC(2027, 5, 10, 17);
 const hour = 60 * 60 * 1000;
@@ -764,15 +765,19 @@ test("on the dates after its archival, an archived chore has no new occurrence, 
   ]);
 });
 
-test("the chores page of administration lists an archived chore in an archived section of its own, with its date of archival and no edit or archive action, and not among the current ones, which each offer to archive", async (t) => {
+test("the chores page of administration lists an archived chore in an archived section of its own, with its date of archival and no edit or archive action, and not among the current ones, which each offer to edit and to archive", async (t) => {
   const home = await choresHousehold(t);
   const archived = await home.create("Feed the cat");
   const current = await home.create("Water the plants");
   const before = definitionListsShown(await (await home.send(definitionsPage, home.admin)).text());
   assert.deepEqual(before.archived, []);
   assert.deepEqual(before.current.map(({ title, actions }) => [title, actions]), [
-    ["Feed the cat", [`<a href="${archivePage}?chore=${archived}" aria-label="Archive Feed the cat">Archive</a>`]],
-    ["Water the plants", [`<a href="${archivePage}?chore=${current}" aria-label="Archive Water the plants">Archive</a>`]],
+    ["Feed the cat", [
+      `<a href="${editPage}?chore=${archived}" aria-label="Edit Feed the cat">Edit</a>`, `<a href="${archivePage}?chore=${archived}" aria-label="Archive Feed the cat">Archive</a>`,
+    ]],
+    ["Water the plants", [
+      `<a href="${editPage}?chore=${current}" aria-label="Edit Water the plants">Edit</a>`, `<a href="${archivePage}?chore=${current}" aria-label="Archive Water the plants">Archive</a>`,
+    ]],
   ]);
 
   assert.equal((await home.post(archivePage, { chore: archived }, home.admin)).status, 303);
@@ -805,7 +810,7 @@ test("archiving a chore that is not in the household, or one already archived, s
   assert.deepEqual(archivedOn(home.directory), { "Feed the cat": "2027-06-10" });
 });
 
-test("a one-time chore whose date has passed is shown as finished in the current list, with the archive action offered, and is not archived by itself", async (t) => {
+test("a one-time chore whose date has passed is shown as finished in the current list, with the edit and archive actions offered, and is not archived by itself", async (t) => {
   const home = await choresHousehold(t);
   const id = await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-12"]]);
   await home.create("Feed the cat");
@@ -817,7 +822,9 @@ test("a one-time chore whose date has passed is shown as finished in the current
   home.clock.now += day;
   const shown = await listed();
   assert.deepEqual(shown.current.map(({ title, finished }) => [title, finished ?? false]), [["Feed the cat", false], ["Tidy the spare room", true]]);
-  assert.deepEqual(shown.current[1].actions, [`<a href="${archivePage}?chore=${id}" aria-label="Archive Tidy the spare room">Archive</a>`]);
+  assert.deepEqual(shown.current[1].actions, [
+    `<a href="${editPage}?chore=${id}" aria-label="Edit Tidy the spare room">Edit</a>`, `<a href="${archivePage}?chore=${id}" aria-label="Archive Tidy the spare room">Archive</a>`,
+  ]);
   assert.deepEqual(shown.archived, []);
   assert.deepEqual(archivedOn(home.directory), { "Feed the cat": null, "Tidy the spare room": null });
 
@@ -853,6 +860,276 @@ test("no archive page has a style element or a style attribute, and each is serv
   const already = await home.post(archivePage, { chore: id }, home.admin);
   for (const response of [confirmation, missing, listed, already]) {
     const page = await response.text();
+    assert.doesNotMatch(page, /<style|\sstyle=/i);
+    assert.match(page, /<link rel="stylesheet" href="\/styles.css">/);
+    assert.equal(response.headers.get("content-security-policy"), adminPolicy);
+  }
+});
+
+/** The edit form of a chore definition as it is read: its heading, what it says, its message and the values it holds. */
+function editFormShown(page: string) {
+  const form = page.match(new RegExp(`<form method="post" action="${editPage}">([\\s\\S]*?)</form>`))?.[1] ?? "";
+  return {
+    heading: page.match(/<h1>([^<]*)<\/h1>/)?.[1],
+    says: Array.from(page.matchAll(/<p class="edit-consequence">([^<]*)<\/p>/g), ([, words]) => words),
+    error: errorOf(page),
+    hidden: Object.fromEntries(Array.from(form.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, name, value]) => [name, value])),
+    title: fieldValue(form, "title"),
+    notes: textareaValue(form, "notes"),
+    schedule: form.match(/<option value="([^"]+)" selected>/)?.[1],
+    date: fieldValue(form, "date"),
+    weekdays: Array.from(form.matchAll(/<input type="checkbox" name="weekdays" value="([^"]+)" checked>/g), ([, weekday]) => weekday),
+    button: form.match(/<button type="submit">([^<]*)<\/button>/)?.[1],
+    cancel: form.match(/<a class="cancel" href="([^"]*)">Cancel<\/a>/)?.[1],
+  };
+}
+
+function revisionOf(directory: string, id: string) {
+  return withDatabase(directory, (database) => String(database.prepare("SELECT revision FROM chore_definitions WHERE id = ?").get(id)?.revision));
+}
+
+/** The fields an edit of a chore definition posts: the chore, the revision its form was filled from, and the draft. */
+function editFields(id: string, revision: string, title: string, notes: string, schedule: [string, string][] = [["schedule", "daily"]]): [string, string][] {
+  return [["chore", id], ["revision", revision], ["title", title], ["notes", notes], ...schedule];
+}
+
+const appliesFromTomorrow = [
+  "Changes to the schedule and the assignment apply from tomorrow: today's and earlier occurrences keep the schedule and the assignment they have.",
+  "A new title or new notes show on today's and earlier occurrences at once.",
+];
+
+test("the edit form of a chore definition is filled with the stored definition and says that changes to the schedule and the assignment apply from tomorrow", async (t) => {
+  const home = await choresHousehold(t);
+  const weekly = await home.create("Take the bins out & \"recycling\"", "Kerbside", [["schedule", "weekly"], ["weekdays", "monday"], ["weekdays", "thursday"]]);
+  const once = await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-13"]]);
+
+  const response = await home.send(`${editPage}?chore=${weekly}`, home.admin);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(editFormShown(await response.text()), {
+    heading: "Edit Take the bins out &amp; &quot;recycling&quot;", says: appliesFromTomorrow, error: undefined,
+    hidden: { chore: weekly, revision: revisionOf(home.directory, weekly) },
+    title: "Take the bins out &amp; &quot;recycling&quot;", notes: "Kerbside", schedule: "weekly", date: "", weekdays: ["monday", "thursday"],
+    button: "Save chore", cancel: definitionsPage,
+  });
+  const onceForm = editFormShown(await (await home.send(`${editPage}?chore=${once}`, home.admin)).text());
+  assert.deepEqual([onceForm.title, onceForm.schedule, onceForm.date, onceForm.weekdays], ["Tidy the spare room", "once", "2027-06-13", []]);
+});
+
+test("after a title change, the chores page read on the same date shows the new title on today's and on overdue occurrences", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat", "Half a scoop");
+  home.clock.now += 2 * day;
+  const admin = await home.signIn();
+
+  const saved = await home.post(editPage, editFields(id, revisionOf(home.directory, id), "Feed the cats", "A whole scoop"), admin);
+
+  assert.equal(saved.status, 303);
+  assert.equal(saved.headers.get("location"), definitionsPage);
+  const shown = choresShown(await home.page());
+  assert.deepEqual(shown.occurrences.map(({ title, fields }) => [title, fields.date]), [["Feed the cats", "2027-06-12"]]);
+  assert.deepEqual(shown.overdue.map(({ title, fields }) => [title, fields.date]), [["Feed the cats", "2027-06-10"], ["Feed the cats", "2027-06-11"]]);
+  assert.match(await home.page(), /<p class="notes">A whole scoop<\/p>/);
+});
+
+test("after a daily chore is changed to weekly on a weekday that is not today, today's occurrence stays on the chores page with its status unchanged, and the next one appears only on the next selected weekday", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  assert.equal((await home.complete(id, "2027-06-10")).status, 303);
+
+  const saved = await home.post(editPage, editFields(id, revisionOf(home.directory, id), "Feed the cat", "", [["schedule", "weekly"], ["weekdays", "monday"]]), home.admin);
+
+  assert.equal(saved.status, 303);
+  assert.deepEqual(choresShown(await home.page()).occurrences.map(({ title, state, fields }) => [title, state, fields.date]), [
+    ["Feed the cat", "Completed at 12:00 PM", "2027-06-10"],
+  ]);
+  for (const date of ["2027-06-11", "2027-06-12", "2027-06-13"]) {
+    home.clock.now += day;
+    const shown = choresShown(await home.page());
+    assert.deepEqual([shown.occurrences, shown.overdue], [[], []], date);
+  }
+  home.clock.now += day;
+  assert.deepEqual(choresShown(await home.page()).occurrences.map(({ title, state, fields }) => [title, state, fields.date]), [
+    ["Feed the cat", "Due today", "2027-06-14"],
+  ]);
+  assert.deepEqual(storedOccurrences(home.directory).map(({ due_date }) => due_date), ["2027-06-10", "2027-06-14"]);
+});
+
+test("after a weekly chore is changed to add today's weekday, no occurrence appears today, and one appears on that weekday the following week", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Take the bins out", "", [["schedule", "weekly"], ["weekdays", "monday"]]);
+
+  const saved = await home.post(editPage, editFields(id, revisionOf(home.directory, id), "Take the bins out", "", [
+    ["schedule", "weekly"], ["weekdays", "monday"], ["weekdays", "thursday"],
+  ]), home.admin);
+
+  assert.equal(saved.status, 303);
+  assert.deepEqual(choresShown(await home.page()).occurrences, []);
+  home.clock.now += 4 * day;
+  assert.deepEqual(choresShown(await home.page()).occurrences.map(({ fields }) => fields.date), ["2027-06-14"]);
+  home.clock.now += 3 * day;
+  assert.deepEqual(choresShown(await home.page()).occurrences.map(({ fields }) => fields.date), ["2027-06-17"]);
+  assert.deepEqual(storedOccurrences(home.directory).map(({ due_date }) => due_date), ["2027-06-14", "2027-06-17"]);
+});
+
+test("an edit posted at a revision older than the stored one stores nothing and shows the form again with the posted draft and a notice that the chore changed", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat", "Half a scoop");
+  const opened = revisionOf(home.directory, id);
+  assert.equal((await home.post(editPage, editFields(id, opened, "Feed the cats", "Half a scoop"), home.admin)).status, 303);
+  const stored = revisionOf(home.directory, id);
+
+  const refused = await home.post(editPage, editFields(id, opened, "Feed the kitten", "A pinch", [["schedule", "weekly"], ["weekdays", "friday"]]), home.admin);
+
+  assert.equal(refused.status, 409);
+  assert.deepEqual(editFormShown(await refused.text()), {
+    heading: "Edit Feed the cats", says: appliesFromTomorrow,
+    error: "This chore was changed after the form was opened, so nothing was saved. Check your changes against it and save again.",
+    hidden: { chore: id, revision: stored },
+    title: "Feed the kitten", notes: "A pinch", schedule: "weekly", date: "", weekdays: ["friday"], button: "Save chore", cancel: definitionsPage,
+  });
+  assert.deepEqual(storedDefinitions(home.directory), [{ title: "Feed the cats", notes: "Half a scoop", first_date: "2027-06-10" }]);
+  assert.equal(revisionOf(home.directory, id), stored);
+});
+
+test("an edit posted with nothing changed leaves the definition's revision as it was", async (t) => {
+  const home = await choresHousehold(t);
+  const daily = await home.create("Feed the cat", "Half a scoop");
+  const weekly = await home.create("Take the bins out", "", [["schedule", "weekly"], ["weekdays", "monday"], ["weekdays", "thursday"]]);
+  const once = await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-12"]]);
+  home.clock.now += 3 * day;
+  const admin = await home.signIn();
+  const before = [daily, weekly, once].map((id) => revisionOf(home.directory, id));
+
+  for (const [id, fields] of [
+    [daily, editFields(daily, before[0], " Feed the cat ", "Half a scoop")],
+    [weekly, editFields(weekly, before[1], "Take the bins out", "", [["schedule", "weekly"], ["weekdays", "thursday"], ["weekdays", "monday"]])],
+    [once, editFields(once, before[2], "Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-12"], ["weekdays", "friday"]])],
+  ] as const) {
+    assert.equal((await home.post(editPage, fields, admin)).status, 303, id);
+  }
+
+  assert.deepEqual([daily, weekly, once].map((id) => revisionOf(home.directory, id)), before);
+});
+
+test("the edit form, and an edit posted, without an administrator session store nothing and are answered as the profiles pages are without one", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  const revision = revisionOf(home.directory, id);
+  const answer = async (response: Response | Promise<Response>) => {
+    const sent = await response;
+    return { status: sent.status, heading: (await sent.text()).match(/<h1>([^<]*)<\/h1>/)?.[1] };
+  };
+
+  for (const cookie of ["", home.wall]) {
+    assert.deepEqual(await answer(home.send(`${editPage}?chore=${id}`, cookie)), { status: 403, heading: "Administrator access required" });
+    assert.deepEqual(await answer(home.post(editPage, editFields(id, revision, "Feed the dog", ""), cookie)), { status: 403, heading: "Administrator access required" });
+  }
+  assert.deepEqual(storedDefinitions(home.directory), [{ title: "Feed the cat", notes: "", first_date: "2027-06-10" }]);
+  assert.equal(revisionOf(home.directory, id), revision);
+});
+
+test("an edit that leaves a weekly chore with no weekday, or gives a one-time chore a date of today or earlier that has no occurrence, is refused with status 400 and a message, the form keeping the draft, and nothing is stored", async (t) => {
+  const home = await choresHousehold(t);
+  const weekly = await home.create("Take the bins out", "", [["schedule", "weekly"], ["weekdays", "monday"]]);
+  const daily = await home.create("Feed the cat");
+  const stored = storedDefinitions(home.directory);
+  const revisions = () => [weekly, daily].map((id) => revisionOf(home.directory, id));
+  const before = revisions();
+
+  for (const [id, schedule, error] of [
+    [weekly, [["schedule", "weekly"]], "Select at least one weekday for a weekly chore."],
+    [daily, [["schedule", "once"], ["date", "2027-06-09"]],
+      "Choose a date after today for a one-time chore, or keep the date it has: a changed schedule applies from tomorrow."],
+    [weekly, [["schedule", "once"], ["date", "2027-06-10"]],
+      "Choose a date after today for a one-time chore, or keep the date it has: a changed schedule applies from tomorrow."],
+  ] as const) {
+    const refused = await home.post(editPage, editFields(id, revisionOf(home.directory, id), "Renamed", "", schedule.map(([name, value]): [string, string] => [name, value])), home.admin);
+    const shown = editFormShown(await refused.text());
+    assert.equal(refused.status, 400, error);
+    assert.deepEqual([shown.error, shown.title, shown.schedule, shown.date], [error, "Renamed", schedule[0][1], schedule[1]?.[1] ?? ""]);
+  }
+  assert.deepEqual(storedDefinitions(home.directory), stored);
+  assert.deepEqual(revisions(), before);
+});
+
+test("an edit of a one-time chore that keeps a date which has passed, and so has its occurrence, is stored, as is a daily chore changed to one time on today, which has today's occurrence", async (t) => {
+  const home = await choresHousehold(t);
+  const once = await home.create("Tidy the spare room", "", [["schedule", "once"], ["date", "2027-06-10"]]);
+  const daily = await home.create("Feed the cat");
+  home.clock.now += day;
+  const admin = await home.signIn();
+
+  assert.equal((await home.post(editPage, editFields(once, revisionOf(home.directory, once), "Tidy the guest room", "", [["schedule", "once"], ["date", "2027-06-10"]]), admin)).status, 303);
+  assert.equal((await home.post(editPage, editFields(daily, revisionOf(home.directory, daily), "Feed the cat", "", [["schedule", "once"], ["date", "2027-06-11"]]), admin)).status, 303);
+
+  assert.deepEqual(storedDefinitions(home.directory), [
+    { title: "Feed the cat", notes: "", first_date: "2027-06-11" }, { title: "Tidy the guest room", notes: "", first_date: "2027-06-10" },
+  ]);
+  home.clock.now += day;
+  await home.page();
+  assert.deepEqual(storedOccurrences(home.directory).map(({ definition_id, due_date }) => `${definition_id === daily ? "Feed the cat" : "Tidy the guest room"} ${due_date}`).sort(), [
+    "Feed the cat 2027-06-10", "Feed the cat 2027-06-11", "Tidy the guest room 2027-06-10",
+  ]);
+});
+
+test("editing a chore that is archived, or one not in the household, stores nothing and says so", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  const opened = revisionOf(home.directory, id);
+  assert.equal((await home.post(archivePage, { chore: id }, home.admin)).status, 303);
+  const archived = revisionOf(home.directory, id);
+
+  for (const response of [home.send(`${editPage}?chore=${id}`, home.admin), home.post(editPage, editFields(id, opened, "Feed the dog", ""), home.admin),
+    home.post(editPage, editFields(id, archived, "Feed the dog", ""), home.admin)]) {
+    const sent = await response;
+    assert.equal(sent.status, 409);
+    assert.equal(errorOf(await sent.text()), "Feed the cat is archived and cannot be edited. Nothing was changed.");
+  }
+  for (const response of [home.send(`${editPage}?chore=missing`, home.admin), home.send(editPage, home.admin),
+    home.post(editPage, editFields("missing", archived, "Feed the dog", ""), home.admin)]) {
+    const sent = await response;
+    assert.equal(sent.status, 404);
+    assert.equal((await sent.text()).match(/<h1>([^<]*)<\/h1>/)?.[1], "Chore not found");
+  }
+  assert.deepEqual(storedDefinitions(home.directory), [{ title: "Feed the cat", notes: "", first_date: "2027-06-10" }]);
+  assert.equal(revisionOf(home.directory, id), archived);
+});
+
+test("an edit posted while writes are paused is refused with status 503 and the form with the draft, and nothing is stored", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  const revision = revisionOf(home.directory, id);
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+
+  const refused = await home.post(editPage, editFields(id, revision, "Feed the dog", "Two scoops"), home.admin);
+  const shown = editFormShown(await refused.text());
+
+  assert.equal(refused.status, 503);
+  assert.deepEqual([shown.title, shown.notes, shown.hidden], ["Feed the dog", "Two scoops", { chore: id, revision }]);
+  assert.ok(shown.error);
+  rmSync(join(home.directory, updateHoldFile));
+  assert.deepEqual(storedDefinitions(home.directory), [{ title: "Feed the cat", notes: "", first_date: "2027-06-10" }]);
+  assert.equal(revisionOf(home.directory, id), revision);
+});
+
+test("no edit page has a style element or a style attribute, and each is served with the policy of the other administration pages", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  const adminPolicy = (await home.send("/admin/profiles", home.admin)).headers.get("content-security-policy");
+  assert.ok(adminPolicy);
+  const revision = revisionOf(home.directory, id);
+
+  const form = await home.send(`${editPage}?chore=${id}`, home.admin);
+  const refused = await home.post(editPage, editFields(id, revision, "", ""), home.admin);
+  assert.equal((await home.post(editPage, editFields(id, revision, "Feed the cats", ""), home.admin)).status, 303);
+  const stale = await home.post(editPage, editFields(id, revision, "Feed the dog", ""), home.admin);
+  const missing = await home.send(`${editPage}?chore=missing`, home.admin);
+  assert.equal((await home.post(archivePage, { chore: id }, home.admin)).status, 303);
+  const archived = await home.send(`${editPage}?chore=${id}`, home.admin);
+  for (const [response, status] of [[form, 200], [refused, 400], [stale, 409], [missing, 404], [archived, 409]] as const) {
+    const page = await response.text();
+    assert.equal(response.status, status);
     assert.doesNotMatch(page, /<style|\sstyle=/i);
     assert.match(page, /<link rel="stylesheet" href="\/styles.css">/);
     assert.equal(response.headers.get("content-security-policy"), adminPolicy);

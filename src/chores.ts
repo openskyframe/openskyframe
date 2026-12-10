@@ -3,7 +3,9 @@
 // household's current date whenever chores are read or changed, and never beyond it, so there is no timer (ADR-0007).
 // An occurrence nobody completed stays open, and is overdue once its date is before the household's current date.
 // An archived chore produces no occurrence after the date it was archived on and keeps the ones it has, which stay
-// completable. Every definition so far is a shared chore. This module owns the rules and the two tables and knows
+// completable. A change to a definition's title or notes shows on every occurrence at once, as each reads them from its
+// definition, while a change to its schedule applies from the next household date, because today's occurrence was
+// created before the change and tomorrow's is not created yet. Every definition so far is a shared chore. This module owns the rules and the two tables and knows
 // nothing about pages, wall displays or the clock: the caller gives it the household date, the instant and how to read
 // the household date of an instant. It makes no outbound request.
 import { randomUUID } from "node:crypto";
@@ -13,10 +15,10 @@ import type { TableDeclaration } from "./credential-registry.ts";
 import { notesLimit, titleLimit } from "./text-limits.ts";
 
 /**
- * Where administration keeps the chore definitions: the page with the lists and the form that adds one, and the
- * confirmation that archives one.
+ * Where administration keeps the chore definitions: the page with the lists and the form that adds one, the form that
+ * edits one, and the confirmation that archives one.
  */
-export const choresPaths = { page: "/admin/chores", archive: "/admin/chores/archive" } as const;
+export const choresPaths = { page: "/admin/chores", edit: "/admin/chores/edit", archive: "/admin/chores/archive" } as const;
 
 /** The most characters a chore title and chore notes have, once trimmed: as many as an event's. */
 export const choreTitleLimit = titleLimit;
@@ -65,16 +67,18 @@ function isWeekday(value: string): value is Weekday {
 
 /**
  * A definition as typed, as it is stored on the household's current date: its title and notes trimmed, and its
- * schedule. A one-time chore dated before today, and a weekly chore with no weekday selected, are refused.
+ * schedule. A one-time chore on a date not allowed, which unless said otherwise is one before today, and a weekly chore
+ * with no weekday selected, are refused.
  */
-export function readChoreDraft({ title, notes, schedule, date, weekdays }: ChoreDraft, today: string):
-  { title: string; notes: string; schedule: ChoreSchedule } | { refusal: ChoreRefusal } {
+export function readChoreDraft(
+  { title, notes, schedule, date, weekdays }: ChoreDraft, today: string, allowsDate = (date: string) => date >= today,
+): { title: string; notes: string; schedule: ChoreSchedule } | { refusal: ChoreRefusal } {
   const trimmed = { title: title.trim(), notes: notes.trim() };
   if (!trimmed.title || trimmed.title.length > choreTitleLimit || trimmed.title.includes("\0")) return { refusal: "title" };
   if (trimmed.notes.length > choreNotesLimit || trimmed.notes.includes("\0")) return { refusal: "notes" };
   switch (schedule) {
     case "once":
-      if (!isCalendarDate(date) || date < today) return { refusal: "date" };
+      if (!isCalendarDate(date) || !allowsDate(date)) return { refusal: "date" };
       return { ...trimmed, schedule: { kind: "once", date } };
     case "daily":
       return { ...trimmed, schedule: { kind: "daily", from: today } };
@@ -108,8 +112,18 @@ export interface ChoreDefinition {
   title: string;
   notes: string;
   schedule: ChoreSchedule;
+  /** Drawn anew on every change, so a form filled from an earlier one is known to be out of date. */
+  revision: string;
   /** The household date it was archived on, absent while it is current. */
   archivedOn?: string;
+}
+
+/** The draft a form that edits a definition is filled with: the definition as it is stored. */
+export function draftOf({ title, notes, schedule }: ChoreDefinition): ChoreDraft {
+  return {
+    title, notes, schedule: schedule.kind, date: schedule.kind === "once" ? schedule.date : "",
+    weekdays: schedule.kind === "weekly" ? schedule.weekdays : [],
+  };
 }
 
 /** A one-time chore whose date has passed: it stays current, marked finished, until the administrator archives it. */
@@ -175,7 +189,11 @@ function earliestInstantOn(date: string) {
  * own transaction, with the pairing check, as the household store does; a read or change refuses to run outside one.
  */
 export function prepareChores(database: DatabaseSync) {
-  const definitions = database.prepare("SELECT id, title, notes, schedule, first_date, weekdays, archived_on FROM chore_definitions ORDER BY title, id");
+  const definitions = database.prepare("SELECT id, title, notes, schedule, first_date, weekdays, revision, archived_on FROM chore_definitions ORDER BY title, id");
+  const definition = database.prepare("SELECT id, title, notes, schedule, first_date, weekdays, revision, archived_on FROM chore_definitions WHERE id = ?");
+  const updateDefinition = database.prepare(`
+    UPDATE chore_definitions SET title = ?, notes = ?, schedule = ?, first_date = ?, weekdays = ?, revision = ? WHERE id = ?
+  `);
   // An archived definition is not caught up again: it was caught up to the date it was archived on.
   const caughtUpTo = database.prepare("SELECT id, schedule, first_date, weekdays, caught_up_to FROM chore_definitions WHERE archived_on IS NULL");
   const createOccurrence = database.prepare(`
@@ -197,6 +215,10 @@ export function prepareChores(database: DatabaseSync) {
   const archival = database.prepare("SELECT title, archived_on FROM chore_definitions WHERE id = ?");
   const markArchived = database.prepare("UPDATE chore_definitions SET archived_on = ?, revision = ? WHERE id = ?");
   const occurrence = database.prepare("SELECT completed_at FROM chore_occurrences WHERE definition_id = ? AND due_date = ?");
+  const storedDefinition = (row: Record<string, unknown>): ChoreDefinition => ({
+    id: text(row.id), title: text(row.title), notes: text(row.notes), schedule: storedSchedule(row), revision: text(row.revision),
+    ...(row.archived_on === null ? {} : { archivedOn: text(row.archived_on) }),
+  });
   const setCompletedAt = database.prepare("UPDATE chore_occurrences SET completed_at = ? WHERE definition_id = ? AND due_date = ?");
 
   function inTransaction() {
@@ -242,10 +264,7 @@ export function prepareChores(database: DatabaseSync) {
     definitions(today: string, writesPaused = false): ChoreDefinition[] {
       if (writesPaused) inTransaction();
       else catchUp(today);
-      return definitions.all().map((row) => ({
-        id: text(row.id), title: text(row.title), notes: text(row.notes), schedule: storedSchedule(row),
-        ...(row.archived_on === null ? {} : { archivedOn: text(row.archived_on) }),
-      }));
+      return definitions.all().map(storedDefinition);
     },
     /**
      * Stores a new shared chore with the schedule drafted, and catches it up, so it has today's occurrence at once
@@ -259,6 +278,32 @@ export function prepareChores(database: DatabaseSync) {
       insertDefinition.run(id, read.title, read.notes, ...scheduleColumns(read.schedule), randomUUID());
       catchUp(today);
       return { status: "created", id } as const;
+    },
+    /**
+     * Changes a definition's title, notes and schedule, as edited from a form filled at the revision given, after
+     * catching it up to the household's current date, so today's and earlier occurrences keep the schedule they were
+     * created by and the new one applies from the next date. A daily or weekly chore that stays daily or weekly keeps
+     * its first date. A one-time chore may keep a date that has its occurrence; a new date must be after today, as no
+     * occurrence is created for today any more. A definition that does not exist, one archived, one changed since the
+     * form was filled, and a draft that cannot be stored, are left as they are; a draft that changes nothing keeps its
+     * revision.
+     */
+    edit(id: string, revision: string, draft: ChoreDraft, today: string) {
+      catchUp(today);
+      const row = definition.get(id);
+      if (!row) return { status: "missing" } as const;
+      const current = storedDefinition(row);
+      if (current.archivedOn !== undefined) return { status: "archived", title: current.title } as const;
+      if (current.revision !== revision) return { status: "stale", current } as const;
+      const read = readChoreDraft(draft, today, (date) => date > today || occurrence.get(id, date) !== undefined);
+      if ("refusal" in read) return { status: "refused", refusal: read.refusal } as const;
+      const { schedule } = read;
+      const kept = schedule.kind !== "once" && current.schedule.kind !== "once" ? { ...schedule, from: current.schedule.from } : schedule;
+      const columns = [read.title, read.notes, ...scheduleColumns(kept)];
+      const stored = [current.title, current.notes, ...scheduleColumns(current.schedule)];
+      if (columns.every((column, index) => column === stored[index])) return { status: "unchanged" } as const;
+      updateDefinition.run(...columns, randomUUID(), id);
+      return { status: "saved" } as const;
     },
     /**
      * Archives a definition on the household's current date, after catching it up to that date, so today's occurrence
