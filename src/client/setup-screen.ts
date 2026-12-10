@@ -12,6 +12,7 @@ import { wallHandoverUrl } from "../browser/wall-addresses.ts";
 import { stylesheet, stylesheetPath } from "../stylesheet.ts";
 import {
   defaultIdleMinutes, longestIdleMinutes, readClientConfiguration, readIdleMinutes, saveClientConfiguration, savedCertificateAuthority,
+  savedIdleMinutes,
 } from "./client-configuration.ts";
 import { certutil, trustCertificateAuthority, type CertificateTool } from "./client-profile.ts";
 import { serverOrigin, testServerAddress, type AddressTestOutcome } from "./server-address-test.ts";
@@ -122,7 +123,7 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
     const typed = String(form.get(setupScreenFields.serverAddress) ?? "");
     const typedIdle = form.get(setupScreenFields.idleMinutes);
     const idleMinutes = typedIdle === null
-      ? readClientConfiguration(configuration)?.idleMinutes ?? defaultIdleMinutes
+      ? savedIdleMinutes(configuration)
       : readIdleMinutes(String(typedIdle));
     if (idleMinutes === undefined) {
       return send(response, 400, setupPage({
@@ -168,15 +169,14 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
     // the loopback address.
     if (request.headers.host !== new URL(origin).host) return send(response, 403, adminPage("Request denied", ""));
     if (request.method === "GET" && url.pathname === stylesheetPath) return send(response, 200, stylesheet, "text/css; charset=utf-8");
-    const savedConfiguration = readClientConfiguration(configuration);
-    const saved = savedConfiguration?.serverAddress;
+    const saved = readClientConfiguration(configuration)?.serverAddress;
     if (request.method === "GET" && url.pathname === clientPages.start && saved) {
       response.writeHead(303, { ...headers, Location: wallHandoverUrl(saved) });
       response.end();
       return;
     }
     if (request.method === "GET" && (url.pathname === clientPages.start || url.pathname === clientPages.setup)) {
-      return send(response, 200, setupPage({ address: saved, idleMinutes: String(savedConfiguration?.idleMinutes ?? defaultIdleMinutes) }));
+      return send(response, 200, setupPage({ address: saved, idleMinutes: String(savedIdleMinutes(configuration)) }));
     }
     if (request.method === "POST" && url.pathname === clientPages.setup) {
       if (request.headers.origin !== origin) return send(response, 403, adminPage("Request denied", ""));

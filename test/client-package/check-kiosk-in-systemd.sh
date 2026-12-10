@@ -7,9 +7,10 @@
 #      with it as the wall display;
 #   3. in the kiosk session, Firefox's shortcuts for a new window, a new tab and the address bar open nothing;
 #   4. the client killed, the kiosk shows the wall display again with no manual start;
-#   5. the kiosk session blanks the display after the idle time saved on its setup screen, wakes it on a touch that
-#      reaches no page, and shows the wall display current; with the idle time 0 it never blanks it (#237,
-#      kiosk-blanking.ts);
+#   5. the kiosk session blanks the display after the idle time saved on its setup screen, 10 minutes when none is
+#      saved, wakes it on a touch that reaches no page, and shows the wall display current; with the idle time 0 it
+#      never blanks it (#237, kiosk-blanking.ts). Until then the kiosk account's idle time is 0, so the display is
+#      never blanked while parts 2 to 4 drive it;
 #   6. while the kiosk runs, the machine switches to a console;
 #   7. turned off and booted again, no kiosk session runs, and the machine boots to its display manager as before.
 #
@@ -60,6 +61,8 @@ cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
     inside journalctl --unit "$session" --no-pager --lines 120 || true
+    # What the session's programs printed: logind moves them out of the unit into the login session.
+    inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --lines 120" || true
     inside loginctl list-sessions --no-legend || true
   fi
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
@@ -146,6 +149,10 @@ ExecStart=
 ExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=$bidi
 CONF
 inside systemctl daemon-reload
+# The kiosk account's idle time is 0 until part 5, so that a slow part before it cannot have the display blanked and
+# the window minimized while it is driven. It is saved as a machine prepared for the kiosk has it, before any server
+# address: the first launch still opens the setup screen, which offers it and saves it with the address.
+inside su --shell /bin/sh --command 'umask 077 && mkdir -p ~/.config/openskyframe-client && printf "{\"idleMinutes\": 0}\n" >~/.config/openskyframe-client/client.json' "$account"
 
 log "2. booted again: the kiosk session runs with no login and shows the client, and the install check passes against it"
 boot
@@ -161,8 +168,10 @@ printf '#!/bin/sh\nexec node %s/test/client-package/kiosk-session.ts attach %s\n
 chmod +x "$RUNNER_TEMP/kiosk-firefox"
 npm run install-check -- "$origin" --certificate-authority "$ca" --adapter container --compose-project "$project" \
   --packaged-client "$RUNNER_TEMP/kiosk-firefox"
-# The install check ends with the display pairing revoked: the client opens the saved server's wall page.
-kiosk shows "$bidi" "$origin/wall" 120
+# The install check ends with the display pairing revoked and the client closed: the client the session starts again
+# opens the saved server's wall page, which connects with the address handed over and shows a new pairing code (#305).
+# Part 3 types into that page, so it waits for it rather than for the connect page that submits itself.
+kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 
 log "3. in the kiosk session, the shortcuts for a new window, a new tab and the address bar open nothing"
 kiosk shortcuts "$bidi" "docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name wtype"
