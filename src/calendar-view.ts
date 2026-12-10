@@ -123,7 +123,7 @@ export function calendarViewPage(
   const revision = calendarPageRevision(calendarRevision, layout, regions);
   const addEventUrl = escapeHtml(newWallEventUrl(view));
   return wallFramePage({ title: heading, guardLiveView: true, navigation, regions, centre: `
-    <header>
+    <header ${wallHooks.toolbar}>
       <div>
         <h1>${heading}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>

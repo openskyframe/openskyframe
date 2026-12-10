@@ -26,6 +26,7 @@ export type PageElement = {
   setAttribute(name: string, value: string): void;
   addEventListener(type: string, listener: (event: { preventDefault(): void }) => void): void;
   firstElementChild: unknown;
+  focus(): void;
 };
 
 type FormElement = PageElement & {
@@ -278,8 +279,12 @@ function browserPage(browser: BrowserWindow): WallPage {
   return {
     view,
     reveal() {
-      if (form) form.hidden = false;
-      else if (hidden) hidden.hidden = false;
+      if (form) {
+        form.hidden = false;
+        // A field the page was answered with an error about is focused once it is shown, which the browser cannot
+        // do for a field that was hidden as the page opened.
+        form.querySelector("[autofocus]")?.focus();
+      } else if (hidden) hidden.hidden = false;
     },
     hide() {
       if (formPage) formPage.hidden = true;

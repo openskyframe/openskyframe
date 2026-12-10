@@ -54,7 +54,7 @@ export interface WidgetInput {
   returnTo: string;
 }
 
-/** A widget's rendering: its state, and its content, which the frame puts under the widget's heading. */
+/** A widget's rendering: its state, and its content, which the frame puts under the widget's title. */
 export interface WidgetRendering {
   state: WidgetState;
   /** Markup with visible text, and no style attribute: sizes are the frame's, given by the stylesheet. */
@@ -71,7 +71,7 @@ export interface WidgetExample {
 export interface WidgetType {
   /** The stable type name the stored layout holds. */
   type: string;
-  /** The widget's heading, and its name in the layout editor. */
+  /** The widget's title, the label that names its section, and its name in the layout editor. */
   title: string;
   /**
    * Where it fits: for each orientation, the sizes it supports and the units each takes. A type that declares no

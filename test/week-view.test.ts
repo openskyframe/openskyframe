@@ -110,7 +110,7 @@ test("an all-day event from Tuesday to Thursday is one entry under Tuesday namin
 
   const page = await weekPage(household, "2027-03-10");
 
-  assert.equal(page.match(/Grandparents visit/g)?.length, 1);
+  assert.equal(page.match(/<span class="event-title">Grandparents visit</g)?.length, 1);
   assert.deepEqual(allDayOf(page, "2027-03-09").map(({ text, hooks }) => [text, hooks[wallHooks.days]]),
     [["Grandparents visit All day, March 9 – 11, 2027", "3"]]);
   assert.deepEqual(allDayOf(page, "2027-03-07").map(({ text, hooks }) => [text, hooks[wallHooks.days]]),
@@ -137,8 +137,8 @@ test("three all-day events sharing a date are in three lanes; with five on one d
   assert.deepEqual(allDayOf(page, "2027-03-09").map(({ text, hooks }) => [text.split(" All")[0], hooks[wallHooks.lane]]),
     [["Bin day", "1"], ["Library books due", "2"]]);
   assert.deepEqual(allDayOf(page, "2027-03-12").map(({ text, hooks, href, name }) => ({ text, lane: hooks[wallHooks.lane], href, name })), [
-    { text: "Fair One All day", lane: "0", href: allDayOf(page, "2027-03-12")[0].href, name: undefined },
-    { text: "Fair Two All day", lane: "1", href: allDayOf(page, "2027-03-12")[1].href, name: undefined },
+    { text: "Fair One All day", lane: "0", href: allDayOf(page, "2027-03-12")[0].href, name: "Fair One, Friday, March 12" },
+    { text: "Fair Two All day", lane: "1", href: allDayOf(page, "2027-03-12")[1].href, name: "Fair Two, Friday, March 12" },
     { text: "3 more", lane: "2", href: "/wall/calendar?view=day&date=2027-03-12", name: "3 more all-day events, Friday, March 12" },
   ]);
   assert.doesNotMatch(page, /Fair Three|Fair Four|Fair Five/);
@@ -196,7 +196,7 @@ test("the markup reads in order: for each date its heading, its all-day entries,
   // The household date is Monday January 4, 2027.
   const page = await weekPage(household);
   assert.match(page, /<h1>January 3 – 9, 2027<\/h1>/);
-  const order = Array.from(calendarOf(page).matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})"[^>]*>|<strong>(?:<a [^>]*>)?([^<]+)/g),
+  const order = Array.from(calendarOf(page).matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})"[^>]*>|<span class="event-title">([^<]+)/g),
     ([, date, title]) => date ?? title);
   assert.deepEqual(order, ["2027-01-03", "2027-01-04", "Club", "2027-01-05", "Bin day", "Morning swim", "Afternoon walk", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]);
   assert.match(calendarOf(page), /<time datetime="2027-01-04" aria-current="date">Monday, January 4<\/time>/);

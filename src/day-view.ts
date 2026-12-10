@@ -44,8 +44,8 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   const occurrences = occurrencesIn(calendar.events, period);
   const long = (occurrence: (typeof occurrences)[number]) =>
     occurrence.event.kind === "all-day" || Date.parse(occurrence.endsAt) - Date.parse(occurrence.startsAt) >= longestBlock;
-  const link = linksBackTo && { returnView: linksBackTo, date };
-  const allDay = inDayOrder(occurrences.filter(long)).map((occurrence) => eventCard(occurrence, link, { allDayDates: true }));
+  const shown = { date, returnView: linksBackTo };
+  const allDay = inDayOrder(occurrences.filter(long)).map((occurrence) => eventCard(occurrence, shown, { allDayDates: true }));
   const timed = inDayOrder(occurrences.filter((occurrence) => !long(occurrence)));
   const parts = timed.map((occurrence) => clockParts(occurrence, timezone)[0]);
   const entries = arrangedBlocks(parts, timedRegion.mostColumns).map((entry) => {
@@ -60,7 +60,7 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
     const occurrence = timed[entry.part];
     const words = continuesText(parts[entry.part], Date.parse(occurrence.startsAt) < Date.parse(period.startsAt),
       Date.parse(occurrence.endsAt) > Date.parse(period.endsAt));
-    return eventCard(occurrence, link, { block: { hooks, continues: words } });
+    return eventCard(occurrence, shown, { block: { hooks, continues: words } });
   });
   const hours = hoursShown(parts.map(drawnExtent));
   const labels = hourLabels(date, timezone).slice(hours.first, hours.last).map((label, index) =>

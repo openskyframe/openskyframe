@@ -43,7 +43,7 @@ function entriesByDate(page: string): Record<string, Entry[]> {
     const date = section.match(/^<time datetime="([^"]+)"/)?.[1];
     const list = section.match(/<ul class="events">([\s\S]*?)<\/ul>/)?.[1] ?? "";
     return [date, list.split("<li>").slice(1).map((card) => ({
-      title: card.match(/<(?:strong|summary)>(?:<a [^>]*>)?([^<]+)/)?.[1],
+      title: card.match(/<span class="event-title">([^<]+)/)?.[1],
       repeats: card.includes('aria-label="Repeats"'),
       timing: card.match(/<div class="event-timing">([\s\S]*?)<\/div>/)?.[1]
         .replace(/<span role="img"[^>]*>.<\/span>/u, "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim(),

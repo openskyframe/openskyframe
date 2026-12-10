@@ -131,7 +131,7 @@ for (const form of forms) {
     const stalePage = await page(await send(household, form.path, outOfDate, { accept: "" }), 409, "the stale page");
     const stale = await changeReply(await send(household, form.path, outOfDate), "stale", "stale");
     assert.deepEqual(stale, { outcome: "stale", message: form.staleMessage, currentEventHtml: currentEventPanel(stalePage), revision });
-    assert.ok(stalePage.includes(`<p class="error" role="alert" data-mutation-error>${form.staleMessage}</p>`));
+    assert.ok(stalePage.includes(`<p class="error" role="alert" id="page-error" data-mutation-error>${form.staleMessage}</p>`));
     assert.match(stale.currentEventHtml, form.shows);
     assert.deepEqual(stored(household), before, "stale");
 
@@ -353,7 +353,7 @@ for (const form of forms) {
 
     // What the stale page shows for the same event: its error line and the content of its current-event panel.
     const stalePage = await page(await send(household, form.path, withFields(fields, { ...form.change, revision: "out-of-date" }), { accept: "" }), 409, "the stale page");
-    assert.ok(stalePage.includes(`<p class="error" role="alert" data-mutation-error>${form.staleMessage}</p>`));
+    assert.ok(stalePage.includes(`<p class="error" role="alert" id="page-error" data-mutation-error>${form.staleMessage}</p>`));
     assert.deepEqual(reply, { outcome: "stale", message: form.staleMessage, currentEventHtml: currentEventPanel(stalePage), revision });
     assert.match(reply.currentEventHtml, form.shows);
     assert.deepEqual(stored(household), before);

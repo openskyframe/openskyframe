@@ -48,7 +48,7 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
       const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
-        .map((occurrence) => eventCard(occurrence, linksBackTo && { returnView: linksBackTo, date: isoDate }));
+        .map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo }));
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });

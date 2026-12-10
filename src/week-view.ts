@@ -123,7 +123,7 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
     const date = dateOf(day);
     const dayOfWeek = day - sunday;
     const shownDate = dateHeading.format(new Date(date));
-    const link = linksBackTo && { returnView: linksBackTo, date };
+    const link = { date, returnView: linksBackTo };
     const dayView = escapeHtml(calendarViewUrl({ kind: "day", date }));
     const moreEntry = (hooks: string, count: number, name: string) => linksBackTo
       ? `<li class="more"${hooks}><a href="${dayView}" aria-label="${count} more ${name}, ${shownDate}">${count} more</a></li>`
