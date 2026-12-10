@@ -6,7 +6,7 @@ import { lesson as lessonId, lessonDates, linksOf, recital, seriesHousehold } fr
 
 /** The dates of an agenda's sections, in the order of the page. */
 function sectionDates(page: string) {
-  return Array.from(page.matchAll(/<h2><time datetime="([^"]+)"/g), ([, date]) => date);
+  return Array.from(page.matchAll(/<h2>(?:<a [^>]*>)?<time datetime="([^"]+)"/g), ([, date]) => date);
 }
 
 test("an agenda with a date is headed by its 28 dates and has a section for exactly each date in them with an occurrence, in order", async (t) => {
@@ -40,7 +40,7 @@ type Entry = { title: string | undefined; repeats: boolean; timing: string | und
 
 function entriesByDate(page: string): Record<string, Entry[]> {
   return Object.fromEntries(page.split("<li><h2>").slice(1).map((section) => {
-    const date = section.match(/^<time datetime="([^"]+)"/)?.[1];
+    const date = section.match(/^(?:<a [^>]*>)?<time datetime="([^"]+)"/)?.[1];
     const list = section.match(/<ul class="events">([\s\S]*?)<\/ul>/)?.[1] ?? "";
     return [date, list.split("<li>").slice(1).map((card) => ({
       title: card.match(/<span class="event-title">([^<]+)/)?.[1],
@@ -129,7 +129,7 @@ test("today's section is there, marked as the current date, and says nothing is 
 
   const withToday = await (await send("/wall/calendar?view=agenda&date=2026-12-20", wall)).text();
   assert.deepEqual(sectionDates(withToday), ["2027-01-04"]);
-  assert.match(withToday, /<h2><time datetime="2027-01-04" aria-current="date">Monday, January 4<\/time><\/h2>\s*<p class="nothing-scheduled">Nothing scheduled today\.<\/p>/);
+  assert.match(withToday, /<h2><a href="\/wall\/calendar\?view=day&amp;date=2027-01-04" aria-label="Monday, January 4, 2027"><time datetime="2027-01-04" aria-current="date">Monday, January 4<\/time><\/a><\/h2>\s*<p class="nothing-scheduled">Nothing scheduled today\.<\/p>/);
   assert.match(withToday, /<p class="empty">No events in these four weeks\.<\/p>/);
 
   const withoutToday = await (await send("/wall/calendar?view=agenda&date=2027-06-01", wall)).text();

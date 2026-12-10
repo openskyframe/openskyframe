@@ -17,6 +17,15 @@ const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "
 const longestBlock = 24 * 60 * 60 * 1000;
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
+/**
+ * A link to the day view of a date around what shows the date in another view, named by the date in full with its
+ * year, as the day view is headed: "Tuesday, June 8, 2027". The year keeps the name apart from the clock widget's,
+ * which shows today's date without it and leads elsewhere.
+ */
+export function dayViewLink(date: string, shown: string) {
+  return `<a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${dayHeading.format(new Date(date))}">${shown}</a>`;
+}
+
 /** The markup hooks that place a block, or a "N more" entry, on the timed region's grid. */
 export function placed({ start, end }: Extent, column: number, columns: number) {
   return ` ${wallHooks.startStep}="${start}" ${wallHooks.endStep}="${end}" ${wallHooks.column}="${column}" ${wallHooks.columns}="${columns}"`;

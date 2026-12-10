@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import type { CalendarViewAddress } from "./browser/wall-addresses.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
+import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
 import { householdPeriod, occurrencesIn, type Period } from "./event-timing.ts";
 import type { WallCalendar } from "./native-calendar.ts";
@@ -29,7 +30,7 @@ export function monthPeriod(month: string, householdTimezone: string) {
 /**
  * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
  * household date the request read when it chose the month, so that the month, the date marked as today and the
- * revision all come from one reading of the clock.
+ * revision all come from one reading of the clock. With `linksBackTo` each date's number links to its day view.
  */
 export function wallMonth(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const timezone = period.householdTimezone;
@@ -49,7 +50,8 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       const current = isoDate === today ? ' aria-current="date"' : "";
       const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
         .map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo }));
-      return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
+      const dayNumber = `<time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>`;
+      return `<td>${linksBackTo ? dayViewLink(isoDate, dayNumber) : dayNumber}
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
     return `<tr>${days.join("")}</tr>`;

@@ -5,6 +5,7 @@ import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import type { CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { dateRangeText } from "./calendar-date.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
+import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
 import { householdPeriod, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
 import type { WallCalendar } from "./native-calendar.ts";
@@ -26,7 +27,8 @@ function agendaPeriod({ date }: CalendarViewAddress, householdTimezone: string) 
 
 /**
  * The agenda of a calendar that was read for the agenda's view period: a section for each date in it with an
- * occurrence, and for today when the period contains it. Today is the household date the request read.
+ * occurrence, and for today when the period contains it. Today is the household date the request read. With
+ * `linksBackTo` the occurrences link to their details and each date's heading to its day view.
  */
 export function wallAgenda(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const occurrences = occurrencesIn(calendar.events, period);
@@ -38,7 +40,8 @@ export function wallAgenda(period: Period, today: string, calendar: WallCalendar
     if (!listed.length && !isToday) continue;
     const cards = listed.map((occurrence) =>
       eventCard(occurrence, { date, returnView: linksBackTo }, { allDayDates: true }));
-    sections.push(`<li><h2><time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateHeading.format(new Date(date))}</time></h2>
+    const shown = `<time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateHeading.format(new Date(date))}</time>`;
+    sections.push(`<li><h2>${linksBackTo ? dayViewLink(date, shown) : shown}</h2>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : '<p class="nothing-scheduled">Nothing scheduled today.</p>'}</li>`);
   }
   const heading = dateRangeText(period.firstDate, period.lastDate);

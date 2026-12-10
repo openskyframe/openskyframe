@@ -13,7 +13,7 @@ function calendar(...events: WallCalendarEvent[]): WallCalendar {
 
 /** The titles of the cards in each day's cell that has any, by date. */
 function cardsByDate(calendarHtml: string) {
-  const cells = calendarHtml.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
+  const cells = calendarHtml.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) =>
     [date, Array.from(cards.matchAll(/<span class="event-title">([^<]+)<\/span>/g), ([, title]) => title)]));
 }
