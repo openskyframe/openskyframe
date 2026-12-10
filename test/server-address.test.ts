@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rememberServerAddress } from "../src/browser/server-address.ts";
+import { wallHandoverUrl } from "../src/browser/wall-addresses.ts";
+import { connectHandedOverAddress, rememberServerAddress } from "../src/browser/server-address.ts";
 
 const address = "https://192.168.50.20:8443";
 
@@ -59,4 +60,45 @@ test("a wall display whose browser blocks storage opens the month view and the c
   rememberServerAddress({ origin: address, showsMonthView: false, addressField, storage });
 
   assert.equal(addressField.value, "");
+});
+
+/** The connect page as the wall page's script sees it, opened at an address whose fragment is `fragment`. */
+function connectPage(fragment: string, { origin = address, hasAddressField = true } = {}) {
+  const addressField = hasAddressField ? { value: "" } : null;
+  const submitted: string[] = [];
+  connectHandedOverAddress({ origin, fragment, addressField, submit: () => submitted.push(addressField?.value ?? "") });
+  return { addressField, submitted };
+}
+
+test("the connect page opened with the server address the packaged client's setup screen handed over connects with it at once", () => {
+  const { hash } = new URL(wallHandoverUrl(address));
+
+  const { addressField, submitted } = connectPage(hash);
+
+  assert.equal(addressField?.value, address);
+  assert.deepEqual(submitted, [address]);
+});
+
+test("the connect page opened by itself waits for the server address to be entered", () => {
+  for (const fragment of ["", "#", "#month=2027-06"]) {
+    const { addressField, submitted } = connectPage(fragment);
+
+    assert.equal(addressField?.value, "", fragment);
+    assert.deepEqual(submitted, [], fragment);
+  }
+});
+
+test("the connect page does not connect with a handed-over address that is not the address it was opened from", () => {
+  for (const other of ["https://192.168.50.21:8443", address + "/", address + "/wall", "http://192.168.50.20:8443", ""]) {
+    const { addressField, submitted } = connectPage("#" + new URLSearchParams({ connect: other }));
+
+    assert.equal(addressField?.value, "", other);
+    assert.deepEqual(submitted, [], other);
+  }
+});
+
+test("a wall page without the connect form ignores a handed-over address", () => {
+  const { submitted } = connectPage(new URL(wallHandoverUrl(address)).hash, { hasAddressField: false });
+
+  assert.deepEqual(submitted, []);
 });

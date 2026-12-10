@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { clientPages, clientPort } from "../../src/client/setup-screen.ts";
-import { launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator } from "../browser/support.ts";
+import { approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator } from "../browser/support.ts";
 
 const run = promisify(execFile);
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
@@ -172,7 +172,11 @@ try {
   await admin.goto(origin + "/admin");
   await signInTestAdministrator(admin);
   kiosk = await attachKiosk(directory);
-  await pairWall(admin, await kiosk.newPage(), origin);
+  // The kiosk's client start page opens the saved server's wall page with the address handed over, so the wall page
+  // shows the pairing code without the address being entered on it (#305).
+  const kioskWall = await kiosk.newPage();
+  await kioskWall.goto(`http://127.0.0.1:${clientPort}${clientPages.start}`);
+  await approveShownPairingCode(admin, kioskWall);
   await admin.goto(origin + "/admin");
   const otherBrowser = await launchTrustedFirefox(join(directory, "other-wall-display"), certificateAuthority);
   contexts.push(otherBrowser);

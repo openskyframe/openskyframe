@@ -73,7 +73,15 @@ export async function pairWall(admin: Page, wall: Page, origin: string) {
 export async function connectAndApproveWall(admin: Page, wall: Page, origin: string) {
   await wall.getByLabel("Server URL").fill(origin);
   await wall.getByRole("button", { name: "Connect display" }).click();
-  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  await approveShownPairingCode(admin, wall);
+}
+
+/**
+ * Once the wall display shows its pairing code, or is about to, with no address entered on the wall page: approves
+ * the code in administration and waits for the calendar.
+ */
+export async function approveShownPairingCode(admin: Page, wall: Page, { timeout }: { timeout?: number } = {}) {
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor({ timeout });
   const code = (await wall.locator("code").innerText()).trim();
   await admin.getByLabel("Pairing code").fill(code);
   await admin.getByRole("button", { name: "Approve display" }).click();

@@ -7,6 +7,17 @@ export const wallRootPath = "/wall";
 /** Where a wall display starts: the calendar when it is paired, the connect or pairing code page when it is not. */
 export const wallPairingPath = wallRootPath;
 export const wallConnectPath = wallRootPath + "/connect";
+
+/**
+ * The fragment parameter by which the packaged client's setup screen hands the server address it tested and saved to
+ * the wall page, whose connect page then connects with it at once (ADR-0011). The fragment is never sent to the server.
+ */
+export const connectHandoverParameter = "connect";
+
+/** The wall page of the server at `origin`, opened with `origin` handed over to its connect page. */
+export function wallHandoverUrl(origin: string) {
+  return origin + wallPairingPath + "#" + new URLSearchParams({ [connectHandoverParameter]: origin });
+}
 /** Answers whether this wall display is paired, waiting for approval, or neither. */
 export const wallPairingStatusPath = wallRootPath + "/pairing-status";
 export const wallCalendarPath = wallRootPath + "/calendar";

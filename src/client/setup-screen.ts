@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { adminPage, errorMessage, escapeHtml } from "../admin-view.ts";
-import { wallPairingPath } from "../browser/wall-addresses.ts";
+import { wallHandoverUrl } from "../browser/wall-addresses.ts";
 import { stylesheet, stylesheetPath } from "../stylesheet.ts";
 import {
   defaultIdleMinutes, longestIdleMinutes, readClientConfiguration, readIdleMinutes, saveClientConfiguration, savedCertificateAuthority,
@@ -55,7 +55,9 @@ function setupPage({ address = "", error = "", needsCertificateAuthority = false
 }
 
 function savedPage(origin: string) {
-  const wall = escapeHtml(origin + wallPairingPath);
+  // The wall page is handed the address the household has just tested and saved here, so that its connect page does
+  // not ask for it again (#305).
+  const wall = escapeHtml(wallHandoverUrl(origin));
   return adminPage("Server address saved", `
     <p>This wall display now opens ${escapeHtml(origin)}. The wall page shows the pairing code to approve in administration.</p>
     <p class="actions"><a href="${wall}">Open the wall display</a></p>`)
@@ -169,7 +171,7 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
     const savedConfiguration = readClientConfiguration(configuration);
     const saved = savedConfiguration?.serverAddress;
     if (request.method === "GET" && url.pathname === clientPages.start && saved) {
-      response.writeHead(303, { ...headers, Location: saved + wallPairingPath });
+      response.writeHead(303, { ...headers, Location: wallHandoverUrl(saved) });
       response.end();
       return;
     }

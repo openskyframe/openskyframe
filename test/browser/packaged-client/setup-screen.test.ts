@@ -11,7 +11,9 @@ import { readClientConfiguration } from "../../../src/client/client-configuratio
 import { prepareClientProfile } from "../../../src/client/client-profile.ts";
 import { startSetupScreen } from "../../../src/client/setup-screen.ts";
 import { startAdministrationServer } from "../../../src/server.ts";
-import { connectAndApproveWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testAdministratorPassword, testCertificates } from "../support.ts";
+import {
+  approveShownPairingCode, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testAdministratorPassword, testCertificates,
+} from "../support.ts";
 
 /**
  * A server with a claimed household and a signed-in administrator in a Firefox of its own; and the packaged client's
@@ -59,27 +61,52 @@ async function administrator(t: TestContext, directory: string, caPath: string, 
   return admin;
 }
 
-/** The pairing code the wall's own page shows, once the wall display has asked the server for one. */
-async function pairingCodeShown(wall: Page, origin: string) {
-  await wall.getByRole("heading", { name: "Connect this wall display", exact: true }).waitFor();
-  assert.equal(new URL(wall.url()).origin, origin);
-  await wall.getByLabel("Server URL").fill(origin);
-  await wall.getByRole("button", { name: "Connect display" }).click();
-  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
-  return (await wall.locator("code").innerText()).trim();
+/**
+ * Records every connect request the wall display's page sends, so that a test can tell the address was never entered
+ * on the wall page by hand and see whether the page sent one by itself.
+ */
+function connectRequestsOf(wall: Page) {
+  const sent: { serverUrl: string | null }[] = [];
+  wall.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/wall/connect") {
+      sent.push({ serverUrl: new URLSearchParams(request.postData() ?? "").get("serverUrl") });
+    }
+  });
+  return sent;
 }
 
 test("the setup screen saves a reachable address whose certificate verifies against the certificate authority given, and hands over to the wall page, which shows the pairing code", { timeout: 60_000 }, async (t) => {
   const { server, certificates, configuration, wall, directory } = await clientBeforeSetup(t);
   const admin = await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const connectRequests = connectRequestsOf(wall);
   await testAndSave(wall, server.origin, certificates.caPath);
-  await wall.getByRole("heading", { name: "Connect this wall display", exact: true }).waitFor();
+  // The wall page shows the pairing code, and nobody entered the server address on it: its connect page sent the
+  // address the setup screen saved, once, by itself.
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  assert.equal(new URL(wall.url()).origin, server.origin);
   assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin, idleMinutes: 10 });
-  const code = await pairingCodeShown(wall, server.origin);
+  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }]);
   // The code shown is the one administration approves.
-  await admin.getByLabel("Pairing code").fill(code);
-  await admin.getByRole("button", { name: "Approve display" }).click();
-  await admin.getByRole("status").filter({ hasText: "Wall display approved" }).waitFor();
+  await approveShownPairingCode(admin, wall);
+});
+
+test("a browser that opens the wall page by itself, with no address saved by a packaged client, is still asked for the server address", { timeout: 60_000 }, async (t) => {
+  const { server, certificates, directory } = await clientBeforeSetup(t);
+  await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const context = await launchTrustedFirefox(join(directory, "browser"), certificates.caPath);
+  t.after(() => context.close());
+  // Opened by itself, and opened by a link that hands over an address other than the server's own, each in a new tab.
+  for (const opened of ["/wall", "/wall#" + new URLSearchParams({ connect: "https://192.0.2.1:8443" })]) {
+    const browser = await context.newPage();
+    const connectRequests = connectRequestsOf(browser);
+    await browser.goto(server.origin + opened, { waitUntil: "load" });
+    await browser.getByRole("heading", { name: "Connect this wall display", exact: true }).waitFor();
+    // Long enough for a page that submitted the form by itself to have sent the request.
+    await browser.waitForTimeout(500);
+    assert.equal(await browser.getByLabel("Server URL").inputValue(), "", opened);
+    assert.equal(await browser.getByRole("heading", { name: "Connect this wall display", exact: true }).count(), 1, opened);
+    assert.deepEqual(connectRequests, [], opened);
+  }
 });
 
 test("the setup screen says that an address cannot be reached, and saves nothing", { timeout: 60_000 }, async (t) => {
@@ -112,9 +139,9 @@ test("the setup screen says that a certificate cannot be verified and offers the
 
   await importField.setInputFiles(certificates.caPath);
   await wall.getByRole("button", { name: "Test and save" }).click();
-  await wall.getByRole("heading", { name: "Connect this wall display", exact: true }).waitFor();
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
   assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin, idleMinutes: 10 });
-  await connectAndApproveWall(admin, wall, server.origin);
+  await approveShownPairingCode(admin, wall);
 });
 
 test("the client's profile does not offer to save the administrator password entered for a series change", { timeout: 120_000 }, async (t) => {

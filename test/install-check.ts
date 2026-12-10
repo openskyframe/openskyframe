@@ -22,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { firefox, type BrowserContext, type Page } from "playwright-core";
 import {
-  connectAndApproveWall, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
+  approveShownPairingCode, launchTrustedFirefox, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword,
 } from "./browser/support.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
 
@@ -270,12 +270,11 @@ export async function runInstallCheck({
     await step(connect, async () => {
       if (!wallDisplay.packagedClient) return pairWall(admin, wall, origin);
       // The packaged client's setup screen: the address and the certificate authority file, tested and saved, and
-      // then the wall page.
+      // then the wall page, which shows the pairing code without asking for the address again (#305).
       await wall.getByLabel("Server address").fill(origin);
       await wall.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
       await wall.getByRole("button", { name: "Test and save" }).click();
-      await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor({ timeout: shownWithin });
-      await connectAndApproveWall(admin, wall, origin);
+      await approveShownPairingCode(admin, wall, { timeout: shownWithin });
     });
     passed(connect);
 
