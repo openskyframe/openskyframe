@@ -76,8 +76,9 @@ import {
 import { choresPaths, draftOf, isCompletionState, type ChoreDraft } from "./chores.ts";
 import {
   alreadyArchivedMessage, archivedChoreMessage, changedChoreMessage, choreArchiveField, choreArchivePage, choreDefinitionFields,
-  choreDefinitionsPage, choreEditPage, choreNotArchivablePage, choreRefusalMessage, choreRevisionField, choresDestination, choresPage,
-  missingOccurrenceMessage,
+  choreDefinitionsPage, choreEditPage, choreHistoryAddress, choreHistoryPage, choreNotArchivablePage, choreRefusalMessage, choreRevisionField,
+  choreSkipFields, choresDestination, choresPage, missingOccurrenceMessage, notOverdueMessage, notSkippedMessage, overdueChoresPage,
+  skippedOccurrenceMessage,
 } from "./chores-view.ts";
 import type { SharedList } from "./shared-lists.ts";
 import type { WallFrame } from "./wall-frame.ts";
@@ -1344,7 +1345,8 @@ export function openAdministration({
    * The chores page and the completion and undo of a chore occurrence, for a household that is claimed and a wall
    * display that was paired when the request arrived. The clock is read once, for the household date and the
    * completion time. A post is answered in this order: writes are paused (503), the display is not paired, the
-   * occurrence is not one the page shows (404, with the page as it stands); otherwise it redirects to the page.
+   * occurrence is not one the page shows (404, with the page as it stands), it is skipped (409, with the page as it
+   * stands); otherwise it redirects to the page.
    */
   async function manageChores(request: Request, url: URL, display: string, timezone: string) {
     const instant = now();
@@ -1367,6 +1369,7 @@ export function openAdministration({
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
       case "not-shown": return page(404, missingOccurrenceMessage);
+      case "skipped": return page(409, skippedOccurrenceMessage);
       case "changed":
       case "unchanged": return redirect(wallChoresPath);
     }
@@ -1539,8 +1542,54 @@ export function openAdministration({
   }
 
   /**
-   * The chores page of administration, the post that adds a chore definition, the form that edits one, and the
-   * confirmation that archives one.
+   * The overdue occurrences, and the posts that skip one, skip all of one chore's, and undo a skip. A post is answered
+   * in this order: writes are paused (503, with the page it came from), the occurrence or chore cannot be skipped or
+   * unskipped (404, with that page as it stands and a message); otherwise it redirects to the page it came from, which
+   * for an undo is history for the occurrence's month, narrowed as it was. A skip records the instant of the request.
+   */
+  async function skipChores(request: Request, url: URL, today: string, timezone: string) {
+    const overduePage = (status: number, error?: string) => html(overdueChoresPage(store.chores.overdue(today), { error }), status);
+    if (url.pathname === choresPaths.overdue) return request.method === "GET" ? overduePage(200) : html(adminPage("Not found", ""), 404);
+    if (request.method !== "POST") return redirect(choresPaths.overdue);
+    const form = new URLSearchParams(await request.text());
+    const chore = form.get(choreSkipFields.chore) ?? "";
+    const date = form.get(choreSkipFields.date) ?? "";
+    if (url.pathname === choresPaths.unskip) {
+      const narrowedTo = form.get(choreSkipFields.narrowedTo) || undefined;
+      const month = isCalendarDate(date) ? date.slice(0, 7) : today.slice(0, 7);
+      const historyPage = (error: string) => choreHistoryPage(
+        store.chores.history(month, { definition: narrowedTo }, today), store.chores.definitions(today), { month, narrowedTo, today, timezone, error },
+      );
+      const paused = refusedWhilePaused({ page: historyPage });
+      if (paused) return paused;
+      if (store.chores.unskip(chore, date, today).status === "not-skipped") return html(historyPage(notSkippedMessage), 404);
+      return redirect(choreHistoryAddress(month, narrowedTo));
+    }
+    const paused = refusedWhilePaused({ page: (error) => overdueChoresPage(store.chores.overdue(today), { error }) });
+    if (paused) return paused;
+    const instant = now();
+    if (url.pathname === choresPaths.skipAll) {
+      if (store.chores.skipAll(chore, today, instant).status === "missing") return html(choreNotArchivablePage(), 404);
+      return redirect(choresPaths.overdue);
+    }
+    if (store.chores.skip(chore, date, today, instant).status === "not-overdue") return overduePage(404, notOverdueMessage);
+    return redirect(choresPaths.overdue);
+  }
+
+  /**
+   * Chore history for the month asked for, or the current one when none or no month is asked for, narrowed to the
+   * chore asked for when one is.
+   */
+  function showChoreHistory(url: URL, today: string, timezone: string) {
+    const month = calendarMonth(url.searchParams.get(choreSkipFields.month), today);
+    const narrowedTo = url.searchParams.get(choreSkipFields.chore) || undefined;
+    const occurrences = store.chores.history(month, { definition: narrowedTo }, today);
+    return html(choreHistoryPage(occurrences, store.chores.definitions(today), { month, narrowedTo, today, timezone }));
+  }
+
+  /**
+   * The chores page of administration, the post that adds a chore definition, the form that edits one, the
+   * confirmation that archives one, the overdue occurrences with skipping, and chore history.
    * Every request needs the administrator session and is refused without one as the profiles pages are.
    */
   async function manageChoreDefinitions(request: Request, url: URL) {
@@ -1549,6 +1598,12 @@ export function openAdministration({
     const today = calendarDateFormat(household.timezone).format(now());
     if (url.pathname === choresPaths.archive) return archiveChore(request, url, today);
     if (url.pathname === choresPaths.edit) return editChore(request, url, today);
+    if (url.pathname === choresPaths.history) {
+      return request.method === "GET" ? showChoreHistory(url, today, household.timezone) : html(adminPage("Not found", ""), 404);
+    }
+    if (([choresPaths.overdue, choresPaths.skip, choresPaths.skipAll, choresPaths.unskip] as string[]).includes(url.pathname)) {
+      return skipChores(request, url, today, household.timezone);
+    }
     if (request.method === "GET") return showChoreDefinitions(today);
     const form = new URLSearchParams(await request.text());
     const draft = choreDraftFrom(form);

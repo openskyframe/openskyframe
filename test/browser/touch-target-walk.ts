@@ -781,6 +781,32 @@ const entries: Entry[] = [
     await wall.getByRole("button", { name: /^Undo Water the plants, Household, due / }).waitFor();
     return wall;
   } },
+  // Administration's overdue chores, with the other overdue occurrence, then with it skipped; the wall's page, where
+  // it is shown skipped with no control; and chore history, where its skip can be undone.
+  { screen: "overdue chores", async arrive({ admin, origin }) {
+    await admin.goto(origin + "/admin/chores/overdue");
+    await admin.getByRole("heading", { name: "Overdue chores", exact: true, level: 1 }).waitFor();
+    await admin.getByRole("button", { name: /^Skip Water the plants, Household, due / }).waitFor();
+    return admin;
+  } },
+  { screen: "overdue chores with none", async arrive({ admin }) {
+    await admin.getByRole("button", { name: /^Skip Water the plants, Household, due / }).click();
+    await admin.getByText("No chore occurrence is overdue.").waitFor();
+    return admin;
+  } },
+  { screen: "chores page with a skipped occurrence", async arrive({ wall }) {
+    await wall.reload();
+    await wall.locator("p.chore-state").filter({ hasText: /^Skipped$/ }).waitFor();
+    // Today's Complete and the completed overdue occurrence's Undo, and none for the skipped one.
+    assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 2);
+    return wall;
+  } },
+  { screen: "chore history", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Chore history" }).click();
+    await admin.getByRole("heading", { name: "Chore history", exact: true, level: 1 }).waitFor();
+    await admin.getByRole("button", { name: /^Undo the skip of Water the plants, Household, due / }).waitFor();
+    return admin;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", async arrive({ wall, display }) {

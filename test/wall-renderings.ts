@@ -214,6 +214,9 @@ export async function wallRenderings() {
     assert.equal((await send("/wall/chores", wall)).status, 200);
     assert.equal((await post("/wall/chores/completion", { chore: sweptKitchen, date: "2027-06-08", state: "completed" }, wall)).status, 303);
     await page("chores-due-and-overdue", send("/wall/chores", wall));
+    // Then with the overdue occurrence of Water the plants on June 8 skipped by the administrator.
+    assert.equal((await post("/admin/chores/skip", { chore: wateredPlants, date: "2027-06-08" }, admin)).status, 303);
+    await page("chores-skipped", send("/wall/chores", wall));
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

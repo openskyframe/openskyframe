@@ -422,6 +422,15 @@ function choreArchival(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 16: skipped chore occurrences. Each chore occurrence holds the instant the administrator skipped it,
+ * or nothing while it is not skipped; a skipped occurrence was open and is never completed as well. A household from
+ * before has no skipped occurrence.
+ */
+function skippedChoreOccurrences(database: DatabaseSync) {
+  database.exec("ALTER TABLE chore_occurrences ADD COLUMN skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL);");
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -442,6 +451,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 13, name: "chores", change: chores },
   { number: 14, name: "chore schedules", change: choreSchedules },
   { number: 15, name: "chore archival", change: choreArchival },
+  { number: 16, name: "skipped chore occurrences", change: skippedChoreOccurrences },
 ];
 
 /**

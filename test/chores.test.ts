@@ -53,24 +53,25 @@ async function choresHousehold(t: TestContext, { now = thursdayNoon } = {}) {
   assert.ok(code);
   assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
 
+  /** Signs the administrator in again, as after the session ran out, and gives the new session. */
+  async function signIn() {
+    const session = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
+    assert.ok(session);
+    return session;
+  }
+
   /**
    * Adds a chore definition as the administrator, scheduled every day unless a schedule is given, and gives its
-   * identity.
+   * identity. The administrator signs in again for it when the clock has moved on since the household was claimed.
    */
   async function create(title: string, notes = "", schedule: [string, string][] = [["schedule", "daily"]]) {
-    const created = await post(definitionsPage, [["title", title], ["notes", notes], ...schedule], admin);
+    const created = await post(definitionsPage, [["title", title], ["notes", notes], ...schedule], clock.now === now ? admin : await signIn());
     assert.equal(created.status, 303, title);
     return withDatabase(directory, (database) => String(database.prepare("SELECT id FROM chore_definitions WHERE title = ?").get(title.trim())?.id));
   }
 
   return {
-    directory, admin, wall, clock, send, post, create,
-    /** Signs the administrator in again, as after the session ran out, and gives the new session. */
-    async signIn() {
-      const session = (await post("/sign-in", { password })).headers.get("set-cookie")?.split(";")[0];
-      assert.ok(session);
-      return session;
-    },
+    directory, admin, wall, clock, send, post, create, signIn,
     page: async (path = chores) => (await send(path, wall)).text(),
     complete: (chore: string, date: string, state = "completed") => post(completion, { chore, date, state }, wall),
     restart() {
@@ -1136,6 +1137,390 @@ test("no edit page has a style element or a style attribute, and each is served 
   }
 });
 
+const overduePage = "/admin/chores/overdue";
+const skipPage = "/admin/chores/skip";
+const skipAllPage = "/admin/chores/skip-all";
+const unskipPage = "/admin/chores/unskip";
+const historyPage = "/admin/chores/history";
+
+function hiddenFields(form: string) {
+  return Object.fromEntries(Array.from(form.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, name, value]) => [name, value]));
+}
+
+/**
+ * The overdue list of administration as it is read: for each chore, its title and its skip-all control, then each
+ * open overdue occurrence of it with its due date, its assignee, and its skip control's name and fields.
+ */
+function overdueShown(page: string) {
+  return Array.from(page.matchAll(/<section class="overdue-chore" aria-labelledby="overdue-chore-\d+">([\s\S]*?)<\/section>/g), ([, section]) => ({
+    chore: section.match(/<h2 id="overdue-chore-\d+">([^<]*)<\/h2>/)?.[1],
+    skipAll: section.match(new RegExp(`<form method="post" action="${skipAllPage}">[\\s\\S]*?<button type="submit">([^<]*)</button>`))?.[1],
+    occurrences: Array.from(section.matchAll(/<li>([\s\S]*?)<\/li>/g), ([, item]) => ({
+      due: item.match(/<span class="chore-due">([\s\S]*?)<\/span>/)?.[1].replace(/<[^>]+>/g, ""),
+      assignee: item.match(/<span class="chore-assignment">([^<]*)<\/span>/)?.[1],
+      control: item.match(/<button type="submit" aria-label="([^"]+)">Skip<\/button>/)?.[1],
+      fields: hiddenFields(item),
+    })),
+  }));
+}
+
+/**
+ * Chore history as it is read: the month it shows, each entry with its due date, its chore, its assignee, its state in
+ * words and, for a skipped one, its undo control, the links to the months either side, and the chore it is narrowed to.
+ */
+function historyShown(page: string) {
+  const list = page.match(/<ul class="chore-history" aria-labelledby="chore-history-month">([\s\S]*?)<\/ul>/)?.[1] ?? "";
+  return {
+    month: page.match(/<h2 id="chore-history-month">([^<]*)<\/h2>/)?.[1],
+    entries: Array.from(list.matchAll(/<li class="[a-z]+">([\s\S]*?)<\/li>/g), ([, item]) => {
+      const undo = item.match(/<button type="submit" aria-label="([^"]+)">Undo skip<\/button>/)?.[1];
+      return {
+        date: item.match(/<span class="chore-due"><time datetime="([^"]+)">/)?.[1],
+        title: item.match(/<span class="chore-title">([^<]*)<\/span>/)?.[1],
+        assignee: item.match(/<span class="chore-assignment">([^<]*)<\/span>/)?.[1],
+        status: item.match(/<span class="chore-status">([\s\S]*?)<\/span>/)?.[1].replace(/<[^>]+>/g, ""),
+        ...(undo ? { undo, fields: hiddenFields(item) } : {}),
+      };
+    }),
+    text: list.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
+    steps: Object.fromEntries(Array.from(page.matchAll(/<a href="([^"]+)">(Previous month|Next month)<\/a>/g), ([, href, label]) => [label, href.replaceAll("&amp;", "&")])),
+    narrowedTo: page.match(/<option value="([^"]*)" selected>/)?.[1],
+    empty: page.match(/<p>(No chore occurrence was due in [^<]*)<\/p>/)?.[1],
+    error: errorOf(page),
+  };
+}
+
+/** Each stored occurrence's chore title, due date, completion instant and skipping instant, by date then title. */
+function occurrenceStates(directory: string) {
+  return withDatabase(directory, (database) => database.prepare(`
+    SELECT title, due_date, completed_at, skipped_at FROM chore_occurrences JOIN chore_definitions ON id = definition_id ORDER BY due_date, title
+  `).all().map(({ title, due_date, completed_at, skipped_at }) => [title, due_date, completed_at, skipped_at]));
+}
+
+test("the overdue list of administration shows each open overdue occurrence under its chore, with its assignee, its due date and a skip control named after the chore and the due date, and neither today's occurrence nor a completed one", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += day;
+  const plants = await home.create("Water the plants");
+  // Sunday, June 13: Feed the cat is overdue on June 10, 11 and 12, of which June 11 is completed, and Water the plants on June 11 and 12.
+  home.clock.now += 2 * day;
+  assert.equal((await home.complete(cat, "2027-06-11")).status, 303);
+
+  const response = await home.send(overduePage, await home.signIn());
+
+  assert.equal(response.status, 200);
+  const occurrence = (title: string, chore: string, date: string, due: string) => ({
+    due: `Due ${due}`, assignee: "Household", control: `Skip ${title}, Household, due ${due}`, fields: { chore, date },
+  });
+  assert.deepEqual(overdueShown(await response.text()), [{
+    chore: "Feed the cat", skipAll: "Skip all 2 overdue occurrences of Feed the cat", occurrences: [
+      occurrence("Feed the cat", cat, "2027-06-10", "Thursday, June 10, 2027"), occurrence("Feed the cat", cat, "2027-06-12", "Saturday, June 12, 2027"),
+    ],
+  }, {
+    chore: "Water the plants", skipAll: "Skip all 2 overdue occurrences of Water the plants", occurrences: [
+      occurrence("Water the plants", plants, "2027-06-11", "Friday, June 11, 2027"), occurrence("Water the plants", plants, "2027-06-12", "Saturday, June 12, 2027"),
+    ],
+  }]);
+  assert.match(await (await home.send(definitionsPage, await home.signIn())).text(),
+    /<p class="actions"><a href="\/admin\/chores\/overdue">Overdue chores<\/a> <a href="\/admin\/chores\/history">Chore history<\/a><\/p>/);
+});
+
+test("with no overdue occurrence, the overdue list says so", async (t) => {
+  const home = await choresHousehold(t);
+  await home.create("Feed the cat");
+
+  const page = await (await home.send(overduePage, await home.signIn())).text();
+
+  assert.deepEqual(overdueShown(page), []);
+  assert.match(page, /<p>No chore occurrence is overdue\.<\/p>/);
+});
+
+test("skipping an overdue occurrence stores it as skipped; the chores page read on that date shows it marked skipped in words with no completion control, and the page read on the next date does not show it", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += 2 * day;
+
+  const skipped = await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn());
+
+  assert.equal(skipped.status, 303);
+  assert.equal(skipped.headers.get("location"), overduePage);
+  assert.deepEqual(occurrenceStates(home.directory), [
+    ["Feed the cat", "2027-06-10", null, thursdayNoon + 2 * day], ["Feed the cat", "2027-06-11", null, null], ["Feed the cat", "2027-06-12", null, null],
+  ]);
+  const shown = choresShown(await home.page());
+  assert.deepEqual(shown.overdue, [{
+    title: "Feed the cat", assignee: "Household", due: "Due Thursday, June 10, 2027", state: "Skipped", control: "", fields: {},
+  }, {
+    title: "Feed the cat", assignee: "Household", due: "Due Friday, June 11, 2027", state: "Overdue",
+    control: "Complete Feed the cat, Household, due Friday, June 11, 2027", fields: { chore: cat, date: "2027-06-11", state: "completed" },
+  }]);
+  assert.deepEqual(overdueShown(await (await home.send(overduePage, await home.signIn())).text())[0].occurrences.map(({ fields }) => fields.date), ["2027-06-11"]);
+  // A second skip of it changes nothing.
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+  assert.equal(occurrenceStates(home.directory)[0][3], thursdayNoon + 2 * day);
+
+  // Sunday, June 13, at 1 AM.
+  home.clock.now += 13 * hour;
+  const next = choresShown(await home.page());
+  assert.equal(next.heading, "Today, Sunday, June 13, 2027");
+  assert.deepEqual(next.overdue.map(({ due, state }) => [due, state]), [["Due Friday, June 11, 2027", "Overdue"], ["Due Saturday, June 12, 2027", "Overdue"]]);
+});
+
+test("a skip post for an occurrence due today, for a completed occurrence, for one that does not exist, or without an administrator session, stores nothing", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += 2 * day;
+  assert.equal((await home.complete(cat, "2027-06-11")).status, 303);
+  const before = occurrenceStates(home.directory);
+
+  for (const [date, why] of [["2027-06-12", "due today"], ["2027-06-11", "completed"], ["2027-06-09", "no occurrence"]]) {
+    const refused = await home.post(skipPage, { chore: cat, date }, await home.signIn());
+    const page = await refused.text();
+    assert.equal(refused.status, 404, why);
+    assert.equal(errorOf(page), "That chore occurrence is not overdue and open, so nothing was skipped.", why);
+    assert.deepEqual(overdueShown(page)[0].occurrences.map(({ fields }) => fields.date), ["2027-06-10"], why);
+  }
+  for (const cookie of ["", home.wall]) {
+    const refused = await home.post(skipPage, { chore: cat, date: "2027-06-10" }, cookie);
+    assert.equal(refused.status, 403);
+    assert.equal((await refused.text()).match(/<h1>([^<]*)<\/h1>/)?.[1], "Administrator access required");
+    assert.equal((await home.post(skipAllPage, { chore: cat }, cookie)).status, 403);
+  }
+  assert.deepEqual(occurrenceStates(home.directory), before);
+});
+
+test("skip-all for one chore skips every open overdue occurrence of that chore and leaves today's occurrence, completed occurrences and other chores' occurrences as they were", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  await home.create("Water the plants");
+  home.clock.now += 3 * day;
+  assert.equal((await home.complete(cat, "2027-06-11")).status, 303);
+
+  const skipped = await home.post(skipAllPage, { chore: cat }, await home.signIn());
+
+  assert.equal(skipped.status, 303);
+  assert.equal(skipped.headers.get("location"), overduePage);
+  const at = thursdayNoon + 3 * day;
+  assert.deepEqual(occurrenceStates(home.directory), [
+    ["Feed the cat", "2027-06-10", null, at], ["Water the plants", "2027-06-10", null, null],
+    ["Feed the cat", "2027-06-11", at, null], ["Water the plants", "2027-06-11", null, null],
+    ["Feed the cat", "2027-06-12", null, at], ["Water the plants", "2027-06-12", null, null],
+    ["Feed the cat", "2027-06-13", null, null], ["Water the plants", "2027-06-13", null, null],
+  ]);
+  assert.deepEqual(overdueShown(await (await home.send(overduePage, await home.signIn())).text()).map(({ chore }) => chore), ["Water the plants"]);
+  assert.equal((await home.post(skipAllPage, { chore: "missing" }, await home.signIn())).status, 404);
+});
+
+test("undoing a skip returns the occurrence to open, and the chores page shows it as overdue again with a completion control", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += 2 * day;
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+  const history = historyShown(await (await home.send(historyPage, await home.signIn())).text());
+  const entry = history.entries.find(({ date }) => date === "2027-06-10");
+  assert.equal(entry?.undo, "Undo the skip of Feed the cat, Household, due Thursday, June 10, 2027");
+
+  const undone = await home.post(unskipPage, entry?.fields ?? {}, await home.signIn());
+
+  assert.equal(undone.status, 303);
+  assert.equal(undone.headers.get("location"), `${historyPage}?month=2027-06`);
+  assert.deepEqual(occurrenceStates(home.directory)[0], ["Feed the cat", "2027-06-10", null, null]);
+  assert.deepEqual(choresShown(await home.page()).overdue[0], {
+    title: "Feed the cat", assignee: "Household", due: "Due Thursday, June 10, 2027", state: "Overdue",
+    control: "Complete Feed the cat, Household, due Thursday, June 10, 2027", fields: { chore: cat, date: "2027-06-10", state: "completed" },
+  });
+  // An undo for an occurrence that is not skipped, or without an administrator session, changes nothing.
+  assert.equal((await home.post(unskipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+  assert.equal((await home.complete(cat, "2027-06-11")).status, 303);
+  const refused = await home.post(unskipPage, { chore: cat, date: "2027-06-11" }, await home.signIn());
+  assert.equal(refused.status, 404);
+  assert.equal(historyShown(await refused.text()).error, "That chore occurrence is not skipped, so nothing was changed.");
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+  assert.equal((await home.post(unskipPage, { chore: cat, date: "2027-06-10" }, home.wall)).status, 403);
+  assert.equal(occurrenceStates(home.directory)[0][3], thursdayNoon + 2 * day);
+});
+
+test("a completion or undo post from a wall display for a skipped occurrence stores nothing and answers with the chores page as it stands", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += day;
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+  const before = occurrenceStates(home.directory);
+
+  for (const state of ["completed", "open"]) {
+    const refused = await home.complete(cat, "2027-06-10", state);
+    const shown = choresShown(await refused.text());
+    assert.equal(refused.status, 409, state);
+    assert.equal(shown.error, "That chore occurrence was skipped, so nothing was recorded.");
+    assert.deepEqual(shown.overdue.map(({ due, state, control }) => [due, state, control]), [["Due Thursday, June 10, 2027", "Skipped", ""]]);
+    assert.deepEqual(shown.occurrences.map(({ fields }) => fields.date), ["2027-06-11"]);
+  }
+  assert.deepEqual(occurrenceStates(home.directory), before);
+});
+
+test("history for a month lists each occurrence due in it, newest first, with its chore title, assignee and status: completed with the completion time in the household timezone, skipped, overdue or due", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  // Completed at 9 PM on June 10 in America/Chicago, which is already June 11 in UTC.
+  home.clock.now += 9 * hour;
+  assert.equal((await home.complete(cat, "2027-06-10")).status, 303);
+  home.clock.now += 15 * hour;
+  const plants = await home.create("Water the plants");
+  home.clock.now += 2 * day;
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-11" }, await home.signIn())).status, 303);
+  assert.equal((await home.complete(plants, "2027-06-13")).status, 303);
+
+  const response = await home.send(historyPage, await home.signIn());
+  const history = historyShown(await response.text());
+
+  assert.equal(response.status, 200);
+  assert.equal(history.month, "June 2027");
+  assert.deepEqual(history.entries.map(({ undo, fields, ...entry }) => entry), [
+    { date: "2027-06-13", title: "Feed the cat", assignee: "Household", status: "Due" },
+    { date: "2027-06-13", title: "Water the plants", assignee: "Household", status: "Completed Sunday, June 13, 2027 at 12:00 PM" },
+    { date: "2027-06-12", title: "Feed the cat", assignee: "Household", status: "Overdue" },
+    { date: "2027-06-12", title: "Water the plants", assignee: "Household", status: "Overdue" },
+    { date: "2027-06-11", title: "Feed the cat", assignee: "Household", status: "Skipped" },
+    { date: "2027-06-11", title: "Water the plants", assignee: "Household", status: "Overdue" },
+    { date: "2027-06-10", title: "Feed the cat", assignee: "Household", status: "Completed Thursday, June 10, 2027 at 9:00 PM" },
+  ]);
+  assert.deepEqual(historyShown(await (await home.send(`${historyPage}?month=2027-05`, await home.signIn())).text()), {
+    month: "May 2027", entries: [], text: "", steps: { "Previous month": `${historyPage}?month=2027-04`, "Next month": `${historyPage}?month=2027-06` },
+    narrowedTo: undefined, empty: "No chore occurrence was due in May 2027.", error: undefined,
+  });
+});
+
+test("in history, a skipped occurrence reads as skipped and a completed one as completed, in words, and one completed and then undone reads as overdue or due with no completion time", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += 3 * day;
+  for (const date of ["2027-06-12", "2027-06-13"]) {
+    assert.equal((await home.complete(cat, date)).status, 303);
+    assert.equal((await home.complete(cat, date, "open")).status, 303);
+  }
+  assert.equal((await home.complete(cat, "2027-06-11")).status, 303);
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+
+  const history = historyShown(await (await home.send(historyPage, await home.signIn())).text());
+
+  assert.deepEqual(history.entries.map(({ date, status }) => [date, status]), [
+    ["2027-06-13", "Due"], ["2027-06-12", "Overdue"], ["2027-06-11", "Completed Sunday, June 13, 2027 at 12:00 PM"], ["2027-06-10", "Skipped"],
+  ]);
+});
+
+test("history contains no statement of who completed or skipped an occurrence", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += day;
+  assert.equal((await home.complete(cat, "2027-06-11")).status, 303);
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+
+  const history = historyShown(await (await home.send(historyPage, await home.signIn())).text());
+
+  assert.equal(history.text,
+    "Friday, June 11, 2027 Feed the cat Household Completed Friday, June 11, 2027 at 12:00 PM Thursday, June 10, 2027 Feed the cat Household Skipped Undo skip");
+  assert.doesNotMatch(history.text, /\b(?:by|who|administrator|wall display|display|household member)\b/i);
+});
+
+test("history narrowed to one chore shows only its occurrences, and the links to the previous and next month keep the narrowing", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  await home.create("Water the plants");
+  // Thursday, July 1, 2027.
+  home.clock.now += 21 * day;
+
+  const response = await home.send(`${historyPage}?month=2027-06&chore=${cat}`, await home.signIn());
+  const history = historyShown(await response.text());
+
+  assert.equal(response.status, 200);
+  assert.equal(history.narrowedTo, cat);
+  assert.equal(history.entries.length, 21);
+  assert.deepEqual(new Set(history.entries.map(({ title }) => title)), new Set(["Feed the cat"]));
+  assert.deepEqual(history.steps, {
+    "Previous month": `${historyPage}?month=2027-05&chore=${cat}`, "Next month": `${historyPage}?month=2027-07&chore=${cat}`,
+  });
+  const next = historyShown(await (await home.send(history.steps["Next month"], await home.signIn())).text());
+  assert.deepEqual(next.entries.map(({ date, title, status }) => [date, title, status]), [["2027-07-01", "Feed the cat", "Due"]]);
+  assert.equal(next.narrowedTo, cat);
+  assert.deepEqual(next.steps, { "Previous month": `${historyPage}?month=2027-06&chore=${cat}` });
+  // An undo of a skip from narrowed history returns to it narrowed.
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-15" }, await home.signIn())).status, 303);
+  const narrowed = historyShown(await (await home.send(`${historyPage}?month=2027-06&chore=${cat}`, await home.signIn())).text());
+  const undo = narrowed.entries.find(({ date }) => date === "2027-06-15")?.fields ?? {};
+  assert.equal((await home.post(unskipPage, undo, await home.signIn())).headers.get("location"), `${historyPage}?month=2027-06&chore=${cat}`);
+});
+
+test("an archived chore's occurrences appear in history, and it can be chosen to narrow history to", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += day;
+  assert.equal((await home.post(archivePage, { chore: cat }, await home.signIn())).status, 303);
+  home.clock.now += 2 * day;
+
+  const page = await (await home.send(historyPage, await home.signIn())).text();
+
+  assert.deepEqual(historyShown(page).entries.map(({ date, title, status }) => [date, title, status]), [
+    ["2027-06-11", "Feed the cat", "Overdue"], ["2027-06-10", "Feed the cat", "Overdue"],
+  ]);
+  assert.match(page, new RegExp(`<option value="${cat}">Feed the cat \\(archived\\)</option>`));
+});
+
+test("history and the overdue list requested without an administrator session show no chore", async (t) => {
+  const home = await choresHousehold(t);
+  await home.create("Feed the cat");
+  home.clock.now += day;
+
+  for (const cookie of ["", home.wall]) {
+    for (const path of [historyPage, `${historyPage}?month=2027-06`, overduePage]) {
+      const response = await home.send(path, cookie);
+      const page = await response.text();
+      assert.equal(response.status, 403, path);
+      assert.equal(page.match(/<h1>([^<]*)<\/h1>/)?.[1], "Administrator access required");
+      assert.doesNotMatch(page, /Feed the cat/);
+    }
+  }
+});
+
+test("a skip, a skip-all or an undo of a skip posted while writes are paused is refused with status 503, and nothing is stored", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += 2 * day;
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+  const before = occurrenceStates(home.directory);
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+
+  for (const [path, fields] of [[skipPage, { chore: cat, date: "2027-06-11" }], [skipAllPage, { chore: cat }], [unskipPage, { chore: cat, date: "2027-06-10" }]] as const) {
+    const refused = await home.post(path, fields, await home.signIn());
+    assert.equal(refused.status, 503, path);
+    assert.ok(errorOf(await refused.text()), path);
+  }
+
+  rmSync(join(home.directory, updateHoldFile));
+  assert.deepEqual(occurrenceStates(home.directory), before);
+});
+
+test("no overdue list or history page has a style element or a style attribute, and each is served with the policy of the other administration pages", async (t) => {
+  const home = await choresHousehold(t);
+  const cat = await home.create("Feed the cat");
+  home.clock.now += day;
+  const adminPolicy = (await home.send("/admin/profiles", await home.signIn())).headers.get("content-security-policy");
+  assert.ok(adminPolicy);
+
+  const overdue = await home.send(overduePage, await home.signIn());
+  const refused = await home.post(skipPage, { chore: cat, date: "2027-06-11" }, await home.signIn());
+  assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
+  const history = await home.send(historyPage, await home.signIn());
+  assert.equal((await home.complete(cat, "2027-06-11")).status, 303);
+  const notSkipped = await home.post(unskipPage, { chore: cat, date: "2027-06-11" }, await home.signIn());
+  assert.equal(notSkipped.status, 404);
+  for (const response of [overdue, refused, history, notSkipped]) {
+    const page = await response.text();
+    assert.doesNotMatch(page, /<style|\sstyle=/i);
+    assert.match(page, /<link rel="stylesheet" href="\/styles.css">/);
+    assert.equal(response.headers.get("content-security-policy"), adminPolicy);
+  }
+});
+
 test("a database from before chores is brought forward at start: it has both chore tables and every event it held, and opening it again changes nothing", async (t) => {
   const directory = privateDataDirectory(t);
   writeDatabase(directory, recordedDatabase("schema-version-12"));
@@ -1177,13 +1562,13 @@ test("a database from before chore schedules is brought forward at start with ev
   const rows = (table: string, columns: string) => withDatabase(directory, (database) =>
     database.prepare(`SELECT ${columns} FROM ${table} ORDER BY 1, 2`).all().map((row) => ({ ...row })));
   const definitionColumns = "id, title, notes, first_date, caught_up_to, revision";
-  const held = { definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "*") };
+  const held = { definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "definition_id, due_date, completed_at") };
   assert.equal(held.occurrences.length, 3);
 
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
-  assert.deepEqual({ definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "*") }, held);
+  assert.deepEqual({ definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "definition_id, due_date, completed_at") }, held);
   assert.deepEqual(rows("chore_definitions", "schedule, weekdays"), [{ schedule: "daily", weekdays: "" }]);
   const shown = choresShown(await (await app.handle(new Request(origin + chores, { headers: { Cookie: recordedWall } }))).text());
   assert.deepEqual(shown.occurrences.map(({ title, fields }) => [title, fields.date]), [["Feed the cat", "2027-06-10"]]);
@@ -1215,13 +1600,13 @@ test("a database from before chore archival is brought forward at start with eve
   const rows = (table: string, columns: string) => withDatabase(directory, (database) =>
     database.prepare(`SELECT ${columns} FROM ${table} ORDER BY 1, 2`).all().map((row) => ({ ...row })));
   const definitionColumns = "id, title, notes, first_date, caught_up_to, revision, schedule, weekdays";
-  const held = { definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "*") };
+  const held = { definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "definition_id, due_date, completed_at") };
   assert.equal(held.definitions.length, 3);
 
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
-  assert.deepEqual({ definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "*") }, held);
+  assert.deepEqual({ definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", "definition_id, due_date, completed_at") }, held);
   assert.deepEqual(rows("chore_definitions", "archived_on, id"), held.definitions.map(({ id }) => ({ archived_on: null, id })));
 });
 
@@ -1243,6 +1628,40 @@ test("the recorded database at the schema version of chore archival serves its a
   ).all().map(({ due_date }) => due_date)), ["2027-06-10"]);
   assert.deepEqual(withDatabase(directory, (database) => database.prepare("SELECT title, archived_on FROM chore_definitions WHERE archived_on IS NOT NULL").all()
     .map((row) => ({ ...row }))), [{ title: "Take the bins out", archived_on: "2027-06-10" }]);
+});
+
+test("a database from before skipped chore occurrences is brought forward at start with every chore and occurrence it held unchanged, and none of its occurrences skipped", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
+  t.after(() => mock.timers.reset());
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-15"));
+  const rows = (table: string, columns: string) => withDatabase(directory, (database) =>
+    database.prepare(`SELECT ${columns} FROM ${table} ORDER BY 1, 2`).all().map((row) => ({ ...row })));
+  const definitionColumns = "id, title, notes, first_date, caught_up_to, revision, schedule, weekdays, archived_on";
+  const occurrenceColumns = "definition_id, due_date, completed_at";
+  const held = { definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", occurrenceColumns) };
+  assert.equal(held.occurrences.length, 4);
+
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  assert.deepEqual({ definitions: rows("chore_definitions", definitionColumns), occurrences: rows("chore_occurrences", occurrenceColumns) }, held);
+  assert.deepEqual(rows("chore_occurrences", "definition_id, due_date, skipped_at"), held.occurrences.map(({ definition_id, due_date }) => ({ definition_id, due_date, skipped_at: null })));
+});
+
+test("the recorded database at the schema version of skipped chore occurrences serves its skipped occurrence as skipped, with no completion control, on the date it was skipped", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
+  t.after(() => mock.timers.reset());
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-16"));
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  const shown = choresShown(await (await app.handle(new Request(origin + chores, { headers: { Cookie: recordedWall } }))).text());
+
+  assert.deepEqual(shown.overdue.map(({ title, due, state, control }) => [title, due, state, control]), [
+    ["Feed the cat", "Due Wednesday, June 9, 2027", "Skipped", ""],
+  ]);
 });
 
 /** The chore module on a household database of its own, each read and change in its own transaction. */
