@@ -68,10 +68,11 @@ import { isMealSlot, weekOf, type MealSlotName } from "./meal-plan.ts";
 import {
   changedSlotMessage, clearedSlotMessage, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination, missingMealSlotPage,
 } from "./meals-view.ts";
-import { choresPaths, isCompletionState } from "./chores.ts";
+import { choresPaths, draftOf, isCompletionState, type ChoreDraft } from "./chores.ts";
 import {
-  alreadyArchivedMessage, choreArchiveField, choreArchivePage, choreDefinitionFields, choreDefinitionsPage, choreNotArchivablePage,
-  choreRefusalMessage, choresDestination, choresPage, missingOccurrenceMessage,
+  alreadyArchivedMessage, archivedChoreMessage, changedChoreMessage, choreArchiveField, choreArchivePage, choreDefinitionFields,
+  choreDefinitionsPage, choreEditPage, choreNotArchivablePage, choreRefusalMessage, choreRevisionField, choresDestination, choresPage,
+  missingOccurrenceMessage,
 } from "./chores-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
@@ -1306,6 +1307,45 @@ export function openAdministration({
     return html(choreDefinitionsPage(store.chores.definitions(today), today, options), status);
   }
 
+  /** The chore definition typed into a form that adds or edits one. */
+  function choreDraftFrom(form: URLSearchParams): ChoreDraft {
+    return {
+      title: form.get(choreDefinitionFields.title) ?? "", notes: form.get(choreDefinitionFields.notes) ?? "",
+      schedule: form.get(choreDefinitionFields.schedule) ?? "", date: form.get(choreDefinitionFields.date) ?? "",
+      weekdays: form.getAll(choreDefinitionFields.weekdays),
+    };
+  }
+
+  /**
+   * The edit form of a chore definition and the post that saves it. A chore the household does not have is answered
+   * with status 404 and an archived one with status 409, and neither changes anything. A post is answered in this
+   * order: writes are paused (503), the chore is missing (404) or archived (409), the form is out of date (409, with
+   * the draft posted and the revision stored now), the draft is refused (400, with the draft); otherwise it redirects
+   * to the chores page of administration.
+   */
+  async function editChore(request: Request, url: URL, today: string) {
+    const form = request.method === "GET" ? url.searchParams : new URLSearchParams(await request.text());
+    const id = form.get(choreArchiveField) ?? "";
+    const archived = (title: string) => html(choreNotArchivablePage({ heading: "Chore archived", error: archivedChoreMessage(title) }), 409);
+    const definition = store.chores.definitions(today).find((stored) => stored.id === id);
+    if (!definition) return html(choreNotArchivablePage(), 404);
+    if (definition.archivedOn !== undefined) return archived(definition.title);
+    if (request.method === "GET") return html(choreEditPage(definition, { draft: draftOf(definition), revision: definition.revision }));
+    const draft = choreDraftFrom(form);
+    const revision = form.get(choreRevisionField) ?? "";
+    const paused = refusedWhilePaused({ page: (error) => choreEditPage(definition, { draft, revision, error }) });
+    if (paused) return paused;
+    const edited = store.chores.edit(id, revision, draft, today);
+    switch (edited.status) {
+      case "missing": return html(choreNotArchivablePage(), 404);
+      case "archived": return archived(edited.title);
+      case "stale": return html(choreEditPage(edited.current, { draft, revision: edited.current.revision, error: changedChoreMessage }), 409);
+      case "refused": return html(choreEditPage(definition, { draft, revision, error: choreRefusalMessage(edited.refusal, true) }), 400);
+      case "saved":
+      case "unchanged": return redirect(choresPaths.page);
+    }
+  }
+
   /**
    * The archive confirmation of a chore definition and the post that confirms it. A chore the household does not have
    * is answered with status 404, and one already archived with status 409, and neither changes anything.
@@ -1329,7 +1369,8 @@ export function openAdministration({
   }
 
   /**
-   * The chores page of administration, the post that adds a chore definition, and the confirmation that archives one.
+   * The chores page of administration, the post that adds a chore definition, the form that edits one, and the
+   * confirmation that archives one.
    * Every request needs the administrator session and is refused without one as the profiles pages are.
    */
   async function manageChoreDefinitions(request: Request, url: URL) {
@@ -1337,13 +1378,10 @@ export function openAdministration({
     if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
     const today = calendarDateFormat(household.timezone).format(now());
     if (url.pathname === choresPaths.archive) return archiveChore(request, url, today);
+    if (url.pathname === choresPaths.edit) return editChore(request, url, today);
     if (request.method === "GET") return showChoreDefinitions(today);
     const form = new URLSearchParams(await request.text());
-    const draft = {
-      title: form.get(choreDefinitionFields.title) ?? "", notes: form.get(choreDefinitionFields.notes) ?? "",
-      schedule: form.get(choreDefinitionFields.schedule) ?? "", date: form.get(choreDefinitionFields.date) ?? "",
-      weekdays: form.getAll(choreDefinitionFields.weekdays),
-    };
+    const draft = choreDraftFrom(form);
     const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), today, { draft, error }) });
     if (paused) return paused;
     const created = store.chores.create(draft, today);

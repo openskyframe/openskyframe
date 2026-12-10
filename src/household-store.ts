@@ -274,7 +274,7 @@ export function openHouseholdStore(
       },
       /**
        * The household's chore definitions, which administration keeps, after catching up to the household date given:
-       * reading them, adding one and archiving one are each one transaction with the catching up.
+       * reading them, adding one, editing one and archiving one are each one transaction with the catching up.
        */
       chores: {
         definitions(today: string) {
@@ -285,6 +285,9 @@ export function openHouseholdStore(
         },
         archive(id: string, today: string) {
           return transaction("IMMEDIATE", () => chores.archive(id, today));
+        },
+        edit(id: string, revision: string, draft: ChoreDraft, today: string) {
+          return transaction("IMMEDIATE", () => chores.edit(id, revision, draft, today));
         },
       },
       /**
