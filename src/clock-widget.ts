@@ -20,7 +20,7 @@ export const clockWidget: WidgetType = {
     const { date, isoDate } = householdClockReading(now, householdTimezone);
     const face = `<time class="clock-time" ${wallHooks.clockTime} hidden></time>`
       + `<time class="clock-date" ${wallHooks.clockDate} datetime="${isoDate}">${escapeHtml(date)}</time>`;
-    const clock = `${wallHooks.clock}="${escapeHtml(householdTimezone)}"`;
+    const clock = `${wallHooks.clock}="${escapeHtml(householdTimezone)}" ${wallHooks.clockShows}="date"`;
     // The calendar's current month: the address with no month in it, as the calendar's own Today is.
     const content = options[tapReturnsToToday] === "on"
       ? `<a class="clock" href="${wallCalendarPath}" ${clock}>${face}</a>`

@@ -86,7 +86,7 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 export function cardsByDate(page: string) {
   const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
-    title: card.match(/<(?:strong|summary)>(?:<a [^>]*>)?([^<]+)/)?.[1],
+    title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
     starts: card.match(/<time datetime="[^"]+">([^<]+)<\/time>/)?.[1].replace(/\s/g, " "),
   }))]));
@@ -97,9 +97,9 @@ export function datesShowing(page: string, title: string) {
   return Object.entries(cardsByDate(page)).filter(([, cards]) => cards.some((card) => card.title === title)).map(([date]) => date);
 }
 
-/** Every link of a page: its accessible name, which is its text, and its address. */
+/** Every link of a page: its text, and its address. An event's entry is given by its title, without the day it is on. */
 export function linksOf(page: string) {
-  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>/g), ([, href, name]) => ({ name, href: unescaped(href) }));
+  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>(?:<span class="event-title">)?([^<]+)</g), ([, href, name]) => ({ name, href: unescaped(href) }));
 }
 
 function rows(directory: string, query: string) {

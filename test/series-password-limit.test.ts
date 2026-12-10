@@ -8,7 +8,7 @@ import {
   wrongPassword, type Fields,
 } from "./series-fixture.ts";
 
-const tooManyWrongPasswords = /<p class="error" role="alert" data-mutation-error>Too many wrong passwords were entered at this wall display\. Nothing was changed\. Try again in (\d+) minutes?\.<\/p>/;
+const tooManyWrongPasswords = /<p class="error" role="alert" id="page-error" data-mutation-error>Too many wrong passwords were entered at this wall display\. Nothing was changed\. Try again in (\d+) minutes?\.<\/p>/;
 
 /** A household whose wall display has the lesson's series form open, with a valid edit drafted in it. */
 async function limitedDisplay(t: TestContext) {
@@ -158,7 +158,7 @@ test("an invalid series edit posted with a wrong password is answered with the v
     const refused = await attempt(typed, undefined, invalid);
     assert.equal(refused.status, 400);
     const page = await refused.text();
-    assert.match(page, /<p class="error" role="alert" data-mutation-error>Enter a title and keep the event details within the field limits\.<\/p>/);
+    assert.match(page, /<p class="error" role="alert" id="page-error" data-mutation-error>Enter a title and keep the event details within the field limits\.<\/p>/);
     assert.doesNotMatch(page, /password is incorrect|Too many wrong passwords/);
     assert.doesNotMatch(passwordFieldOf(page), /\svalue=/);
   }

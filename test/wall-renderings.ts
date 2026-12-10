@@ -7,6 +7,7 @@ import { mock } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { disconnectedMonthPage } from "../src/month-view.ts";
 import { updateHoldFile } from "../src/updates.ts";
+import { pressed } from "./layout-editor-form.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -23,7 +24,7 @@ const sweptKitchen = "d0e1f2a3-b4c5-4d6e-8f7a-8b9c0d1e2f3a";
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
  * script nor a styling change touches a recorded page, and the values the server draws at random, which
- * are an add form's request id, a pairing code, a chore definition's identity, and the revision of an event that
+ * are an add form's request id, a pairing code, a chore definition's identity, and the revision of an event or a list that
  * was changed through the server.
  */
 export function comparable(page: string) {
@@ -32,13 +33,16 @@ export function comparable(page: string) {
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
     .replace(/(name="chore" value=")[0-9a-f-]{36}"/g, '$1random"')
-    .replace(/(data-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
+    .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 
-/** Removes from a change reply the one value the server draws at random: the token of the receipt an applied change is given. */
+/**
+ * Removes from a change reply the values the server draws at random: the token of the receipt an applied change is
+ * given, and the revision of a list that was changed through the server.
+ */
 export function comparableChangeReply(reply: string) {
-  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"');
+  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"').replace(/("revision":")[0-9a-f-]{36}"/, '$1random"');
 }
 
 /**
@@ -117,17 +121,62 @@ export async function wallRenderings() {
     }
 
     await page("month-view", send("/wall/calendar?month=2027-06", wall));
-    // Lists: the index with none, then with two, one of which has items in the order they were added.
+    // Lists: the index with none, then with two, one of which has items in the order they were added and one checked.
     await page("lists-index-empty", send("/wall/lists", wall));
     const groceries = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d";
     for (const [requestId, name] of [[groceries, "Groceries & \"essentials\""], ["1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b", "Packing"]]) {
       assert.equal((await post("/wall/lists", { requestId, name }, wall)).status, 303, name);
     }
-    for (const [requestId, text] of [["3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d", "Milk"], ["4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e", "Bread <wholemeal>"]]) {
+    const eggs = "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f";
+    for (const [requestId, text] of [["3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d", "Milk"], ["4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e", "Bread <wholemeal>"],
+      [eggs, "Eggs & \"free range\""]]) {
       assert.equal((await post("/wall/lists/items", { list: groceries, requestId, text }, wall)).status, 303, text);
     }
+    // One item checked off, so that the list page shows both of its sections.
+    assert.equal((await post("/wall/lists/items/check", { list: groceries, item: eggs }, wall)).status, 303);
     await page("lists-index", send("/wall/lists", wall));
     await page("list-page", send(`/wall/lists/view?list=${groceries}`, wall));
+    // The forms that rename a list and edit an item, then each after a save from a page that held an older revision.
+    const milk = "3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d";
+    await page("rename-list-form", send(`/wall/lists/rename?list=${groceries}`, wall));
+    await page("item-form", send(`/wall/lists/items/edit?list=${groceries}&item=${milk}`, wall));
+    await page("rename-list-form-after-stale-save",
+      post("/wall/lists/rename", { list: groceries, revision: "out-of-date", name: "Saturday <market>" }, wall), 409);
+    await page("item-form-after-stale-save",
+      post("/wall/lists/items/edit", { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" }, wall), 409);
+    // The rename and item forms as the wall display's script sends them: refused because the list changed, refused
+    // as invalid, and about an item that is not there; and the rename form's request for the list as it is now.
+    const renaming = { list: groceries, revision: "out-of-date", name: "Saturday <market>" };
+    const editing = { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" };
+    await change("rename-list-form-stale", "/wall/lists/rename?list=" + groceries, renaming, 409);
+    await change("item-form-stale", `/wall/lists/items/edit?list=${groceries}&item=${milk}`, editing, 409);
+    await askForCurrentEvent("rename-list-form-current-list", "/wall/lists/rename?list=" + groceries);
+    // The list's revision as the rename form's request for the list as it is now gives it.
+    const listRevisionNow = async () => (await (await app.handle(new Request(origin + "/wall/lists/rename?list=" + groceries, {
+      headers: { Cookie: wall, Accept: "application/json" },
+    }))).json()).revision as string;
+    const listRevision = await listRevisionNow();
+    await change("rename-list-form-invalid", "/wall/lists/rename?list=" + groceries, { ...renaming, revision: listRevision, name: " " }, 400);
+    await change("item-form-invalid", `/wall/lists/items/edit?list=${groceries}&item=${milk}`, { ...editing, revision: listRevision, text: "" }, 400);
+    await change("rename-list-form-missing", "/wall/lists/rename?list=" + noEvent, { ...renaming, list: noEvent }, 404);
+    await change("item-form-missing", `/wall/lists/items/edit?list=${groceries}&item=${noEvent}`, { ...editing, item: noEvent }, 404);
+    // The list page after a move from a page that held an older revision, and the confirmation that removes the checked items.
+    await page("list-page-after-stale-move", post("/wall/lists/items/move-down", { list: groceries, item: milk, revision: "out-of-date" }, wall), 409);
+    await page("remove-checked-confirmation", send(`/wall/lists/remove-checked?list=${groceries}`, wall));
+    // The confirmation that deletes the list, then after a post from a confirmation drawn before the list changed,
+    // and after a wrong password, which is the wall display's first. After too many wrong passwords is below, once
+    // the series pages have added theirs to the same count.
+    await page("list-deletion-confirmation", send(`/wall/lists/delete?list=${groceries}`, wall));
+    await page("list-deletion-confirmation-after-stale-deletion",
+      post("/wall/lists/delete", { list: groceries, revision: "out-of-date", password: "" }, wall), 409);
+    await page("list-deletion-confirmation-after-wrong-password",
+      post("/wall/lists/delete", { list: groceries, revision: listRevision, password: "" }, wall), 401);
+    // The layout editor in administration, as opened, and answered to a Save whose right region would need more
+    // units than the top and bottom regions leave it.
+    const editor = await send("/admin/layout", admin);
+    const opened = await editor.clone().text();
+    await page("layout-editor", editor);
+    await page("layout-editor-after-refused-save", post("/admin/layout", pressed(opened, "Save wall layout", { "top.on": "on", "bottom.on": "on" }), admin), 400);
     // Meals: a slot's form, then the week with entries and empty slots, then the form after a stale save against an
     // entry changed since it was opened and against a slot cleared since then.
     const dinner = "/wall/meals/slot?date=2027-06-10&slot=dinner";
@@ -274,15 +323,18 @@ export async function wallRenderings() {
     // Cancel on the review: the series form again, holding the draft.
     await page("series-form-after-review-cancel", post("/wall/events/edit?" + seriesChange, { ...tuesdays, back: "form" }, wall));
     // A series edit that needs no review, and a series deletion, each posted without the password. With the review
-    // above, the second of these is the wall display's fifth wrong password, which starts a refusal period.
+    // and the list deletion above, the third of these is the wall display's fifth wrong password, which starts a
+    // refusal period.
     const renamed = { ...tuesdays, title: "Cello lesson", startsAt: "2027-07-05T16:00", endsAt: "2027-07-05T17:00", weekdays: "wednesday", password: "" };
     await page("series-form-after-wrong-password", post("/wall/events/edit?" + seriesChange, renamed, wall), 401);
     await page("series-deletion-confirmation-after-wrong-password", post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall), 401);
-    for (const failure of [4, 5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
+    for (const failure of [5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
     await page("series-form-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...renamed, password }, wall), 429);
     await page("series-review-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...reviewed, password }, wall), 429);
     await page("series-deletion-confirmation-after-too-many-wrong-passwords",
       post("/wall/events/delete?" + seriesChange, { ...series, password }, wall), 429);
+    await page("list-deletion-confirmation-after-too-many-wrong-passwords",
+      post("/wall/lists/delete", { list: groceries, revision: await listRevisionNow(), password }, wall), 429);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
     // The four changes the wall display's script sends, each refused because event details are restricted now, and
@@ -303,8 +355,17 @@ export async function wallRenderings() {
     // Each refused again while an update hold is in place, as one is between preparing and ending an update.
     writeFileSync(join(directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
     await changes("paused", 503);
+    const listChanges = async (outcome: string, status: number) => {
+      await change(`rename-list-form-${outcome}`, "/wall/lists/rename?list=" + groceries,
+        { list: groceries, revision: await listRevisionNow(), name: "Saturday market" }, status);
+      // Each applied change replaces the list's revision, so each change holds the revision as it is now.
+      await change(`item-form-${outcome}`, `/wall/lists/items/edit?list=${groceries}&item=${milk}`,
+        { list: groceries, item: milk, revision: await listRevisionNow(), text: "Oat milk" }, status);
+    };
+    await listChanges("paused", 503);
     rmSync(join(directory, updateHoldFile));
     await changes("applied", 200);
+    await listChanges("applied", 200);
     return { pages, replies, changeReplies };
   } finally {
     app.close();

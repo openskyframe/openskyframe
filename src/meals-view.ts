@@ -4,7 +4,8 @@
 import { adminPage, errorMessage } from "./admin-view.ts";
 import { wallMealPlanUrl, wallMealSlotUrl, wallMealsPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import { mealFormFields, wallFormFields } from "./browser/wall-markup.ts";
-import { largestEntryLength, weekOf, type EntryRefusal, type MealSlotName, type MealSlotState, type MealWeek } from "./meal-plan.ts";
+import { isCalendarDate } from "./browser/calendar-date.ts";
+import { adjacentWeeks, largestEntryLength, weekOf, type EntryRefusal, type MealSlotName, type MealSlotState, type MealWeek } from "./meal-plan.ts";
 import type { NavigationDestination } from "./navigation-bar.ts";
 import { escapeHtml } from "./page-shell.ts";
 import { wallFramePage, type WallFrame } from "./wall-frame.ts";
@@ -22,6 +23,27 @@ function dateLabel(date: string, format = dayLabel) {
   return format.format(new Date(`${date}T00:00:00Z`));
 }
 
+const monthLabel = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
+
+/**
+ * The dates a week covers, from its Sunday to its Saturday: "June 6 to 12, 2027", "May 30 to June 5, 2027" or
+ * "December 26, 2027 to January 1, 2028".
+ */
+export function weekDatesLabel(first: string, last: string) {
+  const [from, to] = [first, last].map((date) => {
+    const at = new Date(`${date}T00:00:00Z`);
+    return { year: at.getUTCFullYear(), month: monthLabel.format(at), day: at.getUTCDate() };
+  });
+  if (from.year !== to.year) return `${from.month} ${from.day}, ${from.year} to ${to.month} ${to.day}, ${to.year}`;
+  if (from.month !== to.month) return `${from.month} ${from.day} to ${to.month} ${to.day}, ${to.year}`;
+  return `${from.month} ${from.day} to ${to.day}, ${to.year}`;
+}
+
+/** A link to the week that starts on a Sunday, absent when that Sunday is not a date an address can name. */
+function weekLink(sunday: string, label: string) {
+  return isCalendarDate(sunday) ? `<a href="${escapeHtml(wallMealPlanUrl(sunday))}">${label}</a>` : "";
+}
+
 /** The words a refused entry is shown with. */
 export function entryRefusalMessage(refusal: EntryRefusal) {
   switch (refusal) {
@@ -37,7 +59,9 @@ type Navigation = WallFrame["navigation"];
 
 /**
  * The week of the meal plan: its seven dates from Sunday, each with its four meal slots in order, today marked. Each
- * slot is a link to its form, named by its date, its slot name and its entry, or "Empty" when it has none.
+ * slot is a link to its form, named by its date, its slot name and its entry, or "Empty" when it has none. The title
+ * and the heading state the dates the week covers, and Previous week, This week and Next week move through the plan;
+ * This week names no date, so it leads to the week of the household date when it is pressed.
  */
 export function mealPlanPage(week: MealWeek, today: string, navigation: Navigation) {
   const days = week.map(({ date, slots }) => {
@@ -56,12 +80,20 @@ export function mealPlanPage(week: MealWeek, today: string, navigation: Navigati
         </ul>
       </section>`;
   }).join("");
-  return wallFramePage({ title: "Meals", navigation, centre: `
+  const dates = weekDatesLabel(week[0].date, week[6].date);
+  const { previous, next } = adjacentWeeks(week[0].date);
+  return wallFramePage({ title: `Meals, ${dates}`, navigation, centre: `
     <header>
       <div>
-        <h1>Meals</h1>
-        <p class="access">Week of ${dateLabel(week[0].date, fullDateLabel)}</p>
+        <h1>Meals, ${dates}</h1>
       </div>
+      <nav aria-label="Meal plan navigation">
+        <span class="week-steps">
+        ${weekLink(previous, "Previous week")}
+        <a href="${wallMealsPath}">This week</a>
+        ${weekLink(next, "Next week")}
+        </span>
+      </nav>
     </header>
     <div class="meal-plan">${days}
     </div>` });

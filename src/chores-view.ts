@@ -3,7 +3,7 @@
 // household administration, which lists the current chore definitions apart from the archived ones and adds one, the
 // form that edits one, and the confirmation that archives one. All are drawn with the one stylesheet and no style of their own; every form is
 // sent by the browser and works without scripts.
-import { adminPage, errorMessage } from "./admin-view.ts";
+import { adminPage, errorMessage, fieldErrorAttributes } from "./admin-view.ts";
 import { wallChoreCompletionPath, wallChoresPath } from "./browser/wall-addresses.ts";
 import { choreFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { weekdayNames } from "./calendar-date.ts";
@@ -157,20 +157,24 @@ function choices(offered: Record<string, string>, chosen: string) {
  * sends the form, of which only the ones the chosen schedule asks for are read. The date has the earliest date the
  * form offers, when there is one, and a help text.
  */
-function definitionFields(draft: ChoreDraft, date: { min?: string; help: string }) {
+/**
+ * The fields of a chore definition, filled with the draft. The field a refusal is about, if any, takes the page's
+ * error (fieldErrorAttributes); for the weekdays, that is the first weekday's checkbox.
+ */
+function definitionFields(draft: ChoreDraft, date: { min?: string; help: string }, inError?: ChoreRefusal) {
   const fields = choreDefinitionFields;
-  return `<label>Title<input name="${fields.title}" required maxlength="${choreTitleLimit}" autocomplete="off" value="${escapeHtml(draft.title)}"></label>
-      <label>Notes<textarea name="${fields.notes}" maxlength="${choreNotesLimit}" aria-describedby="chore-notes-help">${escapeHtml(draft.notes)}</textarea></label>
+  return `<label>Title<input name="${fields.title}" required maxlength="${choreTitleLimit}" autocomplete="off" value="${escapeHtml(draft.title)}"${fieldErrorAttributes(inError === "title")}></label>
+      <label>Notes<textarea name="${fields.notes}" maxlength="${choreNotesLimit}"${fieldErrorAttributes(inError === "notes", "chore-notes-help")}>${escapeHtml(draft.notes)}</textarea></label>
       <div id="chore-notes-help" class="help">Optional. Say how the chore is done.</div>
-      <label>Schedule<select name="${fields.schedule}">
+      <label>Schedule<select name="${fields.schedule}"${fieldErrorAttributes(inError === "schedule")}>
           ${choices({ once: "Once on a date", daily: "Every day", weekly: "Every week on the weekdays selected" }, draft.schedule)}
         </select></label>
-      <label>Date, for a chore scheduled once<input type="date" name="${fields.date}"${date.min ? ` min="${date.min}"` : ""} value="${escapeHtml(draft.date)}" aria-describedby="chore-date-help"></label>
+      <label>Date, for a chore scheduled once<input type="date" name="${fields.date}"${date.min ? ` min="${date.min}"` : ""} value="${escapeHtml(draft.date)}"${fieldErrorAttributes(inError === "date", "chore-date-help")}></label>
       <div id="chore-date-help" class="help">${date.help}</div>
       <fieldset class="chore-weekdays">
         <legend>Weekdays, for a chore scheduled every week</legend>
-        ${weekdayNames.map((weekday) => `<label class="checkbox"><input type="checkbox" name="${fields.weekdays}" value="${weekday}"${
-          draft.weekdays.includes(weekday) ? " checked" : ""}>${capitalized(weekday)}</label>`).join("\n        ")}
+        ${weekdayNames.map((weekday, index) => `<label class="checkbox"><input type="checkbox" name="${fields.weekdays}" value="${weekday}"${
+          draft.weekdays.includes(weekday) ? " checked" : ""}${fieldErrorAttributes(inError === "weekdays" && index === 0)}>${capitalized(weekday)}</label>`).join("\n        ")}
       </fieldset>`;
 }
 
@@ -180,7 +184,8 @@ function definitionFields(draft: ChoreDraft, date: { min?: string; help: string 
  * sends the form, and only the ones the chosen schedule asks for are read.
  */
 export function choreDefinitionsPage(
-  definitions: readonly ChoreDefinition[], today: string, { draft = emptyChoreDraft, error }: { draft?: ChoreDraft; error?: string } = {},
+  definitions: readonly ChoreDefinition[], today: string,
+  { draft = emptyChoreDraft, error, inError }: { draft?: ChoreDraft; error?: string; inError?: ChoreRefusal } = {},
 ) {
   const current = definitions.filter(({ archivedOn }) => archivedOn === undefined);
   const archived = definitions.filter(({ archivedOn }) => archivedOn !== undefined);
@@ -202,7 +207,7 @@ export function choreDefinitionsPage(
     <h2>Add a chore</h2>
     ${errorMessage(error)}
     <form method="post" action="${choresPaths.page}">
-      ${definitionFields(draft, { min: today, help: "Today or later." })}
+      ${definitionFields(draft, { min: today, help: "Today or later." }, inError)}
       <p>Assigned to the ${householdAssignment.toLowerCase()} as a shared chore, which one completion covers. A chore scheduled every day or every week starts today.</p>
       <button type="submit">Add chore</button>
     </form>
@@ -236,7 +241,8 @@ export const changedChoreMessage = "This chore was changed after the form was op
  * date that has passed.
  */
 export function choreEditPage(
-  { id, title }: ChoreDefinition, { draft, revision, error }: { draft: ChoreDraft; revision: string; error?: string },
+  { id, title }: ChoreDefinition,
+  { draft, revision, error, inError }: { draft: ChoreDraft; revision: string; error?: string; inError?: ChoreRefusal },
 ) {
   return adminPage(`Edit ${escapeHtml(title)}`, `
     <p class="edit-consequence">Changes to the schedule and the assignment apply from tomorrow: today's and earlier occurrences keep the schedule and the assignment they have.</p>
@@ -245,7 +251,7 @@ export function choreEditPage(
     <form method="post" action="${choresPaths.edit}">
       <input type="hidden" name="${choreArchiveField}" value="${escapeHtml(id)}">
       <input type="hidden" name="${choreRevisionField}" value="${escapeHtml(revision)}">
-      ${definitionFields(draft, { help: "A new date must be after today." })}
+      ${definitionFields(draft, { help: "A new date must be after today." }, inError)}
       <p>Assigned to the ${householdAssignment.toLowerCase()} as a shared chore, which one completion covers.</p>
       <button type="submit">Save chore</button>
       <a class="cancel" href="${choresPaths.page}">Cancel</a>

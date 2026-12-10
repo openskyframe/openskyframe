@@ -10,6 +10,7 @@ import { openAdministration } from "../src/administration.ts";
 import { defaultRegions, prepareWallLayout, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
 import { registeredWidgetTypes, type WidgetType } from "../src/wall-widgets.ts";
 import { recordedDatabase } from "./database-recording.ts";
+import { pressed } from "./layout-editor-form.ts";
 import { privateDataDirectory, recordedPasswordCost, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
 import { origin, password } from "./series-fixture.ts";
 
@@ -19,7 +20,7 @@ type Application = ReturnType<typeof openAdministration>;
 function requests(application: () => Application) {
   return {
     send: (path: string, cookie = "") => application().handle(new Request(origin + path, { headers: { Cookie: cookie } })),
-    post: (path: string, fields: Record<string, string>, cookie = "") => application().handle(new Request(origin + path, {
+    post: (path: string, fields: Record<string, string> | [string, string][], cookie = "") => application().handle(new Request(origin + path, {
       method: "POST", headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams(fields),
     })),
   };
@@ -47,13 +48,15 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
       assert.equal(response.status, 200);
       return response.text();
     },
-    async snapshot() {
-      const response = await send("/wall/snapshot?month=2027-06", wall);
+    async snapshot(month = "2027-06") {
+      const response = await send(`/wall/snapshot?month=${month}`, wall);
       assert.equal(response.status, 200);
-      return response.json() as Promise<{ calendarHtml: string; revision: string }>;
+      return response.json() as Promise<{ version: number; calendarHtml: string; revision: string; perimeterHtml: string }>;
     },
-    moveNavigationBar(position: string, cookie = admin) {
-      return post("/admin/layout/navigation", { position }, cookie);
+    /** Moves the navigation bar in the layout editor and saves, as the administrator does. */
+    async moveNavigationBar(position: string, cookie = admin) {
+      const editor = await (await send("/admin/layout", admin)).text();
+      return post("/admin/layout", pressed(editor, "Save wall layout", { navigation: position }), cookie);
     },
     restart() {
       app.close();
@@ -64,6 +67,13 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
       app.close();
       withDatabase(directory, (database) => prepareWallLayout(database).storeRegions({ ...defaultRegions, ...regions }));
       app = open();
+    },
+    /** Stores events directly in the household's native calendar, as another writer of the household database would. */
+    storeEvents(statements: string) {
+      withDatabase(directory, (database) => database.exec(statements));
+    },
+    setVisibility(visibility: string) {
+      return post("/admin/calendar", { visibility }, admin);
     },
     /** The layout as it is stored, read while the server is stopped. */
     storedLayout() {
@@ -79,8 +89,11 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
 function regionsOf(page: string) {
   return Array.from(page.matchAll(/<aside class="region" data-region="([^"]+)"[^>]*aria-label="([^"]+)">([\s\S]*?)<\/aside>/g), ([, region, name, content]) => ({
     region, name,
-    widgets: Array.from(content.matchAll(/<section class="widget" data-widget="([^"]+)"[^>]*data-widget-state="([^"]+)" aria-labelledby="([^"]+)"><h2 id="\3">([^<]*)<\/h2>([\s\S]*?)<\/section>/g),
-      ([, type, state, , heading, body]) => ({ type, state, heading, body })),
+    widgets: Array.from(content.matchAll(/<section class="widget" data-widget="([^"]+)"[^>]*data-widget-state="([^"]+)" aria-labelledby="([^"]+)"><p class="widget-title" id="\3">([\s\S]*?)<\/p>([\s\S]*?)<\/section>/g),
+      ([, type, state, , heading, body]) => ({
+        type, state, heading: heading.replace(/<[^>]*>/g, ""), body,
+        headingLink: heading.match(/^<a href="([^"]*)" aria-label="([^"]*)">/)?.slice(1, 3) ?? null,
+      })),
   }));
 }
 
@@ -146,7 +159,7 @@ test("posting a position without an administrator session is answered 403, and a
   assert.equal((await home.moveNavigationBar("top", home.wall)).status, 403);
   const unknown = await home.moveNavigationBar("left");
   assert.equal(unknown.status, 400);
-  assert.match(await unknown.text(), /Choose top or bottom for the navigation bar\./);
+  assert.match(await unknown.text(), /There is no navigation bar position named “left”: choose top or bottom\./);
 
   assert.equal(navigationBarOf(await home.calendar()).place, "after the calendar");
   const before = await home.snapshot();
@@ -154,10 +167,10 @@ test("posting a position without an administrator session is answered 403, and a
   assert.equal((await home.snapshot()).revision, before.revision);
 });
 
-test("the household administration page offers the navigation bar's position with the stored one chosen", async (t) => {
+test("the layout editor offers the navigation bar's position with the stored one chosen", async (t) => {
   const home = await household(t);
-  const chosen = async () => (await (await home.send("/admin", home.admin)).text())
-    .match(/<select name="position">[\s\S]*?<option value="([^"]+)" selected>/)?.[1];
+  const chosen = async () => (await (await home.send("/admin/layout", home.admin)).text())
+    .match(/<select name="navigation">[\s\S]*?<option value="([^"]+)" selected>/)?.[1];
 
   assert.equal(await chosen(), "bottom");
   await home.moveNavigationBar("top");
@@ -217,23 +230,23 @@ test("a database at the schema version before the layout is brought forward at s
   assert.equal(navigationBarOf(await response.text()).place, "after the calendar");
 });
 
-test("the default calendar page has one right region, named as a landmark, holding one widget headed by the clock's display title, and no other region", async (t) => {
+test("the default calendar page has one right region, named as a landmark, holding the clock, Up next and the agenda in that order, each headed by its display title, and no other region", async (t) => {
   const home = await household(t);
 
   const regions = regionsOf(await home.calendar());
 
   assert.deepEqual(regions.map(({ region, name, widgets }) => ({ region, name, widgets: widgets.map(({ type, heading }) => ({ type, heading })) })), [
-    { region: "right", name: "Right region", widgets: [{ type: "clock", heading: "Clock" }] },
+    { region: "right", name: "Right region", widgets: [{ type: "clock", heading: "Clock" }, { type: "upcoming", heading: "Up next" }, { type: "agenda", heading: "Today" }] },
   ]);
 });
 
-test("the clock's markup holds the household date and no time text, and is a link to the calendar's current month", async (t) => {
+test("the clock's markup holds the household date and no time text, says it shows the date, and is a link to the calendar's current month", async (t) => {
   // 11:30 PM on June 9 in Chicago is June 10 in UTC: the date is the household's.
   const home = await household(t, { now: () => Date.UTC(2027, 5, 10, 4, 30) });
 
   const [{ widgets: [clock] }] = regionsOf(await home.calendar());
 
-  assert.equal(clock.body, '<a class="clock" href="/wall/calendar" data-clock="America/Chicago"><time class="clock-time" data-clock-time hidden></time>'
+  assert.equal(clock.body, '<a class="clock" href="/wall/calendar" data-clock="America/Chicago" data-clock-shows="date"><time class="clock-time" data-clock-time hidden></time>'
     + '<time class="clock-date" data-clock-date datetime="2027-06-09">Wednesday, June 9</time></a>');
 });
 
@@ -307,5 +320,249 @@ test("a household database from before the regions is brought forward at start, 
   assert.equal(response.status, 200);
   const page = await response.text();
   assert.equal(navigationBarOf(page).place, "before the calendar");
-  assert.deepEqual(regionsOf(page).map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "right", types: ["clock"] }]);
+  assert.deepEqual(regionsOf(page).map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "right", types: ["clock", "upcoming", "agenda"] }]);
+});
+
+// Noon on Thursday, June 10, 2027, in Chicago.
+const noon = () => Date.UTC(2027, 5, 10, 17);
+const dentistId = "3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b";
+const pianoId = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
+// A dentist's appointment at 9:00 AM tomorrow, and a piano lesson every day at 4:00 PM from yesterday.
+const dentistAndPiano = `
+  INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+  VALUES ('${dentistId}', 'timed', '2027-06-11T14:00:00.000Z', '2027-06-11T15:00:00.000Z', 'Dentist', 'Bring forms', 'Main Street', 'America/Chicago');
+  INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
+    recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count)
+  VALUES ('${pianoId}', 'timed', '2027-06-09T21:00:00.000Z', '2027-06-09T22:00:00.000Z', 'Piano lesson', '', '', 'America/Chicago',
+    'daily', NULL, NULL, NULL);`;
+
+/** A page's markup without its script, which is the same on every wall page. */
+const markupOf = (page: string) => page.replace(/<script>[\s\S]*?<\/script>/g, "");
+
+/** The Up next widget of a page: its entries, each with whether it is shown, its link, its text and whether it carries the repeat marker. */
+function upNextOf(page: string) {
+  const widget = regionsOf(page).flatMap(({ widgets }) => widgets).find(({ type }) => type === "upcoming");
+  assert.ok(widget, "Expected the Up next widget");
+  const entries = Array.from(widget.body.matchAll(/<li ([^>]*)>([\s\S]*?)<\/li>/g), ([, attributes, entry]) => ({
+    shown: !/\shidden(?=[\s>]|$)/.test(` ${attributes}`),
+    link: entry.match(/<a [^>]*href="([^"]*)"/)?.[1]?.replaceAll("&amp;", "&"),
+    text: entry.replace(/<span[^>]*\shidden[^>]*>[^<]*<\/span>/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
+    repeats: entry.includes('aria-label="Repeats"'),
+  }));
+  return { ...widget, entries, shown: entries.filter(({ shown }) => shown) };
+}
+
+test("on a public calendar each shown entry of Up next links to its occurrence's details, with the occurrence's date for a series, and a series carries the repeat marker", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+
+  const { shown } = upNextOf(await home.calendar());
+
+  assert.deepEqual(shown.map(({ link, text, repeats }) => ({ link, text: text.replace(/\s/g, " "), repeats })), [
+    { link: `/wall/events/view?event=${pianoId}&month=2027-06&occurrence=2027-06-10`, text: "Today 4:00 PM – 5:00 PM Piano lesson ↻", repeats: true },
+    { link: `/wall/events/view?event=${dentistId}&month=2027-06`, text: "Tomorrow 9:00 AM – 10:00 AM Dentist", repeats: false },
+    { link: `/wall/events/view?event=${pianoId}&month=2027-06&occurrence=2027-06-11`, text: "Tomorrow 4:00 PM – 5:00 PM Piano lesson ↻", repeats: true },
+    { link: `/wall/events/view?event=${pianoId}&month=2027-06&occurrence=2027-06-12`, text: "Saturday, June 12 4:00 PM – 5:00 PM Piano lesson ↻", repeats: true },
+  ]);
+  for (const { link } of shown) assert.equal((await home.send(link ?? "", home.wall)).status, 200, link);
+});
+
+test("on a busy-only calendar each entry of Up next says Busy with its time, and has no link, and the page has no title and no repeat marker anywhere", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  assert.equal((await home.setVisibility("busy-only")).status, 303);
+
+  const page = await home.calendar();
+  const { entries, shown } = upNextOf(page);
+
+  assert.deepEqual(shown.map(({ text }) => text.replace(/\s/g, " ")), [
+    "Today 4:00 PM – 5:00 PM Busy", "Tomorrow 9:00 AM – 10:00 AM Busy", "Tomorrow 4:00 PM – 5:00 PM Busy", "Saturday, June 12 4:00 PM – 5:00 PM Busy",
+  ]);
+  assert.ok(entries.every(({ link }) => link === undefined));
+  // The markup, without the script every wall page carries.
+  assert.doesNotMatch(markupOf(page), /Dentist|Piano lesson|Repeats|↻|events\/view/);
+});
+
+test("on a hidden calendar Up next says Nothing coming up, and the page holds no title, time or count of the hidden events", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  assert.equal((await home.setVisibility("hidden")).status, 303);
+
+  const page = await home.calendar();
+  const widget = upNextOf(page);
+
+  assert.equal(widget.state, "empty");
+  assert.deepEqual(widget.entries, []);
+  assert.equal(widget.body.replace(/<[^>]*>/g, ""), "Nothing coming up.");
+  assert.doesNotMatch(markupOf(page), /Dentist|Piano lesson|Busy|4:00|9:00|2027-06-11T|data-entry/);
+});
+
+test("after an administrator changes visibility from public to hidden, the next snapshot reply has a different revision, though the month it shows has no event", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  const before = await home.snapshot("2027-05");
+
+  assert.equal((await home.setVisibility("hidden")).status, 303);
+  const after = await home.snapshot("2027-05");
+
+  assert.equal(after.calendarHtml, before.calendarHtml);
+  assert.notEqual(after.revision, before.revision);
+});
+
+test("Up next shows 2, 4 or 6 entries in a column at small, medium and large, and keeps the further candidates to the end of the next household date, marked not shown", async (t) => {
+  const home = await household(t, { now: noon });
+  // Every hour from 1:00 PM today to 10:00 PM tomorrow, and one at 9:00 AM on Saturday.
+  const hours = Array.from({ length: 34 }, (_, index) => Date.UTC(2027, 5, 10, 18 + index));
+  home.storeEvents(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+    ${[...hours, Date.UTC(2027, 5, 12, 14)].map((start, index) => `('hour-${index}', 'timed', '${new Date(start).toISOString()}',
+      '${new Date(start + 30 * 60_000).toISOString()}', 'Event ${index}', '', '', 'America/Chicago')`).join(",")};`);
+
+  for (const [size, count] of [["small", 2], ["medium", 4], ["large", 6]] as const) {
+    home.storeRegions({ right: { on: true, size: "medium", placements: [{ type: "upcoming", size, options: {} }] } });
+    const { entries, shown } = upNextOf(await home.calendar());
+
+    assert.deepEqual(shown.map(({ text }) => text.replace(/^.* /, "")), Array.from({ length: count }, (_, index) => `${index}`), size);
+    // The rest of today and tomorrow, up to 20 beyond those shown; Saturday's is not kept.
+    assert.equal(entries.length, count + 20, size);
+    assert.ok(entries.every(({ text }) => /^(Today|Tomorrow) /.test(text)), size);
+  }
+});
+
+/** The agenda widget of a page: its heading's link, its entries, those shown, and its last line, if it is shown. */
+function agendaOf(page: string) {
+  const widget = regionsOf(page).flatMap(({ widgets }) => widgets).find(({ type }) => type === "agenda");
+  assert.ok(widget, "Expected the agenda widget");
+  const entries = Array.from(widget.body.matchAll(/<li ([^>]*)>([\s\S]*?)<\/li>/g), ([, attributes, entry]) => ({
+    shown: !/\shidden(?=[\s>]|$)/.test(` ${attributes}`),
+    link: entry.match(/<a [^>]*href="([^"]*)"/)?.[1]?.replaceAll("&amp;", "&"),
+    text: entry.replace(/<span[^>]*\shidden[^>]*>[^<]*<\/span>/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/\s/g, " "),
+  }));
+  const more = widget.body.match(/<a ([^>]*data-entries-more[^>]*)>([^<]*)<\/a>/);
+  return {
+    ...widget, entries, shown: entries.filter(({ shown }) => shown),
+    more: more && !/\shidden(?=[\s>]|$)/.test(` ${more[1]}`) ? { text: more[2], link: more[1].match(/href="([^"]*)"/)?.[1] } : null,
+  };
+}
+
+test("the agenda's heading links to today in the calendar, and with more of today's occurrences remaining than it shows, its last line states how many and links there too", async (t) => {
+  const home = await household(t, { now: noon });
+  // An all-day event today, and an event every hour from 1:00 PM to 9:00 PM today.
+  const hours = Array.from({ length: 9 }, (_, index) => Date.UTC(2027, 5, 10, 18 + index));
+  home.storeEvents(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+    ('field-day', 'all-day', '2027-06-10', '2027-06-11', 'Field day', '', '', NULL),
+    ${hours.map((start, index) => `('hour-${index}', 'timed', '${new Date(start).toISOString()}',
+      '${new Date(start + 30 * 60_000).toISOString()}', 'Event ${index}', '', '', 'America/Chicago')`).join(",")};`);
+
+  const agenda = agendaOf(await home.calendar());
+
+  assert.deepEqual(agenda.headingLink, ["/wall/calendar", "Today in the calendar"]);
+  assert.deepEqual(agenda.shown.map(({ text }) => text), [
+    "All day Field day", "1:00 PM – 1:30 PM Event 0", "2:00 PM – 2:30 PM Event 1", "3:00 PM – 3:30 PM Event 2",
+  ]);
+  assert.deepEqual(agenda.more, { text: "6 more today", link: "/wall/calendar" });
+  for (const link of ["/wall/calendar", ...agenda.shown.map(({ link }) => link ?? "")]) assert.equal((await home.send(link, home.wall)).status, 200, link);
+});
+
+test("on a busy-only calendar each entry of the agenda says Busy with its time, and has no link, and the page has no title and no repeat marker anywhere", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  assert.equal((await home.setVisibility("busy-only")).status, 303);
+
+  const page = await home.calendar();
+  const { entries, shown } = agendaOf(page);
+
+  assert.deepEqual(shown.map(({ text }) => text), ["4:00 PM – 5:00 PM Busy"]);
+  assert.ok(entries.every(({ link }) => link === undefined));
+  assert.doesNotMatch(markupOf(page), /Dentist|Piano lesson|Repeats|↻|events\/view/);
+});
+
+test("on a hidden calendar the agenda says Nothing more today, and the page holds no title, time or count of the hidden events", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  assert.equal((await home.setVisibility("hidden")).status, 303);
+
+  const page = await home.calendar();
+  const agenda = agendaOf(page);
+
+  assert.equal(agenda.state, "empty");
+  assert.deepEqual(agenda.entries, []);
+  assert.equal(agenda.more, null);
+  assert.equal(agenda.body.replace(/<[^>]*>/g, ""), "Nothing more today.");
+  assert.doesNotMatch(markupOf(page), /Dentist|Piano lesson|Busy|4:00|9:00|2027-06-11T|data-entry|\d more today/);
+});
+
+// #142: the regions in the disconnected calendar snapshot.
+
+/** Each widget of some regions by its type, with its state and its text as the household reads it. */
+const widgetTexts = (markup: string) => regionsOf(markup).flatMap(({ region, widgets }) => widgets.map(({ type, state, heading, body }) => ({
+  region, type, state, heading,
+  text: body.replace(/<[^>]*\shidden[^>]*>[^<]*<\/[a-z]+>/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
+})));
+
+test("the snapshot reply ends with perimeterHtml at version 1, holding the regions with each widget's text as the page has it, no link and no form, and the agenda's last line", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+  // Nine more events today, so that the agenda has a last line.
+  home.storeEvents(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+    ${Array.from({ length: 9 }, (_, index) => `('hour-${index}', 'timed', '${new Date(Date.UTC(2027, 5, 10, 18 + index)).toISOString()}',
+      '${new Date(Date.UTC(2027, 5, 10, 18 + index, 30)).toISOString()}', 'Event ${index}', '', '', 'America/Chicago')`).join(",")};`);
+
+  const reply = await home.snapshot();
+  const page = await home.calendar();
+
+  assert.equal(Object.keys(reply).at(-1), "perimeterHtml");
+  assert.equal(reply.version, 1);
+  assert.deepEqual(widgetTexts(reply.perimeterHtml), widgetTexts(page));
+  assert.deepEqual(widgetTexts(reply.perimeterHtml).map(({ type }) => type), ["clock", "upcoming", "agenda"]);
+  assert.match(reply.perimeterHtml, /<span class="entries-more" data-entries-more>6 more today<\/span>/);
+  assert.match(reply.perimeterHtml, /<li data-entry [^>]*><span class="entry">/);
+  assert.doesNotMatch(reply.perimeterHtml, /<a\b|href=|<form|<button|<input/);
+});
+
+test("on a busy-only calendar the snapshot reply's perimeterHtml holds no title, and on a hidden calendar no entry", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeEvents(dentistAndPiano);
+
+  assert.equal((await home.setVisibility("busy-only")).status, 303);
+  const busy = (await home.snapshot()).perimeterHtml;
+  assert.match(busy, /Busy/);
+  assert.doesNotMatch(busy, /Dentist|Piano lesson|Repeats|↻/);
+
+  assert.equal((await home.setVisibility("hidden")).status, 303);
+  const hidden = (await home.snapshot()).perimeterHtml;
+  assert.deepEqual(widgetTexts(hidden).map(({ type, text }) => ({ type, text })), [
+    { type: "clock", text: "Thursday, June 10" },
+    { type: "upcoming", text: "Nothing coming up." },
+    { type: "agenda", text: "Nothing more today." },
+  ]);
+  assert.doesNotMatch(hidden, /data-entry\b|Busy|Dentist|Piano lesson|4:00|9:00/);
+});
+
+test("a registered widget type that declares no kept content is its title and Unavailable while disconnected in the snapshot reply's perimeterHtml", async (t) => {
+  const chores: WidgetType = {
+    type: "chores", title: "Chores", fits: { column: { small: 1 } }, options: [], available: () => true, keptWhileDisconnected: false,
+    examples: [],
+    render: () => ({ state: "ready", content: '<form method="post" action="/chores"><button>Mark the dishes done</button></form>' }),
+  };
+  const home = await household(t, { widgetTypes: [...registeredWidgetTypes, chores], now: noon });
+  home.storeRegions({ right: { on: true, size: "medium", placements: [
+    { type: "chores", size: "small", options: {} }, { type: "clock", size: "small", options: {} },
+  ] } });
+
+  const page = await home.calendar();
+  const { perimeterHtml } = await home.snapshot();
+
+  assert.match(page, /Mark the dishes done/);
+  assert.deepEqual(widgetTexts(perimeterHtml), [
+    { region: "right", type: "chores", state: "disconnected", heading: "Chores", text: "Unavailable while disconnected" },
+    { region: "right", type: "clock", state: "ready", heading: "Clock", text: "Thursday, June 10" },
+  ]);
+  assert.doesNotMatch(perimeterHtml, /dishes|<form|<button/);
+});
+
+test("with every region off the snapshot reply's perimeterHtml is empty", async (t) => {
+  const home = await household(t, { now: noon });
+  home.storeRegions({ right: { on: false, size: "medium", placements: [] } });
+
+  assert.equal((await home.snapshot()).perimeterHtml, "");
 });

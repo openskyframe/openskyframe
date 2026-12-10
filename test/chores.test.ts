@@ -129,7 +129,7 @@ function choresShown(page: string) {
   assert.equal(overdueHeading, overdueSection === undefined ? undefined : "Overdue");
   return {
     heading, occurrences: occurrencesIn(section), overdue: occurrencesIn(overdueSection ?? ""),
-    empty: section.includes("<p>There are no chores today.</p>"), error: section.match(/<p class="error" role="alert">([^<]*)<\/p>/)?.[1],
+    empty: section.includes("<p>There are no chores today.</p>"), error: section.match(/<p class="error" role="alert" id="page-error">([^<]*)<\/p>/)?.[1],
   };
 }
 
@@ -196,7 +196,7 @@ function textareaValue(page: string, name: string) {
 }
 
 function errorOf(page: string) {
-  return page.match(/<p class="error" role="alert">([^<]*)<\/p>/)?.[1];
+  return page.match(/<p class="error" role="alert" id="page-error">([^<]*)<\/p>/)?.[1];
 }
 
 test("the new chore form posted with an administrator session stores a definition, listed with its title, Household as its assignment and Every day as its schedule", async (t) => {
@@ -406,7 +406,7 @@ test("a weekly chore posted with no weekday selected, or with a weekday that is 
   assert.deepEqual(storedDefinitions(home.directory), []);
   // Selected weekdays are kept on a form refused for another reason.
   const refused = await (await home.post(definitionsPage, [["title", ""], ["schedule", "weekly"], ["weekdays", "monday"]], home.admin)).text();
-  assert.match(refused, /<input type="checkbox" name="weekdays" value="monday" checked>/);
+  assert.match(refused, /<input type="checkbox" name="weekdays" value="monday" checked[^>]*>/);
   assert.doesNotMatch(refused, /value="tuesday" checked/);
 });
 
@@ -878,7 +878,7 @@ function editFormShown(page: string) {
     notes: textareaValue(form, "notes"),
     schedule: form.match(/<option value="([^"]+)" selected>/)?.[1],
     date: fieldValue(form, "date"),
-    weekdays: Array.from(form.matchAll(/<input type="checkbox" name="weekdays" value="([^"]+)" checked>/g), ([, weekday]) => weekday),
+    weekdays: Array.from(form.matchAll(/<input type="checkbox" name="weekdays" value="([^"]+)" checked[^>]*>/g), ([, weekday]) => weekday),
     button: form.match(/<button type="submit">([^<]*)<\/button>/)?.[1],
     cancel: form.match(/<a class="cancel" href="([^"]*)">Cancel<\/a>/)?.[1],
   };

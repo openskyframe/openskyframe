@@ -120,7 +120,7 @@ test("a form opened after a disconnection is revealed only once the old snapshot
 /** A form with nothing in the way of saving. */
 const savingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
-  showsDraft: true, showsCurrentEvent: true, error: "",
+  showsDraft: true, showsCurrentEvent: true, error: "", subjectReplacedBy: "",
 };
 const connectionLost: FormState = {
   ...savingAllowed, message: "Calendar connection lost. Saving is unavailable.", canSubmit: false, showsCurrentEvent: false,
@@ -1520,7 +1520,7 @@ test("a change refused as stale after the offline signal shows the current event
   assert.deepEqual(form.shown, {
     message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
     showsDraft: true, showsCurrentEvent: true,
-    error: "Another wall display changed this event. Review it, then save again.",
+    error: "Another wall display changed this event. Review it, then save again.", subjectReplacedBy: "",
   });
   assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
   assert.equal(form.revision, "revision-2");
@@ -2018,7 +2018,8 @@ async function connectedStoredForm() {
 
 const storedSavingAllowed: FormState = { ...savingAllowed };
 const storedSavingPaused: FormState = {
-  ...savingAllowed, message: "Server connection lost. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+  ...savingAllowed, message: "Server connection lost. Saving is paused.", canSubmit: false,
+  subjectReplacedBy: "Unavailable while disconnected",
 };
 
 test("a form that names no event and no month asks for a snapshot that names nothing, and saving is allowed once the server answers", async () => {
@@ -2122,7 +2123,9 @@ test("a form that names no event and no month says the server, not the calendar 
   await settled();
   network.requests[1].reply(500, "Internal error");
   await settled();
-  assert.deepEqual(form.shown, { ...storedSavingPaused, message: "The server is unavailable. Saving is paused." });
+  assert.deepEqual(form.shown, {
+    ...storedSavingAllowed, message: "The server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+  });
 
   display.clock.advance(3_000);
   await settled();
