@@ -17,6 +17,8 @@ const occurrenceQuery = `event=${lesson}&month=2027-07&occurrence=2027-07-14`;
 const noEvent = "00000000-0000-4000-8000-000000000000";
 const noEventQuery = `event=${noEvent}&month=2027-06`;
 const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
+const wateredPlants = "a7b8c9d0-e1f2-4a3b-9c4d-5e6f7a8b9c0d";
+const sweptKitchen = "d0e1f2a3-b4c5-4d6e-8f7a-8b9c0d1e2f3a";
 
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
@@ -142,12 +144,27 @@ export async function wallRenderings() {
     // Chores: the page with none, then with an open occurrence of a chore whose title and notes need escaping, then
     // with it completed at noon in the household timezone.
     await page("chores-empty", send("/wall/chores", wall));
-    assert.equal((await post("/admin/chores", { title: "Feed the cat & \"fish\"", notes: "Half a scoop <dry>" }, admin)).status, 303);
+    assert.equal((await post("/admin/chores", { title: "Feed the cat & \"fish\"", notes: "Half a scoop <dry>", schedule: "daily" }, admin)).status, 303);
     const chores = await (await send("/wall/chores", wall)).text();
     await page("chores-open", send("/wall/chores", wall));
     const chore = chores.match(/name="chore" value="([^"]+)"/)?.[1] ?? "";
     assert.equal((await post("/wall/chores/completion", { chore, date: "2027-06-10", state: "completed" }, wall)).status, 303);
     await page("chores-completed", send("/wall/chores", wall));
+    // Then with due and overdue occurrences: a chore scheduled every day from June 8 that nobody completed, and a
+    // weekly one on Tuesdays and Thursdays from then whose overdue occurrence on June 8 was completed today.
+    const choreDatabase = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      choreDatabase.exec(`
+        INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision) VALUES
+          ('${wateredPlants}', 'Water the plants', '', 'daily', '2027-06-08', '', NULL, 'b8c9d0e1-f2a3-4b4c-8d5e-6f7a8b9c0d1e'),
+          ('${sweptKitchen}', 'Sweep the kitchen', 'Under the table too', 'weekly', '2027-06-08', 'tuesday,thursday', NULL, 'c9d0e1f2-a3b4-4c5d-9e6f-7a8b9c0d1e2f');
+      `);
+    } finally {
+      choreDatabase.close();
+    }
+    assert.equal((await send("/wall/chores", wall)).status, 200);
+    assert.equal((await post("/wall/chores/completion", { chore: sweptKitchen, date: "2027-06-08", state: "completed" }, wall)).status, 303);
+    await page("chores-due-and-overdue", send("/wall/chores", wall));
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

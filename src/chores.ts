@@ -1,12 +1,13 @@
 // Chores: the household's chore definitions and their chore occurrences. A definition holds a title, notes and a
 // schedule; each household date its schedule falls on has one stored occurrence, created by catching up to the
 // household's current date whenever chores are read or changed, and never beyond it, so there is no timer (ADR-0007).
-// Every definition so far is a shared chore scheduled every day. This module owns the rules and the two tables and
-// knows nothing about pages, wall displays or the clock: the caller gives it the household date and the instant. It
-// makes no outbound request.
+// An occurrence nobody completed stays open, and is overdue once its date is before the household's current date.
+// Every definition so far is a shared chore. This module owns the rules and the two tables and knows nothing about
+// pages, wall displays or the clock: the caller gives it the household date, the instant and how to read the
+// household date of an instant. It makes no outbound request.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { dateOf, dayOf, placedDays, type DatePattern } from "./calendar-date.ts";
+import { dateOf, dayOf, isCalendarDate, placedDays, weekdayNames, type Weekday } from "./calendar-date.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { notesLimit, titleLimit } from "./text-limits.ts";
 
@@ -23,30 +24,86 @@ export const choreTables: readonly TableDeclaration[] = [
   { table: "chore_occurrences", holds: "no-secret", onRestore: "kept" },
 ];
 
-/** The schedule of every chore definition so far: every day from its first date. */
-const everyDay: DatePattern = { frequency: "daily", weekdays: [] };
+/** The kinds of schedule a chore has: once on a date, every day, or every week on the weekdays selected. */
+export const scheduleKinds = ["once", "daily", "weekly"] as const;
+export type ScheduleKind = (typeof scheduleKinds)[number];
+
+/**
+ * A chore's schedule. A daily or weekly schedule runs from its first date, the household date its definition was
+ * created on; a one-time schedule falls on its date alone. None has an end: archiving ends it.
+ */
+export type ChoreSchedule =
+  | { kind: "once"; date: string }
+  | { kind: "daily"; from: string }
+  | { kind: "weekly"; from: string; weekdays: readonly Weekday[] };
 
 /** Why a chore definition as typed is refused. */
-export type ChoreRefusal = "title" | "notes";
+export type ChoreRefusal = "title" | "notes" | "schedule" | "date" | "weekdays";
 
-/** What the administrator typed into the form that adds a chore definition. */
+/**
+ * What the administrator typed into the form that adds a chore definition: its title, its notes, the kind of
+ * schedule chosen, the date of a one-time chore and the weekdays of a weekly one. Only the fields the chosen kind
+ * asks for are read.
+ */
 export interface ChoreDraft {
   title: string;
   notes: string;
+  schedule: string;
+  date: string;
+  weekdays: readonly string[];
 }
 
-/** A definition as typed, as it is stored: its title and notes trimmed. */
-export function readChoreDraft({ title, notes }: ChoreDraft): ChoreDraft | { refusal: ChoreRefusal } {
+export const emptyChoreDraft: ChoreDraft = { title: "", notes: "", schedule: "daily", date: "", weekdays: [] };
+
+function isWeekday(value: string): value is Weekday {
+  return (weekdayNames as readonly string[]).includes(value);
+}
+
+/**
+ * A definition as typed, as it is stored on the household's current date: its title and notes trimmed, and its
+ * schedule. A one-time chore dated before today, and a weekly chore with no weekday selected, are refused.
+ */
+export function readChoreDraft({ title, notes, schedule, date, weekdays }: ChoreDraft, today: string):
+  { title: string; notes: string; schedule: ChoreSchedule } | { refusal: ChoreRefusal } {
   const trimmed = { title: title.trim(), notes: notes.trim() };
   if (!trimmed.title || trimmed.title.length > choreTitleLimit || trimmed.title.includes("\0")) return { refusal: "title" };
   if (trimmed.notes.length > choreNotesLimit || trimmed.notes.includes("\0")) return { refusal: "notes" };
-  return trimmed;
+  switch (schedule) {
+    case "once":
+      if (!isCalendarDate(date) || date < today) return { refusal: "date" };
+      return { ...trimmed, schedule: { kind: "once", date } };
+    case "daily":
+      return { ...trimmed, schedule: { kind: "daily", from: today } };
+    case "weekly": {
+      if (!weekdays.length || !weekdays.every(isWeekday)) return { refusal: "weekdays" };
+      return { ...trimmed, schedule: { kind: "weekly", from: today, weekdays: weekdayNames.filter((weekday) => weekdays.includes(weekday)) } };
+    }
+    default: return { refusal: "schedule" };
+  }
+}
+
+/** The day counts a schedule falls on within a range whose first and last day counts are both part of it. */
+export function* scheduledDays(schedule: ChoreSchedule, range: { from: number; to: number }) {
+  switch (schedule.kind) {
+    case "once": {
+      const day = dayOf(schedule.date);
+      if (day >= range.from && day <= range.to) yield day;
+      return;
+    }
+    case "daily":
+      yield* placedDays({ frequency: "daily", weekdays: [] }, dayOf(schedule.from), range);
+      return;
+    case "weekly":
+      // The weekdays selected alone: unlike a weekly series, the first date's own weekday is not added to them.
+      yield* placedDays({ frequency: "weekly", weekdays: schedule.weekdays }, dayOf(schedule.from), range);
+  }
 }
 
 export interface ChoreDefinition {
   id: string;
   title: string;
   notes: string;
+  schedule: ChoreSchedule;
 }
 
 /** A chore occurrence as the wall display shows it: its definition's title and notes, its due date and its completion. */
@@ -66,9 +123,40 @@ export function isCompletionState(value: string | null): value is CompletionStat
   return value === "completed" || value === "open";
 }
 
+/** The household's current date, and how to read the household date of an instant, both in the household timezone. */
+export interface HouseholdToday {
+  today: string;
+  dateAt(instant: number): string;
+}
+
 function text(value: unknown) {
   if (typeof value !== "string") throw new Error("A chore is invalid.");
   return value;
+}
+
+/** A definition's stored schedule columns, read as its schedule. */
+function storedSchedule(row: Record<string, unknown>): ChoreSchedule {
+  const from = text(row.first_date);
+  switch (row.schedule) {
+    case "once": return { kind: "once", date: from };
+    case "daily": return { kind: "daily", from };
+    case "weekly": return { kind: "weekly", from, weekdays: text(row.weekdays).split(",").filter(isWeekday) };
+    default: throw new Error("A chore is invalid.");
+  }
+}
+
+/** The stored columns of a schedule: its kind, its first date, and its weekdays separated by commas. */
+function scheduleColumns(schedule: ChoreSchedule) {
+  switch (schedule.kind) {
+    case "once": return [schedule.kind, schedule.date, ""] as const;
+    case "daily": return [schedule.kind, schedule.from, ""] as const;
+    case "weekly": return [schedule.kind, schedule.from, schedule.weekdays.join(",")] as const;
+  }
+}
+
+/** The earliest instant that can fall on a calendar date in any timezone, which is 14 hours before it starts in UTC. */
+function earliestInstantOn(date: string) {
+  return Date.parse(`${date}T00:00:00Z`) - 14 * 60 * 60 * 1000;
 }
 
 /**
@@ -76,19 +164,23 @@ function text(value: unknown) {
  * own transaction, with the pairing check, as the household store does; a read or change refuses to run outside one.
  */
 export function prepareChores(database: DatabaseSync) {
-  const definitions = database.prepare("SELECT id, title, notes FROM chore_definitions ORDER BY title, id");
-  const caughtUpTo = database.prepare("SELECT id, first_date, caught_up_to FROM chore_definitions");
+  const definitions = database.prepare("SELECT id, title, notes, schedule, first_date, weekdays FROM chore_definitions ORDER BY title, id");
+  const caughtUpTo = database.prepare("SELECT id, schedule, first_date, weekdays, caught_up_to FROM chore_definitions");
   const createOccurrence = database.prepare(`
     INSERT INTO chore_occurrences (definition_id, due_date) VALUES (?, ?) ON CONFLICT (definition_id, due_date) DO NOTHING
   `);
   const markCaughtUp = database.prepare("UPDATE chore_definitions SET caught_up_to = ? WHERE id = ?");
   const insertDefinition = database.prepare(`
-    INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision) VALUES (?, ?, ?, ?, NULL, ?)
+    INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
   `);
-  const occurrencesOn = database.prepare(`
+  // Today's occurrences whatever their state, by their chore's title, then every earlier one that is open or was
+  // completed late enough to be completed today, oldest first: which of those was completed today is read after.
+  const occurrencesShown = database.prepare(`
     SELECT occurrence.definition_id, occurrence.due_date, occurrence.completed_at, definition.title, definition.notes
     FROM chore_occurrences AS occurrence JOIN chore_definitions AS definition ON definition.id = occurrence.definition_id
-    WHERE occurrence.due_date = ? ORDER BY definition.title, definition.id
+    WHERE occurrence.due_date = :today
+      OR (occurrence.due_date < :today AND (occurrence.completed_at IS NULL OR occurrence.completed_at >= :earliest))
+    ORDER BY occurrence.due_date = :today DESC, occurrence.due_date, definition.title, definition.id
   `);
   const occurrence = database.prepare("SELECT completed_at FROM chore_occurrences WHERE definition_id = ? AND due_date = ?");
   const setCompletedAt = database.prepare("UPDATE chore_occurrences SET completed_at = ? WHERE definition_id = ? AND due_date = ?");
@@ -107,19 +199,25 @@ export function prepareChores(database: DatabaseSync) {
     const to = dayOf(today);
     for (const row of caughtUpTo.all()) {
       const id = text(row.id);
-      const firstDay = dayOf(text(row.first_date));
-      const from = row.caught_up_to === null ? firstDay : dayOf(text(row.caught_up_to)) + 1;
+      const schedule = storedSchedule(row);
+      const from = row.caught_up_to === null ? -Infinity : dayOf(text(row.caught_up_to)) + 1;
       if (from > to) continue;
-      for (const day of placedDays(everyDay, firstDay, { from, to })) createOccurrence.run(id, dateOf(day));
+      for (const day of scheduledDays(schedule, { from, to })) createOccurrence.run(id, dateOf(day));
       markCaughtUp.run(today, id);
     }
   }
 
-  function shownOn(today: string): ChoreOccurrence[] {
-    return occurrencesOn.all(today).map((row) => ({
+  /** Whether the wall display shows an occurrence on the household's current date. */
+  function isShown(date: string, completedAt: number | undefined, { today, dateAt }: HouseholdToday) {
+    if (date === today) return true;
+    return date < today && (completedAt === undefined || dateAt(completedAt) === today);
+  }
+
+  function shownOn(household: HouseholdToday): ChoreOccurrence[] {
+    return occurrencesShown.all({ today: household.today, earliest: earliestInstantOn(household.today) }).map((row) => ({
       definition: text(row.definition_id), title: text(row.title), notes: text(row.notes), date: text(row.due_date),
       ...(row.completed_at === null ? {} : { completedAt: Number(row.completed_at) }),
-    }));
+    })).filter(({ date, completedAt }) => isShown(date, completedAt, household));
   }
 
   return {
@@ -130,41 +228,42 @@ export function prepareChores(database: DatabaseSync) {
     definitions(today: string, writesPaused = false): ChoreDefinition[] {
       if (writesPaused) inTransaction();
       else catchUp(today);
-      return definitions.all().map((row) => ({ id: text(row.id), title: text(row.title), notes: text(row.notes) }));
+      return definitions.all().map((row) => ({ id: text(row.id), title: text(row.title), notes: text(row.notes), schedule: storedSchedule(row) }));
     },
     /**
-     * Stores a new shared chore scheduled every day from the household's current date, and catches it up, so it has
-     * today's occurrence at once. A draft that cannot be stored is refused.
+     * Stores a new shared chore with the schedule drafted, and catches it up, so it has today's occurrence at once
+     * when its schedule falls on today. A draft that cannot be stored is refused.
      */
     create(draft: ChoreDraft, today: string) {
       inTransaction();
-      const read = readChoreDraft(draft);
+      const read = readChoreDraft(draft, today);
       if ("refusal" in read) return { status: "refused", refusal: read.refusal } as const;
       const id = randomUUID();
-      insertDefinition.run(id, read.title, read.notes, today, randomUUID());
+      insertDefinition.run(id, read.title, read.notes, ...scheduleColumns(read.schedule), randomUUID());
       catchUp(today);
       return { status: "created", id } as const;
     },
     /**
-     * The occurrences the wall display shows on the household's current date: today's, by their chore's title. They
-     * are caught up first unless writes are paused, when only what is stored is shown.
+     * The occurrences the wall display shows on the household's current date: every one due today, by its chore's
+     * title, then every overdue one that is open or was completed today, oldest first. They are caught up first
+     * unless writes are paused, when only what is stored is shown.
      */
-    shown(today: string, writesPaused = false) {
+    shown(household: HouseholdToday, writesPaused = false) {
       if (writesPaused) inTransaction();
-      else catchUp(today);
-      return shownOn(today);
+      else catchUp(household.today);
+      return shownOn(household);
     },
     /**
      * Gives an occurrence the wall display shows the state asked for. Asking for the state it has already changes
      * nothing, so its completion time stays. An occurrence that does not exist, or that the wall display does not
-     * show, is left as it is.
+     * show, such as one completed on an earlier date, is left as it is.
      */
-    setCompletion(definition: string, date: string, state: CompletionState, today: string, instant: number) {
-      catchUp(today);
-      const row = date === today ? occurrence.get(definition, date) : undefined;
-      if (!row) return { status: "not-shown" } as const;
-      const completed = row.completed_at !== null;
-      if (completed === (state === "completed")) return { status: "unchanged" } as const;
+    setCompletion(definition: string, date: string, state: CompletionState, household: HouseholdToday, instant: number) {
+      catchUp(household.today);
+      const row = occurrence.get(definition, date);
+      const completedAt = row?.completed_at === null || row === undefined ? undefined : Number(row.completed_at);
+      if (!row || !isShown(date, completedAt, household)) return { status: "not-shown" } as const;
+      if ((completedAt !== undefined) === (state === "completed")) return { status: "unchanged" } as const;
       setCompletedAt.run(state === "completed" ? instant : null, definition, date);
       return { status: "changed" } as const;
     },

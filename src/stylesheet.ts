@@ -150,10 +150,13 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .meal-entry { font-size: var(--type-event); font-weight: 600; }
 .meal-entry.empty { color: var(--color-text-secondary); font-weight: 400; }
 
-/* Chores (chores-view.ts): under the toolbar, one panel with today's chore occurrences, each a row with its title, its
-   assignee and its state in words beside the one control that changes it. A completed occurrence is told by its words,
-   a tick before them, its title struck through and an outlined Undo in place of the filled Complete, not by colour. */
+/* Chores (chores-view.ts): under the toolbar, one panel with today's chore occurrences, and one with the overdue ones
+   when there are any, each a row with its title, its assignee, its due date when overdue and its state in words beside
+   the one control that changes it. A completed occurrence is told by its words, a tick before them, its title struck
+   through and an outlined Undo in place of the filled Complete, and an overdue one by its words and a mark before
+   them, not by colour. */
 .wall-calendar main > .chores { align-self: start; display: grid; gap: var(--space-16); }
+.wall-calendar main:has(> .chores + .chores) { grid-template-rows: none; align-content: start; }
 .chores h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
 .chore-occurrences { margin: 0; padding: 0; list-style: none; }
 .chore-occurrences li + li { border-top: 1px solid var(--color-border); }
@@ -162,9 +165,10 @@ ${units(1)} .clock-time { font-size: var(--type-heading); }
 .chore-text { display: grid; gap: var(--space-4); min-width: 0; overflow-wrap: anywhere; }
 .chore-text p { margin: 0; }
 .chore-title { font-size: var(--type-event); font-weight: 600; }
-.chore-assignee, .chore-state { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.chore-assignee, .chore-due, .chore-state { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .chore-occurrence.completed .chore-title { text-decoration: line-through; }
 .chore-occurrence.completed .chore-state::before { content: "\\2713\\00a0"; }
+.chore-occurrence.overdue:not(.completed) .chore-state::before { content: "!\\00a0"; }
 .chore-occurrence form { display: block; }
 .chore-occurrence form > button { margin-top: 0; }
 .chore-definitions { padding-left: var(--space-24); }
@@ -304,8 +308,8 @@ input[type="checkbox"]::before { content: ""; width: 24px; height: 13px; margin-
 input[type="checkbox"]:checked { border-color: var(--color-accent); background-color: var(--color-accent); }
 input[type="checkbox"]:checked::before { border-color: var(--color-surface-calendar); }
 /* The weekdays of a weekly series, laid out as the week is in the calendar. */
-fieldset${weekdays} { grid-template-columns: repeat(7, 1fr); gap: var(--space-16) var(--space-4); }
-${weekdays} label.checkbox { flex-direction: column; gap: var(--space-4); font-size: var(--type-secondary); }
+fieldset${weekdays}, fieldset.chore-weekdays { grid-template-columns: repeat(7, 1fr); gap: var(--space-16) var(--space-4); }
+${weekdays} label.checkbox, .chore-weekdays label.checkbox { flex-direction: column; gap: var(--space-4); font-size: var(--type-secondary); }
 ${weekdays} .help { grid-column: 1 / -1; margin-top: 0; }
 
 /* Controls: a filled pill for what a page is for, an outlined pill for the ways out of it. */

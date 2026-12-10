@@ -107,6 +107,18 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-10', NULL);
     `,
   },
+  14: {
+    says: "14 (chore schedules), which schedules Feed the cat every day, with two more shared chores caught up to June 10, 2027:\n"
+      + "-- Take the bins out, every week on Monday and Thursday from June 8, whose occurrence on June 10 is open, and Tidy the\n"
+      + "-- spare room, once on June 13, which has no occurrence yet.",
+    rows: `
+      INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision, schedule, weekdays) VALUES
+        ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', 'Take the bins out', '', '2027-06-08', '2027-06-10', '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e', 'weekly', 'monday,thursday'),
+        ('3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f', 'Tidy the spare room', 'Fresh sheets', '2027-06-13', '2027-06-10', '4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a', 'once', '');
+      INSERT INTO chore_occurrences (definition_id, due_date, completed_at) VALUES
+        ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', '2027-06-10', NULL);
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

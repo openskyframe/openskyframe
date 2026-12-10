@@ -21,7 +21,7 @@ import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
 import { mealPlanTables, prepareMealPlan, type MealSlotName } from "./meal-plan.ts";
-import { choreTables, prepareChores, type ChoreDraft, type CompletionState } from "./chores.ts";
+import { choreTables, prepareChores, type ChoreDraft, type CompletionState, type HouseholdToday } from "./chores.ts";
 import { prepareWallLayout, wallLayoutTables } from "./wall-layout.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
@@ -285,21 +285,20 @@ export function openHouseholdStore(
         },
       },
       /**
-       * The chore occurrences a paired wall display shows on a household date, after catching up to it unless writes are
-       * paused, and the layout
-       * its page is drawn in, or nothing when the display is not paired.
+       * The chore occurrences a paired wall display shows on the household's current date, after catching up to it
+       * unless writes are paused, and the layout its page is drawn in, or nothing when the display is not paired.
        */
-      readWallChores(display: string, today: string) {
+      readWallChores(display: string, household: HouseholdToday) {
         return transaction("IMMEDIATE", () => displays.paired(display)
-          ? { occurrences: chores.shown(today, updateHeld(directory)), layout: wallLayout.read() } : undefined);
+          ? { occurrences: chores.shown(household, updateHeld(directory)), layout: wallLayout.read() } : undefined);
       },
       /**
        * Gives a chore occurrence a completion state for a paired wall display: the pairing check, the catching up and
        * the change are one transaction.
        */
-      setWallChoreCompletion(display: string, definition: string, date: string, state: CompletionState, today: string, instant: number) {
+      setWallChoreCompletion(display: string, definition: string, date: string, state: CompletionState, household: HouseholdToday, instant: number) {
         return transaction("IMMEDIATE", () => displays.paired(display)
-          ? chores.setCompletion(definition, date, state, today, instant) : { status: "unpaired" } as const);
+          ? chores.setCompletion(definition, date, state, household, instant) : { status: "unpaired" } as const);
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));

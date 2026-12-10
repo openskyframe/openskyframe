@@ -69,7 +69,7 @@ import {
   changedSlotMessage, clearedSlotMessage, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination, missingMealSlotPage,
 } from "./meals-view.ts";
 import { choresPaths, isCompletionState } from "./chores.ts";
-import { choreDefinitionsPage, choreRefusalMessage, choresDestination, choresPage, missingOccurrenceMessage } from "./chores-view.ts";
+import { choreDefinitionFields, choreDefinitionsPage, choreRefusalMessage, choresDestination, choresPage, missingOccurrenceMessage } from "./chores-view.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
@@ -1275,9 +1275,11 @@ export function openAdministration({
    */
   async function manageChores(request: Request, url: URL, display: string, timezone: string) {
     const instant = now();
-    const today = calendarDateFormat(timezone).format(instant);
+    const householdDate = calendarDateFormat(timezone);
+    const household = { today: householdDate.format(instant), dateAt: (at: number) => householdDate.format(at) };
+    const { today } = household;
     const page = (status: number, error?: string) => {
-      const view = store.readWallChores(display, today);
+      const view = store.readWallChores(display, household);
       if (!view) return status === 200 ? redirect(wallPairingPath) : displayAccessRequired();
       const navigation = navigationBar(navigationDestinations, choresDestination.name, view.layout.navigation);
       return wallHtml(choresPage(view.occurrences, today, timezone, navigation, { error }), status, status === writePauseStatus ? writePauseHeaders : {});
@@ -1287,7 +1289,7 @@ export function openAdministration({
     if (store.writesPaused()) return page(writePauseStatus, writePauseMessage);
     const state = form.get(choreFormFields.state);
     const result = isCompletionState(state)
-      ? store.setWallChoreCompletion(display, form.get(choreFormFields.definition) ?? "", form.get(choreFormFields.date) ?? "", state, today, instant)
+      ? store.setWallChoreCompletion(display, form.get(choreFormFields.definition) ?? "", form.get(choreFormFields.date) ?? "", state, household, instant)
       : { status: "not-shown" } as const;
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
@@ -1297,8 +1299,8 @@ export function openAdministration({
     }
   }
 
-  function showChoreDefinitions(today: string, options: Parameters<typeof choreDefinitionsPage>[1] = {}, status = 200) {
-    return html(choreDefinitionsPage(store.chores.definitions(today), options), status);
+  function showChoreDefinitions(today: string, options: Parameters<typeof choreDefinitionsPage>[2] = {}, status = 200) {
+    return html(choreDefinitionsPage(store.chores.definitions(today), today, options), status);
   }
 
   /**
@@ -1311,8 +1313,12 @@ export function openAdministration({
     const today = calendarDateFormat(household.timezone).format(now());
     if (request.method === "GET") return showChoreDefinitions(today);
     const form = new URLSearchParams(await request.text());
-    const draft = { title: form.get("title") ?? "", notes: form.get("notes") ?? "" };
-    const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), { draft, error }) });
+    const draft = {
+      title: form.get(choreDefinitionFields.title) ?? "", notes: form.get(choreDefinitionFields.notes) ?? "",
+      schedule: form.get(choreDefinitionFields.schedule) ?? "", date: form.get(choreDefinitionFields.date) ?? "",
+      weekdays: form.getAll(choreDefinitionFields.weekdays),
+    };
+    const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), today, { draft, error }) });
     if (paused) return paused;
     const created = store.chores.create(draft, today);
     if (created.status === "refused") return showChoreDefinitions(today, { draft, error: choreRefusalMessage(created.refusal) }, 400);

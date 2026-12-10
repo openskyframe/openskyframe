@@ -402,6 +402,18 @@ function chores(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 14: chore schedules. Each chore definition holds its schedule's kind: once on its first date, every
+ * day from it, or every week from it on the weekdays it holds, named and separated by commas as a weekly series'
+ * weekdays are, and empty for any other kind. A household from before has only chores scheduled every day.
+ */
+function choreSchedules(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE chore_definitions ADD COLUMN schedule TEXT NOT NULL DEFAULT 'daily' CHECK (schedule IN ('once', 'daily', 'weekly'));
+    ALTER TABLE chore_definitions ADD COLUMN weekdays TEXT NOT NULL DEFAULT '';
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -420,6 +432,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 11, name: "shared lists", change: sharedLists },
   { number: 12, name: "meal plan", change: mealPlan },
   { number: 13, name: "chores", change: chores },
+  { number: 14, name: "chore schedules", change: choreSchedules },
 ];
 
 /**
