@@ -345,6 +345,15 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByRole("button", { name: `Complete Water the plants, Household, due ` }).first().click();
   await wall.getByRole("button", { name: /^Undo Water the plants, Household, due / }).waitFor();
   for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "chores page with a completed overdue occurrence");
+  // Then with the other overdue occurrence skipped from the overdue list of administration: it is shown skipped, with no control.
+  await admin.goto(origin + "/admin/chores/overdue");
+  await admin.getByRole("button", { name: /^Skip Water the plants, Household, due / }).click();
+  await admin.getByText("No chore occurrence is overdue.").waitFor();
+  await wall.reload();
+  await wall.locator("p.chore-state").filter({ hasText: /^Skipped$/ }).waitFor();
+  // Today's Complete and the completed overdue occurrence's Undo, and none for the skipped one.
+  assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 2);
+  for (const check of [assertEveryControlIsTouchSized, assertDistinctNames]) await check(wall, "chores page with a skipped occurrence");
   await wall.goto(june);
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
 

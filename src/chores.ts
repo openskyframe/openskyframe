@@ -5,7 +5,8 @@
 // An archived chore produces no occurrence after the date it was archived on and keeps the ones it has, which stay
 // completable. A change to a definition's title or notes shows on every occurrence at once, as each reads them from its
 // definition, while a change to its schedule applies from the next household date, because today's occurrence was
-// created before the change and tomorrow's is not created yet. Every definition so far is a shared chore. This module owns the rules and the two tables and knows
+// created before the change and tomorrow's is not created yet. The administrator may skip an overdue occurrence that is
+// still open, which marks it as no longer needed, and undo that skip. Every definition so far is a shared chore. This module owns the rules and the two tables and knows
 // nothing about pages, wall displays or the clock: the caller gives it the household date, the instant and how to read
 // the household date of an instant. It makes no outbound request.
 import { randomUUID } from "node:crypto";
@@ -16,9 +17,13 @@ import { notesLimit, titleLimit } from "./text-limits.ts";
 
 /**
  * Where administration keeps the chore definitions: the page with the lists and the form that adds one, the form that
- * edits one, and the confirmation that archives one.
+ * edits one, the confirmation that archives one, the overdue occurrences, the posts that skip one, skip all of one
+ * chore's and undo a skip, and chore history.
  */
-export const choresPaths = { page: "/admin/chores", edit: "/admin/chores/edit", archive: "/admin/chores/archive" } as const;
+export const choresPaths = {
+  page: "/admin/chores", edit: "/admin/chores/edit", archive: "/admin/chores/archive", overdue: "/admin/chores/overdue",
+  skip: "/admin/chores/skip", skipAll: "/admin/chores/skip-all", unskip: "/admin/chores/unskip", history: "/admin/chores/history",
+} as const;
 
 /** The most characters a chore title and chore notes have, once trimmed: as many as an event's. */
 export const choreTitleLimit = titleLimit;
@@ -131,14 +136,19 @@ export function isFinished({ schedule, archivedOn }: ChoreDefinition, today: str
   return archivedOn === undefined && schedule.kind === "once" && schedule.date < today;
 }
 
-/** A chore occurrence as the wall display shows it: its definition's title and notes, its due date and its completion. */
+/**
+ * A chore occurrence as the wall display and history show it: its definition's title and notes, its due date, and its
+ * completion or its skipping, of which it has one at most.
+ */
 export interface ChoreOccurrence {
   definition: string;
   title: string;
   notes: string;
   date: string;
-  /** The instant it was completed, absent while it is open. */
+  /** The instant it was completed, absent while it is open or skipped. */
   completedAt?: number;
+  /** The instant the administrator skipped it, absent unless it is skipped. */
+  skippedAt?: number;
 }
 
 /** The state a completion post asks an occurrence to have. */
@@ -204,17 +214,36 @@ export function prepareChores(database: DatabaseSync) {
     INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
   `);
   // Today's occurrences whatever their state, by their chore's title, then every earlier one that is open or was
-  // completed late enough to be completed today, oldest first: which of those was completed today is read after.
+  // completed or skipped late enough to be so today, oldest first: which of those was completed or skipped today is read after.
   const occurrencesShown = database.prepare(`
-    SELECT occurrence.definition_id, occurrence.due_date, occurrence.completed_at, definition.title, definition.notes
+    SELECT occurrence.definition_id, occurrence.due_date, occurrence.completed_at, occurrence.skipped_at, definition.title, definition.notes
     FROM chore_occurrences AS occurrence JOIN chore_definitions AS definition ON definition.id = occurrence.definition_id
     WHERE occurrence.due_date = :today
-      OR (occurrence.due_date < :today AND (occurrence.completed_at IS NULL OR occurrence.completed_at >= :earliest))
+      OR (occurrence.due_date < :today AND coalesce(occurrence.completed_at, occurrence.skipped_at, :earliest) >= :earliest)
     ORDER BY occurrence.due_date = :today DESC, occurrence.due_date, definition.title, definition.id
+  `);
+  // The open overdue occurrences, by their chore's title, then oldest first.
+  const occurrencesOverdue = database.prepare(`
+    SELECT occurrence.definition_id, occurrence.due_date, occurrence.completed_at, occurrence.skipped_at, definition.title, definition.notes
+    FROM chore_occurrences AS occurrence JOIN chore_definitions AS definition ON definition.id = occurrence.definition_id
+    WHERE occurrence.due_date < ? AND occurrence.completed_at IS NULL AND occurrence.skipped_at IS NULL
+    ORDER BY definition.title, definition.id, occurrence.due_date
+  `);
+  const skipOverdue = database.prepare(`
+    UPDATE chore_occurrences SET skipped_at = ?
+    WHERE definition_id = ? AND due_date < ? AND completed_at IS NULL AND skipped_at IS NULL
+  `);
+  const setSkippedAt = database.prepare("UPDATE chore_occurrences SET skipped_at = ? WHERE definition_id = ? AND due_date = ?");
+  // The occurrences due in a month, newest first, of one definition when one is given.
+  const occurrencesInMonth = database.prepare(`
+    SELECT occurrence.definition_id, occurrence.due_date, occurrence.completed_at, occurrence.skipped_at, definition.title, definition.notes
+    FROM chore_occurrences AS occurrence JOIN chore_definitions AS definition ON definition.id = occurrence.definition_id
+    WHERE occurrence.due_date >= :first AND occurrence.due_date <= :last AND (:definition IS NULL OR occurrence.definition_id = :definition)
+    ORDER BY occurrence.due_date DESC, definition.title, definition.id
   `);
   const archival = database.prepare("SELECT title, archived_on FROM chore_definitions WHERE id = ?");
   const markArchived = database.prepare("UPDATE chore_definitions SET archived_on = ?, revision = ? WHERE id = ?");
-  const occurrence = database.prepare("SELECT completed_at FROM chore_occurrences WHERE definition_id = ? AND due_date = ?");
+  const occurrence = database.prepare("SELECT completed_at, skipped_at FROM chore_occurrences WHERE definition_id = ? AND due_date = ?");
   const storedDefinition = (row: Record<string, unknown>): ChoreDefinition => ({
     id: text(row.id), title: text(row.title), notes: text(row.notes), schedule: storedSchedule(row), revision: text(row.revision),
     ...(row.archived_on === null ? {} : { archivedOn: text(row.archived_on) }),
@@ -243,17 +272,36 @@ export function prepareChores(database: DatabaseSync) {
     }
   }
 
-  /** Whether the wall display shows an occurrence on the household's current date. */
-  function isShown(date: string, completedAt: number | undefined, { today, dateAt }: HouseholdToday) {
+  /**
+   * Whether the wall display shows an occurrence on the household's current date: one due today, and an earlier one
+   * that is open or was completed or skipped today.
+   */
+  function isShown({ date, completedAt, skippedAt }: Pick<ChoreOccurrence, "date" | "completedAt" | "skippedAt">, { today, dateAt }: HouseholdToday) {
     if (date === today) return true;
-    return date < today && (completedAt === undefined || dateAt(completedAt) === today);
+    const settledAt = completedAt ?? skippedAt;
+    return date < today && (settledAt === undefined || dateAt(settledAt) === today);
+  }
+
+  const instantOf = (value: unknown) => value === null || value === undefined ? undefined : Number(value);
+
+  function storedOccurrence(row: Record<string, unknown>): ChoreOccurrence {
+    const completedAt = instantOf(row.completed_at);
+    const skippedAt = instantOf(row.skipped_at);
+    return {
+      definition: text(row.definition_id), title: text(row.title), notes: text(row.notes), date: text(row.due_date),
+      ...(completedAt === undefined ? {} : { completedAt }), ...(skippedAt === undefined ? {} : { skippedAt }),
+    };
   }
 
   function shownOn(household: HouseholdToday): ChoreOccurrence[] {
-    return occurrencesShown.all({ today: household.today, earliest: earliestInstantOn(household.today) }).map((row) => ({
-      definition: text(row.definition_id), title: text(row.title), notes: text(row.notes), date: text(row.due_date),
-      ...(row.completed_at === null ? {} : { completedAt: Number(row.completed_at) }),
-    })).filter(({ date, completedAt }) => isShown(date, completedAt, household));
+    return occurrencesShown.all({ today: household.today, earliest: earliestInstantOn(household.today) }).map(storedOccurrence)
+      .filter((shown) => isShown(shown, household));
+  }
+
+  /** The stored state of one occurrence, or nothing when it does not exist. */
+  function stateOf(definition: string, date: string) {
+    const row = occurrence.get(definition, date);
+    return row && { date, completedAt: instantOf(row.completed_at), skippedAt: instantOf(row.skipped_at) };
   }
 
   return {
@@ -320,7 +368,7 @@ export function prepareChores(database: DatabaseSync) {
     },
     /**
      * The occurrences the wall display shows on the household's current date: every one due today, by its chore's
-     * title, then every overdue one that is open or was completed today, oldest first. They are caught up first
+     * title, then every overdue one that is open or was completed or skipped today, oldest first. They are caught up first
      * unless writes are paused, when only what is stored is shown.
      */
     shown(household: HouseholdToday, writesPaused = false) {
@@ -330,17 +378,66 @@ export function prepareChores(database: DatabaseSync) {
     },
     /**
      * Gives an occurrence the wall display shows the state asked for. Asking for the state it has already changes
-     * nothing, so its completion time stays. An occurrence that does not exist, or that the wall display does not
-     * show, such as one completed on an earlier date, is left as it is.
+     * nothing, so its completion time stays. An occurrence that does not exist, that the wall display does not show,
+     * such as one completed on an earlier date, or that is skipped, is left as it is.
      */
     setCompletion(definition: string, date: string, state: CompletionState, household: HouseholdToday, instant: number) {
       catchUp(household.today);
-      const row = occurrence.get(definition, date);
-      const completedAt = row?.completed_at === null || row === undefined ? undefined : Number(row.completed_at);
-      if (!row || !isShown(date, completedAt, household)) return { status: "not-shown" } as const;
-      if ((completedAt !== undefined) === (state === "completed")) return { status: "unchanged" } as const;
+      const stored = stateOf(definition, date);
+      if (!stored || !isShown(stored, household)) return { status: "not-shown" } as const;
+      if (stored.skippedAt !== undefined) return { status: "skipped" } as const;
+      if ((stored.completedAt !== undefined) === (state === "completed")) return { status: "unchanged" } as const;
       setCompletedAt.run(state === "completed" ? instant : null, definition, date);
       return { status: "changed" } as const;
+    },
+    /**
+     * Every open overdue occurrence on the household's current date, by its chore's title, then oldest first, after
+     * catching up unless writes are paused.
+     */
+    overdue(today: string, writesPaused = false): ChoreOccurrence[] {
+      if (writesPaused) inTransaction();
+      else catchUp(today);
+      return occurrencesOverdue.all(today).map(storedOccurrence);
+    },
+    /**
+     * Skips an open overdue occurrence at the instant given. One already skipped is left as it is; one that does not
+     * exist, is due today or later, or is completed, is refused.
+     */
+    skip(definition: string, date: string, today: string, instant: number) {
+      catchUp(today);
+      const stored = stateOf(definition, date);
+      if (stored?.skippedAt !== undefined) return { status: "unchanged" } as const;
+      if (!stored || date >= today || stored.completedAt !== undefined) return { status: "not-overdue" } as const;
+      setSkippedAt.run(instant, definition, date);
+      return { status: "skipped" } as const;
+    },
+    /**
+     * Skips every open overdue occurrence of one definition at the instant given, and gives how many it skipped. Today's
+     * occurrence and completed ones are left as they are. A definition that does not exist is refused.
+     */
+    skipAll(definition: string, today: string, instant: number) {
+      catchUp(today);
+      if (!archival.get(definition)) return { status: "missing" } as const;
+      return { status: "skipped", count: Number(skipOverdue.run(instant, definition, today).changes) } as const;
+    },
+    /** Returns a skipped occurrence to open. One that is open is left as it is; one that does not exist or is completed is refused. */
+    unskip(definition: string, date: string, today: string) {
+      catchUp(today);
+      const stored = stateOf(definition, date);
+      if (!stored || stored.completedAt !== undefined) return { status: "not-skipped" } as const;
+      if (stored.skippedAt === undefined) return { status: "unchanged" } as const;
+      setSkippedAt.run(null, definition, date);
+      return { status: "unskipped" } as const;
+    },
+    /**
+     * Chore history for a calendar month, such as 2027-06: every occurrence due in it, of current and archived chores
+     * alike, newest first, then by its chore's title, of one definition when one is given, after catching up to the
+     * household's current date unless writes are paused. It holds each one's state and no word of who changed it.
+     */
+    history(month: string, { definition }: { definition?: string }, today: string, writesPaused = false): ChoreOccurrence[] {
+      if (writesPaused) inTransaction();
+      else catchUp(today);
+      return occurrencesInMonth.all({ first: `${month}-01`, last: `${month}-31`, definition: definition ?? null }).map(storedOccurrence);
     },
   };
 }

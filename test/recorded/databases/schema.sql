@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 15;
+PRAGMA user_version = 16;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -215,7 +215,7 @@ CREATE TABLE chore_definitions (
 CREATE TABLE chore_occurrences (
       definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
       due_date TEXT NOT NULL,
-      completed_at INTEGER,
+      completed_at INTEGER, skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL),
       PRIMARY KEY (definition_id, due_date)
     ) STRICT;
 

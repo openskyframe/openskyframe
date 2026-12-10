@@ -127,6 +127,14 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         WHERE id = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
     `,
   },
+  16: {
+    says: "16 (skipped chore occurrences), which leaves every occurrence unskipped, with the overdue occurrence of Feed the\n"
+      + "-- cat on June 9, 2027 then skipped at 9:00 AM on June 10 in America/Chicago.",
+    rows: `
+      UPDATE chore_occurrences SET skipped_at = 1812636000000
+        WHERE definition_id = '6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a' AND due_date = '2027-06-09';
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

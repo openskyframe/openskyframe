@@ -1,8 +1,9 @@
 // The chores pages: the wall display's chores page, a main screen of the wall frame with the navigation bar, where
 // today's and overdue chore occurrences are completed and undone with one press each, and the chores page of
 // household administration, which lists the current chore definitions apart from the archived ones and adds one, the
-// form that edits one, and the confirmation that archives one. All are drawn with the one stylesheet and no style of their own; every form is
-// sent by the browser and works without scripts.
+// form that edits one, the confirmation that archives one, the overdue occurrences with their skip controls, and chore
+// history by month. All are drawn with the one stylesheet and no style of their own; every form is sent by the browser
+// and works without scripts.
 import { adminPage, errorMessage } from "./admin-view.ts";
 import { wallChoreCompletionPath, wallChoresPath } from "./browser/wall-addresses.ts";
 import { choreFormFields, wallFormFields } from "./browser/wall-markup.ts";
@@ -36,6 +37,12 @@ export const choreArchiveField = "chore";
 
 /** The field of the edit form that holds the revision of the chore definition it was filled from. */
 export const choreRevisionField = "revision";
+
+/**
+ * The fields of the skip and undo-skip posts and of the history address: the occurrence's chore and due date, the
+ * month history shows, and the chore history is narrowed to, which an undo of a skip posts to return to it.
+ */
+export const choreSkipFields = { chore: "chore", date: "date", month: "month", narrowedTo: "narrowed-to" } as const;
 
 /** How every chore definition so far is assigned, in words. */
 const householdAssignment = "Household";
@@ -82,21 +89,25 @@ export function choreRefusalMessage(refusal: ChoreRefusal, editing = false) {
 
 export const missingOccurrenceMessage = "That chore is not one of today's chores, so nothing was recorded.";
 
+export const skippedOccurrenceMessage = "That chore occurrence was skipped, so nothing was recorded.";
+
 type Navigation = WallFrame["navigation"];
 
 /**
  * One occurrence: its title, its assignee and its notes, its due date when it was due before today, then its state in
- * words and the one control that changes it, named after the chore, its assignee and, for an overdue one, its date.
+ * words and the one control that changes it, named after the chore, its assignee and, for an overdue one, its date. A
+ * skipped occurrence says so and has no control.
  */
 function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTime: Intl.DateTimeFormat) {
-  const { definition, title, notes, date, completedAt } = occurrence;
+  const { definition, title, notes, date, completedAt, skippedAt } = occurrence;
   const overdue = date < today;
   const named = `${escapeHtml(title)}, ${householdAssignment}${overdue ? `, due ${fullDate(date)}` : ""}`;
   const completed = completedAt !== undefined;
+  const skipped = skippedAt !== undefined;
   const state = completed
     ? `<p class="chore-state">Completed at <time datetime="${new Date(completedAt).toISOString()}">${completionTime.format(completedAt)}</time></p>`
-    : `<p class="chore-state">${overdue ? "Overdue" : "Due today"}</p>`;
-  const classes = ["chore-occurrence", ...(overdue ? ["overdue"] : []), ...(completed ? ["completed"] : [])].join(" ");
+    : `<p class="chore-state">${skipped ? "Skipped" : overdue ? "Overdue" : "Due today"}</p>`;
+  const classes = ["chore-occurrence", ...(overdue ? ["overdue"] : []), ...(completed ? ["completed"] : []), ...(skipped ? ["skipped"] : [])].join(" ");
   return `
         <li class="${classes}">
           <div class="chore-text">
@@ -105,13 +116,13 @@ function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTi
             <p class="notes">${escapeHtml(notes)}</p>` : ""}${overdue ? `
             <p class="chore-due">Due <time datetime="${date}">${fullDate(date)}</time></p>` : ""}
             ${state}
-          </div>
+          </div>${skipped ? "" : `
           <form method="post" action="${wallChoreCompletionPath}">
             <input type="hidden" name="${choreFormFields.definition}" value="${escapeHtml(definition)}">
             <input type="hidden" name="${choreFormFields.date}" value="${escapeHtml(date)}">
             <input type="hidden" name="${choreFormFields.state}" value="${completed ? "open" : "completed"}">
             <button type="submit"${completed ? ' class="undo"' : ""} aria-label="${completed ? "Undo" : "Complete"} ${named}">${completed ? "Undo" : "Complete"}</button>
-          </form>
+          </form>`}
         </li>`;
 }
 
@@ -197,6 +208,7 @@ export function choreDefinitionsPage(
     </ul>` : "";
   return adminPage("Chores", `
     <p>A chore is work that comes round. Each date its schedule falls on has its own chore occurrence, which anyone at a paired wall display can mark completed.</p>
+    <p class="actions"><a href="${choresPaths.overdue}">Overdue chores</a> <a href="${choresPaths.history}">Chore history</a></p>
     <h2 id="chores-current">Chore definitions</h2>
     ${list}${archivedList}
     <h2>Add a chore</h2>
@@ -269,4 +281,115 @@ export function choreNotArchivablePage({ error, heading = "Chore already archive
   return adminPage(error ? heading : "Chore not found", `
     ${error ? errorMessage(error) : "<p>That chore is not in the household.</p>"}
     <p class="actions"><a href="${choresPaths.page}">Return to chores</a></p>`);
+}
+
+/** A skip or an undo-skip post names an occurrence by its chore and its due date. */
+function occurrenceFields(definition: string, date: string) {
+  return `<input type="hidden" name="${choreSkipFields.chore}" value="${escapeHtml(definition)}">
+          <input type="hidden" name="${choreSkipFields.date}" value="${escapeHtml(date)}">`;
+}
+
+/**
+ * The overdue occurrences of administration: for each chore with an open overdue occurrence, under its title, a control
+ * that skips all of them, then each one, oldest first, with its assignee, its due date and a control that skips it,
+ * named after the chore and the date.
+ */
+export function overdueChoresPage(overdue: readonly ChoreOccurrence[], { error }: { error?: string } = {}) {
+  const chores = new Map<string, ChoreOccurrence[]>();
+  for (const occurrence of overdue) chores.set(occurrence.definition, [...chores.get(occurrence.definition) ?? [], occurrence]);
+  const sections = Array.from(chores.values(), (occurrences, index) => {
+    const { definition, title } = occurrences[0];
+    const named = escapeHtml(title);
+    return `
+    <section class="overdue-chore" aria-labelledby="overdue-chore-${index}">
+      <h2 id="overdue-chore-${index}">${named}</h2>
+      <form method="post" action="${choresPaths.skipAll}">
+        <input type="hidden" name="${choreSkipFields.chore}" value="${escapeHtml(definition)}">
+        <button type="submit">Skip all ${occurrences.length} overdue occurrence${occurrences.length === 1 ? "" : "s"} of ${named}</button>
+      </form>
+      <ul class="chore-overdue-occurrences">${occurrences.map(({ date }) => `
+        <li><span class="chore-due">Due <time datetime="${date}">${fullDate(date)}</time></span> <span class="chore-assignment">${householdAssignment}</span>
+        <form method="post" action="${choresPaths.skip}">
+          ${occurrenceFields(definition, date)}
+          <button type="submit" aria-label="Skip ${named}, ${householdAssignment}, due ${fullDate(date)}">Skip</button>
+        </form></li>`).join("")}
+      </ul>
+    </section>`;
+  }).join("");
+  return adminPage("Overdue chores", `
+    <p>An overdue chore occurrence is one that nobody completed by its date. Skip one that no longer needs doing: the wall display shows it as skipped for the rest of today, and chore history keeps it as skipped. A skip can be undone from chore history.</p>
+    ${errorMessage(error)}${sections || "\n    <p>No chore occurrence is overdue.</p>"}
+    <p class="actions"><a href="${choresPaths.history}">Chore history</a> <a href="${choresPaths.page}">Return to chores</a></p>`);
+}
+
+export const notOverdueMessage = "That chore occurrence is not overdue and open, so nothing was skipped.";
+
+export const notSkippedMessage = "That chore occurrence is not skipped, so nothing was changed.";
+
+const monthName = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+
+/** The calendar month a number of months from another, such as 2027-05 for one before 2027-06. */
+function monthFrom(month: string, step: number) {
+  const [year, number] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, number - 1 + step, 1)).toISOString().slice(0, 7);
+}
+
+/** The address of chore history for a month, narrowed to a chore when one is given. */
+export function choreHistoryAddress(month: string, narrowedTo?: string) {
+  const query = new URLSearchParams({ [choreSkipFields.month]: month, ...(narrowedTo ? { [choreSkipFields.chore]: narrowedTo } : {}) });
+  return `${choresPaths.history}?${query}`;
+}
+
+/**
+ * Chore history for a month: each occurrence due in it, newest first, with its due date, its chore's title, its
+ * assignee and its state in words, which is completed with the time in the household timezone, skipped, overdue or
+ * due. It says nothing of who completed or skipped one. A skipped occurrence has a control that undoes the skip. The
+ * history is narrowed to one chore, current or archived, by a form, and the links to the month before and, until the
+ * current month, the month after keep the narrowing.
+ */
+export function choreHistoryPage(
+  occurrences: readonly ChoreOccurrence[], definitions: readonly ChoreDefinition[],
+  { month, narrowedTo, today, timezone, error }: { month: string; narrowedTo?: string; today: string; timezone: string; error?: string },
+) {
+  const completionTime = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  const named = monthName.format(new Date(`${month}-01T00:00:00Z`));
+  const status = ({ date, completedAt, skippedAt }: ChoreOccurrence) => completedAt !== undefined
+    ? `Completed <time datetime="${new Date(completedAt).toISOString()}">${completionTime.format(completedAt)}</time>`
+    : skippedAt !== undefined ? "Skipped" : date < today ? "Overdue" : "Due";
+  const entries = occurrences.map((occurrence) => {
+    const { definition, title, date, completedAt, skippedAt } = occurrence;
+    const state = completedAt !== undefined ? "completed" : skippedAt !== undefined ? "skipped" : date < today ? "overdue" : "due";
+    return `
+      <li class="${state}"><span class="chore-due"><time datetime="${date}">${fullDate(date)}</time></span> <span class="chore-title">${escapeHtml(title)}</span> <span class="chore-assignment">${householdAssignment}</span> <span class="chore-status">${status(occurrence)}</span>${skippedAt === undefined ? "" : `
+        <form method="post" action="${choresPaths.unskip}">
+          ${occurrenceFields(definition, date)}${narrowedTo ? `
+          <input type="hidden" name="${choreSkipFields.narrowedTo}" value="${escapeHtml(narrowedTo)}">` : ""}
+          <button type="submit" aria-label="Undo the skip of ${escapeHtml(title)}, ${householdAssignment}, due ${fullDate(date)}">Undo skip</button>
+        </form>`}</li>`;
+  }).join("");
+  const options = definitions.map(({ id, title, archivedOn }) =>
+    `<option value="${escapeHtml(id)}"${id === narrowedTo ? " selected" : ""}>${escapeHtml(title)}${archivedOn === undefined ? "" : " (archived)"}</option>`);
+  const steps = [
+    `<a href="${escapeHtml(choreHistoryAddress(monthFrom(month, -1), narrowedTo))}">Previous month</a>`,
+    ...(month < today.slice(0, 7) ? [`<a href="${escapeHtml(choreHistoryAddress(monthFrom(month, 1), narrowedTo))}">Next month</a>`] : []),
+  ];
+  return adminPage("Chore history", `
+    <p>Each chore occurrence of the month, newest first, with the assignee it had on its date and whether it was completed, skipped or left overdue.</p>
+    ${errorMessage(error)}
+    <form method="get" action="${choresPaths.history}">
+      <input type="hidden" name="${choreSkipFields.month}" value="${month}">
+      <label>Chore<select name="${choreSkipFields.chore}">
+          <option value="">Every chore</option>
+          ${options.join("\n          ")}
+        </select></label>
+      <button type="submit">Show</button>
+    </form>
+    <h2 id="chore-history-month">${named}</h2>
+    <p class="actions">${steps.join(" ")}</p>${entries ? `
+    <ul class="chore-history" aria-labelledby="chore-history-month">${entries}
+    </ul>` : `
+    <p>No chore occurrence was due in ${named}.</p>`}
+    <p class="actions"><a href="${choresPaths.overdue}">Overdue chores</a> <a href="${choresPaths.page}">Return to chores</a></p>`);
 }
