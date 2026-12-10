@@ -1,7 +1,7 @@
 // The packaged client's configuration: the server address it opens, the household's certificate authority it was
 // given, and the idle time after which the kiosk session blanks the display. It holds no display pairing credential: that stays in the client's own browser profile (spec #90).
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -22,6 +22,11 @@ export function clientDirectories(environment: Readonly<Record<string, string | 
 
 const configurationFile = "client.json";
 const certificateAuthorityFile = "certificate-authority.pem";
+/**
+ * A one-time request that the client's next start opens the setup screen instead of the wall display. The kiosk
+ * account's request is left by packaging/client/openskyframe-client-kiosk-setup, which spells this name too.
+ */
+export const setupRequestFile = "setup-requested";
 
 /** The idle time after which the kiosk session blanks the display, unless another is saved. */
 export const defaultIdleMinutes = 10;
@@ -85,4 +90,18 @@ export function saveClientConfiguration(directory: string, configuration: Client
   if (certificateAuthority) writeWhole(join(directory, certificateAuthorityFile), certificateAuthority.toString());
   writeWhole(join(directory, configurationFile), `${JSON.stringify({ serverAddress: configuration.serverAddress, idleMinutes: configuration.idleMinutes }, null, 2)}\n`);
   return savedCertificateAuthority(directory);
+}
+
+/**
+ * Whether the setup screen was asked for at this start. The request is used up as it is read, so a setup left without
+ * saving leaves the next start opening the wall display at the saved address.
+ */
+export function takeSetupRequest(directory: string) {
+  try {
+    unlinkSync(join(directory, setupRequestFile));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+    throw error;
+  }
 }

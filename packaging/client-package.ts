@@ -2,7 +2,8 @@
  * Builds the packaged client's `.deb` for one architecture (ADR-0017): the release tree, the exact pinned Node runtime
  * the client's launcher and setup screen run on, the `openskyframe-client` command and two desktop entries, one that
  * opens the wall display and one that opens the setup screen, and kiosk autostart: its setup command
- * `openskyframe-client-kiosk-autostart` and the kiosk session it turns on, from packaging/client/. It depends on
+ * `openskyframe-client-kiosk-autostart`, the kiosk session it turns on, and `openskyframe-client-kiosk-setup`, which
+ * reopens the kiosk's setup screen, from packaging/client/. It depends on
  * Debian's Firefox ESR, which it launches and does not ship, on NSS's certutil, which imports the household's
  * certificate authority into the client's own profile, and on what the kiosk session runs: labwc, squeekboard, swayidle,
  * wlopm and wlrctl, which blank the display after idle and wake it, a login session of its own (libpam-systemd) with its
@@ -125,8 +126,11 @@ export async function buildClientPackage({ source, output, architecture, version
       desktopEntry("OpenSkyframe wall display", "Open this wall display full-screen", clientPackageName));
     file(join(root, "usr", "share", "applications", `${clientPackageName}-setup.desktop`),
       desktopEntry("OpenSkyframe wall display setup", "Change the server address this wall display opens", `${clientPackageName} --setup`));
-    // Kiosk autostart: its setup command, the kiosk session's unit, its programs and labwc's configuration for it.
-    file(join(root, "usr", "sbin", "openskyframe-client-kiosk-autostart"), readFileSync(join(kioskFiles, "openskyframe-client-kiosk-autostart")), 0o755);
+    // Kiosk autostart: its setup command, the command that reopens the kiosk's setup screen, the kiosk session's unit,
+    // its programs and labwc's configuration for it.
+    for (const command of ["openskyframe-client-kiosk-autostart", "openskyframe-client-kiosk-setup"]) {
+      file(join(root, "usr", "sbin", command), readFileSync(join(kioskFiles, command)), 0o755);
+    }
     file(join(root, "usr", "lib", "systemd", "system", "openskyframe-client-kiosk.service"), readFileSync(join(kioskFiles, "openskyframe-client-kiosk.service")));
     for (const program of ["kiosk-session", "kiosk-client", "kiosk-idle", "display-power"]) file(join(installed, program), readFileSync(join(kioskFiles, program)), 0o755);
     for (const configuration of ["rc.xml", "menu.xml", "autostart"]) file(join(installed, "kiosk", configuration), readFileSync(join(kioskFiles, "kiosk", configuration)));
