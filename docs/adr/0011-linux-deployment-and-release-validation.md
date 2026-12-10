@@ -15,3 +15,11 @@ Each installation path ships an update script that asks the update command for e
 Until an update completes, the Compose path keeps the previous image and the native path keeps the previous package, so that a rollback can install it again.
 
 The hosted preview is a development deployment, not an installation path. It is updated by redeploying after a backup.
+
+## Amendment: the packaged client hands its saved address to the wall page (#305)
+
+The second paragraph above still holds for a browser: on the connect page the household enters the server URL itself. It has one narrow exception. The packaged client's setup screen asks for the server's HTTPS address, verifies the server's certificate and saves the address. It then opens the wall page with that address in the URL fragment, `/wall#connect=<address>`. The wall page's script fills in the server URL and submits the connect form from the page itself only when the fragment names exactly the address the page was opened from. Any other fragment, or none, leaves the connect page waiting for the household to enter the address.
+
+The household has already entered and checked the address on the setup screen, so asking again on the touchscreen added nothing. The alternatives were worse. The client could send the connect request itself and copy the pairing cookie into Firefox, but that gets around the check that a connect request comes from the server's own pages. Driving Firefox over a remote-control port would leave that port open to the paired profile.
+
+The trade-off: any link that carries this fragment makes a browser request a pairing code without the household confirming the address. This is accepted. The address handed over must be the page's own, so the browser can only pair with the server it already opened. The connect request still comes from the server's own page. The server is unchanged, and the fragment never reaches it. A wall display is paired only when an administrator enters the pairing code it shows.

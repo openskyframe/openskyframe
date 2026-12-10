@@ -68,6 +68,14 @@ function clientAccount() {
   };
 }
 
+/**
+ * The wall page of a saved server, with that server's address handed over in the fragment, so that its connect page
+ * connects without the address being entered again (#305).
+ */
+function handedOver(origin: string) {
+  return `${origin}/wall#connect=${encodeURIComponent(origin)}`;
+}
+
 /** Where the client's start page sends Firefox. */
 async function wallPageOpened(start: string) {
   const reply = await fetch(start, { redirect: "manual" });
@@ -160,13 +168,13 @@ test("an address saved on the setup screen is opened on later launches, and the 
   await client.launch([], async (start) => {
     const saved = await submitSetup(new URL("/setup", start).href, first.origin, first.caPath);
     assert.equal(saved.status, 200);
-    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${first.origin}/wall">`));
+    assert.match(saved.page, new RegExp(`<meta http-equiv="refresh" content="0; url=${handedOver(first.origin)}">`));
   });
   const savedAuthority = join(client.directories.configuration, "certificate-authority.pem");
   assert.ok(client.certificateTool.some((args) => args[0] === "-A" && args.at(-1) === savedAuthority));
 
   // Later launches open the client's start page, which sends Firefox on to the saved server's wall page.
-  const later = await client.launch([], async (start) => assert.equal(await wallPageOpened(start), `${first.origin}/wall`));
+  const later = await client.launch([], async (start) => assert.equal(await wallPageOpened(start), handedOver(first.origin)));
   assert.equal(later.status, 0);
   assert.deepEqual(later.reported, [`OpenSkyframe client ${applicationVersion}: opening the wall display at ${first.origin}.`]);
 
@@ -175,7 +183,7 @@ test("an address saved on the setup screen is opened on later launches, and the 
     assert.match(await (await fetch(screen)).text(), new RegExp(`name="serverAddress" type="url" required value="${first.origin}"`));
     assert.equal((await submitSetup(screen, second.origin, second.caPath)).status, 200);
   });
-  await client.launch([], async (start) => assert.equal(await wallPageOpened(start), `${second.origin}/wall`));
+  await client.launch([], async (start) => assert.equal(await wallPageOpened(start), handedOver(second.origin)));
 });
 
 test("a second launch while the client is running says so and starts no second Firefox", async () => {

@@ -6,7 +6,7 @@ import { keepAllDayLength } from "./all-day-length.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
-import { rememberServerAddress } from "./server-address.ts";
+import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
 import { connectBrowserWallDisplay, installDisconnectedCalendarPage } from "./wall-connection-browser.ts";
 import { hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
@@ -18,19 +18,26 @@ type ChangingField = Field & { addEventListener(type: Change, listener: () => vo
 
 /** The parts of a browser window a live wall page uses. A page passes its own global object. */
 export type WallPageWindow = BrowserWindow & {
-  location: { origin: string };
+  location: { origin: string; hash: string };
   fetch(path: string): Promise<{ status: number }>;
 };
 
 export function startWallPage(browser: WallPageWindow) {
   const find = (selector: string) => browser.document.querySelector(selector);
 
+  const addressField = find('input[name="' + wallFormFields.serverUrl + '"]') as (Field & { form: { requestSubmit(): void } | null }) | null;
   rememberServerAddress({
     origin: browser.location.origin,
     showsMonthView: find(hookSelector(wallHooks.pairedCalendar)) !== null,
-    addressField: find('input[name="' + wallFormFields.serverUrl + '"]') as Field | null,
+    addressField,
     // Reading `localStorage` itself can throw, so it is read where the behaviour expects that.
     storage: () => browser.localStorage,
+  });
+  connectHandedOverAddress({
+    origin: browser.location.origin,
+    fragment: browser.location.hash,
+    addressField,
+    submit: () => addressField?.form?.requestSubmit(),
   });
 
   if (find(hookSelector(wallHooks.pairingCode))) {

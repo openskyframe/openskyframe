@@ -48,6 +48,25 @@ test("the first-run form asks for the installer code without revealing it", asyn
   assert.ok(!page.includes(app.setupCode));
 });
 
+test("a connect request sent from a page of another origin is refused and asks for no pairing code, the packaged client's setup screen included", async (t) => {
+  const { app } = householdFixture(t);
+  await app.handle(form("/setup", { setupCode: app.setupCode ?? "", password, timezone: "UTC" }));
+  const fields = { serverUrl: origin };
+
+  for (const otherOrigin of ["http://127.0.0.1:47380", "https://another.example", "null"]) {
+    const refused = await app.handle(form("/wall/connect", fields, otherOrigin));
+    assert.equal(refused.status, 403, otherOrigin);
+    assert.equal(refused.headers.get("set-cookie"), null, otherOrigin);
+  }
+  const withoutOrigin = await app.handle(new Request(origin + "/wall/connect", { method: "POST", body: new URLSearchParams(fields) }));
+  assert.equal(withoutOrigin.status, 403);
+  assert.equal(withoutOrigin.headers.get("set-cookie"), null);
+  // The same request from the server's own page is answered with a pairing code.
+  const accepted = await app.handle(form("/wall/connect", fields));
+  assert.equal(accepted.status, 303);
+  assert.match(accepted.headers.get("set-cookie") ?? "", /HttpOnly/);
+});
+
 test("only a signed-in administrator can pair a wall display, and its access survives a server restart", async (t) => {
   const fixture = householdFixture(t);
   let { app } = fixture;
