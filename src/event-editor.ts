@@ -1,4 +1,4 @@
-import { adminPage, administratorPasswordField, errorMessage, escapeHtml } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage, escapeHtml, pageErrorId } from "./admin-view.ts";
 import {
   changeScopes, wallCalendarUrl, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallEventUrl,
   wallScriptPath,
@@ -242,12 +242,12 @@ function mutationFields(month: string, event?: SavedNativeEvent, occurrence?: { 
  * to one that only says "off". A browser may still offer to save what was typed, which no page can prevent: the
  * wall display's setup turns that off (README, "Pair a wall display").
  */
-function passwordField(authorizes: string) {
-  return administratorPasswordField(seriesFormFields.password, authorizes);
+function passwordField(authorizes: string, refused = false) {
+  return administratorPasswordField(seriesFormFields.password, authorizes, refused);
 }
 
 function mutationError(error?: string) {
-  return `<p class="error" role="alert" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
+  return `<p class="error" role="alert" id="${pageErrorId}" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>`;
 }
 
 /** What a deletion confirmation says when its event, or the series of its occurrence, changed since it was opened. */
@@ -308,6 +308,8 @@ export function savedEventFields(event: NativeEvent, householdTimezone: string):
 
 interface EventEditorOptions {
   error?: string;
+  /** Whether the error is the refusal of the administrator password, which the series form then has focus in. */
+  passwordRefused?: boolean;
   showCurrent?: boolean;
 }
 
@@ -360,7 +362,7 @@ function seriesCancelUrl(view: SeriesView) {
  * The confirmation that names the series that will be removed with every one of its occurrences, and asks for the
  * administrator password that authorizes it.
  */
-export function seriesDeletionPage(view: SeriesView, { error }: { error?: string } = {}) {
+export function seriesDeletionPage(view: SeriesView, { error, passwordRefused }: { error?: string; passwordRefused?: boolean } = {}) {
   const { event, month, occurrence } = view;
   return adminPage("Delete entire series", `
     ${mutationError(error)}
@@ -372,7 +374,7 @@ export function seriesDeletionPage(view: SeriesView, { error }: { error?: string
     ${mutationStatus(month)}
     <form method="post" action="${seriesUrl(wallEventDeletePath, view)}" ${wallHooks.eventMutation}="Deleting" hidden>
       ${mutationFields(month, event, occurrence, "series")}
-      ${passwordField("this deletion")}
+      ${passwordField("this deletion", passwordRefused)}
       <button class="delete-event" type="submit">Delete series</button>
       <a class="cancel" href="${seriesCancelUrl(view)}">Cancel</a>
     </form>`, wallScriptPath);
@@ -406,7 +408,7 @@ const backToSeriesForm = "back-to-series-form";
  */
 export function seriesReviewPage(
   fields: EventFields, editing: SeriesView, unmatched: readonly (NativeRecurrenceException & { reason: UnmatchedReason })[],
-  { error }: { error?: string } = {},
+  { error, passwordRefused }: { error?: string; passwordRefused?: boolean } = {},
 ) {
   const { event, householdTimezone, month, occurrence } = editing;
   const { recurrence } = fields;
@@ -442,7 +444,7 @@ export function seriesReviewPage(
         unmatched.length === 1 ? "It" : "They"} cannot be kept.</p>
       ${draft.join("\n      ")}
       ${carried(seriesFormFields.reviewed, unmatched.map(({ occurrenceDate }) => occurrenceDate).join(","))}
-      ${passwordField("this edit")}
+      ${passwordField("this edit", passwordRefused)}
       </div>
       <button type="submit">Save series and remove ${unmatched.length === 1 ? "this change" : "these changes"}</button>
       <button class="cancel" type="submit" form="${backToSeriesForm}">Cancel</button>
@@ -583,7 +585,7 @@ export function currentEventPanel(view: EventView) {
 
 function eventEditorPage(
   fields: EventFields, month: string,
-  { error, showCurrent, editing, entireSeries = false }: EventEditorOptions & { editing?: SeriesView; entireSeries?: boolean },
+  { error, passwordRefused, showCurrent, editing, entireSeries = false }: EventEditorOptions & { editing?: SeriesView; entireSeries?: boolean },
 ) {
   const allDay = fields.kind === "all-day";
   // The series form is reached from an occurrence, or from a single event that is to repeat, and leads back there
@@ -637,7 +639,7 @@ function eventEditorPage(
       ${recurrenceControls(fields)}`}
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>
       <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>${entireSeries ? `
-      ${passwordField("this edit")}` : ""}
+      ${passwordField("this edit", passwordRefused)}` : ""}
       </div>
       <button type="submit">${entireSeries ? "Save series" : "Save event"}</button>
       <a class="cancel" href="${back}">Cancel</a>

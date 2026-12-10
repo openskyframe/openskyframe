@@ -20,7 +20,8 @@ import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
-import { prepareWallLayout, wallLayoutTables } from "./wall-layout.ts";
+import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
+import type { WidgetType } from "./wall-widgets.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -201,6 +202,13 @@ export function openHouseholdStore(
       },
       /** The household's layout of the wall display, which administration changes. */
       wallLayout,
+      /**
+       * Saves a layout from the layout editor, held at the revision given: the comparison with the stored layout,
+       * the check that it fits and the write are one transaction.
+       */
+      saveWallLayout(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
+        return transaction("IMMEDIATE", () => wallLayout.save(layout, heldRevision, registry));
+      },
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
@@ -222,12 +230,22 @@ export function openHouseholdStore(
       copyDatabase(to: string) {
         return sqlite.backup(database, to);
       },
-      readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
+      /**
+       * The calendar a paired wall display may see for the period, the layout, and the authorized view of each period
+       * the layout's widgets ask for, all read in one transaction, so that the widgets show nothing the calendar
+       * beside them does not.
+       */
+      readWallCalendar(
+        display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
+        widgetPeriods: (layout: WallLayout) => readonly Period[] = () => [],
+      ) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
+          const layout = wallLayout.read();
           return {
             calendar: nativeCalendar.wallView(period),
-            layout: wallLayout.read(),
+            layout,
+            widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: nativeCalendar.wallView(asked) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });

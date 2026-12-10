@@ -6,9 +6,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { escapeHtml } from "./page-shell.ts";
+import { unavailableWhileDisconnected } from "./browser/kept-regions.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { sizes } from "./design-tokens.ts";
+import type { Period } from "./event-timing.ts";
+import type { WallCalendar } from "./native-calendar.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
 import {
   optionsWithDefaults, optionValues, widgetSizes, widgetUnits, type Orientation, type WidgetRendering, type WidgetSize, type WidgetType,
@@ -49,15 +52,46 @@ export interface WallLayout {
 }
 
 /**
- * The regions of a household that has stored none: the right region at medium width holding the clock, and the
- * other three off at their middle size. The default ("Right rail") gains upcoming events and the agenda with them.
+ * The regions of a household that has stored none, the default ("Right rail"): the right region at medium width
+ * holding the clock small, and below it upcoming events and the agenda, each medium, 7 of its 8 units; the other
+ * three off at their middle size.
  */
 export const defaultRegions: Readonly<Record<RegionName, RegionLayout>> = {
   top: { on: false, size: "medium", placements: [] },
-  right: { on: true, size: "medium", placements: [{ type: "clock", size: "medium", options: {} }] },
+  right: { on: true, size: "medium", placements: [
+    { type: "clock", size: "small", options: {} }, { type: "upcoming", size: "medium", options: {} },
+    { type: "agenda", size: "medium", options: {} },
+  ] },
   bottom: { on: false, size: "medium", placements: [] },
   left: { on: false, size: "medium", placements: [] },
 };
+
+/** A region that is off at its middle size, holding nothing. */
+const offRegion: RegionLayout = { on: false, size: "medium", placements: [] };
+
+/** One of the ready-made arrangements of regions and widgets the layout editor can apply: its stable wire name, its label and its regions. */
+export interface LayoutPreset {
+  name: string;
+  label: string;
+  regions: Readonly<Record<RegionName, RegionLayout>>;
+}
+
+/**
+ * The three layout presets, "Right rail" (the default's regions) first. "Top strip": the top region at medium height
+ * holding the clock small and Up next medium, 6 of its 12 units. "Left agenda": the left region at its widest holding
+ * the clock medium and the agenda large, 7 of its 8 units. Each leaves the other regions off at their middle size.
+ */
+export const layoutPresets: readonly LayoutPreset[] = [
+  { name: "right-rail", label: "Right rail", regions: defaultRegions },
+  { name: "top-strip", label: "Top strip", regions: {
+    top: { on: true, size: "medium", placements: [{ type: "clock", size: "small", options: {} }, { type: "upcoming", size: "medium", options: {} }] },
+    right: offRegion, bottom: offRegion, left: offRegion,
+  } },
+  { name: "left-agenda", label: "Left agenda", regions: {
+    top: offRegion, right: offRegion, bottom: offRegion,
+    left: { on: true, size: "wide", placements: [{ type: "clock", size: "medium", options: {} }, { type: "agenda", size: "large", options: {} }] },
+  } },
+];
 
 /** The layout of a household that has stored none: the navigation bar at the bottom, and the default regions. */
 export const defaultLayout: WallLayout = { navigation: "bottom", regions: defaultRegions, revision: "default" };
@@ -79,6 +113,35 @@ export interface LayoutDraft {
 
 const frame = sizes.frame;
 
+/** The values of the reference frame a layout's fit is decided against: DESIGN.md §3's, unless a test gives others. */
+export interface ReferenceFrame {
+  width: number;
+  height: number;
+  margin: number;
+  gap: number;
+  navigationBar: number;
+  calendar: { width: number; height: number };
+  sideRegion: Readonly<Record<string, number>>;
+  endRegion: Readonly<Record<string, number>>;
+}
+
+/**
+ * The size the calendar is left in the reference frame beside the regions that are on: their widths across, and
+ * their heights and the navigation bar's down.
+ */
+export function calendarRoom(draft: LayoutDraft, referenceFrame: ReferenceFrame = frame) {
+  const taken = (region: RegionName, sizesOf: Readonly<Record<string, number>>) => {
+    const { on, size } = draft.regions[region] ?? { on: false, size: "" };
+    const length = sizesOf[size];
+    return on && length !== undefined ? length + referenceFrame.gap : 0;
+  };
+  return {
+    width: referenceFrame.width - 2 * referenceFrame.margin - taken("left", referenceFrame.sideRegion) - taken("right", referenceFrame.sideRegion),
+    height: referenceFrame.height - 2 * referenceFrame.margin - referenceFrame.navigationBar - referenceFrame.gap
+      - taken("top", referenceFrame.endRegion) - taken("bottom", referenceFrame.endRegion),
+  };
+}
+
 /**
  * How many units a region has in the reference frame. A top or bottom region always has 12. A side region has one for
  * each 96 px of its height plus a 16 px gap, and its height is what the frame leaves between the top and bottom
@@ -95,7 +158,16 @@ export function regionCapacity(draft: LayoutDraft, region: RegionName) {
   return Math.floor((height + frame.gap) / (frame.unit + frame.gap));
 }
 
-/** One reason a layout does not fit, with the region it is about. */
+/** How many of a region's units its widgets take: a placement whose type is not registered, or that does not fit there, takes none. */
+export function regionUnitsUsed(draft: LayoutDraft, region: RegionName, registry: readonly WidgetType[]) {
+  const orientation = orientationOf(region);
+  return (draft.regions[region]?.placements ?? []).reduce((used, placement) => {
+    const type = registry.find(({ type: registered }) => registered === placement.type);
+    return used + ((type && widgetUnits(type, orientation, placement.size)) ?? 0);
+  }, 0);
+}
+
+/** One reason a layout does not fit, with the region it is about, or `calendar` when it is the calendar's own size. */
 export interface LayoutProblem {
   region: string;
   sentence: string;
@@ -109,7 +181,7 @@ const listed = (values: readonly string[]) => values.length < 2 ? values.join(""
  * region, in the order of the layout's regions and placements. A layout that fits has none. A placement whose type is
  * not registered is no problem: it is kept, and counts once its type is registered again.
  */
-export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType[]): LayoutProblem[] {
+export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType[], referenceFrame: ReferenceFrame = frame): LayoutProblem[] {
   const problems: LayoutProblem[] = [];
   const placed = new Map<string, number>();
   for (const [name, { on, size, placements }] of Object.entries(draft.regions)) {
@@ -124,7 +196,6 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
     if (!(regionSizes as readonly string[]).includes(size)) {
       problems.push({ region, sentence: `The ${label} has no size named “${size}”: choose ${listed(regionSizes)}.` });
     }
-    let needed = 0;
     for (const placement of placements) {
       const type = registry.find(({ type: registered }) => registered === placement.type);
       if (!type) continue;
@@ -138,7 +209,6 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
       } else if (units === undefined) {
         problems.push({ region, sentence: `The ${title} widget cannot be ${placement.size} in the ${label}: it can be ${listed(declared)} there.` });
       }
-      needed += units ?? 0;
       for (const [option, value] of Object.entries(placement.options)) {
         const declaredOption = type.options.find(({ name: optionName }) => optionName === option);
         if (!declaredOption) {
@@ -161,6 +231,7 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
     }
     if (on) {
       const capacity = regionCapacity(draft, region);
+      const needed = regionUnitsUsed(draft, region, registry);
       if (needed > capacity) {
         problems.push({
           region, sentence: `The ${label} holds ${capacity} units and its widgets need ${needed}. `
@@ -169,11 +240,20 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
       }
     }
   }
+  const room = calendarRoom(draft, referenceFrame);
+  const least = referenceFrame.calendar;
+  if (room.width < least.width || room.height < least.height) {
+    const px = (value: number) => value.toLocaleString("en-US");
+    problems.push({
+      region: "calendar", sentence: `The regions that are on leave the calendar ${px(room.width)} by ${px(room.height)} px, less than its least size of `
+        + `${px(least.width)} by ${px(least.height)} px. Turning off a region or making one smaller will fix it.`,
+    });
+  }
   return problems;
 }
 
-/** The heading of a placed widget: its type's title, and for a repeatable type the option value that tells it apart. */
-function widgetTitle(type: WidgetType, options: Readonly<Record<string, string>>) {
+/** The title of a placed widget, the label that names its section: its type's title, and for a repeatable type the option value that tells it apart. */
+export function widgetTitle(type: WidgetType, options: Readonly<Record<string, string>>) {
   if (type.repeatableBy === undefined) return type.title;
   const option = type.options.find(({ name }) => name === type.repeatableBy);
   const value = options[type.repeatableBy] ?? "";
@@ -186,6 +266,46 @@ export interface WidgetPage {
   now: number;
   canEdit: boolean;
   returnTo: string;
+  /**
+   * The wall display's authorized view of a period a widget asked for (`widgetPeriods`), read in the same transaction
+   * as the calendar the page shows. A widget that asks for a period it is not given is shown in its error state.
+   */
+  calendarOf?: (period: Period) => WallCalendar | undefined;
+}
+
+/** The placements that are rendered: those in regions that are on, whose type is registered and fits where it is. */
+function renderedPlacements(layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[]) {
+  return regionNames.flatMap((region) => {
+    const { on, placements } = layout.regions[region];
+    if (!on) return [];
+    const orientation = orientationOf(region);
+    return placements.map((placement, index) => {
+      const type = registry.find(({ type: registered }) => registered === placement.type);
+      const units = type && widgetUnits(type, orientation, placement.size);
+      return { region, orientation, index, placement, type, units };
+    });
+  });
+}
+
+/** The same period, however many widgets ask for it, is read once. */
+export function periodKey(period: Period) {
+  return JSON.stringify([period.householdTimezone, period.firstDate, period.lastDate]);
+}
+
+/**
+ * The periods the widgets of the regions that are on ask for, each once: the store reads the wall display's
+ * authorized view of each in the transaction it reads the calendar in, and the page gives them back (`calendarOf`).
+ */
+export function widgetPeriods(
+  layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], { householdTimezone, now }: Pick<WidgetPage, "householdTimezone" | "now">,
+): Period[] {
+  const periods = new Map<string, Period>();
+  for (const { type, units, placement } of renderedPlacements(layout, registry)) {
+    if (!type?.period || units === undefined) continue;
+    const period = type.period({ options: optionsWithDefaults(type, placement.options), householdTimezone, now });
+    periods.set(periodKey(period), period);
+  }
+  return [...periods.values()];
 }
 
 /**
@@ -195,37 +315,73 @@ export interface WidgetPage {
  */
 export function wallRegions(
   layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
+  { disconnected = false }: { disconnected?: boolean } = {},
 ): Partial<Record<RegionName, string>> {
+  const { calendarOf, ...given } = page;
+  const placed = renderedPlacements(layout, registry);
   const rendered: Partial<Record<RegionName, string>> = {};
   for (const region of regionNames) {
-    const { on, size, placements } = layout.regions[region];
+    const { on, size } = layout.regions[region];
     if (!on) continue;
-    const orientation = orientationOf(region);
-    const widgets = placements.map((placement, index) => {
-      const type = registry.find(({ type: registered }) => registered === placement.type);
-      const units = type && widgetUnits(type, orientation, placement.size);
+    const widgets = placed.filter((each) => each.region === region).map(({ orientation, index, placement, type, units }) => {
       if (!type || units === undefined) return "";
       const options = optionsWithDefaults(type, placement.options);
       const title = escapeHtml(widgetTitle(type, options));
       let rendering: WidgetRendering;
-      try {
-        rendering = type.render({ region, orientation, size: placement.size, options, ...page });
-      } catch {
-        log({ step: "widget", outcome: "failed", type: type.type });
-        rendering = { state: "error", content: `<p class="widget-error">${title} could not be shown.</p>` };
+      if (disconnected && !type.keptWhileDisconnected) {
+        // Its content is not kept: nothing of it is rendered, and its title says why it is missing.
+        rendering = { state: "disconnected", content: `<p class="widget-unavailable">${unavailableWhileDisconnected}</p>` };
+      } else {
+        try {
+          const calendar = type.period && calendarOf?.(type.period({ options, householdTimezone: page.householdTimezone, now: page.now }));
+          if (type.period && !calendar) throw new Error("The widget was given no calendar for its period.");
+          rendering = type.render({ region, orientation, size: placement.size, options, ...given, ...(calendar ? { calendar } : {}) });
+        } catch {
+          log({ step: "widget", outcome: "failed", type: type.type });
+          rendering = { state: "error", content: `<p class="widget-error">${title} could not be shown.</p>` };
+        }
       }
-      const heading = `widget-${region}-${index + 1}`;
-      return `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}" ${wallHooks.widgetUnits}="${units}" `
-        + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${heading}"><h2 id="${heading}">${title}</h2>${rendering.content}</section>`;
+      // The title is a label, not a heading of the page: it names the widget's section, which is its landmark.
+      const label = `widget-${region}-${index + 1}`;
+      const titleText = rendering.heading
+        ? `<a href="${escapeHtml(rendering.heading.href)}" aria-label="${escapeHtml(rendering.heading.name)}">${title}</a>` : title;
+      const kept = type.keptWhileDisconnected ? ` ${wallHooks.widgetKept}` : "";
+      const section = `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}"${kept} ${wallHooks.widgetUnits}="${units}" `
+        + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${label}"><p class="widget-title" id="${label}">${titleText}</p>${rendering.content}</section>`;
+      return disconnected ? withoutLinksOrForms(section) : section;
     });
     rendered[region] = `<aside class="region" ${wallHooks.region}="${region}" ${wallHooks.regionSize}="${size}" aria-label="${regionLabels[region]}">${widgets.join("")}</aside>`;
   }
   return rendered;
 }
 
-/** Where administration changes the layout, and the field the navigation bar's position is posted in. */
-export const wallLayoutPaths = { navigation: "/admin/layout/navigation" } as const;
-export const navigationPositionField = "position";
+/**
+ * Widget markup with nothing in it that can be tapped, as the disconnected calendar snapshot keeps it: each form is
+ * removed, and each link becomes a span that keeps its class, its hooks and its text, without its address or the
+ * accessible name that named it as a link (browser/kept-regions.ts does the same to a page's own markup). The markup
+ * is the server's own, whose attribute values are escaped, so no `>` stands inside a tag.
+ */
+function withoutLinksOrForms(markup: string) {
+  return markup.replace(/<form\b[\s\S]*?<\/form>/g, "")
+    .replace(/<a\b([^>]*)>/g, (_link, attributes: string) => `<span${attributes.replace(/\s(?:href|aria-label)="[^"]*"/g, "")}>`)
+    .replaceAll("</a>", "</span>");
+}
+
+/**
+ * The regions as the disconnected calendar page shows them, in the frame's document order (top, left, right, bottom):
+ * kept widgets' content without links or forms, and every other widget's title and "Unavailable while disconnected".
+ * Empty when no region is on.
+ */
+export function disconnectedRegions(
+  layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
+) {
+  const regions = wallRegions(layout, registry, page, log, { disconnected: true });
+  return (["top", "left", "right", "bottom"] as const).map((region) => regions[region] ?? "").join("");
+}
+
+
+/** Where administration changes the layout: the layout editor. */
+export const wallLayoutPaths = { editor: "/admin/layout", editorScript: "/layout-editor.js" } as const;
 
 /** The layout holds no secret. A restored household keeps it. */
 export const wallLayoutTables: readonly TableDeclaration[] = [
@@ -288,29 +444,69 @@ export function prepareWallLayout(database: DatabaseSync) {
   return {
     /** The layout every paired wall display shows: the stored one, or the default. */
     read: stored,
-    /** Stores the navigation bar's position under a new revision, unless it is the position the layout has. */
-    moveNavigationBar(navigation: NavigationPosition) {
-      if (stored().navigation === navigation) return;
-      write.run(navigation, randomUUID());
-    },
     /**
-     * Stores the regions given, all four, under a new revision, keeping the navigation bar where it is. The caller
-     * has checked that they fit (`layoutProblems`) inside the transaction it stores them in.
+     * Stores the regions given, all four, under a new revision, keeping the navigation bar where it is. It does not
+     * check that they fit: the layout editor saves through `save`.
      */
     storeRegions(regions: Readonly<Record<RegionName, RegionLayout>>) {
-      const { navigation } = stored();
-      removePlacements.run();
-      removeRegions.run();
-      for (const region of regionNames) {
-        const { on, size, placements } = regions[region];
-        writeRegion.run(region, on ? 1 : 0, size);
-        placements.forEach(({ type, size: widgetSize, options }, position) => {
-          writePlacement.run(region, position, type, widgetSize, JSON.stringify(options));
-        });
-      }
-      write.run(navigation, randomUUID());
+      storeLayout({ navigation: stored().navigation, regions });
+    },
+    /**
+     * Saves a layout from the layout editor, which held the revision given when it was opened: a layout equal to the
+     * stored one stores nothing and keeps the revision; one held at a revision that is no longer stored stores
+     * nothing and is told the stored layout; one that does not fit stores nothing and is told why; any other is
+     * stored under a new revision. The caller runs it in one transaction.
+     */
+    save(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]): LayoutSave {
+      const current = stored();
+      if (sameArrangement(current, layout, registry)) return { outcome: "unchanged" };
+      if (current.revision !== heldRevision) return { outcome: "stale", stored: current };
+      const problems = layoutProblems(layout, registry);
+      if (problems.length > 0) return { outcome: "refused", problems };
+      storeLayout(layout);
+      return { outcome: "saved" };
     },
   };
+
+  /** Writes the layout given, all four regions and the navigation bar, under a new revision. */
+  function storeLayout({ navigation, regions }: LayoutArrangement) {
+    removePlacements.run();
+    removeRegions.run();
+    for (const region of regionNames) {
+      const { on, size, placements } = regions[region];
+      writeRegion.run(region, on ? 1 : 0, size);
+      placements.forEach(({ type, size: widgetSize, options }, position) => {
+        writePlacement.run(region, position, type, widgetSize, JSON.stringify(options));
+      });
+    }
+    write.run(navigation, randomUUID());
+  }
+}
+
+/** What a layout arranges, without the revision it is stored under: what the layout editor edits and saves. */
+export type LayoutArrangement = Pick<WallLayout, "navigation" | "regions">;
+
+/** What saving a layout came to. */
+export type LayoutSave =
+  | { outcome: "saved" | "unchanged" }
+  | { outcome: "stale"; stored: WallLayout }
+  | { outcome: "refused"; problems: LayoutProblem[] };
+
+/**
+ * Whether two layouts arrange the wall display the same: the same navigation bar, regions and placements, in order. A
+ * placement of a registered type is compared with its type's defaults where it stores no option value, so an option
+ * stored at its default and one not stored are the same.
+ */
+export function sameArrangement(one: LayoutArrangement, other: LayoutArrangement, registry: readonly WidgetType[] = []) {
+  const canonical = ({ navigation, regions }: LayoutArrangement) => JSON.stringify([navigation, regionNames.map((region) => {
+    const { on, size, placements } = regions[region];
+    return [on, size, placements.map(({ type, size: widgetSize, options }) => {
+      const registered = registry.find(({ type: name }) => name === type);
+      const compared = registered ? { ...optionsWithDefaults(registered, {}), ...options } : options;
+      return [type, widgetSize, Object.entries(compared).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)];
+    })];
+  })]);
+  return canonical(one) === canonical(other);
 }
 
 /**
@@ -319,20 +515,4 @@ export function prepareWallLayout(database: DatabaseSync) {
  */
 export function calendarPageRevision(calendarRevision: string, layout: WallLayout, regions: Partial<Record<RegionName, string>>) {
   return createHash("sha256").update(JSON.stringify({ calendar: calendarRevision, layout: layout.revision, regions })).digest("hex");
-}
-
-const positionLabels: Record<NavigationPosition, string> = { top: "Top", bottom: "Bottom" };
-
-/** The wall layout's section of the household administration page. */
-export function wallLayoutSection(layout: WallLayout, saved: boolean) {
-  return `
-    <h2>Wall layout</h2>
-    ${saved ? '<p role="status">Wall layout saved.</p>' : ""}
-    <form method="post" action="${wallLayoutPaths.navigation}">
-      <label>Navigation bar position<select name="${navigationPositionField}">
-        ${navigationPositions.map((position) =>
-          `<option value="${position}"${position === layout.navigation ? " selected" : ""}>${escapeHtml(positionLabels[position])}</option>`).join("")}
-      </select></label>
-      <button type="submit">Save wall layout</button>
-    </form>`;
 }

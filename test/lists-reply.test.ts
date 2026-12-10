@@ -60,10 +60,11 @@ async function listsReplyOf(response: Response) {
 /** The value of a hook attribute on a page. */
 const listsRevisionOf = (page: string) => page.match(/data-lists-revision="([^"]+)"/)?.[1];
 /** Each part of a page that shows the lists, by its name, as the page renders it. */
-const partsOf = (page: string) => Object.fromEntries(Array.from(
-  page.matchAll(/<(div|section) data-stored-content="([a-z]+)">([\s\S]*?)<\/\1>(?=\s*(?:<nav|<h2>Add|<h2>Create|<\/section>))/g),
-  ([, , name, content]) => [name, content],
-));
+const partsOf = (page: string) => Object.fromEntries([
+  // A list's heading and its count of unchecked items, each in an element of its own.
+  ...page.matchAll(/<(h1|p)(?: class="[^"]*")? data-stored-content="([a-z]+)">([^<]*)<\/\1>/g),
+  ...page.matchAll(/<(div|section) data-stored-content="([a-z]+)">([\s\S]*?)<\/\1>(?=\s*(?:<nav|<h2>Add|<h2>Create|<\/section>))/g),
+].map(([, , name, content]) => [name, content]));
 
 test("the lists reply gives the revision of what a list's page shows, the same one its add form carries, and a change to the list replaces it", async (t) => {
   const { wall, send, page, submit, list, listId } = await householdWithGroceries(t);
@@ -100,7 +101,7 @@ test("asked with the content parameter, the lists reply gives the tab's title an
   assert.equal(aboutList.revision, listsRevisionOf(listPage));
   assert.equal(aboutList.content?.title, "Groceries · OpenSkyframe");
   assert.deepEqual(aboutList.content?.parts, partsOf(listPage));
-  assert.deepEqual(Object.keys(aboutList.content?.parts ?? {}), ["heading", "items", "checked"]);
+  assert.deepEqual(Object.keys(aboutList.content?.parts ?? {}), ["heading", "count", "items", "checked"]);
   assert.match(aboutList.content?.parts.items ?? "", /Milk/);
 
   const aboutIndex = await listsReplyOf(await send("/wall/lists/reply?content=1", wall));
@@ -178,5 +179,5 @@ test("neither the snapshot reply nor the disconnected calendar page the service 
     for (const word of ["Groceries", "Milk", "Bread"]) assert.ok(!text.includes(word), `${word} in the ${name}`);
   }
   assert.deepEqual(Object.keys(JSON.parse(snapshot)).sort(),
-    ["calendarHtml", "canEdit", "expiresAt", "month", "refreshedAt", "revision", "title", "version"]);
+    ["calendarHtml", "canEdit", "expiresAt", "month", "perimeterHtml", "refreshedAt", "revision", "title", "version"]);
 });

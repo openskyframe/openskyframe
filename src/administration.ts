@@ -58,8 +58,9 @@ import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPag
 import { systemClock } from "./system-clock.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
-  calendarPageRevision, isNavigationPosition, navigationPositionField, wallLayoutPaths, wallLayoutSection, wallRegions,
+  calendarPageRevision, disconnectedRegions, periodKey, wallLayoutPaths, wallRegions, widgetPeriods, type WidgetPage,
 } from "./wall-layout.ts";
+import { applyStep, layoutEditorPage, layoutEditorScript, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
   currentItemContent, currentNameContent, editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listContent, listPage,
@@ -409,8 +410,8 @@ export function openAdministration({
 
   function administrationPage(
     household: { timezone: string },
-    { backupNotice, layoutSaved = false, ...options }: {
-      error?: string; approved?: boolean; calendarSaved?: boolean; layoutSaved?: boolean; backupNotice?: BackupNotice;
+    { backupNotice, ...options }: {
+      error?: string; inError?: "visibility" | "code"; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice;
     } = {},
     status = 200,
   ) {
@@ -422,7 +423,7 @@ export function openAdministration({
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
       restored: restoredSection(store.restored.latest(), household.timezone),
-      wallLayout: wallLayoutSection(store.wallLayout.read(), layoutSaved),
+      wallLayout: wallLayoutSection(),
     }), status);
   }
 
@@ -557,11 +558,11 @@ export function openAdministration({
     const paused = refusedWhilePaused({ page: setupPage });
     if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
-      return html(setupPage("Enter the one-time setup code shown on the server console."), 400);
+      return html(setupPage("Enter the one-time setup code shown on the server console.", "setupCode"), 400);
     }
     if (!validAdministratorPasswordLength(password) || !householdTimezones.includes(timezone)) {
       const { min, max } = administratorPasswordLength;
-      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`), 400);
+      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`, "password"), 400);
     }
     if (!passwordTurn.takeIfFree()) return html(setupPage("Another setup request is in progress. Try again."), 429);
 
@@ -606,7 +607,7 @@ export function openAdministration({
     if (!store.household()) return redirect("/setup");
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
     const administrator = checkableAgainst(password);
-    if (!administrator) return html(signInPage("The password is incorrect."), 401);
+    if (!administrator) return html(signInPage("The password is incorrect.", true), 401);
     if (!passwordTurn.takeIfFree()) return html(signInPage("Another request is in progress. Try again."), 429);
     let correct;
     try {
@@ -614,7 +615,7 @@ export function openAdministration({
     } finally {
       passwordTurn.pass();
     }
-    if (!correct) return html(signInPage("The password is incorrect."), 401);
+    if (!correct) return html(signInPage("The password is incorrect.", true), 401);
     const signedInAt = now();
     for (const [id, expiry] of sessions) {
       if (expiry <= signedInAt) sessions.delete(id);
@@ -1104,7 +1105,7 @@ export function openAdministration({
     if (paused) return paused;
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
-      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status, authorized.headers);
+      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal, passwordRefused: true }), authorized.status, authorized.headers);
     }
     const result = store.deleteWallEvent(display, id, revision);
     return refusedChange(result, current, staleRevision, false) ?? respondWithReceipt(month, "series deleted");
@@ -1158,7 +1159,7 @@ export function openAdministration({
     // review page says which it listed when it is posted.
     const unmatched = unmatchedExceptions(event, validated.event, store.nativeCalendar.findExceptions(event.id));
     const unmatchedDates = unmatched.map(({ occurrenceDate }) => occurrenceDate);
-    const review = (error?: string) => seriesReviewPage(fields, current, unmatched, { error });
+    const review = (error?: string, passwordRefused = false) => seriesReviewPage(fields, current, unmatched, { error, passwordRefused });
     if (unmatched.length > 0 && form.get(seriesFormFields.reviewed) !== unmatchedDates.join(",")) return wallHtml(review(), 428);
     // Nothing would be stored, so the password is neither checked nor counted.
     const paused = refusedChangeWhilePaused(opened, (error) => unmatched.length > 0 ? review(error) : editSeriesPage(fields, current, { error }));
@@ -1167,7 +1168,9 @@ export function openAdministration({
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
       const { refusal, status } = authorized;
-      return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status, authorized.headers);
+      return wallHtml(
+        unmatched.length > 0 ? review(refusal, true) : editSeriesPage(fields, current, { error: refusal, passwordRefused: true }), status, authorized.headers,
+      );
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
     return refusedChange(result, current, staleRevision, false) ?? receipt();
@@ -1404,7 +1407,7 @@ export function openAdministration({
       const refusal = authorized.reason === "refusal-period"
         ? { reason: authorized.reason, minutes: Math.ceil(authorized.remaining / 60_000) }
         : authorized;
-      return wallHtml(deleteListPage(list, { error: listDeletionRefusalMessage(refusal) }), status, headers);
+      return wallHtml(deleteListPage(list, { error: listDeletionRefusalMessage(refusal), passwordRefused: true }), status, headers);
     }
     const result = store.deleteWallList(display, list.id, revision);
     switch (result.status) {
@@ -1481,15 +1484,19 @@ export function openAdministration({
       const today = calendarDateFormat(household.timezone).format(refreshedAt);
       const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), household.timezone);
       const occurrenceDate = url.searchParams.get(occurrenceParameter);
-      const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
+      const clockReading = { householdTimezone: household.timezone, now: refreshedAt };
+      const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate,
+        (layout) => widgetPeriods(layout, widgetTypes, clockReading));
       if (!view) {
         return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
       }
-      const { calendar, layout } = view;
+      const { calendar, layout, widgetCalendars } = view;
       // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
-      const regions = wallRegions(layout, widgetTypes, {
-        householdTimezone: household.timezone, now: refreshedAt, canEdit: calendar.canEdit, returnTo: wallCalendarUrl(period.firstDate.slice(0, 7)),
-      }, log);
+      const widgetPage: WidgetPage = {
+        ...clockReading, canEdit: calendar.canEdit, returnTo: wallCalendarUrl(period.firstDate.slice(0, 7)),
+        calendarOf: (asked) => widgetCalendars.find(({ period: read }) => periodKey(read) === periodKey(asked))?.calendar,
+      };
+      const regions = wallRegions(layout, widgetTypes, widgetPage, log);
       if (refreshingSnapshot) {
         // A page about an entire series says so, and is told about the series: the occurrence it was reached from
         // may be gone. Every other page about a series is told about its occurrence.
@@ -1508,6 +1515,7 @@ export function openAdministration({
           version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
           revision: calendarPageRevision(calendarRevision, layout, regions), eventState,
+          perimeterHtml: disconnectedRegions(layout, widgetTypes, widgetPage, log),
         };
         return Response.json(reply, { headers });
       }
@@ -1531,7 +1539,7 @@ export function openAdministration({
     if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
       if (!matchesServerAddress(form.get(wallFormFields.serverUrl) ?? "", origin)) {
-        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
+        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser.", true), 400);
       }
       if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
       const paused = refusedWhilePaused({ wall: true, page: connectDisplayPage });
@@ -1551,7 +1559,7 @@ export function openAdministration({
     if (paused) return paused;
     if (path === "/admin/displays") {
       if (!store.displays.approve(form.get("code") ?? "")) {
-        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used." }, 400);
+        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used.", inError: "code" }, 400);
       }
       return redirect("/admin?display=approved");
     }
@@ -1605,7 +1613,7 @@ export function openAdministration({
     const visibility = form.get("visibility");
     const wallEditing = form.get("wallEditing");
     if (!isCalendarVisibility(visibility) || (wallEditing !== null && wallEditing !== "on")) {
-      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting." }, 400);
+      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting.", inError: "visibility" }, 400);
     }
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
@@ -1613,19 +1621,42 @@ export function openAdministration({
     return redirect("/admin?calendar=saved");
   }
 
-  /** Moves the navigation bar of every paired wall display to the top or the bottom. */
-  async function moveNavigationBar(request: Request) {
-    const form = new URLSearchParams(await request.text());
+  /**
+   * The layout editor: opened with the stored layout, and answered with the new draft for every post but Save, which
+   * stores a draft that fits and was held at the stored revision. Every request needs the administrator session.
+   */
+  async function editLayout(request: Request, url: URL) {
     const household = store.household();
     if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
-    const position = form.get(navigationPositionField);
-    if (!isNavigationPosition(position)) {
-      return administrationPage(household, { error: "Choose top or bottom for the navigation bar." }, 400);
+    // The editor's page runs its own script, from its address, which adds the drag handles.
+    const editorPolicy = headers["Content-Security-Policy"] + "; script-src 'self'";
+    const editorHtml = (body: string, status = 200) => html(body, status, { "Content-Security-Policy": editorPolicy });
+    if (request.method === "GET") {
+      const stored = store.wallLayout.read();
+      const shown = url.searchParams.get("layout");
+      const notice: EditorNotice | undefined = shown === "saved" || shown === "unchanged" ? shown : undefined;
+      return editorHtml(layoutEditorPage(stored, stored.revision, widgetTypes, { notice }));
     }
-    const paused = refusedWhilePaused({ administration: household });
-    if (paused) return paused;
-    store.wallLayout.moveNavigationBar(position);
-    return redirect("/admin?layout=saved");
+    const stored = store.wallLayout.read();
+    const keptTypes = new Set(Object.values(stored.regions).flatMap(({ placements }) => placements.map(({ type }) => type)));
+    const posted = readPostedDraft(new URLSearchParams(await request.text()), widgetTypes, keptTypes);
+    if (posted.status === "refused") return html(refusedDraftPage(posted.sentence), 400);
+    const { layout, revision, step, adding } = posted;
+    if (step.kind !== "save") {
+      const next = applyStep(layout, step, adding, widgetTypes);
+      return editorHtml(layoutEditorPage(next.layout, revision, widgetTypes, { error: next.error }), next.error ? 400 : 200);
+    }
+    const paused = refusedWhilePaused({ page: (error) => layoutEditorPage(layout, revision, widgetTypes, { error }) });
+    if (paused) {
+      paused.headers.set("Content-Security-Policy", editorPolicy);
+      return paused;
+    }
+    const saved = store.saveWallLayout(layout, revision, widgetTypes);
+    switch (saved.outcome) {
+      case "saved": case "unchanged": return redirect(`${wallLayoutPaths.editor}?layout=${saved.outcome}`);
+      case "stale": return editorHtml(layoutEditorPage(layout, saved.stored.revision, widgetTypes, { notice: "stale" }), 409);
+      case "refused": return editorHtml(layoutEditorPage(layout, revision, widgetTypes), 400);
+    }
   }
 
   /**
@@ -1660,7 +1691,10 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
-      if (request.method === "POST" && url.pathname === wallLayoutPaths.navigation) return moveNavigationBar(request);
+      if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
+      if (request.method === "GET" && url.pathname === wallLayoutPaths.editorScript) {
+        return new Response(layoutEditorScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
+      }
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
       }
@@ -1708,7 +1742,6 @@ export function openAdministration({
           ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
-            layoutSaved: url.searchParams.get("layout") === "saved",
             backupNotice,
           })
           : redirect("/sign-in");

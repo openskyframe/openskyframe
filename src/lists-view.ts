@@ -6,7 +6,7 @@
 // all are drawn with the one stylesheet and no style of their own, and every form is sent by the browser and works
 // without scripts.
 import { createHash } from "node:crypto";
-import { adminPage, administratorPasswordField, errorMessage } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage, pageErrorId } from "./admin-view.ts";
 import {
   wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
   wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl, wallListDeletePath,
@@ -69,7 +69,7 @@ type Navigation = WallFrame["navigation"];
  * line with what the server said when it refused the draft, and the status line with what the connection allows.
  */
 function draftLines(error?: string) {
-  return `<p class="error" role="alert" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>
+  return `<p class="error" role="alert" id="${pageErrorId}" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>
       <p ${wallHooks.mutationStatus} role="status" hidden><span></span></p>`;
 }
 
@@ -175,10 +175,8 @@ function listParts(list: SharedList) {
       </ol>`
     : list.checked.length ? "<p>Every item of this list is checked.</p>" : "<p>This list has no items yet.</p>";
   return {
-    heading: `
-        <h1>${escapeHtml(list.name)}</h1>
-        <p class="access">${uncheckedCount(list.unchecked.length)}</p>
-      `,
+    heading: escapeHtml(list.name),
+    count: uncheckedCount(list.unchecked.length),
     items: `
       <h2>Unchecked items</h2>
       ${items}
@@ -205,9 +203,14 @@ export function listPage(
   list: SharedList, navigation: Navigation, { draft, error, changed = false }: { draft: ListDraft; error?: string; changed?: boolean },
 ) {
   const parts = listParts(list);
+  // The heading's text is a part of its own, so that the page keeps one main heading when the words "Unavailable
+  // while disconnected" replace the list's name.
   return wallFramePage({ title: escapeHtml(list.name), navigation, centre: `
     <header>
-      ${contentPart("heading", parts.heading)}
+      <div>
+        <h1 ${wallHooks.storedContent}="heading">${parts.heading}</h1>
+        <p class="access" ${wallHooks.storedContent}="count">${parts.count}</p>
+      </div>
       <nav aria-label="List navigation">
         <a href="${escapeHtml(wallListRenameUrl(list.id))}">Rename list</a>
         <a href="${escapeHtml(wallListDeleteUrl(list.id))}">Delete list</a>
@@ -337,7 +340,7 @@ export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
  * revision, so that a confirmation drawn before the list changed deletes nothing, and asks for the administrator
  * password, which authorizes this one deletion and signs nothing in. Cancel returns to the list.
  */
-export function deleteListPage(list: SharedList, { error }: { error?: string } = {}) {
+export function deleteListPage(list: SharedList, { error, passwordRefused }: { error?: string; passwordRefused?: boolean } = {}) {
   const count = list.unchecked.length + list.checked.length;
   const name = escapeHtml(list.name);
   const removes = count
@@ -349,7 +352,7 @@ export function deleteListPage(list: SharedList, { error }: { error?: string } =
     <form method="post" action="${wallListDeletePath}">
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
-      ${administratorPasswordField(listFormFields.password, "this deletion")}
+      ${administratorPasswordField(listFormFields.password, "this deletion", passwordRefused)}
       <button type="submit">Delete list</button>
       <a class="cancel" href="${escapeHtml(wallListUrl(list.id))}">Cancel</a>
     </form>`, wallScriptPath);

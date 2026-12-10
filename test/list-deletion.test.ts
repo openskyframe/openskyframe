@@ -122,7 +122,7 @@ test("a wrong or empty password is answered with status 401, the confirmation ag
     const refused = await confirm(typed);
     assert.equal(refused.status, 401, typed);
     const page = await refused.text();
-    assert.match(page, /<p class="error" role="alert">The administrator password is incorrect\. Nothing was deleted\.<\/p>/);
+    assert.match(page, /<p class="error" role="alert" id="page-error">The administrator password is incorrect\. Nothing was deleted\.<\/p>/);
     assert.match(page, /<p>Delete Groceries\? This removes the list and its 3 items\./);
     assert.deepEqual(postedBy(page), { path: confirmation.path, fields: confirmation.fields });
     assert.doesNotMatch(passwordFieldOf(page), /\svalue=/);
@@ -208,7 +208,7 @@ test("a confirmation posted with a revision that is not the list's is answered w
     const refused = await confirm(typed);
     assert.equal(refused.status, 409, typed);
     const page = await refused.text();
-    assert.match(page, /<p class="error" role="alert">Another wall display changed this list\. Review it before confirming deletion\.<\/p>/);
+    assert.match(page, /<p class="error" role="alert" id="page-error">Another wall display changed this list\. Review it before confirming deletion\.<\/p>/);
     assert.match(page, /<p>Delete Groceries\? This removes the list and its 4 items\./);
     assert.deepEqual(postedBy(page).fields, [["list", groceries], ["revision", before?.revision], ["password", ""]]);
     if (typed) assert.ok(!page.includes(typed));
@@ -256,7 +256,7 @@ test("Cancel returns to the list's page with nothing changed", async (t) => {
 
   assert.equal(cancelled.status, 200);
   assert.equal(linkNamed(confirmation.page, "Cancel"), listAddress);
-  assert.match(await cancelled.text(), /<h1>Groceries<\/h1>/);
+  assert.match(await cancelled.text(), /<h1 data-stored-content="heading">Groceries<\/h1>/);
   assert.deepEqual(groceriesStored(), before);
 });
 

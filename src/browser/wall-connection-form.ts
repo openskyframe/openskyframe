@@ -4,6 +4,9 @@
 // form, the edit form and the delete confirmation, or anything else the server stores.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readChangeReply } from "./change-reply.ts";
+// The words a page shows in place of everything of a list beside a draft while the server is lost, as a widget whose
+// content is not kept shows them on the disconnected calendar page.
+import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
   changeScopes, disconnectedCalendarUrl, occurrenceParameter, scopeParameter, wallCalendarUrl, wallListsReplyUrl,
 } from "./wall-addresses.ts";
@@ -13,9 +16,6 @@ import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-conn
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsState } from "./wall-connection-live-page.ts";
 import type { EventFormSubject, FormState, FormView, WallDisplayAdapters } from "./wall-connection.ts";
-
-/** What a page shows in place of everything of a list beside a draft while the server is lost. */
-export const unavailableWhileDisconnected = "Unavailable while disconnected";
 
 /** What a form's messages call the event it changes: a single event, one occurrence of a series, or an entire series. */
 function eventNamesOf(subject: EventFormSubject) {

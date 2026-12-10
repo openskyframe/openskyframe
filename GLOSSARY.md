@@ -88,7 +88,7 @@ _Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
 
 **Region**
 One of the four areas of the **Layout** around the calendar (top, right, bottom, left) that can hold widgets. A region is on or off, has one of three sizes, and is one track of equal units that its widgets are packed into in order.
-_Avoid_: Rail (but for the name of the "Right rail" layout preset), strip, sidebar, panel (which is what a widget or the review of a change is drawn on), zone
+_Avoid_: Rail (but for the name of the "Right rail" layout preset), strip (but for the name of the "Top strip" layout preset), sidebar, panel (which is what a widget or the review of a change is drawn on), zone
 
 **Widget**
 A built-in panel in a **Region** that shows one kind of **Household** information, drawn by a widget type registered against the widget contract.
@@ -97,6 +97,10 @@ _Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin
 **Widget placement**
 One widget in one **Region** of the **Layout**, with its type, its size and its type's options. A placement whose type is not registered is kept and shown as nothing.
 _Avoid_: Instance, slot
+
+**Layout preset**
+One of three ready-made arrangements of regions and widgets ("Right rail", "Top strip", "Left agenda") that the layout editor can apply to the draft as a starting point. It leaves the **Navigation bar** where it is, and the **Layout** does not remember which preset it came from.
+_Avoid_: Template (the stylesheet's grid templates), theme (the design system's), profile (a household member's)
 
 **Shared list**
 A named list of items that the **Household** keeps together at the **Wall display**.

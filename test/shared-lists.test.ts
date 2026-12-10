@@ -127,7 +127,7 @@ function fieldValue(page: string, name: string) {
 }
 
 function errorOf(page: string) {
-  return page.match(/<p class="error" role="alert"(?: data-mutation-error)?>([^<]*)<\/p>/)?.[1];
+  return page.match(/<p class="error" role="alert" id="page-error"(?: data-mutation-error)?>([^<]*)<\/p>/)?.[1];
 }
 
 test("Lists from a paired wall display is the index, which says there are no lists when there are none", async (t) => {
@@ -151,7 +151,7 @@ test("a valid name creates a list and redirects to its page, and the index then 
   const address = created.headers.get("location") ?? "";
   assert.match(address, /^\/wall\/lists\/view\?list=[0-9a-f-]{36}$/);
   const page = await (await home.send(address, home.wall)).text();
-  assert.match(page, /<h1>Groceries<\/h1>/);
+  assert.match(page, /<h1 data-stored-content="heading">Groceries<\/h1>/);
   assert.match(page, /This list has no items yet\./);
   assert.deepEqual(listsShown(await home.index()), [{ name: "Groceries", count: "0 unchecked items" }]);
   assert.match(await home.index(), new RegExp(`<a href="${address.replace("?", "\\?")}"><span class="list-name">Groceries</span>`));
@@ -455,7 +455,7 @@ test("checking an item off redirects to the list page, where it is in the checke
   const page = await home.page(address);
   assert.deepEqual(itemsShown(page), ["Bread"]);
   assert.deepEqual(checkedShown(page), ["Milk"]);
-  assert.match(page, /<p class="access">1 unchecked item<\/p>/);
+  assert.match(page, /<p class="access" data-stored-content="count">1 unchecked item<\/p>/);
 });
 
 test("the checked section lists items by when they were checked, latest first", async (t) => {
@@ -652,7 +652,7 @@ test("a valid rename redirects to the list page under its new name, and the inde
 
   assert.equal(response.status, 303);
   assert.equal(response.headers.get("location"), address);
-  assert.match(await home.page(address), /<h1>Saturday market<\/h1>/);
+  assert.match(await home.page(address), /<h1 data-stored-content="heading">Saturday market<\/h1>/);
   assert.deepEqual(listsShown(await home.index()), [{ name: "Saturday market", count: "1 unchecked item" }]);
 });
 
@@ -695,7 +695,7 @@ test("a rename posted with a revision that is not the list's is answered with st
   const saved = await home.post(resent.path, resent.fields, home.wall);
 
   assert.equal(saved.status, 303);
-  assert.match(await home.page(address), /<h1>Saturday market<\/h1>/);
+  assert.match(await home.page(address), /<h1 data-stored-content="heading">Saturday market<\/h1>/);
 });
 
 test("an item edit posted with a revision that is not the list's is answered with status 409, the typed text, the item's current text for review and the current revision, and nothing stored; posted again it saves", async (t) => {
@@ -983,7 +983,7 @@ test("a move, a removal or a removal of the checked items posted with a revision
     const page = await response.text();
     assert.equal(errorOf(page), listChanged, path);
     assert.deepEqual({ unchecked: itemsShown(page), checked: checkedShown(page) }, { unchecked: ["Milk", "Bread", "Tea"], checked: ["Eggs"] }, path);
-    assert.match(page, /<h1>Groceries<\/h1>/);
+    assert.match(page, /<h1 data-stored-content="heading">Groceries<\/h1>/);
   }
 
   assert.deepEqual(stored(home.directory), before);

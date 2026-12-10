@@ -7,6 +7,7 @@ import { mock } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { disconnectedMonthPage } from "../src/month-view.ts";
 import { updateHoldFile } from "../src/updates.ts";
+import { pressed } from "./layout-editor-form.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -166,6 +167,12 @@ export async function wallRenderings() {
       post("/wall/lists/delete", { list: groceries, revision: "out-of-date", password: "" }, wall), 409);
     await page("list-deletion-confirmation-after-wrong-password",
       post("/wall/lists/delete", { list: groceries, revision: listRevision, password: "" }, wall), 401);
+    // The layout editor in administration, as opened, and answered to a Save whose right region would need more
+    // units than the top and bottom regions leave it.
+    const editor = await send("/admin/layout", admin);
+    const opened = await editor.clone().text();
+    await page("layout-editor", editor);
+    await page("layout-editor-after-refused-save", post("/admin/layout", pressed(opened, "Save wall layout", { "top.on": "on", "bottom.on": "on" }), admin), 400);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

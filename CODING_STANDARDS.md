@@ -8,11 +8,11 @@ User-visible copy, identifiers and test names use the [GLOSSARY.md](GLOSSARY.md)
 
 ## Touch targets
 
-Frequent controls are 48 x 48 CSS px or larger ([DESIGN.md](docs/product/DESIGN.md) §6 "Proposed design tokens", Touch row; §9 "Touch, accessibility and ambient behavior"). `test/browser/touch-targets.test.ts` enforces this on the wall pages it opens. A wall page or state the change adds is measured there, and a new `smallerForAReason` entry gives a reason worth accepting.
+Frequent controls are 48 x 48 CSS px or larger ([DESIGN.md](docs/product/DESIGN.md) §6 "Proposed design tokens", Touch row; §9 "Touch, accessibility and ambient behavior"). The walk of `test/browser/touch-target-walk.ts`, run in a light colour scheme by `test/browser/touch-targets.test.ts` and in a dark one by `test/browser/touch-targets-dark.test.ts`, enforces this on every page and state in its `entries` list, where it also measures text size, sideways scrolling and the contrast of text and control boundaries as Firefox drew them, and runs the keyboard and screen reader checks of `test/browser/page-semantics.ts`: Tab reaching every control in reading order with a whole focus outline of 3 px or more, a name for every control, and the page's title, heading, landmarks, labels, legends, messages and password fields. A page or state the change adds, wall or administration, joins that list as one entry, and a new `smallerForAReason` entry gives a reason worth accepting. An entry answered with an error about a field names that field in `fieldInError`.
 
 ## Accessible names
 
-Each control has an accessible name that tells it apart from its siblings (DESIGN.md §9). Example breach: several disclosures on one screen all named "Details".
+Each control has an accessible name that tells it apart from its siblings (DESIGN.md §9): two controls share a name only when they do the same thing to the same target. Example breach: several disclosures on one screen all named "Details", or an event's entries on two days of the month both named by its title alone.
 
 ## Runtime dependencies
 

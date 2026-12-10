@@ -103,6 +103,10 @@ async function assertDisconnectedCalendarPage(response: Response | undefined) {
   assert.equal(scripts.length, 1);
   const [, attributes, script] = scripts[0];
   assert.equal(attributes, "");
+  // The regions' behaviours: the clock, the choice of the calendar widgets' entries, and keeping nothing tappable (#142).
+  for (const behaviour of ["runWallClock", "runWidgetEntries", "agendaChoices", "upcomingChoices", "keepRegion"]) {
+    assert.match(script, new RegExp(`^function ${behaviour}\\(`, "m"), behaviour);
+  }
   const ownScript = `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
   const policy = new Map((response.headers.get("Content-Security-Policy") ?? "").split("; ").map((directive) => {
     const [name, ...sources] = directive.split(" ");

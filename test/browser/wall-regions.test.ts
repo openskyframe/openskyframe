@@ -29,7 +29,7 @@ async function boxes(wall: Page) {
 }
 
 test("at 1920 by 1080 with all four regions on at their largest, no two of the navigation bar, the regions and the calendar intersect in either navigation position, and the calendar keeps at least 1,120 by 620", { timeout: 60_000 }, async (t) => {
-  const { admin, wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
   withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
     top: { on: true, size: "tall", placements: [] },
     right: { on: true, size: "wide", placements: defaultRegions.right.placements },
@@ -39,9 +39,10 @@ test("at 1920 by 1080 with all four regions on at their largest, no two of the n
   let wall = paired;
 
   for (const position of ["Bottom", "Top"] as const) {
-    await admin.getByLabel("Navigation bar position").selectOption({ label: position });
-    await admin.getByRole("button", { name: "Save wall layout" }).click();
-    await admin.getByRole("status").filter({ hasText: "Wall layout saved." }).waitFor();
+    // Stored directly, as the regions are: the layout editor would refuse a right region that needs more than the
+    // five units tall top and bottom regions leave it, and the widgets clipped there are no part of this test.
+    withDatabase(dataDirectory, (database) => database.prepare("UPDATE wall_layout SET navigation_position = ?, revision = ?")
+      .run(position.toLowerCase(), `moved-${position}`));
     wall = await replaceWithNewPage(wall);
     await wall.setViewportSize({ width: 1920, height: 1080 });
     await wall.goto(origin + "/wall/calendar?month=2027-06");
@@ -99,4 +100,91 @@ test("the clock shows the time the server's household clock gives, on a wall dis
   await wall.clock.fastForward(60_000);
   await wall.waitForFunction((before) => document.querySelector("[data-clock-time]")?.textContent?.replace(/\s/g, " ") !== before, shown);
   assert.equal((await time.innerText()).replace(/\s/g, " "), next);
+});
+
+test("with the server stopped, the disconnected calendar page shows the right region with nothing to tap, the clock advances, and an entry whose end has passed is no longer shown", { timeout: 90_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory, stopServer } = await pairedEditingWall(t);
+  const minute = 60_000;
+  const now = Date.now();
+  // One event that ends in two minutes, and one in an hour.
+  const ending = new Date(now + 2 * minute).toISOString();
+  withDatabase(dataDirectory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+      ('ending', 'timed', '${new Date(now - 10 * minute).toISOString()}', '${ending}', 'Short call', '', '', 'America/Chicago'),
+      ('later', 'timed', '${new Date(now + 60 * minute).toISOString()}', '${new Date(now + 90 * minute).toISOString()}', 'Long walk', '', '', 'America/Chicago');`));
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.clock.install({ time: now });
+  await wall.goto(origin + "/wall/calendar");
+  await wall.locator("[data-paired-calendar]").waitFor();
+  await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar")?.includes("data-region"));
+
+  await stopServer();
+  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+
+  const region = wall.getByRole("complementary", { name: "Right region" });
+  await region.waitFor();
+  assert.deepEqual(await region.locator("[data-widget]").evaluateAll((widgets) => widgets.map((widget) => widget.getAttribute("data-widget"))),
+    ["clock", "upcoming", "agenda"]);
+  assert.equal(await region.locator("a, form, button, input").count(), 0);
+  const upNext = (endsAt: number) => region.locator(`[data-widget="upcoming"] [data-entry][data-entry-ends-at="${endsAt}"]`);
+  assert.equal(await upNext(Date.parse(ending)).isVisible(), true);
+  const time = region.locator("[data-clock-time]");
+  await wall.waitForFunction(() => document.querySelector("[data-clock-time]")?.textContent !== "");
+  const before = await time.innerText();
+
+  await wall.clock.fastForward(3 * minute);
+  await wall.waitForFunction((shown) => document.querySelector("[data-clock-time]")?.textContent !== shown, before);
+  await upNext(Date.parse(ending)).waitFor({ state: "hidden" });
+  assert.equal(await upNext(now + 90 * minute).isVisible(), true);
+});
+
+// The skip link takes a place of its own at the top of the frame while it has focus, so the centre, which scrolls
+// what it holds when the frame holds regions, is shorter then by the skip link's height. A calendar that is taller
+// than the centre only while the skip link shows lets the centre scroll only until Tab has left the skip link (#306).
+test("Tab from the skip link reaches the centre's first control and focus stays there, when the centre scrolls only while the skip link shows", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar?month=2027-06");
+  await wall.locator("[data-paired-calendar]").waitFor();
+
+  // Content added to the end of the centre makes the calendar exactly as tall as halfway between the centre's height
+  // with the skip link in its place and without it.
+  const heights = await wall.evaluate(() => {
+    const centre = document.querySelector("main")!;
+    const skipLink = document.querySelector<HTMLElement>(".skip-link")!;
+    const without = centre.clientHeight;
+    skipLink.focus();
+    const withSkipLink = centre.clientHeight;
+    skipLink.blur();
+    const filler = centre.appendChild(document.createElement("div"));
+    filler.style.height = "5000px";
+    const rest = centre.scrollHeight - 5000;
+    filler.style.height = `${Math.round((without + withSkipLink) / 2 - rest)}px`;
+    const scrollsWithout = centre.scrollHeight > centre.clientHeight;
+    skipLink.focus();
+    const scrollsWithSkipLink = centre.scrollHeight > centre.clientHeight;
+    skipLink.blur();
+    return { without, withSkipLink, scrollsWithout, scrollsWithSkipLink };
+  });
+  assert.ok(heights.withSkipLink < heights.without, `Expected the skip link to shorten the centre: ${JSON.stringify(heights)}`);
+  assert.deepEqual([heights.scrollsWithout, heights.scrollsWithSkipLink], [false, true], `Expected the centre to scroll only while the skip link shows: ${JSON.stringify(heights)}`);
+
+  const focused = () => wall.evaluate(() => new Promise<string>((resolve) => {
+    // Read once Firefox has laid the page out again after the move of focus.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const element = document.activeElement;
+      resolve(!element || element === document.body ? "nothing" : `${element.localName} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim()}"`);
+    }));
+  }));
+  await wall.evaluate(() => {
+    const start = document.body.insertBefore(document.createElement("span"), document.body.firstChild);
+    start.tabIndex = 0;
+    start.focus();
+  });
+  await wall.keyboard.press("Tab");
+  assert.equal(await focused(), 'a "Skip to main content"');
+  await wall.keyboard.press("Tab");
+  assert.equal(await focused(), 'a "Previous month"');
 });
