@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import { adminPage, errorMessage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -10,7 +10,7 @@ import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply
 import {
   changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
-  wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
+  wallCalendarOnlyPath, wallCalendarReturnAddress, wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
 } from "./browser/wall-addresses.ts";
 import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
@@ -407,7 +407,7 @@ export function openAdministration({
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
       restored: restoredSection(store.restored.latest(), household.timezone),
-      wallLayout: wallLayoutSection(),
+      wallLayout: wallLayoutSection(store.wallLayout.read().calendarOnly),
     }), status);
   }
 
@@ -1206,7 +1206,8 @@ export function openAdministration({
       : undefined;
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler) {
+    const switchingCalendarOnly = request.method === "POST" && path === wallCalendarOnlyPath;
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || switchingCalendarOnly) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -1219,6 +1220,13 @@ export function openAdministration({
           `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
       }
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
+      if (switchingCalendarOnly) {
+        // Anyone at a paired wall display may switch it, with no PIN and no session: it loses nothing, and one press
+        // reverses it. The answer returns to the calendar address the switch was pressed on.
+        const form = new URLSearchParams(await request.text());
+        const switched = switchCalendarOnly(form, true);
+        return switched ?? redirect(wallCalendarReturnAddress(form.get(wallFormFields.returnTo)));
+      }
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       // The clock is read once for the request: the month it shows, the date it marks as today and the revision
       // of what it shows must not come from either side of a household midnight.
@@ -1266,8 +1274,13 @@ export function openAdministration({
       const matches = receipt?.display === display;
       if (matches) eventReceipts.delete(token);
       const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
+      // The calendar-only switch returns to this address, without the receipt of a change it may carry.
+      const here = new URL(url);
+      here.searchParams.delete("saved");
       return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt, {
-        layout, regions, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation),
+        layout, regions, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
+          calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
+        }),
       }));
     }
     if (!household) {
@@ -1364,6 +1377,31 @@ export function openAdministration({
   }
 
   /**
+   * Turns calendar-only mode on or off as the switch posted asks, at a wall display or in administration. A post that
+   * asks for neither is refused, and so is any while writes are paused; nothing is stored then, and the refusal is
+   * given. Otherwise nothing is given, and the caller answers.
+   */
+  function switchCalendarOnly(form: URLSearchParams, wall: boolean) {
+    const asked = form.getAll(wallFormFields.calendarOnly);
+    const page = (error: string) => adminPage("Calendar-only mode not changed", `${errorMessage(error)}
+      <p class="actions"><a href="${wall ? wallCalendarPath : "/admin"}">${wall ? "Return to calendar" : "Return to administration"}</a></p>`);
+    if (asked.length !== 1 || (asked[0] !== "on" && asked[0] !== "off")) {
+      return (wall ? wallHtml : html)(page("Choose whether to hide the widgets or show them. Nothing was changed."), 400);
+    }
+    const paused = refusedWhilePaused({ wall, page });
+    if (paused) return paused;
+    store.switchCalendarOnly(asked[0] === "on");
+    return undefined;
+  }
+
+  /** The calendar-only switch in administration, which needs the administrator session, and returns to administration. */
+  async function switchCalendarOnlyInAdministration(request: Request) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    return switchCalendarOnly(new URLSearchParams(await request.text()), false) ?? redirect("/admin");
+  }
+
+  /**
    * The layout editor: opened with the stored layout, and answered with the new draft for every post but Save, which
    * stores a draft that fits and was held at the stored revision. Every request needs the administrator session.
    */
@@ -1434,6 +1472,7 @@ export function openAdministration({
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
+      if (request.method === "POST" && url.pathname === wallLayoutPaths.calendarOnly) return switchCalendarOnlyInAdministration(request);
       if (request.method === "GET" && url.pathname === wallLayoutPaths.editorScript) {
         return new Response(layoutEditorScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
       }

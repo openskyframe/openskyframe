@@ -457,13 +457,28 @@ const entries: Entry[] = [
     assertTouchSized(linkBox, disclosureBox);
     assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
     assert.equal(await notes(wall).isVisible(), false);
-    // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it.
-    const barControls = await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link").all();
-    assert.ok(barControls.length > 0, "Expected the navigation bar's controls on the month view");
+    // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it: its
+    // links and the calendar-only switch.
+    const bar = wall.getByRole("navigation", { name: "Navigation bar" });
+    const barControls = [...await bar.getByRole("link").all(), bar.getByRole("button", { name: "Hide widgets" })];
+    assert.ok(barControls.length > 1, "Expected the navigation bar's controls on the month view");
     for (const control of barControls) assertTouchSized(await target(control));
     return wall;
   } },
+  // Calendar-only mode, switched on from the navigation bar: no region is left, and the switch says what it will do now.
+  { screen: "month view in calendar-only mode", sizes: monthSizes, async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Hide widgets" }).click();
+    const show = wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("button", { name: "Show widgets" });
+    await show.waitFor();
+    await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    assert.equal(await wall.getByRole("complementary").count(), 0);
+    assertTouchSized(await target(show));
+    return wall;
+  } },
   { screen: "month view with an event's details open", sizes: monthSizes, async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Show widgets" }).click();
+    await wall.getByRole("button", { name: "Hide widgets" }).waitFor();
+    await wall.getByRole("complementary", { name: "Right region" }).waitFor();
     const monthUrl = wall.url();
     await disclosure(wall).press("Enter");
     await notes(wall).waitFor();

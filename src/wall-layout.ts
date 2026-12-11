@@ -1,6 +1,6 @@
 // The household's layout of the wall display: one arrangement that every paired wall display shows. It holds the
 // navigation bar's position and the four regions around the calendar, each on or off, with its size and its ordered
-// widget placements; calendar-only mode joins it later. It is stored as records beside the household record, and a
+// widget placements; and whether calendar-only mode is on, which hides every region and keeps the arrangement. It is stored as records beside the household record, and a
 // household with none stored is shown the default. This module decides whether a layout fits the reference frame,
 // and renders the regions with the widgets registered against the widget contract (wall-widgets.ts).
 import { createHash, randomUUID } from "node:crypto";
@@ -47,6 +47,8 @@ export interface RegionLayout {
 export interface WallLayout {
   navigation: NavigationPosition;
   regions: Readonly<Record<RegionName, RegionLayout>>;
+  /** Calendar-only mode: every region is hidden on every wall display, and the arrangement is kept as it is. */
+  calendarOnly: boolean;
   /** Drawn anew by every stored change, so that a wall display can tell the layout changed. */
   revision: string;
 }
@@ -93,8 +95,11 @@ export const layoutPresets: readonly LayoutPreset[] = [
   } },
 ];
 
-/** The layout of a household that has stored none: the navigation bar at the bottom, and the default regions. */
-export const defaultLayout: WallLayout = { navigation: "bottom", regions: defaultRegions, revision: "default" };
+/** The layout of a household that has stored none: the navigation bar at the bottom, the default regions, and calendar-only mode off. */
+export const defaultLayout: WallLayout = { navigation: "bottom", regions: defaultRegions, calendarOnly: false, revision: "default" };
+
+/** The part of a layout that decides which regions are shown: its regions, none of them in calendar-only mode. */
+export type ShownLayout = Pick<WallLayout, "regions"> & Partial<Pick<WallLayout, "calendarOnly">>;
 
 /** A side region (left, right) is a column of units; a top or bottom region is a row of them. */
 export function orientationOf(region: RegionName): Orientation {
@@ -273,11 +278,16 @@ export interface WidgetPage {
   calendarOf?: (period: Period) => WallCalendar | undefined;
 }
 
-/** The placements that are rendered: those in regions that are on, whose type is registered and fits where it is. */
-function renderedPlacements(layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[]) {
+/** Whether a region is shown: it is on, and calendar-only mode is not. */
+function shown(layout: ShownLayout, region: RegionName) {
+  return layout.regions[region].on && !layout.calendarOnly;
+}
+
+/** The placements that are rendered: those in regions that are shown, whose type is registered and fits where it is. */
+function renderedPlacements(layout: ShownLayout, registry: readonly WidgetType[]) {
   return regionNames.flatMap((region) => {
-    const { on, placements } = layout.regions[region];
-    if (!on) return [];
+    const { placements } = layout.regions[region];
+    if (!shown(layout, region)) return [];
     const orientation = orientationOf(region);
     return placements.map((placement, index) => {
       const type = registry.find(({ type: registered }) => registered === placement.type);
@@ -297,7 +307,7 @@ export function periodKey(period: Period) {
  * authorized view of each in the transaction it reads the calendar in, and the page gives them back (`calendarOf`).
  */
 export function widgetPeriods(
-  layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], { householdTimezone, now }: Pick<WidgetPage, "householdTimezone" | "now">,
+  layout: ShownLayout, registry: readonly WidgetType[], { householdTimezone, now }: Pick<WidgetPage, "householdTimezone" | "now">,
 ): Period[] {
   const periods = new Map<string, Period>();
   for (const { type, units, placement } of renderedPlacements(layout, registry)) {
@@ -309,20 +319,21 @@ export function widgetPeriods(
 }
 
 /**
- * The regions of a layout that are on, each with its widgets in order, ready for the wall frame. A placement whose
+ * The regions of a layout that are on, each with its widgets in order, ready for the wall frame; none in calendar-only
+ * mode. A placement whose
  * type is not registered, or that does not fit where it is, is rendered as nothing. A widget whose rendering throws
  * is shown in its error state, and the failure is logged with the type and nothing of its content.
  */
 export function wallRegions(
-  layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
+  layout: ShownLayout, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
   { disconnected = false }: { disconnected?: boolean } = {},
 ): Partial<Record<RegionName, string>> {
   const { calendarOf, ...given } = page;
   const placed = renderedPlacements(layout, registry);
   const rendered: Partial<Record<RegionName, string>> = {};
   for (const region of regionNames) {
-    const { on, size } = layout.regions[region];
-    if (!on) continue;
+    const { size } = layout.regions[region];
+    if (!shown(layout, region)) continue;
     const widgets = placed.filter((each) => each.region === region).map(({ orientation, index, placement, type, units }) => {
       if (!type || units === undefined) return "";
       const options = optionsWithDefaults(type, placement.options);
@@ -370,18 +381,18 @@ function withoutLinksOrForms(markup: string) {
 /**
  * The regions as the disconnected calendar page shows them, in the frame's document order (top, left, right, bottom):
  * kept widgets' content without links or forms, and every other widget's title and "Unavailable while disconnected".
- * Empty when no region is on.
+ * Empty when no region is on, and in calendar-only mode.
  */
 export function disconnectedRegions(
-  layout: Pick<WallLayout, "regions">, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
+  layout: ShownLayout, registry: readonly WidgetType[], page: WidgetPage, log: OperationalLog = noOperationalLog,
 ) {
   const regions = wallRegions(layout, registry, page, log, { disconnected: true });
   return (["top", "left", "right", "bottom"] as const).map((region) => regions[region] ?? "").join("");
 }
 
 
-/** Where administration changes the layout: the layout editor. */
-export const wallLayoutPaths = { editor: "/admin/layout", editorScript: "/layout-editor.js" } as const;
+/** Where administration changes the layout: the layout editor, and the calendar-only switch. */
+export const wallLayoutPaths = { editor: "/admin/layout", editorScript: "/layout-editor.js", calendarOnly: "/admin/layout/calendar-only" } as const;
 
 /** The layout holds no secret. A restored household keeps it. */
 export const wallLayoutTables: readonly TableDeclaration[] = [
@@ -399,12 +410,16 @@ function isOneOf<Value extends string>(values: readonly Value[], value: unknown)
 }
 
 export function prepareWallLayout(database: DatabaseSync) {
-  const read = database.prepare("SELECT navigation_position, revision FROM wall_layout WHERE singleton = 1");
+  const read = database.prepare("SELECT navigation_position, calendar_only, revision FROM wall_layout WHERE singleton = 1");
   const readRegions = database.prepare("SELECT region, turned_on, size FROM wall_layout_region");
   const readPlacements = database.prepare("SELECT region, type, size, options FROM wall_widget_placement ORDER BY region, position");
   const write = database.prepare(`
     INSERT INTO wall_layout (singleton, navigation_position, revision) VALUES (1, ?, ?)
     ON CONFLICT (singleton) DO UPDATE SET navigation_position = excluded.navigation_position, revision = excluded.revision
+  `);
+  const writeCalendarOnly = database.prepare(`
+    INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, ?, ?, ?)
+    ON CONFLICT (singleton) DO UPDATE SET calendar_only = excluded.calendar_only, revision = excluded.revision
   `);
   const removePlacements = database.prepare("DELETE FROM wall_widget_placement");
   const removeRegions = database.prepare("DELETE FROM wall_layout_region");
@@ -436,9 +451,9 @@ export function prepareWallLayout(database: DatabaseSync) {
     const row = read.get();
     const regions = storedRegions();
     if (!row) return { ...defaultLayout, regions };
-    const { navigation_position: navigation, revision } = row;
-    if (!isNavigationPosition(navigation) || typeof revision !== "string") throw invalid();
-    return { navigation, regions, revision };
+    const { navigation_position: navigation, calendar_only: calendarOnly, revision } = row;
+    if (!isNavigationPosition(navigation) || (calendarOnly !== 0 && calendarOnly !== 1) || typeof revision !== "string") throw invalid();
+    return { navigation, regions, calendarOnly: calendarOnly === 1, revision };
   }
 
   return {
@@ -450,6 +465,17 @@ export function prepareWallLayout(database: DatabaseSync) {
      */
     storeRegions(regions: Readonly<Record<RegionName, RegionLayout>>) {
       storeLayout({ navigation: stored().navigation, regions });
+    },
+    /**
+     * Turns calendar-only mode on or off under a new revision, keeping the arrangement as it is stored, or as the
+     * default when none is. Asking for the state that is stored stores nothing and keeps the revision. The caller
+     * runs it in one transaction.
+     */
+    switchCalendarOnly(on: boolean): "switched" | "unchanged" {
+      const current = stored();
+      if (current.calendarOnly === on) return "unchanged";
+      writeCalendarOnly.run(current.navigation, on ? 1 : 0, randomUUID());
+      return "switched";
     },
     /**
      * Saves a layout from the layout editor, which held the revision given when it was opened: a layout equal to the
@@ -468,7 +494,7 @@ export function prepareWallLayout(database: DatabaseSync) {
     },
   };
 
-  /** Writes the layout given, all four regions and the navigation bar, under a new revision. */
+  /** Writes the layout given, all four regions and the navigation bar, under a new revision. Calendar-only mode stays as it is. */
   function storeLayout({ navigation, regions }: LayoutArrangement) {
     removePlacements.run();
     removeRegions.run();
@@ -483,7 +509,10 @@ export function prepareWallLayout(database: DatabaseSync) {
   }
 }
 
-/** What a layout arranges, without the revision it is stored under: what the layout editor edits and saves. */
+/**
+ * What a layout arranges, without the revision it is stored under or calendar-only mode: what the layout editor edits
+ * and saves. A save keeps calendar-only mode as it is stored, which only its own switch changes.
+ */
 export type LayoutArrangement = Pick<WallLayout, "navigation" | "regions">;
 
 /** What saving a layout came to. */

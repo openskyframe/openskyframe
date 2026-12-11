@@ -2,7 +2,8 @@
 // calendar and the other turned-on parts of OpenSkyframe. It is distinct from the calendar's own controls, which stay
 // in the calendar's header, and it holds no link to administration (ADR-0005).
 import { escapeHtml } from "./admin-view.ts";
-import { wallCalendarPath } from "./browser/wall-addresses.ts";
+import { wallCalendarOnlyPath, wallCalendarPath } from "./browser/wall-addresses.ts";
+import { wallFormFields } from "./browser/wall-markup.ts";
 import type { WallFrame } from "./wall-frame.ts";
 import type { NavigationPosition } from "./wall-layout.ts";
 
@@ -31,12 +32,28 @@ export const calendarDestination: NavigationDestination = {
 /** The bar's accessible name, which tells it apart from the calendar's own navigation. */
 export const navigationBarName = "Navigation bar";
 
+/** The calendar-only switch's button, named by what it will do. */
+export const calendarOnlyButton = { hide: "Hide widgets", show: "Show widgets" } as const;
+
+/**
+ * The calendar-only switch as a form whose one button is named by what it will do, posting the state it asks for and
+ * any hidden fields given, to the address given.
+ */
+export function calendarOnlySwitch(action: string, calendarOnly: boolean, fields: Readonly<Record<string, string>> = {}) {
+  const hidden = Object.entries({ [wallFormFields.calendarOnly]: calendarOnly ? "off" : "on", ...fields })
+    .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`).join("");
+  return `<form method="post" action="${escapeHtml(action)}" class="calendar-only-switch">${hidden}`
+    + `<button type="submit">${calendarOnly ? calendarOnlyButton.show : calendarOnlyButton.hide}</button></form>`;
+}
+
 /**
  * The navigation bar at the position given, for the main screen of the destination named `current`: the calendar,
- * then the registered destinations that are turned on, in their declared order.
+ * then the registered destinations that are turned on, in their declared order. The calendar's own screen gives
+ * `calendar`, and its bar ends with the calendar-only switch, which returns to the calendar address given.
  */
 export function navigationBar(
   registered: readonly NavigationDestination[], current: string, position: NavigationPosition,
+  calendar?: { calendarOnly: boolean; returnTo: string },
 ): NonNullable<WallFrame["navigation"]> {
   const destinations = [
     calendarDestination,
@@ -46,6 +63,7 @@ export function navigationBar(
     `<a href="${escapeHtml(address)}"${name === current ? ' aria-current="page"' : ""}>${escapeHtml(label)}</a>`);
   return {
     position,
-    markup: `<nav class="navigation-bar" aria-label="${navigationBarName}">${links.join("")}</nav>`,
+    markup: `<nav class="navigation-bar" aria-label="${navigationBarName}">${links.join("")}${calendar
+      ? calendarOnlySwitch(wallCalendarOnlyPath, calendar.calendarOnly, { [wallFormFields.returnTo]: calendar.returnTo }) : ""}</nav>`,
   };
 }
