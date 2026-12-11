@@ -254,6 +254,13 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
 .wall-calendar header nav > a:not(.add-event) { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 .wall-calendar header nav > a:not(.add-event):hover { background: var(--fill-accent); }
 .wall-calendar header nav > a:not(.add-event):active { background: var(--fill-accent-pressed); }
+/* The meal overlay's control (meals-view.ts), the toolbar's one button: outlined as the month steps are, since it
+   changes what the calendar shows and leads nowhere. */
+.meal-overlay-switch { display: flex; margin: 0; }
+.meal-overlay-switch button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary);
+  background: var(--color-surface-calendar); color: var(--color-accent); white-space: nowrap; }
+.meal-overlay-switch button:hover { background: var(--fill-accent); }
+.meal-overlay-switch button:active { background: var(--fill-accent-pressed); }
 nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; border-radius: var(--radius-pill);
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
@@ -320,6 +327,18 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+/* The meal overlay in a day (meals-view.ts): after the day's events, a list of its own under a dashed rule, each meal
+   its slot name above its meal entry on the calendar's surface, with neither the fill nor the bar of an event, so a
+   meal is told from an event by its words and its place and never taken for one. */
+.meals { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: var(--space-4) 0 0; border-top: 1px dashed var(--color-border);
+  list-style: none; font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
+.meals li { display: flex; flex-direction: column; padding: var(--space-4) var(--space-8); }
+.meals li:has(> a) { padding: 0; }
+.meals a { display: flex; flex-direction: column; justify-content: center; min-height: var(--touch); padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-compact); text-decoration: none; }
+.meals a:hover { background: var(--fill-accent); }
+.meals a:active { background: var(--fill-accent-pressed); }
+.meals a:focus-visible { outline-offset: 2px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
@@ -542,7 +561,7 @@ ${schematicRules()}
   .lists p${mutationStatus}, .current-meal, .meal-day, td:has(> .day-number[aria-current]) { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
-  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .meal-slots a { border: 1px solid; }
+  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .meal-slots a, .meals a { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

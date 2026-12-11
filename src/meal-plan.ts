@@ -19,10 +19,26 @@ export const largestEntryLength = 200;
  */
 export const initialSlotRevision = "initial";
 
-/** The meal plan holds no secret. A restored household keeps it, with every revision. */
+/** The meal plan and the meal overlay hold no secret. A restored household keeps both, the plan with every revision. */
 export const mealPlanTables: readonly TableDeclaration[] = [
   { table: "meal_slots", holds: "no-secret", onRestore: "kept" },
+  { table: "meal_overlay", holds: "no-secret", onRestore: "kept" },
 ];
+
+/** Whether a calendar view shows meal entries on their dates: the two states the meal overlay's control posts. */
+export const mealOverlayStates = ["shown", "hidden"] as const;
+export type MealOverlayState = (typeof mealOverlayStates)[number];
+
+export function isMealOverlayState(value: string): value is MealOverlayState {
+  return (mealOverlayStates as readonly string[]).includes(value);
+}
+
+/** A filled meal slot as a calendar view shows it: its date, its slot name and its meal entry. */
+export interface ShownMeal {
+  date: string;
+  name: MealSlotName;
+  entry: string;
+}
 
 export function isMealSlotName(value: string): value is MealSlotName {
   return (mealSlotNames as readonly string[]).includes(value);
@@ -76,6 +92,10 @@ export function readEntry(typed: string): { entry?: string } | { refusal: EntryR
 export function prepareMealPlan(database: DatabaseSync) {
   const readSlots = database.prepare("SELECT date, slot, entry, revision FROM meal_slots WHERE date >= ? AND date <= ?");
   const readSlot = database.prepare("SELECT entry, revision FROM meal_slots WHERE date = ? AND slot = ?");
+  const readOverlay = database.prepare("SELECT shown FROM meal_overlay WHERE singleton = 1");
+  const storeOverlay = database.prepare(`
+    INSERT INTO meal_overlay (singleton, shown) VALUES (1, ?) ON CONFLICT (singleton) DO UPDATE SET shown = excluded.shown
+  `);
   const storeSlot = database.prepare(`
     INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)
     ON CONFLICT (date, slot) DO UPDATE SET entry = excluded.entry, revision = excluded.revision
@@ -91,8 +111,34 @@ export function prepareMealPlan(database: DatabaseSync) {
     return row ? stateOf(row.entry, row.revision) : { revision: initialSlotRevision };
   }
 
+  /** Whether the meal overlay is shown: a household that has stored no choice has it hidden. */
+  function overlayShown() {
+    return readOverlay.get()?.shown === 1;
+  }
+
   return {
     slot,
+    overlayShown,
+    /**
+     * Shows or hides the meal overlay. Asking for the state the household has already stores nothing, and says so.
+     */
+    showOverlay(state: MealOverlayState) {
+      if (!database.isTransaction) throw new Error("The meal overlay is changed inside a transaction.");
+      const shown = state === "shown";
+      if (shown === overlayShown()) return { status: "unchanged" } as const;
+      storeOverlay.run(shown ? 1 : 0);
+      return { status: "switched" } as const;
+    },
+    /** The filled slots from one date to another, both included, by date and then in slot order. Empty slots are left out. */
+    filledSlots(first: string, last: string): ShownMeal[] {
+      return readSlots.all(first, last).flatMap(({ date, slot: name, entry, revision }) => {
+        if (typeof date !== "string" || typeof name !== "string" || !isMealSlotName(name)) throw new Error("A meal slot is invalid.");
+        const state = stateOf(entry, revision);
+        return state.entry === undefined ? [] : [{ date, name, entry: state.entry }];
+      }).sort((one, other) => one.date === other.date
+        ? mealSlotNames.indexOf(one.name) - mealSlotNames.indexOf(other.name)
+        : one.date < other.date ? -1 : 1);
+    },
     /** The week that contains a date: each of its seven dates with its four slots in order. */
     week(date: string) {
       const dates = weekOf(date);

@@ -52,22 +52,32 @@ export const itemParameter = "item";
 export function wallListUrl(id: string) {
   return wallListPath + "?" + new URLSearchParams({ [listParameter]: id });
 }
-/** Meals: the meal plan one week at a time, and a meal slot's form, which is posted to its own address. */
+/**
+ * Meals: the meal plan one week at a time, a meal slot's form, which is posted to its own address, and where the
+ * calendar's control posts whether the meal overlay is shown, which returns to the calendar it was pressed on.
+ */
 export const wallMealsPath = wallRootPath + "/meals";
 export const wallMealSlotPath = wallMealsPath + "/slot";
-/** The query parameters of the meals pages: any date of the week a plan shows, and a meal slot's date and slot name. */
+export const wallMealOverlayPath = wallMealsPath + "/overlay";
+/**
+ * The query parameters of the meals pages: any date of the week a plan shows, a meal slot's date and slot name, and,
+ * for a slot form opened from a calendar view, the calendar address its Save and its Cancel return to.
+ */
 export const weekParameter = "week";
 export const mealDateParameter = "date";
 export const mealSlotParameter = "slot";
+export const returnToParameter = "returnTo";
 
 /** The meal plan for the week that contains a date. */
 export function wallMealPlanUrl(date: string) {
   return wallMealsPath + "?" + new URLSearchParams({ [weekParameter]: date });
 }
 
-/** The form of one meal slot. */
-export function wallMealSlotUrl(date: string, slot: string) {
-  return wallMealSlotPath + "?" + new URLSearchParams({ [mealDateParameter]: date, [mealSlotParameter]: slot });
+/** The form of one meal slot, and with a calendar address, the form opened from that calendar view, which returns to it. */
+export function wallMealSlotUrl(date: string, slot: string, returnTo?: string) {
+  return wallMealSlotPath + "?" + new URLSearchParams({
+    [mealDateParameter]: date, [mealSlotParameter]: slot, ...(returnTo === undefined ? {} : { [returnToParameter]: returnTo }),
+  });
 }
 
 /** The lists reply about one list's page, or about the index when no list is named, with or without what it shows. */

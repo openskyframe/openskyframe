@@ -211,11 +211,14 @@ export const listFormFields = {
 } as const;
 
 /**
- * The form field of a meal slot's form that only the server reads so far: the meal entry as typed. The form also
- * carries the slot's revision as it was when the page was rendered, in `wallFormFields.revision`.
+ * The form fields of the meals pages that only the server reads so far: the meal entry as typed, and the state the
+ * meal overlay's control asks for, `shown` or `hidden`. The slot form also carries the slot's revision as it was when
+ * the page was rendered, in `wallFormFields.revision`, and the overlay's control the calendar address it was pressed
+ * on, in `wallFormFields.returnTo`.
  */
 export const mealFormFields = {
   entry: "entry",
+  overlay: "overlay",
 } as const;
 
 /** The selector that finds the element carrying a hook. */

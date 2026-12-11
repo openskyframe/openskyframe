@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { monthPeriod, wallMonth } from "../src/month-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "../src/native-calendar.ts";
@@ -60,4 +61,35 @@ test("the month view marks the household date it is given as today and never rea
   assert.match(afterMidnight.calendarHtml, /aria-current="date" datetime="2027-05-31"/);
   assert.equal(afterMidnight.calendarRevision, onMay31.calendarRevision);
   assert.notEqual(wallMonth(may, "2027-05-30", calendar()).calendarRevision, onMay31.calendarRevision);
+});
+
+test("with the meal overlay shown, each date shows its filled meal slots after its events, in the order given, and a date without any shows none", () => {
+  const juneView = monthPeriod("2027-06", "America/Chicago");
+  const { calendarHtml } = wallMonth(juneView, "2027-06-10", calendar(event("Dentist", "timed", "2027-06-10T14:00:00.000Z", "2027-06-10T15:00:00.000Z")), false, [
+    { date: "2027-06-10", name: "breakfast", entry: "Pancakes" }, { date: "2027-06-10", name: "dinner", entry: "Tacos" },
+    { date: "2027-06-11", name: "snack", entry: "Apples" },
+  ]);
+
+  const cell = (date: string) => calendarHtml.match(new RegExp(`datetime="${date}">\\d+</time>((?:(?!</td>)[\\s\\S])*)</td>`))?.[1] ?? "";
+  assert.match(cell("2027-06-10"), /^\s*<ul class="events">.*Dentist.*<\/ul><ul class="meals" aria-label="Meals"><li><span class="meal-slot-name">Breakfast<\/span> <span class="meal-entry">Pancakes<\/span><\/li><li><span class="meal-slot-name">Dinner<\/span> <span class="meal-entry">Tacos<\/span><\/li><\/ul>$/s);
+  assert.match(cell("2027-06-11"), /^\s*<ul class="meals" aria-label="Meals"><li><span class="meal-slot-name">Snack<\/span> <span class="meal-entry">Apples<\/span><\/li><\/ul>$/);
+  assert.match(cell("2027-06-12"), /^\s*$/);
+});
+
+test("the calendar revision covers the meals shown and whether the overlay is shown, and with it hidden is the revision of the events alone", () => {
+  const juneView = monthPeriod("2027-06", "America/Chicago");
+  const revision = (meals?: Parameters<typeof wallMonth>[4]) => wallMonth(juneView, "2027-06-10", calendar(), false, meals).calendarRevision;
+  const hidden = revision();
+  const shownEmpty = revision([]);
+  const tacos = revision([{ date: "2027-06-10", name: "dinner", entry: "Tacos" }]);
+
+  assert.notEqual(shownEmpty, hidden);
+  assert.notEqual(tacos, shownEmpty);
+  assert.notEqual(revision([{ date: "2027-06-10", name: "dinner", entry: "Pizza" }]), tacos);
+  assert.equal(revision([{ date: "2027-06-10", name: "dinner", entry: "Tacos" }]), tacos);
+  // The revision with the overlay hidden is the one the month view had before meals existed.
+  const beforeMeals = createHash("sha256").update(JSON.stringify({
+    period: "2027-06", today: "2027-06-10", timezone: "America/Chicago", canEdit: false, events: [],
+  })).digest("hex");
+  assert.equal(hidden, beforeMeals);
 });

@@ -2,10 +2,12 @@
 // navigation bar, and a meal slot's form, which holds one line of text. Both are drawn with the one stylesheet and no
 // style of their own; every form is sent by the browser and works without scripts.
 import { adminPage, errorMessage } from "./admin-view.ts";
-import { wallMealPlanUrl, wallMealSlotUrl, wallMealsPath, wallScriptPath } from "./browser/wall-addresses.ts";
+import { wallMealOverlayPath, wallMealPlanUrl, wallMealSlotUrl, wallMealsPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import { mealFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { isCalendarDate } from "./browser/calendar-date.ts";
-import { adjacentWeeks, largestEntryLength, weekOf, type EntryRefusal, type MealSlotName, type MealSlotState, type MealWeek } from "./meal-plan.ts";
+import {
+  adjacentWeeks, largestEntryLength, weekOf, type EntryRefusal, type MealSlotName, type MealSlotState, type MealWeek, type ShownMeal,
+} from "./meal-plan.ts";
 import type { NavigationDestination } from "./navigation-bar.ts";
 import { escapeHtml } from "./page-shell.ts";
 import { wallFramePage, type WallFrame } from "./wall-frame.ts";
@@ -24,6 +26,37 @@ function dateLabel(date: string, format = dayLabel) {
 }
 
 const monthLabel = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
+
+/** The meal overlay's control on a calendar view, named by what it will do. */
+export const mealOverlayButton = { show: "Show meals", hide: "Hide meals" } as const;
+
+/**
+ * The meal overlay's control: a form whose one button is named by what it will do, posting the state it asks for and
+ * the calendar address it was pressed on, which the answer returns to. It is sent by the browser.
+ */
+export function mealOverlaySwitch(shown: boolean, returnTo: string) {
+  return `<form method="post" action="${wallMealOverlayPath}" class="meal-overlay-switch">`
+    + `<input type="hidden" name="${mealFormFields.overlay}" value="${shown ? "hidden" : "shown"}">`
+    + `<input type="hidden" name="${wallFormFields.returnTo}" value="${escapeHtml(returnTo)}">`
+    + `<button type="submit">${shown ? mealOverlayButton.hide : mealOverlayButton.show}</button></form>`;
+}
+
+/**
+ * The meal overlay on one date of a calendar view: the date's filled meal slots, in slot order, each its slot name
+ * and its meal entry, in a list of its own named Meals, so that a meal is told from an event by its words and its
+ * markup. With a calendar address, each is a link to its slot's form, which returns to that address, and is named
+ * with its slot, its entry and the date it is on; without one, as the disconnected calendar snapshot keeps it, there
+ * is no link. A date with no filled slot shows nothing.
+ */
+export function mealOverlayLines(meals: readonly ShownMeal[], date: string, returnTo?: string) {
+  const lines = meals.filter((meal) => meal.date === date).map(({ name, entry }) => {
+    const shown = `<span class="meal-slot-name">${slotLabels[name]}</span> <span class="meal-entry">${escapeHtml(entry)}</span>`;
+    if (returnTo === undefined) return `<li>${shown}</li>`;
+    const label = escapeHtml(`${slotLabels[name]}, ${entry}, ${dateLabel(date)}`);
+    return `<li><a href="${escapeHtml(wallMealSlotUrl(date, name, returnTo))}" aria-label="${label}">${shown}</a></li>`;
+  });
+  return lines.length ? `<ul class="meals" aria-label="Meals">${lines.join("")}</ul>` : "";
+}
 
 /**
  * The dates a week covers, from its Sunday to its Saturday: "June 6 to 12, 2027", "May 30 to June 5, 2027" or
@@ -106,11 +139,13 @@ export interface MealDraft {
 }
 
 /**
- * A meal slot's form: one line of text and the slot's revision, with Cancel back to the slot's week. After a stale
- * save it shows the entry as it is now for review, or that the slot is now empty, above the draft as typed.
+ * A meal slot's form: one line of text and the slot's revision, with Cancel back to the slot's week, or, for a form
+ * opened from a calendar view, back to the calendar address given, which its address carries to the save too. After a
+ * stale save it shows the entry as it is now for review, or that the slot is now empty, above the draft as typed.
  */
 export function mealSlotPage(
-  date: string, slot: MealSlotName, draft: MealDraft, { error, current }: { error?: string; current?: MealSlotState } = {},
+  date: string, slot: MealSlotName, draft: MealDraft,
+  { error, current, returnTo }: { error?: string; current?: MealSlotState; returnTo?: string } = {},
 ) {
   const review = !current ? "" : current.entry === undefined
     ? `<div class="current-meal"><h2>Current meal entry</h2><p>This meal slot is now empty.</p></div>`
@@ -119,12 +154,12 @@ export function mealSlotPage(
     <p>Meal plan</p>
     ${errorMessage(error)}
     ${review}
-    <form method="post" action="${escapeHtml(wallMealSlotUrl(date, slot))}">
+    <form method="post" action="${escapeHtml(wallMealSlotUrl(date, slot, returnTo))}">
       <input type="hidden" name="${wallFormFields.revision}" value="${escapeHtml(draft.revision)}">
       <label>Meal entry<input name="${mealFormFields.entry}" autocomplete="off" aria-describedby="meal-entry-help" value="${escapeHtml(draft.typed)}"></label>
       <div id="meal-entry-help" class="help">One line of up to ${largestEntryLength} characters. Save an empty line to clear this meal slot.</div>
       <button type="submit">Save meal</button>
-      <a class="cancel" href="${escapeHtml(wallMealPlanUrl(weekOf(date)[0]))}">Cancel</a>
+      <a class="cancel" href="${escapeHtml(returnTo ?? wallMealPlanUrl(weekOf(date)[0]))}">Cancel</a>
     </form>`, wallScriptPath);
 }
 

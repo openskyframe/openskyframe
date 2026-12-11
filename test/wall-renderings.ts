@@ -199,6 +199,14 @@ export async function wallRenderings() {
     const lunchRevision = (await (await send(lunch, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
     assert.equal((await post(lunch, { revision: lunchRevision, entry: "" }, wall)).status, 303);
     await page("meal-slot-form-after-stale-save-against-a-cleared-slot", post(lunch, { revision: lunchRevision, entry: "Salad" }, wall), 409);
+    // The meal overlay shown: the month view with each date's filled meal slots after its events, and the snapshot
+    // reply whose calendar content carries them without links; then hidden again, so that no other page shows them.
+    // June 10 has an event, the dinner and a snack, which follow it in slot order.
+    assert.equal((await post("/wall/meals/slot?date=2027-06-10&slot=snack", { revision: "initial", entry: "Apples" }, wall)).status, 303);
+    assert.equal((await post("/wall/meals/overlay", { overlay: "shown", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
+    await page("month-view-with-meals", send("/wall/calendar?month=2027-06", wall));
+    await reply("meals-shown", "month=2027-06");
+    assert.equal((await post("/wall/meals/overlay", { overlay: "hidden", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
     // The layout editor at the wall display: with no wall PIN set; then, with one set, the month view that offers
     // "Edit layout", the editor as opened, after a wrong PIN, and in the refusal period the fifth wrong PIN starts.
     // The wall PIN is removed again after, so that no other page offers "Edit layout".

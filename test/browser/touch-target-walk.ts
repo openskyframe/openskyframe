@@ -772,6 +772,23 @@ const entries: Entry[] = [
     await wall.getByRole("link", { name: /Dinner Tacos$/ }).waitFor();
     return wall;
   } },
+  // The meal overlay shown from the month view's toolbar, on the month of the meal entry just saved: the control says
+  // what it will do now, and the meal follows its date's events as a link to its slot's form (#177).
+  { screen: "month view with meals shown", async arrive({ wall, origin }) {
+    const date = await wall.locator(".meal-day h2 time").first().getAttribute("datetime") ?? "";
+    await wall.goto(`${origin}/wall/calendar?month=${date.slice(0, 7)}`);
+    const toolbar = wall.getByRole("navigation", { name: "Calendar navigation" });
+    const show = toolbar.getByRole("button", { name: "Show meals" });
+    assertTouchSized(await target(show));
+    await show.click();
+    const hide = toolbar.getByRole("button", { name: "Hide meals" });
+    await hide.waitFor();
+    const meal = wall.getByRole("list", { name: "Meals" }).getByRole("link", { name: /^Dinner, Tacos, / });
+    await meal.waitFor();
+    assert.equal(await wall.locator(".events").getByText("Tacos").count(), 0);
+    assertTouchSized(await target(hide), await target(meal));
+    return wall;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", async arrive({ wall, display }) {

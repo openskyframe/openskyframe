@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { adminPage, errorMessage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import { adminPage, errorMessage, escapeHtml, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -14,7 +14,7 @@ import {
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
-  mealDateParameter, mealSlotParameter, wallMealPlanUrl, wallMealSlotPath, wallMealsPath, weekParameter,
+  mealDateParameter, mealSlotParameter, returnToParameter, wallMealOverlayPath, wallMealPlanUrl, wallMealSlotPath, wallMealsPath, weekParameter,
 } from "./browser/wall-addresses.ts";
 import type { ListsReply } from "./browser/lists-reply.ts";
 import { listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -74,7 +74,7 @@ import {
   listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
   renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft,
 } from "./lists-view.ts";
-import { isMealSlot, weekOf, type MealSlotName } from "./meal-plan.ts";
+import { isMealOverlayState, isMealSlot, weekOf, type MealSlotName } from "./meal-plan.ts";
 import {
   changedSlotMessage, clearedSlotMessage, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination, missingMealSlotPage,
 } from "./meals-view.ts";
@@ -1362,6 +1362,7 @@ export function openAdministration({
    * (503), the form's revision is not the slot's (409), the entry cannot be stored (400).
    */
   async function manageMeals(request: Request, url: URL, display: string, timezone: string) {
+    if (url.pathname === wallMealOverlayPath) return showMealOverlay(new URLSearchParams(await request.text()), display);
     if (url.pathname === wallMealsPath) {
       const today = calendarDateFormat(timezone).format(now());
       const asked = url.searchParams.get(weekParameter) ?? "";
@@ -1377,26 +1378,49 @@ export function openAdministration({
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const date = url.searchParams.get(mealDateParameter) ?? "";
     const slot = url.searchParams.get(mealSlotParameter) ?? "";
+    // A form opened from a calendar view returns to the calendar address it names, and only to one of the calendar's.
+    const named = url.searchParams.get(returnToParameter);
+    const returnTo = named === null ? undefined : wallCalendarReturnAddress(named);
     if (!form) {
       const current = isMealSlot(date, slot) ? store.readWallMealSlot(display, date, slot as MealSlotName) : undefined;
       if (!current) return isMealSlot(date, slot) ? redirect(wallPairingPath) : wallHtml(missingMealSlotPage(), 404);
-      return wallHtml(mealSlotPage(date, slot as MealSlotName, { typed: current.entry ?? "", revision: current.revision }));
+      return wallHtml(mealSlotPage(date, slot as MealSlotName, { typed: current.entry ?? "", revision: current.revision }, { returnTo }));
     }
     if (!isMealSlot(date, slot)) return store.displays.paired(display) ? wallHtml(missingMealSlotPage(), 404) : displayAccessRequired();
     const name = slot as MealSlotName;
     const draft = { typed: form.get(mealFormFields.entry) ?? "", revision: form.get(wallFormFields.revision) ?? "" };
-    const paused = refusedWhilePaused({ wall: true, page: (error) => mealSlotPage(date, name, draft, { error }) });
+    const paused = refusedWhilePaused({ wall: true, page: (error) => mealSlotPage(date, name, draft, { error, returnTo }) });
     if (paused) return paused;
     const result = store.saveWallMealSlot(display, date, name, draft.revision, draft.typed);
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
       case "stale": return wallHtml(mealSlotPage(date, name, { typed: draft.typed, revision: result.current.revision }, {
-        error: result.current.entry === undefined ? clearedSlotMessage : changedSlotMessage, current: result.current,
+        error: result.current.entry === undefined ? clearedSlotMessage : changedSlotMessage, current: result.current, returnTo,
       }), 409);
-      case "refused": return wallHtml(mealSlotPage(date, name, draft, { error: entryRefusalMessage(result.refusal) }), 400);
+      case "refused": return wallHtml(mealSlotPage(date, name, draft, { error: entryRefusalMessage(result.refusal), returnTo }), 400);
       case "saved":
-      case "unchanged": return redirect(wallMealPlanUrl(weekOf(date)[0]));
+      case "unchanged": return redirect(returnTo ?? wallMealPlanUrl(weekOf(date)[0]));
     }
+  }
+
+  /**
+   * Shows or hides the meal overlay for the household as the calendar's control posted asks, and returns to the
+   * calendar address it was pressed on. Anyone at a paired wall display may, with no permission: it changes what the
+   * calendar shows and stores no meal. A post that asks for neither state is refused, and so is any while writes are
+   * paused; asking for the state the household has already stores nothing and is answered as a change is.
+   */
+  function showMealOverlay(form: URLSearchParams, display: string) {
+    const returnTo = wallCalendarReturnAddress(form.get(wallFormFields.returnTo));
+    const page = (error: string) => adminPage("Meals not shown or hidden", `${errorMessage(error)}
+      <p class="actions"><a href="${escapeHtml(returnTo)}">Return to calendar</a></p>`);
+    const asked = form.getAll(mealFormFields.overlay);
+    if (asked.length !== 1 || !isMealOverlayState(asked[0])) {
+      return wallHtml(page("Choose whether to show meals on the calendar or hide them. Nothing was changed."), 400);
+    }
+    const paused = refusedWhilePaused({ wall: true, page });
+    if (paused) return paused;
+    const shown = store.showWallMealOverlay(display, asked[0]);
+    return shown.status === "unpaired" ? displayAccessRequired() : redirect(returnTo);
   }
 
   /**
@@ -1574,7 +1598,7 @@ export function openAdministration({
         || path === wallListItemMoveUpPath || path === wallListItemMoveDownPath || path === wallListItemRemovePath || path === wallListRemoveCheckedPath
         || path === wallListDeletePath));
     const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath))
-      || (request.method === "POST" && path === wallMealSlotPath);
+      || (request.method === "POST" && (path === wallMealSlotPath || path === wallMealOverlayPath));
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists || aboutMeals || switchingCalendarOnly
       || editingLayout) {
       if (!household || !paired) {
@@ -1637,7 +1661,7 @@ export function openAdministration({
         const eventState: SnapshotEventState | undefined = event?.status === "visible"
           ? event.event.revision === heldRevision ? "current" : "changed"
           : event?.status;
-        const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar);
+        const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, false, view.meals);
         const reply: SnapshotReply = {
           version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
@@ -1651,11 +1675,12 @@ export function openAdministration({
       const matches = receipt?.display === display;
       if (matches) eventReceipts.delete(token);
       const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
-      // The calendar-only switch returns to this address, without the receipt of a change it may carry.
+      // The calendar-only switch and the meal overlay's control return to this address, without the receipt of a
+      // change it may carry.
       const here = new URL(url);
       here.searchParams.delete("saved");
       return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt, {
-        layout, regions, offersEditLayout, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
+        layout, regions, offersEditLayout, meals: view.meals, returnTo: here.pathname + here.search, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
           calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
         }, { editLayout: offersEditLayout }),
       }));

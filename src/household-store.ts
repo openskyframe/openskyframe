@@ -20,7 +20,7 @@ import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
-import { mealPlanTables, prepareMealPlan, type MealSlotName } from "./meal-plan.ts";
+import { mealPlanTables, prepareMealPlan, type MealOverlayState, type MealSlotName } from "./meal-plan.ts";
 import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
 import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
 import type { WidgetType } from "./wall-widgets.ts";
@@ -259,7 +259,8 @@ export function openHouseholdStore(
       /**
        * The calendar a paired wall display may see for the period, the layout, and the authorized view of each period
        * the layout's widgets ask for, all read in one transaction, so that the widgets show nothing the calendar
-       * beside them does not.
+       * beside them does not. With them, whether the meal overlay is shown, and when it is, the filled meal slots of
+       * the period, which no calendar visibility or wall editing permission governs.
        */
       readWallCalendar(
         display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
@@ -268,8 +269,10 @@ export function openHouseholdStore(
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
           const layout = wallLayout.read();
+          const mealOverlayShown = mealPlan.overlayShown();
           return {
             calendar: nativeCalendar.wallView(period),
+            meals: mealOverlayShown ? mealPlan.filledSlots(period.firstDate, period.lastDate) : undefined,
             layout,
             widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: nativeCalendar.wallView(asked) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
@@ -309,6 +312,13 @@ export function openHouseholdStore(
       /** Saves a meal slot for a paired wall display: the pairing check, the revision check and the change are one transaction. */
       saveWallMealSlot(display: string, date: string, slot: MealSlotName, revision: string, typed: string) {
         return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.save(date, slot, revision, typed) : { status: "unpaired" } as const);
+      },
+      /**
+       * Shows or hides the meal overlay for the household, for a paired wall display: the pairing check, the comparison
+       * with the stored state and the change are one transaction.
+       */
+      showWallMealOverlay(display: string, state: MealOverlayState) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.showOverlay(state) : { status: "unpaired" } as const);
       },
       /**
        * Checks an item of a shared list off at the time given, or unchecks it with none, for a paired wall display:

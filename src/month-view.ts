@@ -6,6 +6,8 @@ import {
 import { wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
+import type { ShownMeal } from "./meal-plan.ts";
+import { mealOverlayLines, mealOverlaySwitch } from "./meals-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { wallFramePage, type WallFrame } from "./wall-frame.ts";
 import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
@@ -81,9 +83,11 @@ export function monthPeriod(month: string, householdTimezone: string) {
 /**
  * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
  * household date the request read when it chose the month, so that the month, the date marked as today and the
- * revision all come from one reading of the clock.
+ * revision all come from one reading of the clock. With `meals`, the meal overlay is shown: each date shows its
+ * filled meal slots after its events, as links to their forms when the events are links, and the revision covers
+ * them; without, it is hidden, and the revision is what it was before meals existed.
  */
-export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
+export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false, meals?: readonly ShownMeal[]) {
   const timezone = period.householdTimezone;
   const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
@@ -101,8 +105,9 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       const current = isoDate === today ? ' aria-current="date"' : "";
       const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
         .map((occurrence) => eventCard(occurrence, isoDate, linkEvents ? shownMonth : undefined));
+      const mealLines = meals ? mealOverlayLines(meals, isoDate, linkEvents ? wallCalendarUrl(shownMonth) : undefined) : "";
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
-        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
+        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}${mealLines}</td>`;
     });
     return `<tr>${days.join("")}</tr>`;
   });
@@ -115,20 +120,28 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
   const calendarRevision = createHash("sha256").update(JSON.stringify({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
+    ...(meals ? { meals } : {}),
   })).digest("hex");
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }
 
-/** The month view in the wall frame, arranged as the layout says, with the navigation bar and the regions given. */
+/**
+ * The month view in the wall frame, arranged as the layout says, with the navigation bar and the regions given. Its
+ * toolbar holds the meal overlay's control, which returns to `returnTo`, and with `meals` the overlay is shown.
+ */
 export function monthPage(
   period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt: EventReceiptKind | undefined,
-  { layout, navigation, regions, offersEditLayout = false }: {
+  { layout, navigation, regions, offersEditLayout = false, meals, returnTo }: {
     layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>>;
     /** Whether the navigation bar offers "Edit layout", which the page's revision covers. */
     offersEditLayout?: boolean;
+    /** The filled meal slots of the month while the meal overlay is shown; absent while it is hidden. */
+    meals?: readonly ShownMeal[];
+    /** The calendar address the meal overlay's control returns to: this page's own, by default its month's. */
+    returnTo?: string;
   },
 ) {
-  const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
+  const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true, meals);
   const revision = calendarPageRevision(calendarRevision, layout, regions, offersEditLayout);
   return wallFramePage({ title, guardLiveView: true, navigation, regions, centre: `
     <header ${wallHooks.toolbar}>
@@ -143,6 +156,7 @@ export function monthPage(
         <a href="${wallCalendarPath}">Today</a>
         ${monthLink(new Date(Date.UTC(year, month + 1, 1)), "Next month")}
         </span>
+        ${mealOverlaySwitch(meals !== undefined, returnTo ?? wallCalendarUrl(shownMonth))}
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${shownMonth}">Add event</a>` : ""}
       </nav>
     </header>
