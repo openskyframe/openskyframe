@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { firefox, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
+import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
@@ -12,12 +12,12 @@ import { testCertificates } from "../test-certificates.ts";
 export { testCertificates };
 
 /**
- * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, and whether it
- * runs scripts. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
+ * runs scripts, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch"> & { textSize?: number };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
@@ -53,6 +53,19 @@ export async function replaceWithNewPage(page: Page, url?: string) {
   await page.close();
   if (url !== undefined) await opened.goto(url);
   return opened;
+}
+
+/**
+ * Presses Tab until `control` has focus, as a person with a keyboard does, from wherever focus is. Fails when Tab
+ * goes round the whole page without reaching it.
+ */
+export async function tabTo(page: Page, control: Locator) {
+  await control.waitFor();
+  for (let step = 0; step < 120; step++) {
+    if (await control.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  assert.fail(`Tab did not reach ${control}`);
 }
 
 export const testAdministratorPassword = "window garden night lamp";
