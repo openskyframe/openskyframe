@@ -11,7 +11,7 @@ import { after, test, type TestContext } from "node:test";
 import { connect } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { openAdministration } from "../src/administration.ts";
-import { runCommand } from "../src/command.ts";
+import { restartProgramLimit, runCommand } from "../src/command.ts";
 import { nodeVersionRefusal } from "../src/node-runtime.ts";
 import { setupCodeFile } from "../src/setup-code.ts";
 
@@ -306,4 +306,16 @@ test("the setup code's file is deleted when the server stops, and the next start
   assert.ok(second.setupCode);
   assert.notEqual(second.setupCode, firstCode);
   assert.deepEqual(await runCommand(["setup-code"], { environment }), { status: 0, output: second.setupCode });
+});
+
+test("renewal gives the program that restarts the server as long as the native package's service unit may take to stop the server and start it again", () => {
+  const unit = readFileSync(new URL("../packaging/server/openskyframe.service", import.meta.url), "utf8");
+  const seconds = (setting: string, unset: number) => {
+    const set = new RegExp(`^${setting}=(\\d+)$`, "m").exec(unit)?.[1];
+    return set === undefined ? unset : Number(set);
+  };
+  // systemd's default limit for a stop or a start is 90 seconds.
+  assert.ok(restartProgramLimit >= seconds("TimeoutStopSec", 90) + seconds("TimeoutStartSec", 90),
+    `${restartProgramLimit} seconds is less than the unit's stop and start limits`);
+  assert.match(unit, /^TimeoutStartSec=\d+$/m);
 });

@@ -658,8 +658,15 @@ const setUpCertificatesCommand: Command = async (args, { environment = {} }) => 
   };
 };
 
-/** How long a restarted server has to answer its health check after a renewal, in seconds. */
+/** How long a restarted server has to answer its health check after a renewal, in seconds, once its restart has ended. */
 const restartedHealthWait = 30;
+
+/**
+ * How long the program that restarts the server after a renewal has to end, in seconds. A restart through the native
+ * package's service unit stops the server within systemd's default stop limit, 90 seconds, then starts it within the
+ * unit's TimeoutStartSec, 90 seconds, which covers the unit's own health wait. It is apart from the health wait above.
+ */
+export const restartProgramLimit = 90 + 90;
 
 function readRenewArguments(args: readonly string[]) {
   const restartAt = args.indexOf(restartFlag);
@@ -696,7 +703,7 @@ const renewCertificateCommand: Command = async (args, { environment = {} }) => {
   }
   const [program = "", ...programArgs] = asked.restart;
   try {
-    execFileSync(program, programArgs, { env: { PATH: process.env.PATH, ...environment }, stdio: "ignore", timeout: restartedHealthWait * 1000 });
+    execFileSync(program, programArgs, { env: { PATH: process.env.PATH, ...environment }, stdio: "ignore", timeout: restartProgramLimit * 1000 });
   } catch {
     lines.push(`The server could not be restarted with ${program}. Restart it through its service manager: it presents the new certificate once restarted.`);
     return { status: 1, output: lines.join("\n") };
