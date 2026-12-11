@@ -18,10 +18,29 @@ export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
 export const wallEventEditPath = wallEventsPath + "/edit";
 export const wallEventDeletePath = wallEventsPath + "/delete";
+/** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
+export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
 
 /** The live month view of one month (YYYY-MM). */
 export function wallCalendarUrl(month: string) {
   return wallCalendarPath + "?month=" + month;
+}
+
+/**
+ * The address a post that names the calendar address it came from is answered with: that address when it is one of
+ * the wall calendar's, on this server, whatever it asks of the calendar; otherwise the calendar's default address.
+ */
+export function wallCalendarReturnAddress(named: string | null) {
+  const base = "https://return.invalid";
+  if (!named || !named.startsWith("/") || named.startsWith("//")) return wallCalendarPath;
+  let address: URL;
+  try {
+    address = new URL(named, base);
+  } catch {
+    return wallCalendarPath;
+  }
+  if (address.origin !== base || address.pathname !== wallCalendarPath || address.hash) return wallCalendarPath;
+  return address.pathname + address.search;
 }
 
 /** How the calendar's address says that the disconnected calendar page is wanted, whether or not the server answers. */

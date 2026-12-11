@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 10;
+PRAGMA user_version = 11;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -162,7 +162,7 @@ CREATE TABLE wall_layout (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
       navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
       revision TEXT NOT NULL
-    ) STRICT;
+    , calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))) STRICT;
 
 CREATE TABLE wall_layout_region (
       region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),

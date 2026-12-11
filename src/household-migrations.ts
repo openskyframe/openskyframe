@@ -334,6 +334,14 @@ function wallLayoutRegions(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 11: calendar-only mode, held on the layout's record. A household from before has it off, and keeps
+ * its arrangement as it was.
+ */
+function wallLayoutCalendarOnly(database: DatabaseSync) {
+  database.exec("ALTER TABLE wall_layout ADD COLUMN calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))");
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -349,6 +357,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 8, name: "integration secrets", change: integrationSecrets },
   { number: 9, name: "wall layout", change: wallLayout },
   { number: 10, name: "wall layout regions", change: wallLayoutRegions },
+  { number: 11, name: "calendar-only mode", change: wallLayoutCalendarOnly },
 ];
 
 /**

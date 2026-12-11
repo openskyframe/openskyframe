@@ -206,6 +206,10 @@ export function openHouseholdStore(
       saveWallLayout(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
         return transaction("IMMEDIATE", () => wallLayout.save(layout, heldRevision, registry));
       },
+      /** Turns calendar-only mode on or off: the comparison with the stored state and the write are one transaction. */
+      switchCalendarOnly(on: boolean) {
+        return transaction("IMMEDIATE", () => wallLayout.switchCalendarOnly(on));
+      },
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**

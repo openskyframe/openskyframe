@@ -151,6 +151,10 @@ export const wallFormFields = {
   count: "count",
   // The connect page's server address field, which is offered the address the wall display last used.
   serverUrl: "serverUrl",
+  // The calendar-only switch: the state it asks for, `on` or `off`, and on the wall display the calendar address it
+  // was pressed on, which the answer returns to.
+  calendarOnly: "calendarOnly",
+  returnTo: "returnTo",
   // The layout editor's action: the step of the draft that a button, or a drag that its script posts, asks for (layout-drag.ts).
   layoutAction: "action",
 } as const;

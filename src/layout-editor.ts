@@ -8,6 +8,7 @@ import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { cannotBePlacedSentence, dropAction } from "./browser/layout-drag.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { calendarOnlySwitch } from "./navigation-bar.ts";
 import {
   defaultLayout, endRegionSizes, isNavigationPosition, layoutPresets, layoutProblems, navigationPositions, orientationOf, regionCapacity, regionNames, regionUnitsUsed,
   sideRegionSizes, wallLayoutPaths, widgetTitle,
@@ -452,10 +453,17 @@ export function refusedDraftPage(sentence: string) {
     <p class="actions"><a href="${wallLayoutPaths.editor}">Open the layout editor again</a></p>`);
 }
 
-/** The wall layout's section of the household administration page: the way into the layout editor. */
-export function wallLayoutSection() {
+/**
+ * The wall layout's section of the household administration page: calendar-only mode, as it is, with its switch, and
+ * the way into the layout editor.
+ */
+export function wallLayoutSection(calendarOnly: boolean) {
   return `
     <h2>Wall layout</h2>
     <p>Every paired wall display shows the household's one layout: the regions around the calendar, their widgets and the navigation bar.</p>
+    <p>${calendarOnly
+      ? "Calendar-only mode is on: every wall display shows the calendar without its regions, and the layout keeps them for when it is turned off."
+      : "Calendar-only mode is off: every wall display shows its regions around the calendar."}</p>
+    ${calendarOnlySwitch(wallLayoutPaths.calendarOnly, calendarOnly)}
     <p><a href="${wallLayoutPaths.editor}">Edit the wall layout</a></p>`;
 }

@@ -100,6 +100,12 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
+   calendar is shown with and leads nowhere. */
+.navigation-bar form { display: flex; margin: 0; }
+.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); white-space: nowrap; }
+.navigation-bar button:hover { background: var(--fill-accent); }
+.navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* The regions around the centre (wall-layout.ts). With any region in it, the frame is a grid that holds the viewport:
    the navigation bar, the top region, the left region, the centre, the right region, the bottom region and the bottom
    bar each keep to their own area, and the centre scrolls within its own when the calendar is taller than it. */

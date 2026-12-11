@@ -114,6 +114,19 @@ export async function wallRenderings() {
     }
 
     await page("month-view", send("/wall/calendar?month=2027-06", wall));
+    // The same month in calendar-only mode, stored directly under a fixed revision so that the page's revision is
+    // the same on every run; then the household has stored no layout again, as before.
+    const layoutTable = (statements: string) => {
+      const opened = new DatabaseSync(join(directory, "household.sqlite3"));
+      try {
+        opened.exec(statements);
+      } finally {
+        opened.close();
+      }
+    };
+    layoutTable("INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 1, 'calendar-only')");
+    await page("month-view-calendar-only", send("/wall/calendar?month=2027-06", wall));
+    layoutTable("DELETE FROM wall_layout");
     // The layout editor in administration, as opened, and answered to a Save whose right region would need more
     // units than the top and bottom regions leave it.
     const editor = await send("/admin/layout", admin);
