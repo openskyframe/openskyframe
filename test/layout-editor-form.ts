@@ -5,9 +5,9 @@ import type { ListedWidget } from "../src/browser/layout-drag.ts";
 
 const unescaped = (value: string) => value.replaceAll("&quot;", '"').replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&amp;", "&");
 
-/** The editor's form on a page: the markup between its opening and closing tags. */
+/** The editor's form on a page, in administration or at the wall display: the markup between its opening and closing tags. */
 export function editorForm(page: string) {
-  const form = page.match(/<form method="post" action="\/admin\/layout"[^>]*>([\s\S]*?)<\/form>/)?.[1];
+  const form = page.match(/<form method="post" action="\/(?:admin|wall)\/layout"[^>]*>([\s\S]*?)<\/form>/)?.[1];
   assert.ok(form, "Expected the layout editor's form");
   return form;
 }

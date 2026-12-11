@@ -5,7 +5,8 @@ import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { hookDataKey, hookSelector, listFormFields, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, MonthView, WallClock, WallNetwork, WallPage,
+  DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MonthView, WallClock,
+  WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
@@ -288,6 +289,23 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
   };
 }
 
+/** The layout editor at the wall display as the server rendered it, with the DOM work of what the connection module shows on it. */
+function layoutEditorView(editor: PageElement): LayoutEditorView {
+  const status = editor.querySelector(hookSelector(wallHooks.layoutEditorStatus));
+  const save = editor.querySelector(hookSelector(wallHooks.layoutSave)) as SubmitButton | null;
+  return {
+    kind: "layout editor",
+    month: editor.dataset[hookDataKey(wallHooks.wallLayoutEditor)] ?? "",
+    draftChanged: editor.dataset[hookDataKey(wallHooks.layoutDraftChanged)] === "true",
+    show({ message, canSave }) {
+      if (save) save.disabled = !canSave;
+      if (!status) return;
+      status.textContent = message;
+      status.hidden = message === "";
+    },
+  };
+}
+
 /**
  * Puts the snapshot's regions around the disconnected calendar page's centre, in place of any it shows, and starts the
  * widgets' behaviours on them with the server's clock as it was last learned. `stillDrawn` says whether these regions
@@ -382,6 +400,7 @@ function browserPage(browser: BrowserWindow): WallPage {
   const storedForm = eventForm ? null : find(wallHooks.storedForm);
   const form = eventForm ?? storedForm;
   const eventDetails = find(wallHooks.eventDetails);
+  const layoutEditor = find(wallHooks.wallLayoutEditor);
   let view: WallView | undefined;
   if (calendar) view = monthView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
@@ -389,10 +408,12 @@ function browserPage(browser: BrowserWindow): WallPage {
   else if (eventForm) view = eventFormView(browser, eventForm as FormElement);
   else if (storedForm) view = storedFormView(browser, storedForm as FormElement);
   else if (eventDetails) view = eventDetailsView(eventDetails);
+  else if (layoutEditor) view = layoutEditorView(layoutEditor);
   // The month view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main");
+  // The layout editor is served shown: it is hidden only as it leaves.
+  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main");
   const formPage = form?.closest("main");
   return {
     view,

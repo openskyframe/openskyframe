@@ -98,10 +98,34 @@ export function wallListDeleteUrl(id: string) {
 export function wallListItemEditUrl(listId: string, itemId: string) {
   return wallListItemEditPath + "?" + new URLSearchParams({ [listParameter]: listId, [itemParameter]: itemId });
 }
+/** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
+export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
+/**
+ * The layout editor at the wall display, which the navigation bar offers while a wall PIN is set: read it for the
+ * editor, post to it for a draft step or a Save that carries the PIN.
+ */
+export const wallLayoutEditorPath = wallRootPath + "/layout";
 
 /** The live month view of one month (YYYY-MM). */
 export function wallCalendarUrl(month: string) {
   return wallCalendarPath + "?month=" + month;
+}
+
+/**
+ * The address a post that names the calendar address it came from is answered with: that address when it is one of
+ * the wall calendar's, on this server, whatever it asks of the calendar; otherwise the calendar's default address.
+ */
+export function wallCalendarReturnAddress(named: string | null) {
+  const base = "https://return.invalid";
+  if (!named || !named.startsWith("/") || named.startsWith("//")) return wallCalendarPath;
+  let address: URL;
+  try {
+    address = new URL(named, base);
+  } catch {
+    return wallCalendarPath;
+  }
+  if (address.origin !== base || address.pathname !== wallCalendarPath || address.hash) return wallCalendarPath;
+  return address.pathname + address.search;
 }
 
 /** How the calendar's address says that the disconnected calendar page is wanted, whether or not the server answers. */

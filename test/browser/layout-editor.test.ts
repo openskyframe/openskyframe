@@ -146,3 +146,28 @@ test("dragging a widget's handle by touch or with a mouse reorders the draft, wh
   await withoutScript.getByRole("button", { name: "Move Today earlier in the right region" }).waitFor();
   assert.deepEqual(await draftOrder(withoutScript, "right"), ["Clock", "Today", "Up next"]);
 });
+
+test("at a paired wall display a widget is removed and saved with the wall PIN, and the calendar that follows shows the change", { timeout: 60_000 }, async (t) => {
+  const { admin, wall: paired, origin } = await pairedEditingWall(t);
+  await admin.goto(origin + "/admin");
+  await admin.getByLabel("Wall PIN", { exact: true }).fill("2468");
+  await admin.getByRole("button", { name: "Set wall PIN" }).click();
+  await admin.getByRole("status").filter({ hasText: "Wall PIN saved." }).waitFor();
+
+  const wall = await replaceWithNewPage(paired, origin + "/wall/calendar");
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.locator('[data-region="right"] [data-widget="upcoming"]').waitFor();
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Edit layout" }).click();
+  await wall.getByRole("heading", { name: "Wall layout", exact: true, level: 1 }).waitFor();
+  await wall.getByRole("button", { name: "Remove Up next from the right region" }).click();
+  await wall.getByRole("button", { name: "Add widget to the right region" }).waitFor();
+  await wall.getByLabel("Wall PIN", { exact: true }).fill("2468");
+  await wall.getByRole("button", { name: "Save wall layout" }).click();
+
+  await wall.locator("[data-paired-calendar]").waitFor();
+  assert.equal(new URL(wall.url()).pathname, "/wall/calendar");
+  await wall.locator('[data-region="right"] [data-widget="clock"]').waitFor();
+  assert.equal(await wall.locator('[data-widget="upcoming"]').count(), 0);
+  // The PIN authorized that one save: the wall display holds no session, and the editor asks for it again.
+  assert.deepEqual((await wall.context().cookies()).map(({ name }) => name), ["__Host-openskyframe-wall"]);
+});

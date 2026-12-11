@@ -403,7 +403,7 @@ test("after the household timezone is changed, each entry is on the date it was 
 
 test("a database at the schema version before the meal plan is brought forward at start and then shows an empty week", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-11"));
+  writeDatabase(directory, recordedDatabase("schema-version-13"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -417,7 +417,7 @@ test("a database at the schema version before the meal plan is brought forward a
 
 test("the recorded database at the schema version of the meal plan serves its entries on their dates, with a cleared slot empty", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-12"));
+  writeDatabase(directory, recordedDatabase("schema-version-14"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -434,10 +434,20 @@ test("the month view links to Meals in its navigation bar, and the plan is a mai
   const home = await mealsHousehold(t);
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
-  assert.equal(bar(await home.page("/wall/calendar")),
-    '<a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals">Meals</a>');
+  assert.match(bar(await home.page("/wall/calendar")),
+    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><form [^>]*action="\/wall\/calendar-only"/);
   assert.equal(bar(await home.page()),
     '<a href="/wall/calendar">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>');
+});
+
+test("while a wall PIN is set, the meal plan offers Edit layout in its navigation bar, and never the calendar-only switch", async (t) => {
+  const home = await mealsHousehold(t);
+  const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+  assert.equal((await home.post("/admin/wall-pin", { pin: "2468" }, home.admin)).status, 303);
+
+  assert.equal(bar(await home.page()),
+    '<a href="/wall/calendar">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
+      + '<a href="/wall/layout">Edit layout</a>');
 });
 
 test("no meals page has a style element or a style attribute, and each is served with the policy of the wall display's other pages", async (t) => {

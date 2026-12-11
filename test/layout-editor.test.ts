@@ -562,8 +562,9 @@ test("applying a layout preset shows its regions and widgets as the draft, the s
   assert.deepEqual(calendarRegions(await home.calendar()), { right: ["clock", "upcoming", "agenda"] });
 });
 
-test("applying a layout preset with the navigation bar at the top leaves the bar at the top in the draft and after Save", async (t) => {
+test("applying a layout preset with the navigation bar at the top and calendar-only mode on leaves the bar at the top in the draft and after Save, and calendar-only mode on", async (t) => {
   const home = await household(t);
+  assert.equal((await home.post("/wall/calendar-only", { calendarOnly: "on", returnTo: "/wall/calendar" }, home.wall)).status, 303);
   let page = await home.step(await home.open(), "Move the navigation bar", { navigation: "top" });
 
   page = await home.step(page, "Apply the Left agenda preset");
@@ -574,8 +575,20 @@ test("applying a layout preset with the navigation bar at the top leaves the bar
   const stored = home.storedLayout();
   assert.equal(stored.navigation, "top");
   assert.deepEqual([stored.regions.left.on, stored.regions.right.on], [true, false]);
+  assert.equal(stored.calendarOnly, true);
   const calendar = await home.calendar();
   assert.ok(calendar.indexOf('class="navigation-bar"') < calendar.indexOf("<main"), "Expected the bar before the calendar");
+  assert.doesNotMatch(calendar, /<aside/);
+});
+
+test("“Restore default” then Save leaves calendar-only mode as it is", async (t) => {
+  const home = await household(t);
+  assert.equal((await home.post("/wall/calendar-only", { calendarOnly: "on", returnTo: "/wall/calendar" }, home.wall)).status, 303);
+  const page = await home.step(await home.step(await home.open(), "Apply the Top strip preset"), "Restore the default layout");
+
+  assert.equal((await home.press(page, "Save wall layout")).status, 303);
+
+  assert.equal(home.storedLayout().calendarOnly, true);
 });
 
 test("after applying a layout preset, removing a widget acts on the preset's arrangement, and Save stores the result", async (t) => {

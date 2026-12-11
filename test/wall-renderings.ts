@@ -117,6 +117,19 @@ export async function wallRenderings() {
     }
 
     await page("month-view", send("/wall/calendar?month=2027-06", wall));
+    // The same month in calendar-only mode, stored directly under a fixed revision so that the page's revision is
+    // the same on every run; then the household has stored no layout again, as before.
+    const layoutTable = (statements: string) => {
+      const opened = new DatabaseSync(join(directory, "household.sqlite3"));
+      try {
+        opened.exec(statements);
+      } finally {
+        opened.close();
+      }
+    };
+    layoutTable("INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 1, 'calendar-only')");
+    await page("month-view-calendar-only", send("/wall/calendar?month=2027-06", wall));
+    layoutTable("DELETE FROM wall_layout");
     // Lists: the index with none, then with two, one of which has items in the order they were added and one checked.
     await page("lists-index-empty", send("/wall/lists", wall));
     const groceries = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d";
@@ -186,6 +199,21 @@ export async function wallRenderings() {
     const lunchRevision = (await (await send(lunch, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
     assert.equal((await post(lunch, { revision: lunchRevision, entry: "" }, wall)).status, 303);
     await page("meal-slot-form-after-stale-save-against-a-cleared-slot", post(lunch, { revision: lunchRevision, entry: "Salad" }, wall), 409);
+    // The layout editor at the wall display: with no wall PIN set; then, with one set, the month view that offers
+    // "Edit layout", the editor as opened, after a wrong PIN, and in the refusal period the fifth wrong PIN starts.
+    // The wall PIN is removed again after, so that no other page offers "Edit layout".
+    await page("wall-layout-editor-without-wall-pin", send("/wall/layout", wall));
+    assert.equal((await post("/admin/wall-pin", { pin: "2468" }, admin)).status, 303);
+    await page("month-view-with-wall-pin", send("/wall/calendar?month=2027-06", wall));
+    const wallEditor = await send("/wall/layout", wall);
+    const wallOpened = await wallEditor.clone().text();
+    await page("wall-layout-editor", wallEditor);
+    const withoutClock = await (await post("/wall/layout", pressed(wallOpened, "Remove Clock from the right region"), wall)).text();
+    const saveWithoutClock = (pin: string) => post("/wall/layout", pressed(withoutClock, "Save wall layout", { pin }), wall);
+    await page("wall-layout-editor-after-wrong-pin", saveWithoutClock("1357"), 401);
+    for (const failure of [2, 3, 4, 5]) assert.equal((await saveWithoutClock("1357")).status, 401, `wrong PIN ${failure}`);
+    await page("wall-layout-editor-in-refusal-period", saveWithoutClock("2468"), 429);
+    assert.equal((await post("/admin/wall-pin/remove", {}, admin)).status, 303);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

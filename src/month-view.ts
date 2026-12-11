@@ -122,10 +122,14 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
 /** The month view in the wall frame, arranged as the layout says, with the navigation bar and the regions given. */
 export function monthPage(
   period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt: EventReceiptKind | undefined,
-  { layout, navigation, regions }: { layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>> },
+  { layout, navigation, regions, offersEditLayout = false }: {
+    layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>>;
+    /** Whether the navigation bar offers "Edit layout", which the page's revision covers. */
+    offersEditLayout?: boolean;
+  },
 ) {
   const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
-  const revision = calendarPageRevision(calendarRevision, layout, regions);
+  const revision = calendarPageRevision(calendarRevision, layout, regions, offersEditLayout);
   return wallFramePage({ title, guardLiveView: true, navigation, regions, centre: `
     <header ${wallHooks.toolbar}>
       <div>
