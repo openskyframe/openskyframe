@@ -1,0 +1,160 @@
+// The week, day and agenda views as the design system's tokens size and mark them, where only a browser can show it: at
+// the calendar's least size, with colours removed, and on the disconnected calendar page (#134). The walk of
+// touch-target-walk.ts covers the same views in each theme and in reduced-effects mode.
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import type { Page } from "playwright-core";
+import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
+import { withDatabase } from "../recorded-household.ts";
+import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+
+const minimumTarget = 48;
+
+/** Stores timed events, each a title and its start and end instants, straight into the household. */
+function storeTimedEvents(dataDirectory: string, events: [title: string, startsAt: string, endsAt: string][]) {
+  const database = new DatabaseSync(join(dataDirectory, "household.sqlite3"));
+  try {
+    const insert = database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+      VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')`);
+    for (const [index, [title, startsAt, endsAt]] of events.entries()) insert.run(`7a8b9c0d-000${index}-4f60-8a9b-1c2d3e4f5a6b`, startsAt, endsAt, title);
+  } finally {
+    database.close();
+  }
+}
+
+/** The width and height of each block, and of each block's link, by what it says. */
+function blockSizes(page: Page, selector: string) {
+  return page.locator(selector).evaluateAll((items) => items.flatMap((item) => [item, ...item.querySelectorAll("a")].map((element) => {
+    const { width, height } = element.getBoundingClientRect();
+    return { says: `${element.localName} ${item.querySelector(".event-title")?.textContent ?? item.textContent}`, width, height };
+  })));
+}
+
+test("at the calendar's least size, 1,120 by 620, two columns in a day of the week view and six columns in the day view are each a touch target wide", { timeout: 60_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  // On Wednesday June 23, 2027 two events overlap in the morning and six in the afternoon (America/Chicago, UTC-5).
+  storeTimedEvents(household.dataDirectory, [
+    ["Swimming", "2027-06-23T14:00:00.000Z", "2027-06-23T16:00:00.000Z"], ["Optician", "2027-06-23T14:30:00.000Z", "2027-06-23T16:30:00.000Z"],
+    ...Array.from({ length: 6 }, (_, index): [string, string, string] => [`Lesson ${index + 1}`, "2027-06-23T20:00:00.000Z", "2027-06-23T21:00:00.000Z"]),
+  ]);
+  const wall = await replaceWithNewPage(household.wall);
+  // The centre's least size beside the frame's margins, the navigation bar (72 and its borders) and the gap above it;
+  // no region fits.
+  await wall.setViewportSize({ width: 1120 + 2 * 24, height: 620 + 2 * 24 + 74 + 16 });
+  const drawnAtLeastSize = async () => {
+    const centre = await wall.locator("main").boundingBox();
+    assert.deepEqual([centre?.width, centre?.height], [1120, 620]);
+  };
+
+  await wall.goto(household.origin + "/wall/calendar?view=week&date=2027-06-23");
+  await wall.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
+  await drawnAtLeastSize();
+  const inWeek = await blockSizes(wall, ".blocks > li[data-columns='2']");
+  assert.deepEqual(inWeek.filter(({ says }) => says.startsWith("li")).map(({ says }) => says), ["li Swimming", "li Optician", "li Lesson 1", "li 5 more"]);
+  assert.deepEqual(inWeek.filter(({ width, height }) => width < minimumTarget || height < minimumTarget), []);
+
+  await wall.getByRole("link", { name: "Wednesday, June 23, 2027", exact: true }).click();
+  await wall.getByRole("heading", { name: "Wednesday, June 23, 2027" }).waitFor();
+  await drawnAtLeastSize();
+  const inDay = await blockSizes(wall, ".blocks > li[data-columns='6']");
+  assert.equal(inDay.filter(({ says }) => says.startsWith("li Lesson")).length, 6);
+  assert.deepEqual(inDay.filter(({ width, height }) => width < minimumTarget || height < minimumTarget), []);
+});
+
+test("a busy-only block differs from a full-detail one in its text, and the current date and the selected view each carry a mark that is there with colours removed, in the week, day and agenda views", { timeout: 60_000 }, async (t) => {
+  const { admin, wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  // One event in the next day or so, which gives the agenda a date besides today.
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  storeTimedEvents(dataDirectory, [["Optician", tomorrow, new Date(Date.parse(tomorrow) + 60 * 60 * 1000).toISOString()],
+    ["Swimming", "2027-06-23T14:00:00.000Z", "2027-06-23T16:00:00.000Z"]]);
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+
+  // Whether a date carries the bar of the current date, read from its shadow's geometry, which stays when its colour does not,
+  // and the border it has in its place with colours removed.
+  const marks = async (date: string, holder: string) => {
+    const bar = await wall.locator(holder).first().evaluate((element) => getComputedStyle(element).boxShadow.replace(/rgba?\([^)]*\)/g, "").trim());
+    await wall.emulateMedia({ forcedColors: "active" });
+    const border = await wall.locator(date).first().evaluate((element) => getComputedStyle(element).borderTopStyle);
+    await wall.emulateMedia({ forcedColors: "none" });
+    return { bar, border };
+  };
+  const marked = (bar: string) => ({ bar, border: "solid" });
+  const unmarked = { bar: "none", border: "none" };
+
+  await wall.goto(origin + "/wall/calendar?view=week");
+  await wall.locator(".week h2 time[aria-current]").waitFor();
+  assert.deepEqual(await marks(".week h2 time[aria-current]", ".week h2:has(time[aria-current])"), marked("0px 4px 0px 0px inset"));
+  assert.deepEqual(await marks(".week h2 time:not([aria-current])", ".week h2:not(:has(time[aria-current]))"), unmarked);
+  await wall.goto(origin + "/wall/calendar?view=agenda");
+  await wall.locator(".agenda time[aria-current]").waitFor();
+  assert.deepEqual(await marks(".agenda h2 time[aria-current]", ".agenda > li:has(time[aria-current])"), marked("4px 0px 0px 0px inset"));
+  assert.deepEqual(await marks(".agenda h2 time:not([aria-current])", ".agenda > li:not(:has(time[aria-current]))"), unmarked);
+  await wall.goto(origin + "/wall/calendar?view=day");
+  await wall.locator(".day-view h2 time[aria-current]").waitFor();
+  assert.deepEqual(await marks(".day-view h2 time", ".day-view h2"), marked("4px 0px 0px 0px inset"));
+  await wall.goto(origin + "/wall/calendar?view=day&date=2027-06-23");
+  await wall.getByRole("heading", { name: "Wednesday, June 23, 2027" }).waitFor();
+  assert.deepEqual(await marks(".day-view h2 time", ".day-view h2"), unmarked);
+
+  // The selected view is underlined, with colours or without, and no other view is.
+  for (const view of ["Week", "Day", "Agenda"]) {
+    await wall.getByRole("link", { name: view, exact: true }).click();
+    await wall.locator(`.view-selector a[aria-current]`, { hasText: view }).waitFor();
+    for (const forcedColors of ["none", "active"] as const) {
+      await wall.emulateMedia({ forcedColors });
+      const lines = await wall.locator(".view-selector a").evaluateAll((links) => links.map((link) => [link.textContent, getComputedStyle(link).textDecorationLine]));
+      assert.deepEqual(lines, ["Month", "Week", "Day", "Agenda"].map((name) => [name, name === view ? "underline" : "none"]), `${view}, forced colours ${forcedColors}`);
+    }
+    await wall.emulateMedia({ forcedColors: "none" });
+  }
+
+  // The same event's block with its details, and then on a busy-only calendar.
+  const said = async () => {
+    const page = await replaceWithNewPage(opened, origin + "/wall/calendar?view=day&date=2027-06-23");
+    opened = page;
+    const block = page.locator(".blocks > li");
+    await block.waitFor();
+    return (await block.innerText()).replace(/\s+/g, " ").trim();
+  };
+  let opened = wall;
+  assert.equal(await said(), "Swimming 9:00 AM – 11:00 AM");
+  await admin.getByLabel("Calendar visibility").selectOption({ label: "Busy only" });
+  await admin.getByRole("button", { name: "Save calendar settings" }).click();
+  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  assert.equal(await said(), "Busy 9:00 AM – 11:00 AM");
+});
+
+test("the disconnected calendar page draws each block and bar of a week view's snapshot at the size the live page draws it", { timeout: 60_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  storeTimedEvents(household.dataDirectory, [
+    ["Swimming", "2027-06-23T14:00:00.000Z", "2027-06-23T16:00:00.000Z"], ["Optician", "2027-06-23T14:30:00.000Z", "2027-06-23T16:30:00.000Z"],
+    ["Parcel", "2027-06-24T14:00:00.000Z", "2027-06-24T14:10:00.000Z"], ["Camp", "2027-06-21T14:00:00.000Z", "2027-06-23T14:00:00.000Z"],
+  ]);
+  // The disconnected page has no regions, so the live one is drawn without them: the calendar is as wide on both.
+  withDatabase(household.dataDirectory, (database) => prepareWallLayout(database).storeRegions({
+    ...defaultRegions, right: { ...defaultRegions.right, on: false },
+  }));
+  const wall = await replaceWithNewPage(household.wall);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(household.origin + "/wall/calendar?view=week&date=2027-06-23");
+  await wall.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
+  assert.equal(await wall.locator("[data-region]").count(), 0);
+  const drawn = () => wall.locator(".blocks > li, .lanes > li").evaluateAll((items) => items.map((item) => {
+    const { width, height } = item.getBoundingClientRect();
+    const { fontSize, padding, margin } = getComputedStyle(item);
+    const round = (length: number) => Math.round(length * 100) / 100;
+    return { title: item.querySelector(".event-title")?.textContent, width: round(width), height: round(height), fontSize, padding, margin };
+  }));
+  const live = await drawn();
+  assert.deepEqual(live.map(({ title }) => title), ["Camp", "Swimming", "Optician", "Parcel"]);
+
+  await wall.waitForFunction(() => (localStorage.getItem("openskyframe.disconnectedCalendar") ?? "").includes("Parcel"));
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await household.stopServer();
+  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Parcel", { exact: true }).waitFor();
+  assert.deepEqual(await drawn(), live);
+});
