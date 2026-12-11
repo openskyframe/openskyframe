@@ -262,6 +262,22 @@ test("an idle time saved before any server address, as on a machine prepared for
   assert.deepEqual(one.asked(), [`swayidle -w timeout 60 ${one.lib}/display-power off resume ${one.lib}/display-power on`]);
 });
 
+test("a saved configuration that cannot be read, or is not JSON, is reported as an idle time that could not be read, and the display is never blanked", (t) => {
+  for (const damage of ["not JSON", "unreadable"] as const) {
+    const session = kioskAccount(t, 10);
+    const file = join(session.machine, "home", ".config", "openskyframe-client", "client.json");
+    if (damage === "not JSON") writeFileSync(file, '{"idleMinutes": 1');
+    else {
+      rmSync(file);
+      mkdirSync(file);
+    }
+    const started = session.run("kiosk-idle");
+    assert.equal(started.status, 1, damage);
+    assert.match(started.output, /kiosk-idle: the idle time could not be read, so the display is never blanked\./, damage);
+    assert.deepEqual(session.asked(), [], damage);
+  }
+});
+
 test("blanking hides the wall display's window before the display powers down, so that the waking touch reaches no page, and waking powers the display up before the window is shown again", (t) => {
   const session = kioskAccount(t);
   labwcWindows(session, 1);

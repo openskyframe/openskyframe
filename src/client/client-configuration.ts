@@ -48,26 +48,43 @@ export interface ClientConfiguration {
   idleMinutes: number;
 }
 
-/** What the configuration file holds, unchecked, or nothing when there is none. */
-function savedFile(directory: string) {
+/** How a configuration file that is not JSON is read: reported and taken for nothing saved, or refused with an error. */
+export type DamagedConfiguration = { report: (line: string) => void } | "refused";
+
+/**
+ * What the configuration file holds, unchecked, or nothing when there is none. A file that is not JSON is reported
+ * and taken for nothing saved, so that the client shows the setup screen, where saving an address writes it again,
+ * instead of failing at every start; or, when it is refused, is a SyntaxError.
+ */
+function savedFile(directory: string, damaged: DamagedConfiguration) {
   const file = join(directory, configurationFile);
   if (!existsSync(file)) return undefined;
-  return JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown; idleMinutes?: unknown };
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown; idleMinutes?: unknown } | null;
+  } catch (error) {
+    if (!(error instanceof SyntaxError) || damaged === "refused") throw error;
+    damaged.report(`The OpenSkyframe client's configuration ${file} could not be read, so nothing saved is used: ${error.message}`);
+    return undefined;
+  }
 }
+
+/** By default a damaged configuration file is reported on standard error, which the kiosk session's journal keeps. */
+const reportedOnStandardError: DamagedConfiguration = { report: (line) => console.error(line) };
 
 /**
  * The saved idle time, or the default when none is saved. It is read whether or not an address is saved yet, so that a
  * machine prepared for the kiosk with an idle time in its configuration keeps it from the first session start.
  */
-export function savedIdleMinutes(directory: string) {
-  return readIdleMinutes(String(savedFile(directory)?.idleMinutes ?? "")) ?? defaultIdleMinutes;
+export function savedIdleMinutes(directory: string, damaged: DamagedConfiguration = reportedOnStandardError) {
+  return readIdleMinutes(String(savedFile(directory, damaged)?.idleMinutes ?? "")) ?? defaultIdleMinutes;
 }
 
-/** The saved configuration, or nothing before the first address was saved. */
-export function readClientConfiguration(directory: string): ClientConfiguration | undefined {
-  const serverAddress = savedFile(directory)?.serverAddress;
+/** The saved configuration, or nothing before the first address was saved or when the file saved is damaged. */
+export function readClientConfiguration(directory: string, damaged: DamagedConfiguration = reportedOnStandardError): ClientConfiguration | undefined {
+  const saved = savedFile(directory, damaged);
+  const serverAddress = saved?.serverAddress;
   if (typeof serverAddress !== "string") return undefined;
-  return { serverAddress, idleMinutes: savedIdleMinutes(directory) };
+  return { serverAddress, idleMinutes: readIdleMinutes(String(saved?.idleMinutes ?? "")) ?? defaultIdleMinutes };
 }
 
 /** The saved certificate authority's file, when one was given. */

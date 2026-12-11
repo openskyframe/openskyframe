@@ -102,7 +102,7 @@ export async function runClient(args: readonly string[], {
   try {
     // A request is used only by a launch that opens Firefox: not by one that found the client running already.
     const setup = takeSetupRequest(configuration) || asked.setup;
-    const saved = readClientConfiguration(configuration);
+    const saved = readClientConfiguration(configuration, { report });
     if (setup || !saved) report(`OpenSkyframe client ${applicationVersion}: opening the setup screen at ${pages.origin}.`);
     else report(`OpenSkyframe client ${applicationVersion}: opening the wall display at ${saved.serverAddress}.`);
     return await firefox(firefoxArgs(pages.origin + (setup ? clientPages.setup : clientPages.start)));

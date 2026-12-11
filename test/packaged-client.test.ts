@@ -284,6 +284,25 @@ test("an idle time saved before any server address, as on a machine prepared for
   assert.deepEqual(readClientConfiguration(client.directories.configuration), { serverAddress: origin, idleMinutes: 0 });
 });
 
+test("a saved configuration that is not JSON is reported and taken for nothing saved, so that the launch opens the setup screen, where saving an address writes it again", async (t) => {
+  const { origin, caPath } = await householdServer(t);
+  const client = clientAccount();
+  mkdirSync(client.directories.configuration, { recursive: true });
+  const file = join(client.directories.configuration, "client.json");
+  writeFileSync(file, '{"serverAddress": "https://192.168.1.20:8443", "idleMin');
+  const { status, reported } = await client.launch([], async (start) => {
+    const page = await fetch(start, { redirect: "manual" });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /<h1>Set up this wall display<\/h1>/);
+    assert.equal((await submitSetup(new URL("/setup", start).href, origin, caPath)).status, 200);
+  });
+  assert.equal(status, 0);
+  assert.equal(reported.length, 2, reported.join("\n"));
+  assert.match(reported[0] ?? "", new RegExp(`^The OpenSkyframe client's configuration ${file} could not be read, so nothing saved is used: `));
+  assert.match(reported[1] ?? "", /opening the setup screen at /);
+  assert.deepEqual(readClientConfiguration(client.directories.configuration), { serverAddress: origin, idleMinutes: 10 });
+});
+
 test("a second launch while the client is running says so and starts no second Firefox", async () => {
   const client = clientAccount();
   await client.launch([], async (start) => {

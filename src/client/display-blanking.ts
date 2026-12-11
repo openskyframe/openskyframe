@@ -6,12 +6,20 @@
 import { pathToFileURL } from "node:url";
 import { clientDirectories, savedIdleMinutes } from "./client-configuration.ts";
 
-/** The idle time, in seconds, after which the kiosk session of the account with the environment given blanks the display. */
+/**
+ * The idle time, in seconds, after which the kiosk session of the account with the environment given blanks the
+ * display. A configuration file that cannot be read, or is not JSON, is an error, which the idle watcher reports.
+ */
 export function idleSeconds(environment: Readonly<Record<string, string | undefined>> = process.env) {
   const { configuration } = clientDirectories(environment);
-  return savedIdleMinutes(configuration) * 60;
+  return savedIdleMinutes(configuration, "refused") * 60;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(idleSeconds());
+  try {
+    console.log(idleSeconds());
+  } catch (error) {
+    console.error(`kiosk-idle: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  }
 }
