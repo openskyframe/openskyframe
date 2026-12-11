@@ -25,6 +25,11 @@ export const householdProfileTables: readonly TableDeclaration[] = [
   { table: "household_profiles", holds: "no-secret", onRestore: "kept" },
 ];
 
+/** The profiles whose identities are given, in the household's order. An identity the household does not have is left out. */
+export function profilesNamed(profiles: readonly HouseholdProfile[], ids: readonly string[] = []) {
+  return profiles.filter(({ id }) => ids.includes(id));
+}
+
 export function isPaletteKey(value: unknown): value is PaletteKey {
   return typeof value === "string" && (paletteKeys as string[]).includes(value);
 }

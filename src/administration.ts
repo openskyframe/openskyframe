@@ -699,25 +699,26 @@ export function openAdministration({
         requestId: randomUUID(), kind: "timed", date,
         startsAt: date + "T09:00", endsAt: date + "T10:00",
       }), timezone);
-      return wallHtml(newEventPage(fields, month));
+      return wallHtml(newEventPage(fields, month, store.profiles.list()));
     }
 
     const fields = readRepeatingEventFields(form, timezone);
-    const validated = validateEvent(fields, timezone, { form: "add" });
+    const profiles = store.profiles.list();
+    const validated = validateEvent(fields, timezone, { form: "add" }, profiles);
     if ("error" in validated) {
       if (!isEventRequestId(fields.requestId)) fields.requestId = randomUUID();
-      return wallHtml(newEventPage(fields, month, validated.error), 400);
+      return wallHtml(newEventPage(fields, month, profiles, validated), 400);
     }
 
-    const paused = refusedWhilePaused({ wall: true, page: (error) => newEventPage(fields, month, error) });
+    const paused = refusedWhilePaused({ wall: true, page: (error) => newEventPage(fields, month, profiles, { error }) });
     if (paused) return paused;
     const { event, calendarDate } = validated;
     const result = store.createWallEvent(display, event);
     if (result === "denied") return readOnlyCalendar(month, false);
     if (result === "conflict") {
       fields.requestId = randomUUID();
-      return wallHtml(newEventPage(fields, month,
-        "This form already saved a different event. Review the details before saving again."), 409);
+      return wallHtml(newEventPage(fields, month, profiles,
+        { error: "This form already saved a different event. Review the details before saving again." }), 409);
     }
     return redirect(issueEventReceipt(display, calendarDate.slice(0, 7), "saved"));
   }
@@ -890,7 +891,7 @@ export function openAdministration({
       const occurrence = occurrenceOn(access.event, date);
       if (!access.event.recurrence || occurrence) {
         return wallHtml(wallEventDetailsPage({
-          event: access.event, householdTimezone: timezone, month, occurrence: occurrence && { date, ...occurrence },
+          event: access.event, householdTimezone: timezone, month, profiles: access.profiles, occurrence: occurrence && { date, ...occurrence },
         }, access.canEdit));
       }
     }
@@ -921,8 +922,8 @@ export function openAdministration({
       const { timezone, month, occurrenceDate, scope, form, sentByScript } = opened;
       if (!access.canEdit) return readOnlyCalendar(month, sentByScript);
       if (access.status === "missing") return missingEvent(month, opened);
-      const { event } = access;
-      const current = { event, householdTimezone: timezone, month };
+      const { event, profiles } = access;
+      const current = { event, householdTimezone: timezone, month, profiles };
       if (!event.recurrence) {
         return makesSeries && scope === changeScopes.series ? respondForSeries(opened, current) : respond(opened, current);
       }
@@ -970,7 +971,7 @@ export function openAdministration({
     const date = occurrenceDate ?? "";
     const occurrence = access.status === "visible" ? occurrenceOn(access.event, date) : undefined;
     if (access.status === "missing" || !occurrence) return missingEvent(month, opened);
-    return staleRevision({ event: access.event, householdTimezone: timezone, month, occurrence: { date, ...occurrence } });
+    return staleRevision({ event: access.event, householdTimezone: timezone, month, profiles: access.profiles, occurrence: { date, ...occurrence } });
   }
 
   /** What a deletion or a cancellation shows of its event, or its occurrence's series, as it is now. */
@@ -1015,7 +1016,7 @@ export function openAdministration({
       editOccurrencePage(fields, changed, { error: message, showCurrent: true }));
     if (revision !== event.revision) return staleRevision(current);
     // The form was filled from the occurrence as it is now, at the revision just checked, and is read with it.
-    const validated = validateEvent(fields, timezone, { form: "occurrence", saved: event, filledFrom: occurrence });
+    const validated = validateEvent(fields, timezone, { form: "occurrence", saved: event, filledFrom: occurrence }, current.profiles);
     if ("error" in validated) {
       return opened.sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
         : wallHtml(editOccurrencePage(fields, current, { error: validated.error }), 400);
@@ -1094,7 +1095,7 @@ export function openAdministration({
     if (form.has(seriesFormFields.back)) return wallHtml(editSeriesPage(fields, current));
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
-    const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined });
+    const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined }, current.profiles);
     if ("error" in validated) return wallHtml(editSeriesPage(fields, current, { error: validated.error }), 400);
     const receipt = () => respondWithReceipt(validated.calendarDate.slice(0, 7), validated.event.recurrence ? "series saved" : "saved");
     // A form that would store what is stored already changes nothing, so there is nothing for the password to
@@ -1146,10 +1147,10 @@ export function openAdministration({
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const { event } = current;
-    const validated = validateEvent(fields, timezone, { form: "edit", saved: event, filledFrom: event.kind === "timed" ? event : undefined });
+    const validated = validateEvent(fields, timezone, { form: "edit", saved: event, filledFrom: event.kind === "timed" ? event : undefined }, current.profiles);
     if ("error" in validated) {
       return sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
-        : wallHtml(editEventPage(fields, current, { error: validated.error }), 400);
+        : wallHtml(editEventPage(fields, current, validated), 400);
     }
     const paused = refusedChangeWhilePaused(opened, (error) => editEventPage(fields, current, { error }));
     if (paused) return paused;

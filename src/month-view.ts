@@ -6,8 +6,10 @@ import {
 import { wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
+import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
+import { profileLabels } from "./profiles-view.ts";
 import { wallScript } from "./wall-view.ts";
 
 // What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
@@ -33,7 +35,8 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 // A card is rendered once for each day its occurrence is shown on, so a linked card takes the day to keep its ids unique.
 function eventCard(
-  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
+  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, profiles: readonly HouseholdProfile[],
+  link?: { month: string; date: string },
 ) {
   const clockTimes = clock ? `
     <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
@@ -49,14 +52,16 @@ function eventCard(
   const shown = replacement && "title" in replacement ? replacement : event;
   const title = escapeHtml(shown.title);
   const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
+  // Who it is for, after its timing. A changed occurrence does not take its series' profiles.
+  const labels = replacement ? "" : profileLabels(profilesNamed(profiles, event.profiles));
   if (!link) {
     return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
-    <div class="event-timing">${timing}</div></li>`;
+    <div class="event-timing">${timing}</div>${labels}</li>`;
   }
   const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month, occurrenceDate));
   if (!details) {
     return `<li><strong><a href="${href}">${title}</a></strong>
-    <div class="event-timing">${timing}</div></li>`;
+    <div class="event-timing">${timing}</div>${labels}</li>`;
   }
   // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
   // The disclosure is named after its event by reference, so the title is written once.
@@ -65,7 +70,7 @@ function eventCard(
   const titleId = escapeHtml(`event-title-${card}`);
   const disclosureId = escapeHtml(`event-disclosure-${card}`);
   return `<li><strong><a id="${titleId}" href="${href}">${title}</a></strong>
-    <div class="event-timing">${timing}</div>
+    <div class="event-timing">${timing}</div>${labels}
     <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;
 }
 
@@ -83,6 +88,7 @@ export function monthPeriod(month: string, householdTimezone: string) {
  */
 export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
   const timezone = period.householdTimezone;
+  const profiles = calendar.profiles ?? [];
   const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
   const firstDay = new Date(`${shownMonth}-01T00:00:00Z`);
@@ -98,7 +104,7 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
       const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
-        .map((occurrence) => eventCard(occurrence, linkEvents ? { month: shownMonth, date: isoDate } : undefined));
+        .map((occurrence) => eventCard(occurrence, profiles, linkEvents ? { month: shownMonth, date: isoDate } : undefined));
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
@@ -111,8 +117,10 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
         <tbody>${weeks.join("")}</tbody>
       </table>
       ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
+  // The profiles are covered whole, so that a rename, a new colour or another order brings an open month view up to date.
   const calendarRevision = createHash("sha256").update(JSON.stringify({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
+    ...(profiles.length ? { profiles } : {}),
   })).digest("hex");
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }

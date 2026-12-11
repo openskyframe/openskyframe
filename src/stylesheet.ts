@@ -83,30 +83,30 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
    entry gives no clock time, is filled. */
 .events { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: 0; list-style: none;
   font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
-.events li { position: relative; border-radius: var(--radius-compact); background: var(--fill-accent);
+.events > li { position: relative; border-radius: var(--radius-compact); background: var(--fill-accent);
   box-shadow: inset 4px 0 0 var(--color-accent); }
-.events li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
+.events > li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
 .event-timing { position: absolute; top: 7px; left: var(--space-16); right: var(--space-8); overflow: hidden;
   color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums;
   white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
-.events li:not(:has(time)) .event-timing { color: inherit; }
-.events li > strong, .events li > details:first-child > summary { display: block; min-height: var(--touch);
+.events > li:not(:has(time)) .event-timing { color: inherit; }
+.events > li > strong, .events > li > details:first-child > summary { display: block; min-height: var(--touch);
   padding: 28px var(--space-8) 6px var(--space-16); font-weight: 600; }
-.events li > strong > a { display: block; min-height: 100%; margin: -28px calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16));
+.events > li > strong > a { display: block; min-height: 100%; margin: -28px calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16));
   padding: inherit; border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
-.events li > strong > a:hover { text-decoration: underline; }
+.events > li > strong > a:hover { text-decoration: underline; }
 .events summary { position: relative; cursor: pointer; list-style: none; }
 .events summary::-webkit-details-marker { display: none; }
 .events summary::after { content: ""; position: absolute; right: var(--space-16); top: 50%; width: 9px; height: 9px; margin-top: -7px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion); }
 .events details[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
-.events li > details:first-child > summary { padding-right: var(--space-32); }
-.events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
+.events > li > details:first-child > summary { padding-right: var(--space-32); }
+.events > li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
-.events li:not(:has(time)) summary { color: inherit; }
+.events > li:not(:has(time)) summary { color: inherit; }
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
-.events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+.events > li:not(:has(time)) a:focus-visible, .events > li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
@@ -228,6 +228,13 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 .profile-label { display: inline-flex; align-items: center; gap: var(--space-8); font-weight: 600; overflow-wrap: anywhere; }
 .profile-label::before, .profile-swatch { content: ""; flex: none; width: 16px; height: 16px; border-radius: var(--radius-pill); background: currentColor; }
 ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).join("\n")}
+/* Who an event is for. On an entry of the month each label has a surface of its own, so that its colour reads on the
+   fill of an all-day event as it does on a timed event's. */
+.profile-labels { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-16); margin: 0; padding: 0; list-style: none; }
+.sheet .profile-labels { margin-bottom: var(--space-16); }
+.events .profile-labels { gap: var(--space-4); padding: 0 var(--space-8) var(--space-8) var(--space-16); font-size: var(--type-secondary); }
+.events .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
+fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .profiles li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); }
@@ -248,8 +255,9 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
   .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
 }
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .events > li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
+  .events .profile-label { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

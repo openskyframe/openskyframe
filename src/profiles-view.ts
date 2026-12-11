@@ -14,6 +14,13 @@ export function profileLabel({ name, colour }: Pick<HouseholdProfile, "name" | "
   return `<span class="profile-label profile-${colour}">${escapeHtml(name)}</span>`;
 }
 
+/** The list of the profiles something is for, each as its label, and nothing when it is for none. A screen reader reads "For" and the names. */
+export function profileLabels(profiles: readonly HouseholdProfile[]) {
+  return profiles.length
+    ? `<ul class="profile-labels" aria-label="For">${profiles.map((profile) => `<li class="profile-labels-item">${profileLabel(profile)}</li>`).join("")}</ul>`
+    : "";
+}
+
 /** What the administrator typed into the add form or the edit form. */
 export interface ProfileDraft {
   name: string;

@@ -84,7 +84,7 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its timing. */
 export function cardsByDate(page: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul><\/td>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
     title: card.match(/<(?:strong|summary)>(?:<a [^>]*>)?([^<]+)/)?.[1],
     repeats: card.includes(repeatMarker),
