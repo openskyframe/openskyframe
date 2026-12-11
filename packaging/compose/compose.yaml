@@ -18,6 +18,7 @@
 #   install a version     set OPENSKYFRAME_VERSION=<version> in .env (docker compose pull openskyframe fetches it)
 #   start the server      docker compose up --detach --wait --wait-timeout 120 openskyframe
 #   check health          docker compose exec -T openskyframe node src/command.ts health --expect-version <version>
+#                         --expect-schema-version <schema version>
 #
 # Renewing the server certificate: docker compose run --rm certificate-setup renew-certificate, then
 # docker compose restart openskyframe, then the health command as above.
@@ -35,6 +36,8 @@ x-server: &server
     OPENSKYFRAME_DATA_DIR: /var/lib/openskyframe/household
     OPENSKYFRAME_TLS_CERT: /run/openskyframe-tls/server.pem
     OPENSKYFRAME_TLS_KEY: /run/openskyframe-tls/server.key
+    # How the administrator runs the server's command on this path, as the server and its commands name it.
+    OPENSKYFRAME_COMMAND: docker compose exec openskyframe node src/command.ts
 
 services:
   # The server. Its data directory is the household volume, and it reads the certificate directory and nothing of the
@@ -67,6 +70,8 @@ services:
     environment:
       <<: *server-settings
       OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR: /var/lib/openskyframe-certificate-authority/authority
+      # How the administrator runs the certificate commands on this path, as they name them.
+      OPENSKYFRAME_CERTIFICATE_COMMAND: docker compose run --rm certificate-setup
     volumes:
       - certificate-authority:/var/lib/openskyframe-certificate-authority
       - type: bind

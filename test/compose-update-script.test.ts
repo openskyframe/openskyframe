@@ -253,3 +253,14 @@ test("the script refuses to start an update to a version whose image cannot be p
   assert.deepEqual(told(host.given()), []);
   assert.match(result.stderr, /^The image of version 0\.2\.0, registry\.example\/openskyframe:0\.2\.0, could not be pulled\. The update was not started\.$/m);
 });
+
+test("the Compose file names the commands its administrator runs, so that the commands the server and its certificate commands name can be run as shown, and documents the health check as the script performs it", () => {
+  const compose = readFileSync(new URL("../packaging/compose/compose.yaml", import.meta.url), "utf8");
+  const script = readFileSync(new URL("../packaging/compose/update.sh", import.meta.url), "utf8");
+  assert.match(compose, /^    OPENSKYFRAME_COMMAND: docker compose exec openskyframe node src\/command\.ts$/m);
+  assert.match(compose, /^      OPENSKYFRAME_CERTIFICATE_COMMAND: docker compose run --rm certificate-setup$/m);
+  // The documented command, without what the script's comment says after it.
+  const documented = (text: string) => /^#\s+check health\s+(.*)\n#\s+(--expect-schema-version <schema version>)/m.exec(text)?.slice(1).join(" ");
+  assert.equal(documented(compose), "docker compose exec -T openskyframe node src/command.ts health --expect-version <version> --expect-schema-version <schema version>");
+  assert.equal(documented(compose), documented(script));
+});
