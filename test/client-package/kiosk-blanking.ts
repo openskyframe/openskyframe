@@ -107,15 +107,48 @@ async function sessionJournal(since: number) {
 }
 
 /**
+ * Why a command failed, for a failure message: its exit status, or the signal that ended it, and the first lines of what
+ * it wrote to stderr, or the error's own message when it wrote nothing there.
+ */
+function commandFailure(command: string, error: unknown) {
+  const failed = (error ?? {}) as { code?: unknown; signal?: unknown; stderr?: unknown };
+  const status = typeof failed.code === "number" ? `exit status ${failed.code}`
+    : failed.signal ? `ended by ${String(failed.signal)}` : failed.code ? String(failed.code) : "";
+  const stderr = typeof failed.stderr === "string"
+    ? failed.stderr.trim().split("\n").filter(Boolean).slice(0, 3).map((line) => line.slice(0, 200)).join(" / ") : "";
+  const said = stderr || (error instanceof Error ? error.message.split("\n")[0] : String(error));
+  return `${command} failed: ${[status, said].filter(Boolean).join(", ")}`;
+}
+
+/**
+ * The lines wlrctl lists for labwc's windows, with why the listing failed when it did. A failed listing lists no window,
+ * so it ends no wait; its failure is kept so that a message about the windows can tell it from an empty list.
+ */
+type Listing = string[] & { failure?: string };
+async function toplevelListing(): Promise<Listing> {
+  try {
+    return (await inSession(["wlrctl", "toplevel", "list"])).split("\n").filter(Boolean);
+  } catch (error) {
+    return Object.assign([] as string[], { failure: commandFailure("wlrctl toplevel list", error) });
+  }
+}
+
+/** What labwc lists, for a failure message: its windows, or why they could not be listed. */
+function listedWindows(windows: Listing) {
+  if (windows.failure) return `labwc's windows could not be listed (${windows.failure})`;
+  return `labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""}`;
+}
+
+/**
  * What the session reports about its display, for a failure message: its power now, the windows labwc lists and whether
  * one is minimized, and what display-power wrote to the journal since the time given.
  */
 async function blankingState(since: number) {
   const power = await displayPower().catch((error) => `unknown (${error instanceof Error ? error.message : error})`);
-  const windows = (await inSession(["wlrctl", "toplevel", "list"]).catch(() => "")).trim().split("\n").filter(Boolean);
+  const windows = await toplevelListing();
   const minimized = await windowMinimized();
   const said = (await sessionJournal(since).catch(() => "")).split("\n").filter((line) => line.startsWith("display-power:"));
-  return `the display is now reported ${power}, labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""},`
+  return `the display is now reported ${power}, ${listedWindows(windows)},`
     + ` ${minimized ? "one or more of them" : "none of them"} minimized, and display-power wrote`
     + ` ${said.length ? said.map((line) => `"${line}"`).join(", ") : "nothing"}`;
 }
@@ -145,10 +178,31 @@ async function until<T>(what: string, seconds: number, read: () => Promise<T | u
   }
 }
 
-/** The titles of the windows labwc lists in the kiosk session. */
-async function kioskWindows() {
-  const listed = await inSession(["wlrctl", "toplevel", "list"]).catch(() => "");
-  return listed.split("\n").filter(Boolean).map((line) => line.slice(line.indexOf(": ") + 2));
+/**
+ * What the kiosk session's processes show, for a failure message, each reading bounded: the Wayland sockets of the kiosk
+ * account, labwc and each Firefox that is not a content process with its state, kernel wait and seconds running, and
+ * the newest such Firefox's Wayland display and number of child processes. It tells a Firefox that never mapped a
+ * window from a listing of the windows that failed.
+ */
+async function sessionProcesses() {
+  const script = [
+    `uid=$(id -u ${account})`,
+    `echo "Wayland sockets: $(timeout -s KILL 5 ls -l /run/user/$uid/wayland-* 2>&1 | tr -s ' ' | tr '\\n' ';')"`,
+    `timeout -s KILL 5 ps -u ${account} -o pid,stat,wchan:32,etimes,args --sort=start_time 2>&1`
+      + ` | awk 'NR == 1 || (/labwc|firefox-esr/ && !/-contentproc/)' | cut -c1-200`,
+    `newest=$(timeout -s KILL 5 ps -u ${account} -o pid=,args= --sort=start_time | awk '/firefox-esr/ && !/-contentproc/ { pid = $1 } END { print pid }')`,
+    `if [ -n "$newest" ]; then`
+      + ` echo "newest firefox-esr, $newest: $(timeout -s KILL 5 tr '\\0' '\\n' < /proc/$newest/environ 2>&1 | grep '^WAYLAND_DISPLAY=' || echo 'no WAYLAND_DISPLAY'),`
+      + ` $(timeout -s KILL 5 ps --ppid $newest --no-headers | wc -l) child process(es)";`
+      + ` else echo "no firefox-esr runs"; fi`,
+  ].join("\n");
+  return within(30, "reading the kiosk session's processes", inContainer(["sh", "-c", script]));
+}
+
+/** The titles of the windows labwc lists in the kiosk session, with why the listing failed when it did. */
+async function kioskWindows(): Promise<Listing> {
+  const listed = await toplevelListing();
+  return Object.assign(listed.map((line) => line.slice(line.indexOf(": ") + 2)), { failure: listed.failure });
 }
 
 let attached = 0;
@@ -169,7 +223,7 @@ async function attachKiosk(directory: string, restartedSince?: number) {
     }
     const windows = await kioskWindows();
     if (windows.some((title) => title.includes(" · OpenSkyframe"))) return true;
-    throw new Error(`labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""}`);
+    throw new Error(listedWindows(windows));
   });
   attached += 1;
   return firefox.launchPersistentContext(join(directory, `kiosk-${attached}`), {
@@ -212,20 +266,23 @@ async function oneKioskWindow(context: BrowserContext) {
     const candidateMark = `OpenSkyframe kiosk check ${process.pid}-${attached}-${index + 1}`;
     try {
       await within(10, "titling a page in the kiosk's Firefox", candidate.evaluate(`document.title = ${JSON.stringify(candidateMark)}; "titled"`));
-      await until(`labwc listing a window titled ${candidateMark}`, 15, async () =>
-        (await kioskWindows()).some((title) => titled(title, candidateMark)) ? true : undefined);
+      await until(`labwc listing a window titled ${candidateMark}`, 15, async () => {
+        const windows = await kioskWindows();
+        if (windows.some((title) => titled(title, candidateMark))) return true;
+        throw new Error(listedWindows(windows));
+      });
       [page, mark] = [candidate, candidateMark];
       break;
     } catch (error) {
       tried.push(`${candidate.url()}: ${error instanceof Error ? error.message : error}`);
     }
   }
-  if (!page) throw new Error(`no page Playwright knows in the kiosk's Firefox is a window labwc lists (${tried.join("; ")}); labwc lists the windows ${(await kioskWindows()).join("; ") || "none"}`);
+  if (!page) throw new Error(`no page Playwright knows in the kiosk's Firefox is a window labwc lists (${tried.join("; ")}); ${listedWindows(await kioskWindows())}`);
   const driven = page;
   const title = () => within(10, "titling the page the check drives", driven.evaluate(`document.title = ${JSON.stringify(mark)}; "titled"`));
   await until("the kiosk session being left with the one window the check drives", 30, async () => {
     const windows = await kioskWindows();
-    const listed = `labwc lists ${windows.length} window(s)${windows.length ? ` (${windows.join("; ")})` : ""} and Playwright knows ${knownPages(context)}`;
+    const listed = `${listedWindows(windows)} and Playwright knows ${knownPages(context)}`;
     if (!windows.some((shown) => titled(shown, mark))) {
       // The page kept was sent on by a navigation of its own after it was titled: it is titled again.
       await title().catch(() => undefined);
@@ -341,7 +398,7 @@ async function pointAt(wall: Page, control: Locator) {
     if (Math.abs(at[0] - x) <= 2 && Math.abs(at[1] - y) <= 2) break;
   }
   // A page that received no pointer movement lies under another window, or its window is not shown.
-  if (!moved) throw new Error(`the page received no pointer movement, the control's centre being at ${x}, ${y}; labwc lists the windows ${(await kioskWindows()).join("; ") || "none"}`);
+  if (!moved) throw new Error(`the page received no pointer movement, the control's centre being at ${x}, ${y}; ${listedWindows(await kioskWindows())}`);
   const over = await within(40, "reading what lies under the pointer", control.evaluate((element, [px, py]) => element.contains(document.elementFromPoint(px as number, py as number)), at, { timeout: 30_000 }));
   if (!over) throw new Error(`the pointer did not reach the control: it is at ${at.join(", ")}, the control's centre at ${x}, ${y}`);
 }
@@ -476,6 +533,7 @@ try {
 } catch (error) {
   console.error(`FAILED: ${error instanceof Error ? error.message : error}`);
   console.error(`When it failed, ${await blankingState(partStart).catch((reason) => `the session's state could not be read (${reason instanceof Error ? reason.message : reason})`)}.`);
+  console.error(`The kiosk session's processes then:\n${(await sessionProcesses().catch((reason) => commandFailure("reading them", reason))).trim()}`);
   process.exitCode = 1;
 } finally {
   if (kiosk) await within(60, "closing Playwright's hold on the kiosk's Firefox", kiosk.close()).catch(() => undefined);
