@@ -176,11 +176,12 @@ export type FormView = {
    */
   read(): string;
   /**
-   * Puts the event as it is now into the "Current event" panel, as the content the server rendered for that panel
-   * (`html`), and its revision into the form, which the next press then carries. Both come from a stale change
-   * reply, to a change or to a request for the current event. Whether the panel is shown is left to the module.
+   * Puts what the form changes as it is now, the event or the list or item, into the panel of what is reviewed, as
+   * the content the server rendered for that panel (`html`), and its revision into the form, which the next press
+   * then carries. Both come from a stale change reply, to a change or to a request for the current state; the reply's
+   * wire key for the content stays `currentEventHtml`. Whether the panel is shown is left to the module.
    */
-  putCurrentEvent(current: { html: string; revision: string }): void;
+  putCurrent(current: { html: string; revision: string }): void;
   /** Whether the household has typed a draft: a field it types into holds more than white space. */
   hasDraft(): boolean;
   /**

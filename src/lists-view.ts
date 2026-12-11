@@ -6,7 +6,7 @@
 // all are drawn with the one stylesheet and no style of their own, and every form is sent by the browser and works
 // without scripts.
 import { createHash } from "node:crypto";
-import { adminPage, administratorPasswordField, errorMessage, pageErrorId } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage, pageErrorId, wallPasswordRefusalPeriodMessage } from "./admin-view.ts";
 import {
   wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
   wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl, wallListDeletePath,
@@ -368,10 +368,7 @@ export type ListDeletionRefusal = { reason: "wrong" } | { reason: "refusal-perio
 export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
   switch (refusal.reason) {
     case "wrong": return "The administrator password is incorrect. Nothing was deleted.";
-    case "refusal-period": {
-      const { minutes } = refusal;
-      return `Too many wrong passwords were entered at this wall display. Nothing was deleted. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
-    }
+    case "refusal-period": return wallPasswordRefusalPeriodMessage(refusal.minutes, "deleted");
     case "busy": return "Another password is being checked. Nothing was deleted. Try again.";
   }
 }

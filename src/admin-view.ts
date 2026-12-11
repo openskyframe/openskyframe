@@ -48,6 +48,14 @@ export function fieldErrorAttributes(inError: boolean, help?: string) {
 const administratorAccount = '<input type="text" autocomplete="username" value="Administrator" hidden>';
 
 /**
+ * What a wall display is told when it posts the administrator password during its refusal period, with so many
+ * minutes of the period left: that nothing was changed, or deleted, by what it asked for.
+ */
+export function wallPasswordRefusalPeriodMessage(minutes: number, nothingWas: "changed" | "deleted") {
+  return `Too many wrong passwords were entered at this wall display. Nothing was ${nothingWas}. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+}
+
+/**
  * The administrator password field of a page at the wall display that asks for it, with a line saying what it
  * authorizes. Nothing fills it in: a page answering a refused post shows it empty. `refused` marks the field as the
  * one the page's error is about.

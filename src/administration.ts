@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { adminPage, errorMessage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import { adminPage, errorMessage, householdPage, setupPage, signInPage, wallPasswordRefusalPeriodMessage } from "./admin-view.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -18,7 +18,7 @@ import {
 import type { ListsReply } from "./browser/lists-reply.ts";
 import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
-  currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
+  currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isRequestId, newEventPage,
   occurrenceFields, readEventFields, readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, staleDeletionMessage,
   validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
@@ -77,14 +77,49 @@ import {
 import type { SharedList } from "./shared-lists.ts";
 import type { WallFrame } from "./wall-frame.ts";
 
+/**
+ * What a request to an address of the lists pages is, by its method and its address: the index, and the list it
+ * creates; a list's page, and the item it adds; the lists reply; a check-off or an uncheck; the forms that rename a
+ * list and edit an item; a move or a removal of an item, and the confirmation that removes the checked items; and
+ * the confirmation that deletes a list. The request handling and the service worker take the list addresses from here.
+ */
+type ListRoute = "index" | "list" | "reply" | "mark" | "edit" | "move or remove" | "delete";
+const listRoutes: Record<"GET" | "POST", ReadonlyMap<string, ListRoute>> = {
+  GET: new Map([
+    [wallListsPath, "index"], [wallListPath, "list"], [wallListsReplyPath, "reply"], [wallListRenamePath, "edit"],
+    [wallListItemEditPath, "edit"], [wallListRemoveCheckedPath, "move or remove"], [wallListDeletePath, "delete"],
+  ]),
+  POST: new Map([
+    [wallListsPath, "index"], [wallListItemsPath, "list"], [wallListItemCheckPath, "mark"], [wallListItemUncheckPath, "mark"],
+    [wallListRenamePath, "edit"], [wallListItemEditPath, "edit"], [wallListItemMoveUpPath, "move or remove"],
+    [wallListItemMoveDownPath, "move or remove"], [wallListItemRemovePath, "move or remove"], [wallListRemoveCheckedPath, "move or remove"],
+    [wallListDeletePath, "delete"],
+  ]),
+};
+
+/** What a request to the lists pages is, or undefined for a request to any other address, or with any other method. */
+function listRouteOf(request: Request, path: string) {
+  return request.method === "GET" || request.method === "POST" ? listRoutes[request.method].get(path) : undefined;
+}
+
+/** Whether a request to the lists pages is a rename or item form the wall display's script sends, or its request for the list or item as it is now. */
+function listSentByScript(request: Request, route: ListRoute | undefined) {
+  return route === "edit" && request.headers.get("accept") === "application/json";
+}
+
+/** The addresses of the lists pages that are given the method's routes, in the table's order. */
+function listAddresses(method: keyof typeof listRoutes, routes: readonly ListRoute[]) {
+  return Array.from(listRoutes[method]).filter(([, route]) => routes.includes(route)).map(([path]) => path);
+}
+
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath, wallLayoutEditorPath,
-  wallListsPath, wallListPath, wallListRenamePath, wallListItemEditPath, wallListRemoveCheckedPath, wallListDeletePath,
+  // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
+  ...listAddresses("GET", ["index", "list", "edit", "move or remove", "delete"]),
 ], [
   // The one-press controls of a list's page and the confirmation that removes the checked items: pressed as the
   // server is lost, each lands on the disconnected calendar, and nothing is queued or sent again.
-  wallListItemCheckPath, wallListItemUncheckPath, wallListItemMoveUpPath, wallListItemMoveDownPath, wallListItemRemovePath,
-  wallListRemoveCheckedPath,
+  ...listAddresses("POST", ["mark", "move or remove"]),
 ]);
 
 const headers = {
@@ -710,13 +745,8 @@ export function openAdministration({
     const { status, headers } = wallPasswordRefusal(authorized);
     switch (authorized.reason) {
       case "wrong": return { refusal: "The administrator password is incorrect. Nothing was changed.", status, headers };
-      case "refusal-period": {
-        const minutes = Math.ceil(authorized.remaining / 60_000);
-        return {
-          refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
-          status, headers,
-        };
-      }
+      case "refusal-period":
+        return { refusal: wallPasswordRefusalPeriodMessage(Math.ceil(authorized.remaining / 60_000), "changed"), status, headers };
       case "busy": return { refusal: "Another password is being checked. Nothing was changed. Try again.", status, headers };
     }
   }
@@ -819,7 +849,7 @@ export function openAdministration({
     const fields = readRepeatingEventFields(form, timezone);
     const validated = validateEvent(fields, timezone, { form: "add" });
     if ("error" in validated) {
-      if (!isEventRequestId(fields.requestId)) fields.requestId = randomUUID();
+      if (!isRequestId(fields.requestId)) fields.requestId = randomUUID();
       return wallHtml(newEventPage(fields, month, validated.error), 400);
     }
 
@@ -1285,19 +1315,17 @@ export function openAdministration({
   async function manageLists(request: Request, url: URL, display: string) {
     const path = url.pathname;
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
+    const route = listRouteOf(request, path);
     // The lists reply, about a list's page when it names a list and about the index otherwise.
-    const replying = path === wallListsReplyPath;
-    const marking = path === wallListItemCheckPath || path === wallListItemUncheckPath;
+    const replying = route === "reply";
+    const marking = route === "mark";
     const renaming = path === wallListRenamePath;
-    const editing = renaming || path === wallListItemEditPath;
-    const movingOrRemoving = path === wallListItemMoveUpPath || path === wallListItemMoveDownPath || path === wallListItemRemovePath
-      || path === wallListRemoveCheckedPath;
-    const deleting = path === wallListDeletePath;
-    const aboutOneList = path === wallListPath || path === wallListItemsPath || marking || editing || movingOrRemoving || deleting
-      || (replying && url.searchParams.has(listParameter));
+    const editing = route === "edit";
+    const movingOrRemoving = route === "move or remove";
+    const deleting = route === "delete";
+    const aboutOneList = route !== "index" && (!replying || url.searchParams.has(listParameter));
     const listId = !aboutOneList ? undefined : (form ? form.get(listFormFields.list) : url.searchParams.get(listParameter)) ?? "";
-    // A rename or item form the wall display's script sends, or its request for the list or item as it is now.
-    const sentByScript = editing && request.headers.get("accept") === "application/json";
+    const sentByScript = listSentByScript(request, route);
     const view = store.readWallLists(display, listId);
     if (!view) return sentByScript ? changeReply({ outcome: "not-permitted" }) : form || replying ? displayAccessRequired() : redirect(wallPairingPath);
     // The lists' main screen offers "Edit layout" while a wall PIN is set, as every main screen does. The
@@ -1328,7 +1356,7 @@ export function openAdministration({
       if (![...list.unchecked, ...list.checked].some(({ id }) => id === item)) return wallHtml(missingItemPage(list.id), 404);
       const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId: randomUUID(), typed: "" }, error) });
       if (paused) return paused;
-      const result = store.markWallListItem(display, list.id, item, path === wallListItemCheckPath ? now() : undefined);
+      const result = store.forPairedDisplay(display, (lists) => lists.mark(list.id, item, path === wallListItemCheckPath ? now() : undefined));
       switch (result.status) {
         case "unpaired": return displayAccessRequired();
         case "missing": return wallHtml(missingListPage(), 404);
@@ -1346,11 +1374,11 @@ export function openAdministration({
     // A refused draft is shown again as typed. Its request identifier is kept, as nothing was stored under it,
     // unless it is not one or something else was stored under it.
     const refused = (error: string, status: number, sameRequest = true) =>
-      wallHtml(page({ requestId: sameRequest && isEventRequestId(requestId) ? requestId : randomUUID(), typed }, error), status);
-    if (!isEventRequestId(requestId)) return refused(invalidListRequestMessage, 400);
+      wallHtml(page({ requestId: sameRequest && isRequestId(requestId) ? requestId : randomUUID(), typed }, error), status);
+    if (!isRequestId(requestId)) return refused(invalidListRequestMessage, 400);
     const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId, typed }, error) });
     if (paused) return paused;
-    const result = list ? store.addWallListItem(display, list.id, requestId, typed) : store.createWallList(display, requestId, typed);
+    const result = store.forPairedDisplay(display, (lists) => list ? lists.addItem(list.id, requestId, typed) : lists.create(requestId, typed));
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
       case "missing": return wallHtml(missingListPage(), 404);
@@ -1359,6 +1387,18 @@ export function openAdministration({
       case "created": return redirect(wallListUrl(requestId));
       case "added": return redirect(wallListUrl(list?.id ?? ""));
     }
+  }
+
+  /**
+   * The answer to a change refused because the list changed after it was read for the request: the list is read
+   * again, and `shown` as it is now. A wall display no longer paired, or a list that is gone by then, is answered as
+   * such: with a change reply when the wall display's script sent the change.
+   */
+  function listReadAgain(display: string, listId: string, shown: (current: SharedList) => Response, sentByScript = false) {
+    const current = store.readWallLists(display, listId);
+    if (!current) return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
+    if (current.list) return shown(current.list);
+    return sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingListPage(), 404);
   }
 
   /**
@@ -1402,19 +1442,13 @@ export function openAdministration({
         : item ? editItemPage(list.id, item, { draft: { revision, typed }, error }) : missingItemPage(list.id),
     });
     if (paused) return paused;
-    const result = renaming ? store.renameWallList(display, list.id, revision, typed)
-      : store.editWallListItem(display, list.id, itemId, revision, typed);
+    const result = store.forPairedDisplay(display, (lists) => renaming ? lists.rename(list.id, revision, typed)
+      : lists.editItem(list.id, itemId, revision, typed));
     switch (result.status) {
       case "unpaired": return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
       case "missing": return sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingListPage(), 404);
       case "item-missing": return missingItem();
-      case "stale": {
-        // The list changed after it was read for this request: it is read again to be shown as it is now.
-        const current = store.readWallLists(display, list.id);
-        if (!current) return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
-        if (current.list) return stale(current.list);
-        return sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingListPage(), 404);
-      }
+      case "stale": return listReadAgain(display, list.id, stale, sentByScript);
       case "refused": {
         const message = listRefusalMessage(result.refusal);
         return sentByScript ? changeReply({ outcome: "invalid", message }) : page(list, { revision, typed }, { error: message }, 400);
@@ -1443,19 +1477,14 @@ export function openAdministration({
     if (revision !== list.revision) return wallHtml(shown(list, { changed: true }), 409);
     const paused = refusedWhilePaused({ wall: true, page: (error) => shown(list, { error }) });
     if (paused) return paused;
-    const result = removingChecked ? store.removeCheckedWallListItems(display, list.id, revision)
-      : path === wallListItemRemovePath ? store.removeWallListItem(display, list.id, itemId, revision)
-      : store.moveWallListItem(display, list.id, itemId, revision, path === wallListItemMoveUpPath ? "up" : "down");
+    const result = store.forPairedDisplay(display, (lists) => removingChecked ? lists.removeChecked(list.id, revision)
+      : path === wallListItemRemovePath ? lists.remove(list.id, itemId, revision)
+      : lists.move(list.id, itemId, revision, path === wallListItemMoveUpPath ? "up" : "down"));
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
       case "missing": return wallHtml(missingListPage(), 404);
       case "item-missing": return wallHtml(missingItemPage(list.id), 404);
-      case "stale": {
-        // The list changed after it was read for this request: it is read again to be shown as it is now.
-        const current = store.readWallLists(display, list.id);
-        if (!current) return displayAccessRequired();
-        return current.list ? wallHtml(shown(current.list, { changed: true }), 409) : wallHtml(missingListPage(), 404);
-      }
+      case "stale": return listReadAgain(display, list.id, (current) => wallHtml(shown(current, { changed: true }), 409));
       case "moved": case "unmoved": case "removed": return redirect(wallListUrl(list.id));
     }
   }
@@ -1482,16 +1511,12 @@ export function openAdministration({
         : authorized;
       return wallHtml(deleteListPage(list, { error: listDeletionRefusalMessage(refusal), passwordRefused: true }), status, headers);
     }
-    const result = store.deleteWallList(display, list.id, revision);
+    const result = store.forPairedDisplay(display, (lists) => lists.delete(list.id, revision));
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
       case "missing": return wallHtml(missingListPage(), 404);
-      case "stale": {
-        // The list changed while the password was checked: it is read again to be shown as it is now.
-        const current = store.readWallLists(display, list.id);
-        if (!current) return displayAccessRequired();
-        return current.list ? stale(current.list) : wallHtml(missingListPage(), 404);
-      }
+      // The list changed while the password was checked.
+      case "stale": return listReadAgain(display, list.id, stale);
       case "deleted": return redirect(wallListsPath);
     }
   }
@@ -1529,12 +1554,8 @@ export function openAdministration({
       || (request.method === "POST" && path === wallEventsPath);
     const switchingCalendarOnly = request.method === "POST" && path === wallCalendarOnlyPath;
     const editingLayout = readingOrSubmitting && path === wallLayoutEditorPath;
-    const aboutLists = (request.method === "GET" && (path === wallListsPath || path === wallListPath || path === wallListsReplyPath
-        || path === wallListRenamePath || path === wallListItemEditPath || path === wallListRemoveCheckedPath || path === wallListDeletePath))
-      || (request.method === "POST" && (path === wallListsPath || path === wallListItemsPath
-        || path === wallListItemCheckPath || path === wallListItemUncheckPath || path === wallListRenamePath || path === wallListItemEditPath
-        || path === wallListItemMoveUpPath || path === wallListItemMoveDownPath || path === wallListItemRemovePath || path === wallListRemoveCheckedPath
-        || path === wallListDeletePath));
+    const listRoute = listRouteOf(request, path);
+    const aboutLists = listRoute !== undefined;
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists || switchingCalendarOnly || editingLayout) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
@@ -1542,12 +1563,10 @@ export function openAdministration({
           || (request.method === "POST" && sendsChangeFromScript(request, new URLSearchParams(await request.text()))))) {
           return changeReply({ outcome: "not-permitted" });
         }
-        if ((path === wallListRenamePath || path === wallListItemEditPath) && request.headers.get("accept") === "application/json") {
-          return changeReply({ outcome: "not-permitted" });
-        }
+        if (listSentByScript(request, listRoute)) return changeReply({ outcome: "not-permitted" });
         // The snapshot reply and the lists reply are read by the wall display's script, which a redirect would not tell.
         if (household && display && !store.displays.pendingCode(display)
-          && request.method === "GET" && !refreshingSnapshot && path !== wallListsReplyPath) return redirect(wallPairingPath);
+          && request.method === "GET" && !refreshingSnapshot && listRoute !== "reply") return redirect(wallPairingPath);
         return displayAccessRequired();
       }
       if (aboutLists) return manageLists(request, url, display);

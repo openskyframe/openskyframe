@@ -17,7 +17,12 @@ const titleLimit = 120;
 const locationLimit = 160;
 const notesLimit = 500;
 
-export function isEventRequestId(value: string) {
+/**
+ * Whether a value is a request identifier as a form that creates something is rendered with: a random UUID. The
+ * calendar's add form and the lists' create and add forms carry one, so that a second post of the same form stores
+ * nothing more.
+ */
+export function isRequestId(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 }
 
@@ -107,7 +112,7 @@ export function validateEvent(
   const title = fields.title.trim();
   const notes = fields.notes.trim();
   const location = fields.location.trim();
-  if (!saved && !isEventRequestId(requestId)) {
+  if (!saved && !isRequestId(requestId)) {
     return { error: "The save request is invalid. Try saving again." };
   }
   if (!title || title.length > titleLimit || notes.length > notesLimit || location.length > locationLimit) {

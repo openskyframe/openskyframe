@@ -257,7 +257,7 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     // The one field, by its name: the form's other fields, a password among them, are not looked at.
     revision: () => form.elements[wallFormFields.revision]?.value,
     read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),
-    putCurrentEvent({ html, revision }) {
+    putCurrent({ html, revision }) {
       const revisionField = form.elements[wallFormFields.revision];
       if (reviewedEvent) reviewedEvent.innerHTML = html;
       panelHolds = html !== "";

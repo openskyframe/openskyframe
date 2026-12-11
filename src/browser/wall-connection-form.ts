@@ -253,7 +253,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // No such event, or no longer permitted: the next snapshot reply says which, and what to show.
         await live.askServer();
       } else if (change.outcome === "stale") {
-        view.putCurrentEvent({ html: change.currentEventHtml, revision: change.revision });
+        view.putCurrent({ html: change.currentEventHtml, revision: change.revision });
         holdsCurrent = true;
         showRefusal(change.message, () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" }));
       } else {

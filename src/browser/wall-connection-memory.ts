@@ -183,7 +183,7 @@ export function inMemoryNetwork(
 
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
- * "show <title>: <message>" on the disconnected calendar page, "show form", "put current event", "put page" and
+ * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
  * "submit natively" on a form, and "show editor" on the layout editor.
  */
 export type PageInstruction = string;
@@ -279,10 +279,10 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
         form.reads.push(...Object.keys(posted));
         return new URLSearchParams(posted).toString();
       },
-      putCurrentEvent({ html, revision }) {
+      putCurrent({ html, revision }) {
         form.currentEvent = html;
         form.revision = revision;
-        tell("put current event");
+        tell("put current");
       },
       hasDraft: () => Object.values(form.fields).some((value) => value.trim() !== ""),
       putPage(content) {
