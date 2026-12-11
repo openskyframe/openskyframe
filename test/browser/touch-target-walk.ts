@@ -738,10 +738,46 @@ const entries: Entry[] = [
     await wall.getByRole("link", { name: "Groceries 2 unchecked items" }).waitFor();
     return wall;
   } },
+  // The lists widget (#174): the administrator places one for Groceries and one for a new list, Packing, in the left
+  // region, and the calendar page shows Groceries' unchecked items, each with its check-off control, and that Packing
+  // has no items; then Packing is deleted, and its widget says so and offers the layout.
+  { screen: "month view with lists widgets", async arrive(walk) {
+    const { admin, origin } = walk;
+    await walk.wall.getByLabel("List name").fill("Packing");
+    await walk.wall.getByRole("button", { name: "Create list" }).click();
+    await walk.wall.getByRole("heading", { name: "Packing" }).waitFor();
+    await admin.goto(origin + "/admin/layout");
+    await admin.getByRole("button", { name: "Turn on the left region" }).click();
+    for (const list of ["Groceries", "Packing"]) {
+      await admin.getByLabel("Widget to add to the left region").selectOption({ label: `Shared list: ${list}` });
+      await admin.getByRole("button", { name: "Add widget to the left region" }).click();
+      await admin.getByRole("button", { name: `Remove Shared list: ${list} from the left region` }).waitFor();
+    }
+    await admin.getByRole("button", { name: "Save wall layout" }).click();
+    await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
+    walk.wall = await replaceWithNewPage(walk.wall, origin + "/wall/calendar?month=2027-06");
+    const { wall } = walk;
+    await wall.getByRole("button", { name: "Check off Milk in Groceries" }).waitFor();
+    await wall.getByRole("button", { name: "Check off Tea in Groceries" }).waitFor();
+    await wall.getByText("This list has no items.").waitFor();
+    return wall;
+  } },
+  { screen: "month view with a lists widget whose list was deleted", async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Shared list: Packing, open the list" }).click();
+    await wall.getByRole("heading", { name: "Packing" }).waitFor();
+    await wall.getByRole("link", { name: "Delete list" }).click();
+    await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
+    await wall.getByRole("button", { name: "Delete list" }).click();
+    await wall.getByRole("heading", { name: "Lists" }).waitFor();
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Calendar" }).click();
+    await wall.getByText("The list this widget showed was deleted.").waitFor();
+    await wall.getByRole("link", { name: "Choose a list" }).waitFor();
+    return wall;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", async arrive({ wall, display }) {
-    await wall.getByRole("link", { name: "Groceries 2 unchecked items" }).click();
+    await wall.getByRole("link", { name: "Shared list: Groceries, open the list" }).click();
     await wall.getByRole("heading", { name: "Groceries" }).waitFor();
     await listItemField(wall).fill("Oat milk, 2 litres");
     await display.setOffline(true);
@@ -762,6 +798,12 @@ const entries: Entry[] = [
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
+      // The lists widgets are their title and "Unavailable while disconnected", and nothing of a list is kept (#174).
+      const left = wall.getByRole("complementary", { name: "Left region" });
+      assert.deepEqual((await left.locator(".widget").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
+        ["Shared list Unavailable while disconnected", "Shared list Unavailable while disconnected"]);
+      const kept = await wall.evaluate(() => Object.values(localStorage).join(" "));
+      for (const shown of ["Groceries", "Milk", "unchecked items", "Check off"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
       return wall;
     } },
   { screen: "disconnected calendar page with an event's details open", sizes: { ".events summary": 16 }, async arrive({ wall }) {

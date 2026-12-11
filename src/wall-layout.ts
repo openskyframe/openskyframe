@@ -218,6 +218,11 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
         const declaredOption = type.options.find(({ name: optionName }) => optionName === option);
         if (!declaredOption) {
           problems.push({ region, sentence: `The ${title} widget in the ${label} has no option named “${option}”.` });
+        } else if (!optionValues(declaredOption).includes(value) && declaredOption.goneLabel !== undefined) {
+          problems.push({
+            region, sentence: `The ${title} widget in the ${label} shows a ${declaredOption.label.toLowerCase()} that no longer exists: `
+              + `choose another ${declaredOption.label.toLowerCase()} for it, or remove it.`,
+          });
         } else if (!optionValues(declaredOption).includes(value)) {
           problems.push({ region, sentence: `The ${title} widget in the ${label} cannot have “${value}” for ${declaredOption.label}: choose ${listed(optionValues(declaredOption))}.` });
         }
@@ -262,7 +267,8 @@ export function widgetTitle(type: WidgetType, options: Readonly<Record<string, s
   if (type.repeatableBy === undefined) return type.title;
   const option = type.options.find(({ name }) => name === type.repeatableBy);
   const value = options[type.repeatableBy] ?? "";
-  return `${type.title}: ${option?.values?.().find((choice) => choice.value === value)?.label ?? value}`;
+  const label = option?.values?.().find((choice) => choice.value === value)?.label ?? option?.goneLabel ?? value;
+  return `${type.title}: ${label}`;
 }
 
 /** What every widget on a page is rendered with: what the page was rendered with. */
@@ -337,7 +343,8 @@ export function wallRegions(
     const widgets = placed.filter((each) => each.region === region).map(({ orientation, index, placement, type, units }) => {
       if (!type || units === undefined) return "";
       const options = optionsWithDefaults(type, placement.options);
-      const title = escapeHtml(widgetTitle(type, options));
+      // Disconnected, a widget that keeps no content is titled by its type alone: its title may name what it shows.
+      const title = escapeHtml(disconnected && !type.keptWhileDisconnected ? type.title : widgetTitle(type, options));
       let rendering: WidgetRendering;
       if (disconnected && !type.keptWhileDisconnected) {
         // Its content is not kept: nothing of it is rendered, and its title says why it is missing.
@@ -356,7 +363,8 @@ export function wallRegions(
       const label = `widget-${region}-${index + 1}`;
       const titleText = rendering.heading
         ? `<a href="${escapeHtml(rendering.heading.href)}" aria-label="${escapeHtml(rendering.heading.name)}">${title}</a>` : title;
-      const kept = type.keptWhileDisconnected ? ` ${wallHooks.widgetKept}` : "";
+      // A widget that keeps no content says what of its title the disconnected calendar keeps: its type's title.
+      const kept = type.keptWhileDisconnected ? ` ${wallHooks.widgetKept}` : ` ${wallHooks.widgetTitle}="${escapeHtml(type.title)}"`;
       const section = `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}"${kept} ${wallHooks.widgetUnits}="${units}" `
         + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${label}"><p class="widget-title" id="${label}">${titleText}</p>${rendering.content}</section>`;
       return disconnected ? withoutLinksOrForms(section) : section;

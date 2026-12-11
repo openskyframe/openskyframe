@@ -77,9 +77,14 @@ export type PostedDraft =
 /**
  * Reads the draft the editor's form posted. A draft that names a region, a region size, a widget size, a type, an
  * option or an option value the layout does not know, or a field the form does not have, is refused whole. A type
- * that is not registered is known when the stored layout holds it (`keptTypes`): it is kept, and can be removed.
+ * that is not registered, and an option value its component's data no longer has (a list that was deleted), are known
+ * when the stored layout holds them: each is kept, and its widget can be changed, moved or removed.
  */
-export function readPostedDraft(form: URLSearchParams, registry: readonly WidgetType[], keptTypes: ReadonlySet<string>): PostedDraft {
+export function readPostedDraft(form: URLSearchParams, registry: readonly WidgetType[], stored: LayoutArrangement): PostedDraft {
+  const storedPlacements = regionNames.flatMap((region) => stored.regions[region].placements);
+  const keptTypes = new Set(storedPlacements.map(({ type }) => type));
+  const keptValue = (type: string, option: string, value: string) =>
+    storedPlacements.some((placement) => placement.type === type && placement.options[option] === value);
   const refused = (sentence: string) => ({ status: "refused", sentence }) as const;
   const fields = new Map<string, string>();
   for (const [name, value] of form) {
@@ -129,7 +134,7 @@ export function readPostedDraft(form: URLSearchParams, registry: readonly Widget
         const name = field.slice("option.".length);
         const declared = type?.options.find((each) => each.name === name);
         if (type && !declared) return refused(`The ${type.title} widget has no option named “${name}”.`);
-        if (type && declared && !optionValues(declared).includes(value)) {
+        if (type && declared && !optionValues(declared).includes(value) && !keptValue(type.type, name, value)) {
           return refused(`The ${type.title} widget cannot have “${value}” for ${declared.label}.`);
         }
         options[name] = value;
@@ -315,15 +320,20 @@ function select(name: string, label: string, values: readonly { value: string; l
 
 const unitsText = (units: number) => `${units} ${units === 1 ? "unit" : "units"}`;
 
-/** A choice that also holds the value given, so that the field posts it as it is when it is not among the choices. */
-function holding(choices: readonly { value: string; label: string }[], value: string) {
-  return choices.some((choice) => choice.value === value) ? choices : [{ value, label: `${capitalised(value)}, not offered here` }, ...choices];
+/**
+ * A choice that also holds the value given, so that the field posts it as it is when it is not among the choices,
+ * labelled as its option calls a value its component no longer has, when it does.
+ */
+function holding(choices: readonly { value: string; label: string }[], value: string, goneLabel?: string) {
+  return choices.some((choice) => choice.value === value) ? choices
+    : [{ value, label: goneLabel ?? `${capitalised(value)}, not offered here` }, ...choices];
 }
 
 /**
  * A widget's size and options as fields of the form, with the button that applies them: the size chosen from the
  * sizes its type declares for the region's orientation, and each option from its values. The option that tells a
- * repeatable type's widgets apart names the widget, and travels as it is.
+ * repeatable type's widgets apart (which list) is chosen as the others are, from every value it has: a value another
+ * widget of the type shows is a problem at Save.
  */
 function placementSettings(type: WidgetType, placement: WidgetPlacement, region: RegionName, index: number, where: string) {
   const orientation = orientationOf(region);
@@ -333,12 +343,9 @@ function placementSettings(type: WidgetType, placement: WidgetPlacement, region:
   });
   const values = optionsWithDefaults(type, placement.options);
   const options = type.options.map((option) => {
-    if (option.name === type.repeatableBy) {
-      const stored = placement.options[option.name];
-      return stored === undefined ? "" : hidden(optionField(region, index, option.name), stored);
-    }
     const choices = option.kind === "switch" ? [{ value: "on", label: "On" }, { value: "off", label: "Off" }] : (option.values?.() ?? []);
-    return select(optionField(region, index, option.name), `${option.label} for ${where}`, holding(choices, values[option.name]), values[option.name]);
+    return select(optionField(region, index, option.name), `${option.label} for ${where}`, holding(choices, values[option.name], option.goneLabel),
+      values[option.name]);
   });
   const shown = options.some((option) => option.startsWith("<label>"));
   return select(placementField(region, index, "size"), `Size of ${where}`, holding(sizes, placement.size), placement.size)

@@ -175,6 +175,18 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .widget-title > a:active, .entries-more:active { background: var(--fill-accent-pressed); }
 /* Reaching to the widget's edge, they draw their focus outline inside themselves, where the widget does not cut it off. */
 .widget-title > a:focus-visible, .entries-more:focus-visible { outline-offset: -3px; }
+/* The lists widget (lists-widget.ts): how many items are unchecked, then its first unchecked items, each pressed as a
+   whole to check it off, at least the touch size tall with an empty box before its text, then how many more there are. */
+.widget-list-count, .widget-list-more { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.widget-list-items { display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.widget-list-items form { display: block; }
+.widget .widget-check { justify-content: flex-start; gap: var(--space-12); width: 100%; min-height: var(--touch); padding: 0 var(--space-8);
+  border: 0; border-radius: var(--radius-compact); background: none; color: inherit; font-size: var(--type-event); text-align: left; }
+.widget .widget-check:hover { background: var(--fill-accent); }
+.widget .widget-check:active { background: var(--fill-accent-pressed); }
+.widget .widget-check:focus-visible { outline-offset: -3px; }
+.widget-check-box { flex: none; width: var(--space-24); height: var(--space-24); border: 2px solid var(--color-accent); border-radius: var(--radius-compact); }
+.widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
@@ -524,7 +536,7 @@ ${schematicRules()}
   .lists p${mutationStatus}, td:has(> .day-number[aria-current]) { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
-  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a { border: 1px solid; }
+  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

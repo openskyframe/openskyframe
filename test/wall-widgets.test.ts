@@ -1,11 +1,13 @@
 // The conformance check of the widget contract: every registered widget type, in every orientation and size it
 // declares, in every state its examples bring out and in the frame's error state, rendered on the calendar page. A
-// component's widget passes through it by being registered (`registeredWidgetTypes`, src/wall-widgets.ts).
+// component's widget passes through it by being registered (`registeredWidgetTypes`, src/wall-widgets.ts), or, when
+// it reads its component's data, by an instance here that reads data of its own.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { monthPage, monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
+import { listsWidget, type ListsWidgetSource } from "../src/lists-widget.ts";
 import { registeredWidgetTypes, widgetSizes, type Orientation, type WidgetExample, type WidgetSize, type WidgetType } from "../src/wall-widgets.ts";
 
 const timezone = "America/Chicago";
@@ -44,7 +46,28 @@ function accessibleNames(markup: string) {
   return { landmarks, controls };
 }
 
-for (const type of registeredWidgetTypes) {
+/** The lists widget, reading lists of its own: one with more unchecked items than any size shows, one with none, one with every item checked. */
+const listsFixture: ListsWidgetSource = (() => {
+  const items = (texts: string[], checkedAt?: number) => texts.map((text, index) => ({ id: `item-${text}-${index}`, text, ...(checkedAt ? { checkedAt } : {}) }));
+  const lists = [
+    { id: "groceries", name: "Groceries", revision: "1", unchecked: items(["Milk", "Bread", "Eggs", "Apples", "Rice", "Tea", "Oats", "Pears", "Jam"]), checked: [] },
+    { id: "packing", name: "Packing", revision: "1", unchecked: [], checked: [] },
+    { id: "done", name: "Done", revision: "1", unchecked: [], checked: items(["Milk"], now) },
+  ];
+  return {
+    lists: () => lists.map(({ id, name, unchecked }) => ({ id, name, uncheckedCount: unchecked.length })),
+    find: (id) => lists.find((list) => list.id === id),
+  };
+})();
+
+const conformed = [...registeredWidgetTypes, listsWidget(listsFixture, [
+  { state: "ready", options: { list: "groceries" } },
+  { state: "empty", options: { list: "packing" } },
+  { state: "empty", options: { list: "done" } },
+  { state: "empty", options: { list: "deleted" } },
+])];
+
+for (const type of conformed) {
   test(`the ${type.title} widget has its title, visible text and accessible names unique on the page, in every orientation, size and state`, () => {
     let checked = 0;
     for (const orientation of ["column", "row"] as const) {

@@ -145,6 +145,19 @@ export async function wallRenderings() {
     assert.equal((await post("/wall/lists/items/check", { list: groceries, item: eggs }, wall)).status, 303);
     await page("lists-index", send("/wall/lists", wall));
     await page("list-page", send(`/wall/lists/view?list=${groceries}`, wall));
+    // The lists widget, stored directly under a fixed revision: in the left region, one for Groceries, one for Packing,
+    // which has no items, and one for a list that was deleted; and the snapshot reply, which holds nothing of them
+    // but their title. Then the household has stored no layout again, as before.
+    layoutTable(`
+      INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 0, 'lists-widget');
+      INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medium'), ('right', 0, 'medium'), ('bottom', 0, 'medium'), ('left', 1, 'medium');
+      INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES
+        ('left', 0, 'lists', 'medium', '{"list":"${groceries}"}'),
+        ('left', 1, 'lists', 'small', '{"list":"1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b"}'),
+        ('left', 2, 'lists', 'small', '{"list":"${noEvent}"}');`);
+    await page("month-view-with-lists-widgets", send("/wall/calendar?month=2027-06", wall));
+    await reply("lists-widgets", "month=2027-06");
+    layoutTable("DELETE FROM wall_widget_placement; DELETE FROM wall_layout_region; DELETE FROM wall_layout");
     // The forms that rename a list and edit an item, then each after a save from a page that held an older revision.
     const milk = "3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d";
     await page("rename-list-form", send(`/wall/lists/rename?list=${groceries}`, wall));

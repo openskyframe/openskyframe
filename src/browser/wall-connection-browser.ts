@@ -22,6 +22,7 @@ export type PageElement = {
   attributes: Iterable<{ name: string; value: string }>;
   childNodes: Iterable<unknown>;
   hasAttribute(name: string): boolean;
+  getAttribute(name: string): string | null;
   append(...nodes: unknown[]): void;
   before(...nodes: unknown[]): void;
   after(...nodes: unknown[]): void;
