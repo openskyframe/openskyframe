@@ -74,7 +74,14 @@ test("each refusal is reported with its region and the sentence that says what i
   rows.push(["a repeatable type placed twice for one value", draft({
     right: on("medium", [{ type: "lists", size: "small", options: {} }, { type: "lists", size: "small", options: { list: "groceries" } }]),
   }), [
-    { region: "right", sentence: "The List widget for “groceries” is placed more than once, the second time in the right region: a layout holds one for each. Remove one of them." },
+    { region: "right", sentence: "The List widget for “Groceries” is placed more than once, the second time in the right region: a layout holds one for each. Remove one of them." },
+  ]]);
+  rows.push(["a repeatable type placed twice for one value it does not have", draft({
+    right: on("medium", [{ type: "lists", size: "small", options: { list: "packing" } }, { type: "lists", size: "small", options: { list: "packing" } }]),
+  }), [
+    { region: "right", sentence: "The List widget in the right region cannot have “packing” for Which list: choose groceries or hardware." },
+    { region: "right", sentence: "The List widget in the right region cannot have “packing” for Which list: choose groceries or hardware." },
+    { region: "right", sentence: "The List widget for “Which list” is placed more than once, the second time in the right region: a layout holds one for each. Remove one of them." },
   ]]);
   rows.push(["an unknown region", { regions: { ...draft({}).regions, middle: on("medium") } }, [
     { region: "middle", sentence: "There is no region named “middle”: the regions are top, right, bottom and left." },

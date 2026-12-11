@@ -182,6 +182,17 @@ const listed = (values: readonly string[]) => values.length < 2 ? values.join(""
   : `${values.slice(0, -1).join(", ")} or ${values[values.length - 1]}`;
 
 /**
+ * What the household calls the value that tells a repeatable type's widgets apart, such as the name of the list a
+ * lists widget shows, never the value stored: the label its option gives that value, and for a value it no longer
+ * has, the option's word for one that is gone, or else the option's own label.
+ */
+function repeatedLabel(type: WidgetType, value: string) {
+  const option = type.options.find(({ name }) => name === type.repeatableBy);
+  const known = option?.values?.().find((each) => each.value === value);
+  return known?.label ?? option?.goneLabel ?? option?.label ?? type.title;
+}
+
+/**
  * Every reason the layout given does not fit the reference frame with the widget types registered, each naming its
  * region, in the order of the layout's regions and placements. A layout that fits has none. A placement whose type is
  * not registered is no problem: it is kept, and counts once its type is registered again.
@@ -235,7 +246,7 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
         problems.push({
           region, sentence: type.repeatableBy === undefined
             ? `The ${title} widget is placed more than once, the second time in the ${label}: a layout holds one. Remove one of them.`
-            : `The ${title} widget for “${distinctBy}” is placed more than once, the second time in the ${label}: a layout holds one for each. Remove one of them.`,
+            : `The ${title} widget for “${repeatedLabel(type, distinctBy)}” is placed more than once, the second time in the ${label}: a layout holds one for each. Remove one of them.`,
         });
       }
     }
