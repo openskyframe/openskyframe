@@ -75,6 +75,10 @@ async function household(t: TestContext, options: Partial<Options> = {}) {
     setVisibility(visibility: string) {
       return post("/admin/calendar", { visibility }, admin);
     },
+    /** The layout as it is stored, read through a connection of its own while the server runs, as another reader of the household database would. */
+    layoutNow() {
+      return withDatabase(directory, (database) => prepareWallLayout(database).read());
+    },
     /** The layout as it is stored, read while the server is stopped. */
     storedLayout() {
       app.close();
@@ -563,4 +567,193 @@ test("with every region off the snapshot reply's perimeterHtml is empty", async 
   home.storeRegions({ right: { on: false, size: "medium", placements: [] } });
 
   assert.equal((await home.snapshot()).perimeterHtml, "");
+});
+
+/** The calendar-only switch of a page's navigation bar: where its form posts, what it posts, and what its button says. */
+function calendarOnlySwitchOf(page: string) {
+  const form = navigationBarOf(page).markup.match(/<form method="post" action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/);
+  assert.ok(form, "Expected the calendar-only switch in the navigation bar");
+  const [, action, content] = form;
+  return {
+    action,
+    fields: Array.from(content.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, name, value]) => [name, value.replaceAll("&amp;", "&")] as [string, string]),
+    button: content.match(/<button type="submit"[^>]*>([^<]*)<\/button>/)?.[1],
+  };
+}
+
+/** Presses the calendar-only switch of the page given, as a browser sends its form, with the fields changed as given. */
+function pressCalendarOnlySwitch(home: Awaited<ReturnType<typeof household>>, page: string, changes: Record<string, string> = {}, cookie = home.wall) {
+  const { action, fields } = calendarOnlySwitchOf(page);
+  return home.post(action, fields.map(([name, value]): [string, string] => [name, changes[name] ?? value]), cookie);
+}
+
+test("pressing Hide widgets at a paired wall display turns calendar-only mode on, and the answer leads back to the calendar address it was pressed on, which has no region and a button named Show widgets", async (t) => {
+  const home = await household(t);
+  const page = await home.calendar("/wall/calendar?month=2027-07");
+  assert.equal(calendarOnlySwitchOf(page).button, "Hide widgets");
+
+  const response = await pressCalendarOnlySwitch(home, page);
+
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("location"), "/wall/calendar?month=2027-07");
+  const calendarOnly = await home.calendar("/wall/calendar?month=2027-07");
+  assert.deepEqual(regionsOf(calendarOnly), []);
+  assert.equal(calendarOnlySwitchOf(calendarOnly).button, "Show widgets");
+  assert.match(calendarOnly, /<h1[^>]*>July 2027<\/h1>/);
+  assert.equal(home.layoutNow().calendarOnly, true);
+});
+
+test("pressing Show widgets brings back the regions and widgets exactly as they were, and the stored arrangement is unchanged throughout", async (t) => {
+  const home = await household(t, { now: noon });
+  await home.moveNavigationBar("top");
+  home.storeRegions({ left: { on: true, size: "wide", placements: [{ type: "clock", size: "medium", options: { tapReturnsToToday: "off" } }] } });
+  const before = home.layoutNow();
+  const shown = await home.calendar();
+
+  assert.equal((await pressCalendarOnlySwitch(home, shown)).status, 303);
+  const hidden = await home.calendar();
+  const { calendarOnly: on, revision: onRevision, ...whileOn } = home.layoutNow();
+  assert.equal(on, true);
+  assert.equal((await pressCalendarOnlySwitch(home, hidden)).status, 303);
+  const shownAgain = await home.calendar();
+  const { calendarOnly: off, revision: offRevision, ...after } = home.layoutNow();
+
+  assert.equal(off, false);
+  assert.deepEqual(regionsOf(shownAgain), regionsOf(shown));
+  assert.deepEqual(markupOf(shownAgain).match(/<aside[\s\S]*?<\/aside>/g), markupOf(shown).match(/<aside[\s\S]*?<\/aside>/g));
+  const { calendarOnly: _before, revision: _revision, ...arrangement } = before;
+  assert.deepEqual(whileOn, arrangement);
+  assert.deepEqual(after, arrangement);
+  assert.ok(new Set([before.revision, onRevision, offRevision]).size === 3, "Expected a new revision for each switch");
+});
+
+test("a return address that is not an address of the wall calendar is not followed: the answer goes to the calendar's default address", async (t) => {
+  const home = await household(t);
+  const page = await home.calendar();
+  const field = calendarOnlySwitchOf(page).fields.find(([, value]) => value.startsWith("/wall/calendar"))?.[0];
+  assert.ok(field, "Expected the switch to name the calendar address it is on");
+
+  for (const elsewhere of ["https://elsewhere.example/wall/calendar?month=2027-06", "//elsewhere.example/wall/calendar", "/admin",
+    "/wall/events/new?month=2027-06", "/wall/calendar/../../admin", "/wall/calendar#top", "wall/calendar", ""]) {
+    const response = await pressCalendarOnlySwitch(home, await home.calendar(), { [field]: elsewhere });
+    assert.equal(response.status, 303, elsewhere);
+    assert.equal(response.headers.get("location"), "/wall/calendar", elsewhere);
+  }
+});
+
+test("the switch from a wall display that is not paired, or whose pairing was revoked, is refused and changes nothing", async (t) => {
+  const home = await household(t);
+  const page = await home.calendar();
+  const unpaired = cookieOf(await home.post("/wall/connect", { serverUrl: origin + "/" }));
+
+  for (const cookie of ["", unpaired]) assert.equal((await pressCalendarOnlySwitch(home, page, {}, cookie)).status, 403);
+  assert.equal((await home.post("/admin/displays/revoke", { displayId: "1" }, home.admin)).status, 303);
+  assert.equal((await pressCalendarOnlySwitch(home, page)).status, 403);
+
+  const { calendarOnly, revision } = home.layoutNow();
+  assert.equal(calendarOnly, false);
+  assert.equal(revision, "default");
+});
+
+test("the switch needs no wall PIN and no administrator session at the wall display, and in administration it needs a session", async (t) => {
+  const home = await household(t);
+  const shown = await home.calendar();
+  // Only the wall display's own cookie goes with the post: no session, no PIN.
+  assert.equal((await pressCalendarOnlySwitch(home, shown)).status, 303);
+  assert.equal(home.layoutNow().calendarOnly, true);
+
+  const administration = await (await home.send("/admin", home.admin)).text();
+  const form = administration.match(/<form method="post" action="(\/admin\/layout\/calendar-only)"[^>]*>([\s\S]*?)<\/form>/);
+  assert.ok(form, "Expected the calendar-only switch on the household administration page");
+  assert.match(form[2], /<button type="submit"[^>]*>Show widgets<\/button>/);
+  const fields = Array.from(form[2].matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, name, value]) => [name, value] as [string, string]);
+  for (const cookie of ["", home.wall]) assert.equal((await home.post(form[1], fields, cookie)).status, 403);
+  assert.equal(home.layoutNow().calendarOnly, true);
+
+  const switched = await home.post(form[1], fields, home.admin);
+  assert.equal(switched.status, 303);
+  assert.equal(switched.headers.get("location"), "/admin");
+  assert.equal(home.layoutNow().calendarOnly, false);
+  assert.equal(regionsOf(await home.calendar()).length, 1);
+  assert.match(await (await home.send("/admin", home.admin)).text(), /<button type="submit"[^>]*>Hide widgets<\/button>/);
+});
+
+test("a switch that names no state or an unknown one is refused, and one that names the state already stored keeps the revision", async (t) => {
+  const home = await household(t);
+  const page = await home.calendar();
+  const field = calendarOnlySwitchOf(page).fields.find(([, value]) => value === "on")?.[0];
+  assert.ok(field, "Expected the switch to name the state it asks for");
+
+  for (const value of ["", "maybe"]) assert.equal((await pressCalendarOnlySwitch(home, page, { [field]: value })).status, 400, value);
+  assert.equal(home.layoutNow().revision, "default");
+  assert.equal((await pressCalendarOnlySwitch(home, page, { [field]: "off" })).status, 303);
+  assert.equal(home.layoutNow().revision, "default");
+});
+
+test("the revision in the snapshot reply differs before and after each switch, and in calendar-only mode its perimeterHtml is empty", async (t) => {
+  const home = await household(t, { now: noon });
+  const before = await home.snapshot();
+  assert.notEqual(before.perimeterHtml, "");
+
+  await pressCalendarOnlySwitch(home, await home.calendar());
+  const on = await home.snapshot();
+  await pressCalendarOnlySwitch(home, await home.calendar());
+  const off = await home.snapshot();
+
+  assert.notEqual(on.revision, before.revision);
+  assert.notEqual(off.revision, on.revision);
+  assert.equal(on.calendarHtml, before.calendarHtml);
+  assert.equal(on.perimeterHtml, "");
+  assert.equal(off.perimeterHtml, before.perimeterHtml);
+  assert.match(await home.calendar(), new RegExp(`data-calendar-revision="${off.revision}"`));
+});
+
+test("calendar-only mode survives closing and reopening the household's data", async (t) => {
+  const home = await household(t);
+  await pressCalendarOnlySwitch(home, await home.calendar());
+
+  home.restart();
+
+  const page = await home.calendar();
+  assert.deepEqual(regionsOf(page), []);
+  assert.equal(calendarOnlySwitchOf(page).button, "Show widgets");
+});
+
+test("a household database from before calendar-only mode is brought forward at start with it off and its arrangement unchanged", async (t) => {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-10"));
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  const response = await requests(() => app).send("/wall/calendar?month=2027-06", recordedWall);
+
+  assert.equal(response.status, 200);
+  const page = await response.text();
+  assert.equal(navigationBarOf(page).place, "before the calendar");
+  assert.equal(calendarOnlySwitchOf(page).button, "Hide widgets");
+  assert.deepEqual(regionsOf(page).map(({ region, widgets }) => ({ region, types: widgets.map(({ type }) => type) })), [{ region: "left", types: ["clock"] }]);
+  const stored = withDatabase(directory, (database) => prepareWallLayout(database).read());
+  assert.deepEqual(stored, {
+    navigation: "top", calendarOnly: false, revision: "2b7e9c41-8d3f-4a56-9e10-7c4b5a6d8e2f",
+    regions: {
+      top: { on: false, size: "medium", placements: [] },
+      right: { on: false, size: "medium", placements: [] },
+      bottom: { on: false, size: "medium", placements: [] },
+      left: { on: true, size: "wide", placements: [
+        { type: "clock", size: "medium", options: { tapReturnsToToday: "off" } }, { type: "chores", size: "small", options: {} },
+      ] },
+    },
+  });
+});
+
+test("a household database at the schema version of calendar-only mode shows the calendar without regions when it was stored on", async (t) => {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-11"));
+  const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
+  t.after(() => app.close());
+
+  const page = await (await requests(() => app).send("/wall/calendar?month=2027-06", recordedWall)).text();
+
+  assert.deepEqual(regionsOf(page), []);
+  assert.equal(calendarOnlySwitchOf(page).button, "Show widgets");
 });

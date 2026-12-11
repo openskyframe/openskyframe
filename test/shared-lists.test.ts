@@ -382,7 +382,7 @@ test("after the store is closed and opened again, the index and a list page are 
 
 test("a database at the schema version before shared lists is brought forward at start and then shows an empty index", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-10"));
+  writeDatabase(directory, recordedDatabase("schema-version-12"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -394,7 +394,7 @@ test("a database at the schema version before shared lists is brought forward at
 
 test("the recorded database at the schema version of shared lists serves its lists, their unchecked counts and their items in order", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-11"));
+  writeDatabase(directory, recordedDatabase("schema-version-13"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
   const send = async (path: string) => (await app.handle(new Request(origin + path, { headers: { Cookie: recordedWall } }))).text();
@@ -411,10 +411,22 @@ test("the month view links to Lists in its navigation bar, and the lists pages a
   const address = await home.listAddress("Groceries");
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
-  assert.equal(bar(await (await home.send("/wall/calendar", home.wall)).text()),
-    '<a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/lists">Lists</a>');
+  assert.match(bar(await (await home.send("/wall/calendar", home.wall)).text()),
+    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists">Lists<\/a><form [^>]*action="\/wall\/calendar-only"/);
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
     assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a>');
+  }
+});
+
+test("while a wall PIN is set, the lists pages offer Edit layout in their navigation bar, and never the calendar-only switch", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+  assert.equal((await home.post("/admin/wall-pin", { pin: "2468" }, home.admin)).status, 303);
+
+  for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
+    assert.equal(bar(page),
+      '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/layout">Edit layout</a>');
   }
 });
 

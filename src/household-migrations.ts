@@ -334,7 +334,30 @@ function wallLayoutRegions(database: DatabaseSync) {
 }
 
 /**
- * Schema version 11: the household's shared lists. Each list holds the identity it was created with, its name and the
+ * Schema version 11: calendar-only mode, held on the layout's record. A household from before has it off, and keeps
+ * its arrangement as it was.
+ */
+function wallLayoutCalendarOnly(database: DatabaseSync) {
+  database.exec("ALTER TABLE wall_layout ADD COLUMN calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))");
+}
+
+/**
+ * Schema version 12: the wall PIN, one record beside the household record, held as a slow hash with its salt, as the
+ * administrator password is. A household from before has none, so the layout cannot be changed at a wall display
+ * until the administrator sets one.
+ */
+function wallPin(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 13: the household's shared lists. Each list holds the identity it was created with, its name and the
  * one revision that every change to it or to any of its items replaces. Each item belongs to one list, which takes
  * its items with it when it is deleted, and holds its identity, its text, its place in the list's manual order and,
  * when it is checked, the time it was checked. A household from before has no lists.
@@ -373,7 +396,9 @@ export const householdMigrations: readonly Migration[] = [
   { number: 8, name: "integration secrets", change: integrationSecrets },
   { number: 9, name: "wall layout", change: wallLayout },
   { number: 10, name: "wall layout regions", change: wallLayoutRegions },
-  { number: 11, name: "shared lists", change: sharedLists },
+  { number: 11, name: "calendar-only mode", change: wallLayoutCalendarOnly },
+  { number: 12, name: "wall PIN", change: wallPin },
+  { number: 13, name: "shared lists", change: sharedLists },
 ];
 
 /**

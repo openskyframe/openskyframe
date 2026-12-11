@@ -82,6 +82,10 @@ The last authorized view of the calendar available on a **Wall display** that ha
 The **Household**'s arrangement of the **Wall display**: its regions, their widgets, the **Navigation bar**'s position and calendar-only mode. Every paired **Wall display** shows the one layout, and a **Household** that has stored none is shown the default.
 _Avoid_: Dashboard, theme (the design system's), view, which is what the calendar shows
 
+**Calendar-only mode**
+The state of the **Layout** in which every **Region** is hidden on every **Wall display** and the arrangement is kept, so that turning it off shows the regions again as they were. Anyone at a paired **Wall display** turns it on or off from the **Navigation bar**, which stays; an **Administrator** can too, from household administration.
+_Avoid_: Full screen, focus mode, presentation mode
+
 **Navigation bar**
 The one bar, at the top or the bottom of a main screen of the **Wall display**, that leads to the calendar and the other turned-on parts of OpenSkyframe. It holds no way into administration.
 _Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
@@ -113,6 +117,9 @@ _Avoid_: Task, which belongs to chores; entry, which belongs to meals
 **Manual order**
 The order the **Household** has given the items of a **Shared list**, which checking an item leaves untouched.
 _Avoid_: Sort order, priority
+**Wall PIN**
+The optional number of 4 to 8 digits an **Administrator** sets in household administration that lets a person at a paired **Wall display** save a change to the **Layout** there. It authorizes that one save and opens nothing else; while none is set, the **Layout** is changed only in household administration.
+_Avoid_: Passcode, password (which is the **Administrator**'s), lock (nothing is locked: one save is authorized)
 
 **Pending calendar edit**
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.

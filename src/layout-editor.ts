@@ -7,12 +7,15 @@
 import { adminPage, errorMessage, escapeHtml } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { cannotBePlacedSentence, dropAction } from "./browser/layout-drag.ts";
+import { wallCalendarPath, wallLayoutEditorPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { calendarOnlySwitch } from "./navigation-bar.ts";
 import {
   defaultLayout, endRegionSizes, isNavigationPosition, layoutPresets, layoutProblems, navigationPositions, orientationOf, regionCapacity, regionNames, regionUnitsUsed,
   sideRegionSizes, wallLayoutPaths, widgetTitle,
   type LayoutArrangement, type LayoutPreset, type LayoutProblem, type NavigationPosition, type RegionLayout, type RegionName, type RegionSize, type WidgetPlacement,
 } from "./wall-layout.ts";
+import { wallPinEditorField } from "./wall-pin.ts";
 import { optionsWithDefaults, optionValues, widgetSizes, widgetUnits, type Orientation, type WidgetSize, type WidgetType } from "./wall-widgets.ts";
 
 /**
@@ -413,19 +416,35 @@ function problemList(problems: readonly LayoutProblem[]) {
 }
 
 /**
+ * The editor as a wall display is given it, which has a wall PIN set: the household's current month (YYYY-MM), which
+ * its script leaves for when the connection is lost, whether the draft differs from the stored layout, and whether
+ * the wall PIN of the Save that led to it was refused.
+ */
+export interface WallDoor {
+  month: string;
+  draftChanged: boolean;
+  pinRefused?: boolean;
+}
+
+/**
  * The layout editor's page, showing the draft given, held at the revision given, with every problem it has as Save
- * would find it, and a notice or an error when there is one.
+ * would find it, and a notice or an error when there is one. In administration, or at a wall display (`wall`): there
+ * it posts to the wall's address, Save carries the wall PIN, Cancel returns to the calendar, and the wall display's
+ * script keeps it current with the server.
  */
 export function layoutEditorPage(
-  layout: LayoutArrangement, revision: string, registry: readonly WidgetType[], { notice, error }: { notice?: EditorNotice; error?: string } = {},
+  layout: LayoutArrangement, revision: string, registry: readonly WidgetType[],
+  { notice, error, wall }: { notice?: EditorNotice; error?: string; wall?: WallDoor } = {},
 ) {
+  const wallForm = wall
+    ? ` ${wallHooks.wallLayoutEditor}="${escapeHtml(wall.month)}" ${wallHooks.layoutDraftChanged}="${wall.draftChanged}"` : "";
   return adminPage("Wall layout", `
-    <p>Every paired wall display shows this layout. A change is a draft until it is saved.</p>
+    <p>Every paired wall display shows this layout. A change is a draft until it is saved${wall ? " with the wall PIN" : ""}.</p>
     ${notice ? notices[notice] : ""}
     ${errorMessage(error)}
     ${problemList(layoutProblems(layout, registry))}
     ${schematic(layout, registry)}
-    <form method="post" action="${wallLayoutPaths.editor}" class="layout-editor">
+    <form method="post" action="${wall ? wallLayoutEditorPath : wallLayoutPaths.editor}" class="layout-editor"${wallForm}>
       ${hidden(layoutEditorFields.revision, revision)}
       <fieldset class="layout-navigation">
         <legend>Navigation bar</legend>
@@ -437,25 +456,38 @@ export function layoutEditorPage(
         <p class="help">A preset replaces the regions and widgets of the draft, and leaves the navigation bar where it is. Restore default also puts the navigation bar at the bottom.</p>
         ${layoutPresets.map((preset) => button({ kind: "preset", preset }, preset.label, `Apply the ${preset.label} preset`)).join("")}
         ${button({ kind: "restore-default" }, "Restore default", "Restore the default layout")}
-      </fieldset>${regionNames.map((region) => regionFieldset(layout, region, registry)).join("")}
+      </fieldset>${regionNames.map((region) => regionFieldset(layout, region, registry)).join("")}${wall ? `
+      <p class="layout-connection" role="status" ${wallHooks.layoutEditorStatus} hidden></p>
+      ${wallPinEditorField(wall.pinRefused ?? false)}` : ""}
       <p class="layout-actions">
-        ${button({ kind: "save" }, "Save wall layout", "Save wall layout")}
-        <a class="cancel" href="/admin">Cancel</a>
+        ${wall ? button({ kind: "save" }, "Save wall layout", "Save wall layout").replace(">", ` ${wallHooks.layoutSave}>`)
+          : button({ kind: "save" }, "Save wall layout", "Save wall layout")}
+        <a class="cancel" href="${wall ? wallCalendarPath : "/admin"}">Cancel</a>
       </p>
-    </form>`, wallLayoutPaths.editorScript);
+    </form>`, wall ? [wallScriptPath, wallLayoutPaths.editorScript] : wallLayoutPaths.editorScript);
 }
 
-/** The answer to a draft that names something the layout does not know: nothing is shown of it, and nothing is stored. */
-export function refusedDraftPage(sentence: string) {
+/**
+ * The answer to a draft that names something the layout does not know: nothing is shown of it, and nothing is stored.
+ * It leads back to the editor it was posted from, in administration or at the wall display.
+ */
+export function refusedDraftPage(sentence: string, editor: string = wallLayoutPaths.editor) {
   return adminPage("Wall layout not changed", `
     ${errorMessage(sentence)}
-    <p class="actions"><a href="${wallLayoutPaths.editor}">Open the layout editor again</a></p>`);
+    <p class="actions"><a href="${editor}">Open the layout editor again</a></p>`);
 }
 
-/** The wall layout's section of the household administration page: the way into the layout editor. */
-export function wallLayoutSection() {
+/**
+ * The wall layout's section of the household administration page: calendar-only mode, as it is, with its switch, and
+ * the way into the layout editor.
+ */
+export function wallLayoutSection(calendarOnly: boolean) {
   return `
     <h2>Wall layout</h2>
     <p>Every paired wall display shows the household's one layout: the regions around the calendar, their widgets and the navigation bar.</p>
+    <p>${calendarOnly
+      ? "Calendar-only mode is on: every wall display shows the calendar without its regions, and the layout keeps them for when it is turned off."
+      : "Calendar-only mode is off: every wall display shows its regions around the calendar."}</p>
+    ${calendarOnlySwitch(wallLayoutPaths.calendarOnly, calendarOnly)}
     <p><a href="${wallLayoutPaths.editor}">Edit the wall layout</a></p>`;
 }

@@ -64,6 +64,28 @@ test("at 1920 by 1080 with all four regions on at their largest, no two of the n
   }
 });
 
+test("at 1920 by 1080 in calendar-only mode, switched on from the navigation bar, the calendar is wider than with the default layout and does not intersect the navigation bar", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar?month=2027-06");
+  await wall.locator("[data-paired-calendar]").waitFor();
+  const withRegions = await wall.locator("main").boundingBox();
+  assert.ok(withRegions, "Expected the calendar to be laid out");
+  assert.equal(await wall.getByRole("complementary", { name: "Right region" }).isVisible(), true);
+
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("button", { name: "Hide widgets" }).click();
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("button", { name: "Show widgets" }).waitFor();
+
+  assert.equal(new URL(wall.url()).search, "?month=2027-06");
+  assert.equal(await wall.getByRole("complementary").count(), 0);
+  const laidOut = await boxes(wall);
+  assert.deepEqual(laidOut.map(({ name }) => name), ["navigation bar", "calendar"]);
+  const [bar, calendar] = laidOut.map(({ box }) => box);
+  assert.ok(calendar.width > withRegions.width, `Expected the calendar wider than ${withRegions.width}px, it is ${calendar.width}px`);
+  assert.equal(intersect(bar, calendar), false, `The navigation bar ${JSON.stringify(bar)} meets the calendar ${JSON.stringify(calendar)}`);
+});
+
 test("at a viewport of 1280 by 720 no region is displayed, and the calendar and the navigation bar are", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(paired);

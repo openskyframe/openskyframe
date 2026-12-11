@@ -194,11 +194,12 @@ test("each page shown to a wall display without access carries the hook that cle
   assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
 });
 
-test("a wall page's only scripts are the wall script, inline on the month view and the lists pages and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address", async () => {
+test("a wall page's only scripts are the wall script, inline on the month view and the lists pages and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
   const layoutEditorScriptAtItsAddress = ['<script src="/layout-editor.js" defer>'];
+  const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
 
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
@@ -226,6 +227,8 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "lists-index": ["<script>"],
     "lists-index-empty": ["<script>"],
     "month-view": ["<script>"],
+    "month-view-calendar-only": ["<script>"],
+    "month-view-with-wall-pin": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
     "occurrence-cancellation": wallScriptAtItsAddress,
@@ -250,6 +253,10 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "series-review": wallScriptAtItsAddress,
     "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-review-after-wrong-password": wallScriptAtItsAddress,
+    "wall-layout-editor": bothAtTheirAddresses,
+    "wall-layout-editor-after-wrong-pin": bothAtTheirAddresses,
+    "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,
+    "wall-layout-editor-without-wall-pin": wallScriptAtItsAddress,
   });
 });
 

@@ -3,8 +3,8 @@
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type { ListsContent } from "./lists-reply.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, MonthView, WallClock, WallNetwork,
-  WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, MonthView, WallClock,
+  WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -182,8 +182,8 @@ export function inMemoryNetwork(
 
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
- * "show <title>: <message>" on the disconnected calendar page, and "show form", "put current event", "put page"
- * and "submit natively" on a form.
+ * "show <title>: <message>" on the disconnected calendar page, "show form", "put current event", "put page" and
+ * "submit natively" on a form, and "show editor" on the layout editor.
  */
 export type PageInstruction = string;
 
@@ -201,6 +201,7 @@ export type RenderedView =
   | MonthView
   | EventDetailsView
   | RenderedForm
+  | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
   | Pick<DisconnectedView, "kind" | "month">
   | WithoutAccessView;
 
@@ -292,6 +293,16 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     };
   }
 
+  /**
+   * The layout editor of a page whose view is one: what it was last told to show. Its form is the browser's to send,
+   * as `form` is for a form the browser sends: a test types into `form.fields`, and the module never reads them.
+   */
+  const editor = { shown: undefined as LayoutEditorState | undefined };
+
+  function layoutEditorView(view: Pick<LayoutEditorView, "kind" | "month" | "draftChanged">): LayoutEditorView {
+    return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
+  }
+
   function disconnectedView(view: Pick<DisconnectedView, "kind" | "month">): DisconnectedView {
     return {
       ...view,
@@ -303,6 +314,7 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
   }
 
   const view: WallView | undefined = rendered?.kind === "form" ? formView(rendered)
+    : rendered?.kind === "layout editor" ? layoutEditorView(rendered)
     : rendered?.kind === "disconnected" ? disconnectedView(rendered)
     : rendered;
   const page: WallPage = {
@@ -316,6 +328,7 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
   return {
     ...page,
     form,
+    editor,
     /** The household presses the form's button. A form nobody listens to is sent by the browser. */
     pressSubmit() {
       if (submitListeners.length === 0) form.nativeSubmissions++;

@@ -67,13 +67,13 @@ export function databaseDump(database: DatabaseSync) {
 }
 
 /**
- * What the recording at each schema version from 11 holds beyond the recording before it, brought forward by that
+ * What the recording at each schema version from 13 holds beyond the recording before it, brought forward by that
  * version's migration: the sentences that say so, which open the recording, and the rows that give the migration's
  * tables something to carry forward. A new migration adds its entry here, and the recording command writes it once.
  */
 const versionRecordings: Record<number, { says: string; rows: string }> = {
-  11: {
-    says: "11 (shared lists), with two lists: Groceries, whose items in the manual order are Milk, Eggs, which is checked, and\n"
+  13: {
+    says: "13 (shared lists), with two lists: Groceries, whose items in the manual order are Milk, Eggs, which is checked, and\n"
       + "-- Bread, and Packing, which has no items.",
     rows: `
       INSERT INTO shared_lists (id, name, revision) VALUES
@@ -93,7 +93,7 @@ export function recordedStatements(recording: string) {
 }
 
 /**
- * The recording of a database at a schema version from 11: the recording at the version before, brought forward by
+ * The recording of a database at a schema version from 13: the recording at the version before, brought forward by
  * the migration to this one, with the rows `versionRecordings` gives it.
  */
 export function versionRecording(version: number) {
