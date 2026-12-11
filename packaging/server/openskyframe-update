@@ -1,8 +1,8 @@
 #!/bin/sh
-# The update script of the native server package, run as root with the package of the version to update to. It
-# relays: it asks the update command for the next part of the install step, performs that part with the install
-# step (the package manager and the service manager), reports the result, and asks again, until the command's last
-# line is "finished:" or "stopped:". Every order and every branch, the rollback included, is the update command's.
+# The update script of the native server package, run as root with the package of the version to update to. As every
+# update script does, it asks the update command for the next part of the install step, performs that part with the
+# install step (the package manager and the service manager), reports the result, and asks again, until the command's
+# last line is "finished:" or "stopped:". Every order and every branch, the rollback included, is the update command's.
 #
 # The package of the version installed when the update starts is kept in a root-only cache until the update is
 # completed, so that a rollback can install it again; after an update it holds the installed version's package alone.
