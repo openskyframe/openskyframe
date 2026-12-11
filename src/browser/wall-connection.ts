@@ -12,6 +12,7 @@ import type { ListsContent } from "./lists-reply.ts";
 import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
+import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectMonthView } from "./wall-connection-month.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
@@ -217,6 +218,28 @@ export type FormState = {
   subjectReplacedBy: string;
 };
 
+/**
+ * The layout editor at the wall display, as the server rendered it, and what only it can do. Its draft travels in its
+ * form, which the browser sends: this module never reads a field of it, the wall PIN least of all.
+ */
+export type LayoutEditorView = {
+  kind: "layout editor";
+  /** YYYY-MM: the household's current month, which the editor asks the server about and leaves for. */
+  month: string;
+  /** Whether the draft the editor holds differs from the stored layout, which is when a draft is open on it. */
+  draftChanged: boolean;
+  /** Shows the editor in this state. The draft's fields are never touched. */
+  show(state: LayoutEditorState): void;
+};
+
+/** What the layout editor shows about the connection, all of it decided by this module. */
+export type LayoutEditorState = {
+  /** The status line. Empty shows none. */
+  message: string;
+  /** Whether Save can be pressed. */
+  canSave: boolean;
+};
+
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
@@ -250,7 +273,7 @@ export type DisconnectedScreen = {
 export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
-export type WallView = MonthView | EventDetailsView | FormView | DisconnectedView | WithoutAccessView;
+export type WallView = MonthView | EventDetailsView | FormView | LayoutEditorView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
@@ -297,6 +320,7 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
   if (view.kind === "month") connectMonthView(adapters, snapshots, view);
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
+  else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

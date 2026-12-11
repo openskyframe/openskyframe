@@ -101,6 +101,12 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
+   calendar is shown with and leads nowhere. */
+.navigation-bar form { display: flex; margin: 0; }
+.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); white-space: nowrap; }
+.navigation-bar button:hover { background: var(--fill-accent); }
+.navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* The regions around the centre (wall-layout.ts). With any region in it, the frame is a grid that holds the viewport:
    the navigation bar, the top region, the left region, the centre, the right region, the bottom region and the bottom
    bar each keep to their own area, and the centre scrolls within its own when the calendar is taller than it. */
@@ -525,7 +531,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 .layout-editor > fieldset.layout-drop-region { outline: 2px dashed var(--color-accent); outline-offset: 2px; }
 .layout-widgets li.layout-drop-before { box-shadow: inset 0 4px 0 var(--color-accent); }
 .layout-widgets li.layout-drop-after { box-shadow: inset 0 -4px 0 var(--color-accent); }
-.sheet p[role="status"].layout-drag-status { grid-column: 1 / -1; margin: 0; background: var(--fill-warning); color: var(--color-warning); box-shadow: inset 4px 0 0 var(--color-warning); }
+.sheet p[role="status"]:is(.layout-drag-status, .layout-connection) { grid-column: 1 / -1; margin: 0; background: var(--fill-warning); color: var(--color-warning); box-shadow: inset 4px 0 0 var(--color-warning); }
 .sheet p.layout-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin: var(--space-8) 0 0; }
 .layout-schematic { container-type: inline-size; margin: 0 0 var(--space-24); }
 .layout-schematic figcaption { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }

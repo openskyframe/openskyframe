@@ -98,6 +98,14 @@ export const wallHooks = {
   layoutRegion: "data-layout-region",
   layoutWidget: "data-layout-widget",
   layoutMovesTo: "data-layout-moves-to",
+  // The layout editor at the wall display. Its form: its value is the household's current month (YYYY-MM), which the
+  // editor asks the server about and leaves for when the connection is lost. On it, whether the draft it holds
+  // differs from the stored layout ("true" or "false"). The status line that says saving is paused, and why.
+  wallLayoutEditor: "data-wall-layout-editor",
+  layoutDraftChanged: "data-layout-draft-changed",
+  layoutEditorStatus: "data-layout-editor-status",
+  // Its Save button, which the script disables while saving is paused.
+  layoutSave: "data-layout-save",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
@@ -161,6 +169,10 @@ export const wallFormFields = {
   count: "count",
   // The connect page's server address field, which is offered the address the wall display last used.
   serverUrl: "serverUrl",
+  // The calendar-only switch: the state it asks for, `on` or `off`, and on the wall display the calendar address it
+  // was pressed on, which the answer returns to.
+  calendarOnly: "calendarOnly",
+  returnTo: "returnTo",
   // The layout editor's action: the step of the draft that a button, or a drag that its script posts, asks for (layout-drag.ts).
   layoutAction: "action",
 } as const;

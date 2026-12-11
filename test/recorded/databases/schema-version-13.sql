@@ -1,6 +1,6 @@
 -- A household database at schema version 13: the recorded database at schema version 12, brought forward by migration
--- 13 (chores), with one shared chore, Feed the cat, scheduled every day from June 8, 2027 and caught up to June 10:
--- its occurrence on June 8 was completed at 8:00 AM in America/Chicago, and those on June 9 and June 10 are open. Recorded once, and never recorded again: every later migration is tried on it.
+-- 13 (shared lists), with two lists: Groceries, whose items in the manual order are Milk, Eggs, which is checked, and
+-- Bread, and Packing, which has no items. Recorded once, and never recorded again: every later migration is tried on it.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 13;
 
@@ -165,7 +165,7 @@ CREATE TABLE wall_layout (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
       navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
       revision TEXT NOT NULL
-    ) STRICT;
+    , calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))) STRICT;
 
 CREATE TABLE wall_layout_region (
       region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
@@ -180,6 +180,12 @@ CREATE TABLE wall_widget_placement (
       size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
       options TEXT NOT NULL,
       PRIMARY KEY (region, position)
+    ) STRICT;
+
+CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
     ) STRICT;
 
 CREATE TABLE shared_lists (
@@ -197,30 +203,6 @@ CREATE TABLE shared_list_items (
     ) STRICT;
 
 CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
-
-CREATE TABLE meal_slots (
-      date TEXT NOT NULL,
-      slot TEXT NOT NULL CHECK (slot IN ('breakfast', 'lunch', 'dinner', 'snack')),
-      entry TEXT,
-      revision TEXT NOT NULL,
-      PRIMARY KEY (date, slot)
-    ) STRICT;
-
-CREATE TABLE chore_definitions (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      notes TEXT NOT NULL,
-      first_date TEXT NOT NULL,
-      caught_up_to TEXT,
-      revision TEXT NOT NULL
-    ) STRICT;
-
-CREATE TABLE chore_occurrences (
-      definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
-      due_date TEXT NOT NULL,
-      completed_at INTEGER,
-      PRIMARY KEY (definition_id, due_date)
-    ) STRICT;
 
 INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone) VALUES (1, '63d49878f9996540d79208daac64070b5b7ff9292d129af7eb90be58b009eb5a907c96648dcb7210a3e6525d4108fab3ca7802659564cdcd87d1fe9ab849cf60', '72b3a18c612efd9d1a520cc4c349ba52', 'America/Chicago');
 INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL);
@@ -242,22 +224,16 @@ INSERT INTO household_profiles (id, name, colour, position) VALUES ('3b7e2c90-5d
 INSERT INTO household_profiles (id, name, colour, position) VALUES ('c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71', 'Teen', 'rose', 2);
 INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.client-secret', NULL, 'ln03NSz7JDws3FiXs5dXN7U+15V1l16V83k9ESTfj8n85zyiGuIwA1J/PyvKl4wRm3PQFxi+LS3L/u9te0j/hsDVrGrK4p7fpg==');
 INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.token', '1DJe5ft0PzksURN1IoSiYCBnFTSDZV7pz1otsD5Kn6Xky5eNLEyQN9M6QK1l/lRGpMMPd8Ovoam6MuRup2txEiw=', NULL);
-INSERT INTO wall_layout (singleton, navigation_position, revision) VALUES (1, 'top', '2b7e9c41-8d3f-4a56-9e10-7c4b5a6d8e2f');
+INSERT INTO wall_layout (singleton, navigation_position, revision, calendar_only) VALUES (1, 'top', '9d4c1e7a-2f38-4b65-8a90-3e5f7c1b2d64', 1);
 INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('bottom', 0, 'medium');
 INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('left', 1, 'wide');
 INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('right', 0, 'medium');
 INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medium');
 INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 0, 'clock', 'medium', '{"tapReturnsToToday":"off"}');
 INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 1, 'chores', 'small', '{}');
+INSERT INTO wall_pin (singleton, pin_hash, pin_salt) VALUES (1, '02240f554e1e64305b9778341b7dea09efdd21a267b61590ede158bab011c549896f479179b3802e7ce0cf05f295395f2b3c61e9eb62be3651c3331f00bd7fa6', '5f1e9a3c7b2d4e6f8a0c1b3d5e7f9a2b');
 INSERT INTO shared_lists (id, name, revision) VALUES ('4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Groceries', '8c2d4e6f-1a3b-4c5d-8e7f-9a0b1c2d3e4f');
 INSERT INTO shared_lists (id, name, revision) VALUES ('b5c6d7e8-9f0a-4b1c-8d2e-3f4a5b6c7d8e', 'Packing', 'e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b');
 INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES ('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Milk', 1, NULL);
 INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES ('1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Eggs', 2, 1796000800000);
 INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES ('2c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Bread', 3, NULL);
-INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-06', 'breakfast', 'Pancakes', '3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a');
-INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-10', 'dinner', 'Tacos, rice and salad', '5f6a7b8c-9d0e-4f1a-9b2c-3d4e5f6a7b8c');
-INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-10', 'lunch', NULL, '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e');
-INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision) VALUES ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', 'Feed the cat', 'Half a scoop', '2027-06-08', '2027-06-10', '8f9a0b1c-2d3e-4f4a-9b5c-6d7e8f9a0b1c');
-INSERT INTO chore_occurrences (definition_id, due_date, completed_at) VALUES ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-08', 1812459600000);
-INSERT INTO chore_occurrences (definition_id, due_date, completed_at) VALUES ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-09', NULL);
-INSERT INTO chore_occurrences (definition_id, due_date, completed_at) VALUES ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-10', NULL);

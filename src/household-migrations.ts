@@ -334,7 +334,30 @@ function wallLayoutRegions(database: DatabaseSync) {
 }
 
 /**
- * Schema version 11: the household's shared lists. Each list holds the identity it was created with, its name and the
+ * Schema version 11: calendar-only mode, held on the layout's record. A household from before has it off, and keeps
+ * its arrangement as it was.
+ */
+function wallLayoutCalendarOnly(database: DatabaseSync) {
+  database.exec("ALTER TABLE wall_layout ADD COLUMN calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))");
+}
+
+/**
+ * Schema version 12: the wall PIN, one record beside the household record, held as a slow hash with its salt, as the
+ * administrator password is. A household from before has none, so the layout cannot be changed at a wall display
+ * until the administrator sets one.
+ */
+function wallPin(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 13: the household's shared lists. Each list holds the identity it was created with, its name and the
  * one revision that every change to it or to any of its items replaces. Each item belongs to one list, which takes
  * its items with it when it is deleted, and holds its identity, its text, its place in the list's manual order and,
  * when it is checked, the time it was checked. A household from before has no lists.
@@ -358,7 +381,7 @@ function sharedLists(database: DatabaseSync) {
 }
 
 /**
- * Schema version 12: the household's meal plan. One record for each meal slot that has ever been saved, by its
+ * Schema version 14: the household's meal plan. One record for each meal slot that has ever been saved, by its
  * calendar date and its slot name, holding its meal entry, or nothing once the slot was cleared, and the revision
  * that every stored change to it replaces. A slot without a record is empty at the initial revision, which is how a
  * household from before is shown every slot.
@@ -376,7 +399,7 @@ function mealPlan(database: DatabaseSync) {
 }
 
 /**
- * Schema version 13: chores. Each chore definition holds the identity the server drew for it, its title, its notes,
+ * Schema version 15: chores. Each chore definition holds the identity the server drew for it, its title, its notes,
  * the household date its schedule starts on, the last household date its occurrences were created through, or
  * nothing before the first, and its revision. Every definition so far is a shared chore scheduled every day. Each
  * chore occurrence is one definition on one due date, at most one for each pair, holding the time it was completed,
@@ -402,7 +425,7 @@ function chores(database: DatabaseSync) {
 }
 
 /**
- * Schema version 14: chore schedules. Each chore definition holds its schedule's kind: once on its first date, every
+ * Schema version 16: chore schedules. Each chore definition holds its schedule's kind: once on its first date, every
  * day from it, or every week from it on the weekdays it holds, named and separated by commas as a weekly series'
  * weekdays are, and empty for any other kind. A household from before has only chores scheduled every day.
  */
@@ -414,7 +437,7 @@ function choreSchedules(database: DatabaseSync) {
 }
 
 /**
- * Schema version 15: chore archival. Each chore definition holds the household date it was archived on, from which
+ * Schema version 17: chore archival. Each chore definition holds the household date it was archived on, from which
  * it produces no further occurrence, or nothing while it is current. A household from before has no archived chore.
  */
 function choreArchival(database: DatabaseSync) {
@@ -422,7 +445,7 @@ function choreArchival(database: DatabaseSync) {
 }
 
 /**
- * Schema version 16: skipped chore occurrences. Each chore occurrence holds the instant the administrator skipped it,
+ * Schema version 18: skipped chore occurrences. Each chore occurrence holds the instant the administrator skipped it,
  * or nothing while it is not skipped; a skipped occurrence was open and is never completed as well. A household from
  * before has no skipped occurrence.
  */
@@ -446,12 +469,14 @@ export const householdMigrations: readonly Migration[] = [
   { number: 8, name: "integration secrets", change: integrationSecrets },
   { number: 9, name: "wall layout", change: wallLayout },
   { number: 10, name: "wall layout regions", change: wallLayoutRegions },
-  { number: 11, name: "shared lists", change: sharedLists },
-  { number: 12, name: "meal plan", change: mealPlan },
-  { number: 13, name: "chores", change: chores },
-  { number: 14, name: "chore schedules", change: choreSchedules },
-  { number: 15, name: "chore archival", change: choreArchival },
-  { number: 16, name: "skipped chore occurrences", change: skippedChoreOccurrences },
+  { number: 11, name: "calendar-only mode", change: wallLayoutCalendarOnly },
+  { number: 12, name: "wall PIN", change: wallPin },
+  { number: 13, name: "shared lists", change: sharedLists },
+  { number: 14, name: "meal plan", change: mealPlan },
+  { number: 15, name: "chores", change: chores },
+  { number: 16, name: "chore schedules", change: choreSchedules },
+  { number: 17, name: "chore archival", change: choreArchival },
+  { number: 18, name: "skipped chore occurrences", change: skippedChoreOccurrences },
 ];
 
 /**

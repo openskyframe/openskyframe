@@ -652,10 +652,20 @@ test("the month view links to Chores in its navigation bar, and the chores page 
   const home = await choresHousehold(t);
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
-  assert.equal(bar(await home.page("/wall/calendar")),
-    '<a href="/wall/calendar" aria-current="page">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals">Meals</a>');
+  assert.match(bar(await home.page("/wall/calendar")),
+    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/chores">Chores<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><form [^>]*action="\/wall\/calendar-only"/);
   assert.equal(bar(await home.page()),
     '<a href="/wall/calendar">Calendar</a><a href="/wall/chores" aria-current="page">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals">Meals</a>');
+});
+
+test("while a wall PIN is set, the chores page offers Edit layout in its navigation bar, and never the calendar-only switch", async (t) => {
+  const home = await choresHousehold(t);
+  const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+  assert.equal((await home.post("/admin/wall-pin", { pin: "2468" }, home.admin)).status, 303);
+
+  assert.equal(bar(await home.page()),
+    '<a href="/wall/calendar">Calendar</a><a href="/wall/chores" aria-current="page">Chores</a><a href="/wall/lists">Lists</a>'
+      + '<a href="/wall/meals">Meals</a><a href="/wall/layout">Edit layout</a>');
 });
 
 test("no chore page has a style element or a style attribute, and each is served with the policy of the other pages of its kind", async (t) => {
@@ -1523,7 +1533,7 @@ test("no overdue list or history page has a style element or a style attribute, 
 
 test("a database from before chores is brought forward at start: it has both chore tables and every event it held, and opening it again changes nothing", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-12"));
+  writeDatabase(directory, recordedDatabase("schema-version-14"));
   const events = () => withDatabase(directory, (database) => database.prepare("SELECT * FROM native_calendar_events ORDER BY id").all().map((row) => ({ ...row })));
   const held = events();
   assert.ok(held.length > 0);
@@ -1542,7 +1552,7 @@ test("the recorded database at the schema version of chores serves today's occur
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 11, 17) });
   t.after(() => mock.timers.reset());
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-13"));
+  writeDatabase(directory, recordedDatabase("schema-version-15"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -1558,7 +1568,7 @@ test("a database from before chore schedules is brought forward at start with ev
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
   t.after(() => mock.timers.reset());
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-13"));
+  writeDatabase(directory, recordedDatabase("schema-version-15"));
   const rows = (table: string, columns: string) => withDatabase(directory, (database) =>
     database.prepare(`SELECT ${columns} FROM ${table} ORDER BY 1, 2`).all().map((row) => ({ ...row })));
   const definitionColumns = "id, title, notes, first_date, caught_up_to, revision";
@@ -1579,7 +1589,7 @@ test("the recorded database at the schema version of chore schedules serves each
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 13, 17) });
   t.after(() => mock.timers.reset());
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-14"));
+  writeDatabase(directory, recordedDatabase("schema-version-16"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -1596,7 +1606,7 @@ test("a database from before chore archival is brought forward at start with eve
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
   t.after(() => mock.timers.reset());
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-14"));
+  writeDatabase(directory, recordedDatabase("schema-version-16"));
   const rows = (table: string, columns: string) => withDatabase(directory, (database) =>
     database.prepare(`SELECT ${columns} FROM ${table} ORDER BY 1, 2`).all().map((row) => ({ ...row })));
   const definitionColumns = "id, title, notes, first_date, caught_up_to, revision, schedule, weekdays";
@@ -1615,7 +1625,7 @@ test("the recorded database at the schema version of chore archival serves its a
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 14, 17) });
   t.after(() => mock.timers.reset());
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-15"));
+  writeDatabase(directory, recordedDatabase("schema-version-17"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -1634,7 +1644,7 @@ test("a database from before skipped chore occurrences is brought forward at sta
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
   t.after(() => mock.timers.reset());
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-15"));
+  writeDatabase(directory, recordedDatabase("schema-version-17"));
   const rows = (table: string, columns: string) => withDatabase(directory, (database) =>
     database.prepare(`SELECT ${columns} FROM ${table} ORDER BY 1, 2`).all().map((row) => ({ ...row })));
   const definitionColumns = "id, title, notes, first_date, caught_up_to, revision, schedule, weekdays, archived_on";
@@ -1653,7 +1663,7 @@ test("the recorded database at the schema version of skipped chore occurrences s
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 5, 10, 17) });
   t.after(() => mock.timers.reset());
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-16"));
+  writeDatabase(directory, recordedDatabase("schema-version-18"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
