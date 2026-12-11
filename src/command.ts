@@ -646,13 +646,13 @@ const setUpCertificatesCommand: Command = async (args, { environment = {} }) => 
   if (!locations) return { status: 1, output: settingsForCertificates };
   let setUp;
   try {
-    setUp = setUpCertificates(locations, address, environment, readServerSettings(environment).certificateCommandLine);
+    setUp = setUpCertificates(locations, address, environment, readServerSettings(environment).renewCommandLine);
   } catch (error) {
     return { status: 1, output: error instanceof CertificateSetupRefused ? error.message : `The certificates could not be issued: ${oneLineReason(error)}` };
   }
   const said = setUp.outcome === "unchanged"
     ? `The certificate authority and the server certificate for ${address} exist already. Nothing was changed. `
-      + `To issue a new server certificate, run ${readServerSettings(environment).certificateCommandLine} renew-certificate.`
+      + `To issue a new server certificate, run ${readServerSettings(environment).renewCommandLine}.`
     : setUp.authority === "issued"
       ? `The certificate authority and a server certificate for ${address} were issued.`
       : `A server certificate for ${address} was issued from the certificate authority already there.`;

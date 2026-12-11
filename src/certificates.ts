@@ -208,11 +208,11 @@ export type CertificateSetup =
 /**
  * Issues the certificate authority and a server certificate for an address, where neither is there yet; with the
  * authority already there, the server certificate only. It changes no key or certificate that exists: when the
- * authority and the server certificate for the address are both there, it does nothing and says so. `commandLine` is
- * how the administrator runs the certificate commands, which a refusal names.
+ * authority and the server certificate for the address are both there, it does nothing and says so. `renewCommandLine`
+ * is how the administrator renews the server certificate on the installation, which a refusal names.
  */
 export function setUpCertificates(
-  locations: CertificateLocations, address: string, environment: Record<string, string | undefined>, commandLine: string,
+  locations: CertificateLocations, address: string, environment: Record<string, string | undefined>, renewCommandLine: string,
 ): CertificateSetup {
   return settingUp((written) => {
     checkAuthorityDirectory(locations);
@@ -228,7 +228,7 @@ export function setUpCertificates(
       }
       if (!issued.covers) {
         throw new CertificateSetupRefused(`The server certificate is for ${issued.address ?? "another address"}, not ${address}.`, [],
-          `To change the address, run ${commandLine} renew-certificate --address ${address}.`);
+          `To change the address, run ${renewCommandLine} --address ${address}.`);
       }
       publishAuthority(locations, written);
       return { outcome: "unchanged" };

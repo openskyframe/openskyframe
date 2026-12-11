@@ -2,7 +2,8 @@
 # the wall displays and the administrator reach the server over HTTPS on the LAN, with a certificate issued by the
 # household's own certificate authority. (The hosted preview is docker-compose.yml at the repository's root.)
 #
-# The installation directory holds this file, its .env (from env.example) and update.sh. Once, as root:
+# The installation directory holds this file, its .env (from env.example), update.sh and renew-certificate.sh. Once,
+# as root:
 #
 #   install -d -o 1000 -g 1000 -m 0755 /srv/openskyframe/tls   # or the directory OPENSKYFRAME_TLS_DIR names
 #   docker compose run --rm certificate-setup set-up-certificates <the server's LAN address>
@@ -20,8 +21,10 @@
 #   check health          docker compose exec -T openskyframe node src/command.ts health --expect-version <version>
 #                         --expect-schema-version <schema version>
 #
-# Renewing the server certificate: docker compose run --rm certificate-setup renew-certificate, then
-# docker compose restart openskyframe, then the health command as above.
+# Renewing the server certificate, before it expires a year after it was issued, as root from the installation
+# directory: sh renew-certificate.sh [--address <the server's new LAN address>]. In one command, it renews the
+# certificate with docker compose run --rm certificate-setup renew-certificate, restarts the server with
+# docker compose restart openskyframe, and checks its health as above, stopping at the first step that fails.
 #
 # Backups: to write backup archives to a directory of the host, such as a mounted USB drive, add
 # backup-destination.yaml to COMPOSE_FILE in .env, as env.example shows.
@@ -70,8 +73,8 @@ services:
     environment:
       <<: *server-settings
       OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR: /var/lib/openskyframe-certificate-authority/authority
-      # How the administrator runs the certificate commands on this path, as they name them.
-      OPENSKYFRAME_CERTIFICATE_COMMAND: docker compose run --rm certificate-setup
+      # How the administrator renews the server certificate on this path, as the certificate setup names it.
+      OPENSKYFRAME_RENEW_COMMAND: sh renew-certificate.sh
     volumes:
       - certificate-authority:/var/lib/openskyframe-certificate-authority
       - type: bind

@@ -60,7 +60,7 @@ build() {
 install_path() {
   local version=$1
   mkdir -p "$INSTALL"
-  cp "$checkout"/packaging/compose/{compose.yaml,backup-destination.yaml,update.sh} "$INSTALL/"
+  cp "$checkout"/packaging/compose/{compose.yaml,backup-destination.yaml,update.sh,renew-certificate.sh} "$INSTALL/"
   $as_root install -d -o 1000 -g 1000 -m 0755 "$tls_dir"
   $as_root install -d -o 1000 -g 1000 -m 0700 "$backup_dir"
   # The settings env.example names, and no tunnel setting.

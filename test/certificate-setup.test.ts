@@ -146,11 +146,12 @@ test("the setup command names the whole command that renews the certificate, as 
   const elsewhere = await runCommand(["set-up-certificates", "192.168.50.21"], { environment: native });
   assert.match(elsewhere.output, /To change the address, run openskyframe renew-certificate --address 192\.168\.50\.21\.$/);
 
-  // An installation path that runs the certificate commands in a container of their own, as the Compose path does.
-  const inContainer = await runCommand(["set-up-certificates", "192.168.50.21"], {
-    environment: { ...native, OPENSKYFRAME_CERTIFICATE_COMMAND: "docker compose run --rm certificate-setup" },
-  });
-  assert.match(inContainer.output, /To change the address, run docker compose run --rm certificate-setup renew-certificate --address 192\.168\.50\.21\.$/);
+  // An installation path that renews with a script of its own, which also restarts the server, as the Compose path does.
+  const scripted = { ...native, OPENSKYFRAME_RENEW_COMMAND: "sh renew-certificate.sh" };
+  const scriptedAgain = await runCommand(["set-up-certificates", "192.168.50.20"], { environment: scripted });
+  assert.match(scriptedAgain.output, /Nothing was changed\. To issue a new server certificate, run sh renew-certificate\.sh\.$/m);
+  const scriptedElsewhere = await runCommand(["set-up-certificates", "192.168.50.21"], { environment: scripted });
+  assert.match(scriptedElsewhere.output, /To change the address, run sh renew-certificate\.sh --address 192\.168\.50\.21\.$/);
 });
 
 // Run as root, a directory's mode does not keep the command from writing in it.
