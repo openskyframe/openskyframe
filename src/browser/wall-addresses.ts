@@ -73,6 +73,18 @@ export function wallMealPlanUrl(date: string) {
   return wallMealsPath + "?" + new URLSearchParams({ [weekParameter]: date });
 }
 
+/**
+ * The meal plan reply (meal-plan-reply.ts): the revision of a week of the plan, which an open plan page asks for to
+ * learn whether its week has changed. Asked with the week parameter it is about the week that contains that date, and
+ * without it, as the plan's own address is, about the current week.
+ */
+export const wallMealPlanReplyPath = wallMealsPath + "/reply";
+
+/** The meal plan reply about the week a plan page's address names, as written there: null names none. */
+export function wallMealPlanReplyUrl(week: string | null) {
+  return week === null ? wallMealPlanReplyPath : wallMealPlanReplyPath + "?" + new URLSearchParams({ [weekParameter]: week });
+}
+
 /** The form of one meal slot, and with a calendar address, the form opened from that calendar view, which returns to it. */
 export function wallMealSlotUrl(date: string, slot: string, returnTo?: string) {
   return wallMealSlotPath + "?" + new URLSearchParams({

@@ -14,9 +14,11 @@ import {
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
-  mealDateParameter, mealSlotParameter, returnToParameter, wallMealOverlayPath, wallMealPlanUrl, wallMealSlotPath, wallMealsPath, weekParameter,
+  mealDateParameter, mealSlotParameter, returnToParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealPlanUrl, wallMealSlotPath,
+  wallMealsPath, weekParameter,
 } from "./browser/wall-addresses.ts";
 import type { ListsReply } from "./browser/lists-reply.ts";
+import type { MealPlanReply } from "./browser/meal-plan-reply.ts";
 import { listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
@@ -74,9 +76,10 @@ import {
   listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
   renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft,
 } from "./lists-view.ts";
-import { isMealOverlayState, isMealSlot, weekOf, type MealSlotName } from "./meal-plan.ts";
+import { isMealOverlayState, isMealSlot, weekOf, weekRevision, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
 import {
-  changedSlotMessage, clearedSlotMessage, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination, missingMealSlotPage,
+  changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination,
+  missingMealSlotPage,
 } from "./meals-view.ts";
 import type { SharedList } from "./shared-lists.ts";
 import type { WallFrame } from "./wall-frame.ts";
@@ -1360,14 +1363,22 @@ export function openAdministration({
    * when the request arrived. The clock is read once, for the household date that decides the current week. A save
    * is answered in this order: the display is not paired, the address names no meal slot (404), writes are paused
    * (503), the form's revision is not the slot's (409), the entry cannot be stored (400).
+   *
+   * The wall display's script sends the save asking for JSON, and is answered with a change reply in place of each
+   * page. A GET of the slot's form it sends asking for JSON asks for the slot as it is now, and is answered as a save
+   * refused because the slot changed is, without the page. An open plan page asks the meal plan reply whether its
+   * week has changed.
    */
   async function manageMeals(request: Request, url: URL, display: string, timezone: string) {
     if (url.pathname === wallMealOverlayPath) return showMealOverlay(new URLSearchParams(await request.text()), display);
-    if (url.pathname === wallMealsPath) {
+    const replying = url.pathname === wallMealPlanReplyPath;
+    if (url.pathname === wallMealsPath || replying) {
       const today = calendarDateFormat(timezone).format(now());
       const asked = url.searchParams.get(weekParameter) ?? "";
       const view = store.readWallMealWeek(display, isCalendarDate(asked) ? asked : today);
-      if (!view) return redirect(wallPairingPath);
+      // The reply is read by the wall display's script, which a redirect would not tell.
+      if (!view) return replying ? displayAccessRequired() : redirect(wallPairingPath);
+      if (replying) return Response.json({ revision: weekRevision(view.week) } satisfies MealPlanReply, { headers });
       // The meal plan's main screen offers "Edit layout" while a wall PIN is set, as every main screen does. The
       // calendar-only switch stays on the calendar page alone.
       const navigation = navigationBar(navigationDestinations, mealsDestination.name, view.layout.navigation, undefined, {
@@ -1376,30 +1387,48 @@ export function openAdministration({
       return wallHtml(mealPlanPage(view.week, today, navigation));
     }
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
+    const sentByScript = request.headers.get("accept") === "application/json";
     const date = url.searchParams.get(mealDateParameter) ?? "";
     const slot = url.searchParams.get(mealSlotParameter) ?? "";
     // A form opened from a calendar view returns to the calendar address it names, and only to one of the calendar's.
     const named = url.searchParams.get(returnToParameter);
     const returnTo = named === null ? undefined : wallCalendarReturnAddress(named);
+    const missing = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingMealSlotPage(), 404);
+    const notPermitted = () => sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
+    // The slot as it is now beside the draft, with its revision, so that the same form posted again saves.
+    const stale = (name: MealSlotName, typed: string, current: MealSlotState) => {
+      const message = current.entry === undefined ? clearedSlotMessage : changedSlotMessage;
+      if (sentByScript) return changeReply({ outcome: "stale", message, currentEventHtml: currentMealContent(current).trim(), revision: current.revision });
+      return wallHtml(mealSlotPage(date, name, { typed, revision: current.revision }, { error: message, current, returnTo }), 409);
+    };
     if (!form) {
       const current = isMealSlot(date, slot) ? store.readWallMealSlot(display, date, slot as MealSlotName) : undefined;
-      if (!current) return isMealSlot(date, slot) ? redirect(wallPairingPath) : wallHtml(missingMealSlotPage(), 404);
+      if (!current) {
+        if (!isMealSlot(date, slot)) return missing();
+        return sentByScript ? changeReply({ outcome: "not-permitted" }) : redirect(wallPairingPath);
+      }
+      if (sentByScript) return stale(slot as MealSlotName, "", current);
       return wallHtml(mealSlotPage(date, slot as MealSlotName, { typed: current.entry ?? "", revision: current.revision }, { returnTo }));
     }
-    if (!isMealSlot(date, slot)) return store.displays.paired(display) ? wallHtml(missingMealSlotPage(), 404) : displayAccessRequired();
+    if (!isMealSlot(date, slot)) return store.displays.paired(display) ? missing() : notPermitted();
     const name = slot as MealSlotName;
     const draft = { typed: form.get(mealFormFields.entry) ?? "", revision: form.get(wallFormFields.revision) ?? "" };
-    const paused = refusedWhilePaused({ wall: true, page: (error) => mealSlotPage(date, name, draft, { error, returnTo }) });
+    const paused = refusedWhilePaused({ wall: true, sentByScript, page: (error) => mealSlotPage(date, name, draft, { error, returnTo }) });
     if (paused) return paused;
     const result = store.saveWallMealSlot(display, date, name, draft.revision, draft.typed);
     switch (result.status) {
-      case "unpaired": return displayAccessRequired();
-      case "stale": return wallHtml(mealSlotPage(date, name, { typed: draft.typed, revision: result.current.revision }, {
-        error: result.current.entry === undefined ? clearedSlotMessage : changedSlotMessage, current: result.current, returnTo,
-      }), 409);
-      case "refused": return wallHtml(mealSlotPage(date, name, draft, { error: entryRefusalMessage(result.refusal), returnTo }), 400);
+      case "unpaired": return notPermitted();
+      case "stale": return stale(name, draft.typed, result.current);
+      case "refused": {
+        const message = entryRefusalMessage(result.refusal);
+        if (sentByScript) return changeReply({ outcome: "invalid", message });
+        return wallHtml(mealSlotPage(date, name, draft, { error: message, returnTo, refused: true }), 400);
+      }
       case "saved":
-      case "unchanged": return redirect(returnTo ?? wallMealPlanUrl(weekOf(date)[0]));
+      case "unchanged": {
+        const location = returnTo ?? wallMealPlanUrl(weekOf(date)[0]);
+        return sentByScript ? changeReply({ outcome: "applied", location }) : redirect(location);
+      }
     }
   }
 
@@ -1597,7 +1626,7 @@ export function openAdministration({
         || path === wallListItemCheckPath || path === wallListItemUncheckPath || path === wallListRenamePath || path === wallListItemEditPath
         || path === wallListItemMoveUpPath || path === wallListItemMoveDownPath || path === wallListItemRemovePath || path === wallListRemoveCheckedPath
         || path === wallListDeletePath));
-    const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath))
+    const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath || path === wallMealPlanReplyPath))
       || (request.method === "POST" && (path === wallMealSlotPath || path === wallMealOverlayPath));
     if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || aboutLists || aboutMeals || switchingCalendarOnly
       || editingLayout) {
@@ -1607,12 +1636,16 @@ export function openAdministration({
           || (request.method === "POST" && sendsChangeFromScript(request, new URLSearchParams(await request.text()))))) {
           return changeReply({ outcome: "not-permitted" });
         }
-        if ((path === wallListRenamePath || path === wallListItemEditPath) && request.headers.get("accept") === "application/json") {
+        if ((path === wallListRenamePath || path === wallListItemEditPath || path === wallMealSlotPath)
+          && request.headers.get("accept") === "application/json") {
           return changeReply({ outcome: "not-permitted" });
         }
-        // The snapshot reply and the lists reply are read by the wall display's script, which a redirect would not tell.
+        // The snapshot reply, the lists reply and the meal plan reply are read by the wall display's script, which a
+        // redirect would not tell.
         if (household && display && !store.displays.pendingCode(display)
-          && request.method === "GET" && !refreshingSnapshot && path !== wallListsReplyPath) return redirect(wallPairingPath);
+          && request.method === "GET" && !refreshingSnapshot && path !== wallListsReplyPath && path !== wallMealPlanReplyPath) {
+          return redirect(wallPairingPath);
+        }
         return displayAccessRequired();
       }
       if (aboutLists) return manageLists(request, url, display);

@@ -802,6 +802,21 @@ const entries: Entry[] = [
     assert.equal(await wall.getByRole("button", { name: "Add item" }).isDisabled(), true);
     return wall;
   } },
+  // A meal slot's form when the wall display loses the server with a changed meal entry typed: the draft stays in its
+  // field, Save meal is disabled and the status line says saving is paused (#178).
+  { screen: "meal slot form while disconnected", async arrive({ wall, display, origin }) {
+    await display.setOffline(false);
+    await wall.goto(origin + "/wall/meals");
+    await mealSlots(wall).nth(2).click();
+    const entry = wall.getByLabel("Meal entry");
+    assert.equal(await entry.inputValue(), "Tacos");
+    await entry.fill("Tacos and rice");
+    await display.setOffline(true);
+    await wall.getByRole("status").filter({ hasText: "Server connection lost. Saving is paused." }).waitFor({ timeout: 25_000 });
+    assert.equal(await entry.inputValue(), "Tacos and rice");
+    assert.equal(await wall.getByRole("button", { name: "Save meal" }).isDisabled(), true);
+    return wall;
+  } },
 
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
   { screen: "disconnected calendar page", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },

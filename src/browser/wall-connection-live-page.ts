@@ -1,13 +1,16 @@
 // What every live wall page does to stay truthful: it asks the server for a snapshot every 15 seconds, applies only
 // the reply to its latest request, and stops applying anything once it has started to leave. The month view, event
-// details and the forms each say what a reply and a lost connection mean for them (wall-connection-month.ts,
-// wall-connection-event-details.ts, wall-connection-form.ts).
+// details, the forms, the layout editor and the meal plan each say what a reply and a lost connection mean for them
+// (wall-connection-month.ts, wall-connection-event-details.ts, wall-connection-form.ts,
+// wall-connection-layout-editor.ts, wall-connection-meal-plan.ts).
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readListsReply } from "./lists-reply.ts";
+import { readMealPlanReply } from "./meal-plan-reply.ts";
 import { wallListsReplyUrl, wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsReply } from "./lists-reply.ts";
+import type { MealPlanReply } from "./meal-plan-reply.ts";
 import type { SnapshotReply } from "./snapshot-reply.ts";
 import type { WallDisplayAdapters } from "./wall-connection.ts";
 
@@ -27,6 +30,11 @@ export type LivePage = {
    */
   listsAbout?(): { list: string | undefined } | undefined;
   /**
+   * On the meal plan: the address of the meal plan reply it asks, after each snapshot reply has been kept, whether its
+   * week has changed. Left out, the page asks for no meal plan reply.
+   */
+  mealPlanReplyUrl?(): string;
+  /**
    * Readies storage, then lets the household see the page. Resolves to false when the page left instead.
    * Left out, or in a browser that can never open the disconnected calendar page, the page clears what a
    * disconnection left behind and is revealed.
@@ -34,9 +42,10 @@ export type LivePage = {
   open?(): Promise<boolean>;
   /**
    * Shows what a snapshot reply means for the page, once the reply has been kept, and says what becomes of the page.
-   * `lists` is what the lists reply said, on a page that asks for it.
+   * `lists` is what the lists reply said, on a page that asks for it, and `plan` what the meal plan reply said, on the
+   * meal plan.
    */
-  afterReply(reply: SnapshotReply, lists?: ListsState): PageOutcome;
+  afterReply(reply: SnapshotReply, lists?: ListsState, plan?: MealPlanReply): PageOutcome;
   /** Shows that the connection is lost, once the display has been marked disconnected, and says what becomes of the page. */
   afterConnectionLoss(): PageOutcome;
   /**
@@ -146,6 +155,27 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     return lists ?? "not shown";
   }
 
+  /**
+   * Asks for the meal plan reply, on the meal plan. Resolves to what it says; to undefined on a page that does not ask;
+   * and to "not shown" when the page left for pairing or showed a server error instead. A request that fails rejects,
+   * as a snapshot request does.
+   */
+  async function askMealPlanReply(isCurrent: () => boolean): Promise<MealPlanReply | "not shown" | undefined> {
+    const url = live.mealPlanReplyUrl?.();
+    if (url === undefined) return undefined;
+    const reply = await network.request({ url, timeout: serverAnswerTimeout });
+    const body = reply.status >= 200 && reply.status <= 299 ? await reply.text() : "";
+    if (!isCurrent()) return "not shown";
+    if (reply.status === 403) {
+      await returnToPairing();
+      return "not shown";
+    }
+    // Any other status, or a body that is not a meal plan reply: a server error, not a lost connection.
+    const plan = readMealPlanReply(body);
+    if (plan === undefined) live.afterServerError?.();
+    return plan ?? "not shown";
+  }
+
   /** Asks the server for a snapshot. Resolves to the reply once it has been kept and shown, and to undefined otherwise. */
   async function askServer() {
     const query = new URLSearchParams(live.snapshotQuery());
@@ -179,7 +209,9 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
       if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
       const lists = await askListsReply(isCurrent);
       if (lists === "not shown" || !isCurrent()) return undefined;
-      const outcome = live.afterReply(snapshot, lists);
+      const plan = await askMealPlanReply(isCurrent);
+      if (plan === "not shown" || !isCurrent()) return undefined;
+      const outcome = live.afterReply(snapshot, lists, plan);
       // A reload or a move of the page's own would replace the navigation the household started; the next reply is
       // followed. An event whose details may no longer be shown leaves the screen at once all the same.
       if (aboutToLeaveSince() && snapshot.eventState !== "restricted") stayAndAskAgainSoon();

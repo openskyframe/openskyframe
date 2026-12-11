@@ -57,7 +57,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
   }
 });
 
-test("each change reply is byte for byte what is recorded, one for each outcome each kind of form can have and one current-event reply for an event and one for a list, with the declared keys of its outcome, and a stale one carries what the recorded stale page shows", async () => {
+test("each change reply is byte for byte what is recorded, one for each outcome each kind of form can have and one current-state reply for an event, one for a list and one for a meal slot, with the declared keys of its outcome, and a stale one carries what the recorded stale page shows", async () => {
   const { changeReplies, pages } = await rendered();
 
   assertRecorded(recorded, "change-replies/", changeReplies);
@@ -84,12 +84,17 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     },
     "rename-list-form": { outcomes: listOutcomes, stalePage: "rename-list-form-after-stale-save", location: list },
     "item-form": { outcomes: listOutcomes, stalePage: "item-form-after-stale-save", location: list },
+    // A meal slot's form, as the lists forms, returns to the week of the slot it saved (#178).
+    "meal-slot-form": { outcomes: listOutcomes, stalePage: "meal-slot-form-after-stale-save", location: /^\/wall\/meals\?week=2027-06-06$/ },
   };
   const expected = Object.entries(forms).flatMap(([form, { outcomes: has }]) => has.map((outcome) => `${form}-${outcome}`));
   // One current-event reply (#105): the answer to a GET that asks for JSON to the edit form's own address.
-  // And one for a list (#173): the answer to a GET that asks for JSON to the rename form's own address.
-  assert.deepEqual(Object.keys(changeReplies).sort(), [...expected, "edit-form-current-event", "rename-list-form-current-list"].sort());
+  // And one for a list (#173): the answer to a GET that asks for JSON to the rename form's own address. And one for a
+  // meal slot (#178), to a GET that asks for JSON to the slot form's own address.
+  assert.deepEqual(Object.keys(changeReplies).sort(),
+    [...expected, "edit-form-current-event", "rename-list-form-current-list", "meal-slot-form-current-entry"].sort());
   assert.equal(changeReplies["rename-list-form-current-list"], changeReplies["rename-list-form-stale"]);
+  assert.equal(changeReplies["meal-slot-form-current-entry"], changeReplies["meal-slot-form-stale"]);
   // The event has not changed between the two, so the current-event reply is byte for byte the reply to the refused save:
   // the stale page's message, the content of its current-event panel and the revision the form must carry next.
   assert.equal(changeReplies["edit-form-current-event"], changeReplies["edit-form-stale"]);
@@ -111,7 +116,7 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     const stale = JSON.parse(changeReplies[`${form}-stale`]);
     const page = pages[stalePage];
     assert.equal(stale.message, unescaped(page.match(/<p class="error" role="alert" id="page-error" data-mutation-error>([^<]+)<\/p>/)?.[1] ?? ""), form);
-    assert.equal(stale.currentEventHtml, page.match(/<div data-reviewed-event>([\s\S]*?)<\/div>/)?.[1].trim(), form);
+    assert.equal(stale.currentEventHtml, page.match(/<div(?: class="[^"]*")? data-reviewed-event>([\s\S]*?)<\/div>/)?.[1].trim(), form);
     assert.equal(stale.revision, page.match(/name="revision" value="([^"]+)"/)?.[1], form);
     assert.match(JSON.parse(changeReplies[`${form}-applied`]).location, location, form);
   }
