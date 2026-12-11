@@ -191,7 +191,7 @@ test("the install check, run as a command, takes --restart engine and refuses an
   assert.equal(readInstallCheckArguments([...base, "--restart", "machine"]), undefined);
 });
 
-test("with --packaged-client the wall display is the packaged client, which the check restarts with the server stopped and again with it running", () => {
+test("with --packaged-client the wall display is the packaged client, which the check restarts with the server stopped and again with it running, and which shows a new pairing code once its display pairing is revoked", () => {
   const base = ["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "container", "--compose-project", "openskyframe"];
   assert.equal(readInstallCheckArguments(base)?.wallDisplay, firefoxWallDisplay);
   const asked = readInstallCheckArguments([...base, "--packaged-client", "/usr/bin/openskyframe-client"]);
@@ -201,6 +201,10 @@ test("with --packaged-client the wall display is the packaged client, which the 
   const after = (flow: (typeof flows)[number]) => flows[flows.indexOf(flow) - 1];
   assert.equal(after(packagedClientFlows.restartWhileStopped), "stop the server and see the disconnected calendar snapshot");
   assert.equal(after(packagedClientFlows.restartWhileRunning), "start the server and see the wall display resume");
+  // The packaged client hands the address over, so after the revoke it shows a new pairing code instead of the connect page.
+  assert.equal(after(packagedClientFlows.revokeAfterHandover), packagedClientFlows.restartWhileRunning);
+  assert.equal(flows.at(-1), packagedClientFlows.revokeAfterHandover);
+  assert.ok(!flows.includes(installCheckFlows.at(-1)!));
   assert.deepEqual(installCheckFlowsFor(firefoxWallDisplay), [...installCheckFlows]);
   const service = ["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--packaged-client", "/usr/bin/openskyframe-client"];
   assert.equal(readInstallCheckArguments(service)?.wallDisplay.packagedClient, true);
