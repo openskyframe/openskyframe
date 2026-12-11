@@ -913,6 +913,22 @@ test("every control of a list page has a name of its own when items share a text
   assert.deepEqual(itemsShown(after), ["Milk", "Milk", "Bread"]);
 });
 
+test("every control of a list page has a name of its own when an item's text spells the words that tell others apart", async (t) => {
+  for (const [items, checks] of [
+    [["Milk", "Milk", "Milk, 2nd"], []],
+    [["Milk", "Milk, checked"], ["Check off Milk"]],
+    [["Milk, 2nd", "Milk", "Milk"], ["Check off Milk, 1st", "Check off Milk", "Check off Milk, 2nd"]],
+  ] as const) {
+    const home = await listsHousehold(t);
+    const address = await listWith(home, [...items]);
+    for (const check of checks) assert.equal((await home.press(address, check)).status, 303, check);
+    const page = await home.page(address);
+    const names = Array.from(page.matchAll(/<(?:a|button)[^>]* aria-label="([^"]*)"/g), ([, name]) => name);
+    assert.ok(names.length >= items.length * 3, items.join("; "));
+    assert.deepEqual(names.filter((name, at) => names.indexOf(name) !== at), [], items.join("; "));
+  }
+});
+
 const listChanged = "Another wall display changed this list, so nothing was moved or removed. The list is shown as it is now.";
 
 test("moving an item up or down redirects to the list page, where it is before the nearest unchecked item above it or after the nearest below it", async (t) => {

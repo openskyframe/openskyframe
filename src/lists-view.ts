@@ -150,15 +150,31 @@ function ordinal(count: number) {
  */
 export function itemNames(list: SharedList) {
   const names = new Map<string, { name: string; uncheck?: string }>();
-  for (const [items, checked] of [[list.unchecked, false], [list.checked, true]] as const) {
-    const sharing = new Map<string, number>();
-    for (const { text } of items) sharing.set(text, (sharing.get(text) ?? 0) + 1);
-    const placed = new Map<string, number>();
-    for (const { id, text } of items) {
-      const place = (placed.get(text) ?? 0) + 1;
-      placed.set(text, place);
-      const shared = (sharing.get(text) ?? 0) > 1 ? `, ${ordinal(place)}` : "";
-      names.set(id, checked ? { name: `${text}, checked${shared}`, uncheck: text + shared } : { name: text + shared });
+  const taken = new Set<string>();
+  const uncheckTaken = new Set<string>();
+  /** Gives an item a name, unless another item's control has it already. */
+  function give({ id, text, checkedAt }: ListItem, place: string) {
+    const checked = checkedAt !== undefined;
+    const name = checked ? `${text}, checked${place}` : text + place;
+    const uncheck = text + place;
+    if (taken.has(name) || (checked && uncheckTaken.has(uncheck))) return false;
+    taken.add(name);
+    if (checked) uncheckTaken.add(uncheck);
+    names.set(id, checked ? { name, uncheck } : { name });
+    return true;
+  }
+  const sections = [list.unchecked, list.checked];
+  // Texts no other item of the section has are named first, so that each keeps its plain name. One whose plain name
+  // is taken, as by an unchecked item with the text "Milk, checked" beside a checked "Milk", is given a place too.
+  const placed = sections.map((items) => items.filter((item) =>
+    items.some(({ id, text }) => id !== item.id && text === item.text) || !give(item, "")));
+  for (const items of placed) {
+    const places = new Map<string, number>();
+    for (const item of items) {
+      let place = (places.get(item.text) ?? 0) + 1;
+      // A place another item's own text already spells, as "Milk, 2nd" does, is passed over.
+      while (!give(item, `, ${ordinal(place)}`)) place += 1;
+      places.set(item.text, place);
     }
   }
   return names;
