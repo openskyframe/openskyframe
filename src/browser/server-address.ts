@@ -1,8 +1,13 @@
 // Remembers the server address a wall display last showed the calendar from, so that the connect page can offer it;
-// and connects at once with the address the packaged client's setup screen handed over. Browser source (ADR-0013).
-import { connectHandoverParameter } from "./wall-addresses.ts";
+// and connects at once with the address the packaged client's setup screen handed over, on that first page and, for
+// the rest of the browser session, whenever the wall display is back at its connect page. Browser source (ADR-0013).
+import { connectHandoverParameter, wallPairingPath } from "./wall-addresses.ts";
 
 const serverAddressKey = "openskyframe.serverUrl";
+/** The address handed over in this browser session, kept in session storage. */
+const handedOverAddressKey = "openskyframe.handedOverAddress";
+/** Kept in session storage from a connect form submitted by itself until the next wall page runs. */
+const connectSubmittedKey = "openskyframe.connectSubmitted";
 
 export type ServerAddressPage = {
   /** The address this page was opened from. */
@@ -26,25 +31,60 @@ export function rememberServerAddress({ origin, showsMonthView, addressField, st
   }
 }
 
+type SessionStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+
 export type HandoverPage = {
   /** The address this page was opened from. */
   origin: string;
+  /** The path of the page's address. */
+  path: string;
   /** The fragment of the page's address, with its "#", or "" when it has none. */
   fragment: string;
   /** The connect page's server address field. Other pages have none. */
   addressField: { value: string } | null;
   /** Submits the connect page's form from the page itself. */
   submit(): void;
+  /** The storage of this browser session, which ends when the wall display's window closes. Throws in a browser that blocks storage. */
+  session(): SessionStorage;
 };
 
 /**
- * On the connect page opened with a handed-over server address that is exactly the address the page was opened from,
- * enters that address and submits the form, as the household would. The packaged client's setup screen hands it over
- * once the household has entered, tested and saved it there (ADR-0011). Any other connect page waits for the address.
+ * On a wall page opened with a handed-over server address that is exactly the address the page was opened from,
+ * remembers that address for the browser session; on the connect page, enters it and submits the form, as the
+ * household would. The packaged client's setup screen hands it over once the household has entered, tested and saved
+ * it there (ADR-0011).
+ *
+ * Later in the same browser session, when a pairing code expired or the display pairing was revoked and the wall
+ * display is back at its connect page, at the wall display's own address, that page connects with the remembered
+ * address in the same way, so that a new pairing code is shown without the address being entered again, as long as it
+ * is still exactly the address the page was opened from. It does so once: a connect page shown again straight after
+ * a form submitted by itself, as when the browser keeps no cookie, waits for the household. Any other connect page
+ * waits for the address.
  */
-export function connectHandedOverAddress({ origin, fragment, addressField, submit }: HandoverPage) {
+export function connectHandedOverAddress({ origin, path, fragment, addressField, submit, session }: HandoverPage) {
+  const handedOver = new URLSearchParams(fragment.slice(1)).get(connectHandoverParameter) === origin;
+  let remembered = false;
+  let submittedJustBefore = false;
+  try {
+    const storage = session();
+    submittedJustBefore = storage.getItem(connectSubmittedKey) !== null;
+    storage.removeItem(connectSubmittedKey);
+    if (handedOver) storage.setItem(handedOverAddressKey, origin);
+    else remembered = storage.getItem(handedOverAddressKey) === origin;
+  } catch {
+    // A browser that blocks session storage connects with an address handed over to this page only.
+  }
   if (!addressField) return;
-  if (new URLSearchParams(fragment.slice(1)).get(connectHandoverParameter) !== origin) return;
+  if (!handedOver && !(remembered && path === wallPairingPath && !submittedJustBefore)) return;
+  try {
+    session().setItem(connectSubmittedKey, "1");
+  } catch {
+    // Nothing is kept: no page connects by itself without an address handed over to it.
+  }
   addressField.value = origin;
   submit();
 }

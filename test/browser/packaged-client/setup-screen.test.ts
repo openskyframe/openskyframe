@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -87,6 +88,37 @@ test("the setup screen saves a reachable address whose certificate verifies agai
   assert.deepEqual(readClientConfiguration(configuration), { serverAddress: server.origin, idleMinutes: 10 });
   assert.deepEqual(connectRequests, [{ serverUrl: server.origin }]);
   // The code shown is the one administration approves.
+  await approveShownPairingCode(admin, wall);
+});
+
+test("after the handed-over wall page's pairing code expires, and after its display pairing is revoked, the wall page shows a new pairing code without the address being entered on it", { timeout: 60_000 }, async (t) => {
+  const { server, certificates, wall, directory } = await clientBeforeSetup(t);
+  const admin = await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const connectRequests = connectRequestsOf(wall);
+  await testAndSave(wall, server.origin, certificates.caPath);
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  const firstCode = (await wall.locator("code").innerText()).trim();
+
+  // The code's five minutes run out, as the server keeps them.
+  const database = new DatabaseSync(join(directory, "data", "household.sqlite3"));
+  t.after(() => database.close());
+  database.prepare("UPDATE wall_display SET pairing_expires_at = 0 WHERE pairing_code IS NOT NULL").run();
+
+  // The wall page finds the code expired, goes back to the bare wall address and asks for a new code by itself.
+  await wall.locator("code").filter({ hasNotText: firstCode }).waitFor({ timeout: 15_000 });
+  assert.equal(new URL(wall.url()).origin, server.origin);
+  assert.equal(new URL(wall.url()).hash, "");
+  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }, { serverUrl: server.origin }]);
+  await approveShownPairingCode(admin, wall);
+
+  // The administrator revokes the display pairing: the wall page shows a new code, again with no address entered.
+  // The one display paired, whichever number its second request got.
+  const revoke = admin.getByRole("button", { name: /^Revoke wall display \d+$/ });
+  assert.equal(await revoke.count(), 1);
+  await revoke.click();
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor({ timeout: 30_000 });
+  assert.equal(await wall.getByRole("heading", { name: "Connect this wall display", exact: true }).count(), 0);
+  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }, { serverUrl: server.origin }, { serverUrl: server.origin }]);
   await approveShownPairingCode(admin, wall);
 });
 
