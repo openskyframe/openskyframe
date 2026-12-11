@@ -54,8 +54,12 @@ The step in which the **Administrator** sees the **Recurrence exceptions** that 
 _Avoid_: Review on its own; confirmation, which belongs to deleting a **Series**
 
 **Refusal period**
-The wait after repeated wrong administrator passwords at a **Wall display**, during which that display's edit or deletion of an entire **Series** is refused.
-_Avoid_: Lockout, because the **Wall display** is not locked and only that change is refused
+The wait after repeated wrong secrets, during which what the secret was asked for is refused without the secret being checked. It covers the **Administrator** password for an edit or deletion of an entire **Series** at a **Wall display**, the administrator password at the sign-in page, the administrator password for deleting an entire shared list at a wall display, and the wall PIN.
+_Avoid_: Lockout, because nothing is locked and only that action is refused; rate limit
+
+**Recognized browser**
+A browser the **Administrator** has signed in from within the last year, whose wrong passwords at the sign-in page are counted on their own. Being recognized grants no access.
+_Avoid_: Trusted device, remembered sign-in, known device
 
 **Event timezone**
 The timezone in which a **Timed event**'s clock time was chosen. A **Series** keeps its clock time in this timezone.

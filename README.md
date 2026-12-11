@@ -38,6 +38,8 @@ npm start
 
 On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Enter the one-time setup code from the server console, choose an administrator password and household timezone, and sign in. The server writes the setup code to standard error, never to standard output, which carries the operational log: a service manager or container runtime that collects the log does not keep the code. Under Docker Compose, `docker compose logs` shows both streams. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
 
+After five wrong passwords in a row, sign-in is refused for one minute even with the correct one, and for longer after each further wrong one, up to 15 minutes. A browser the administrator has signed in from within the last year keeps its own count, so wrong passwords entered elsewhere do not keep it out, and restarting the server clears every count ([ADR-0019](docs/adr/0019-wrong-passwords-at-sign-in-counted-per-recognized-browser.md)).
+
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 
 Backup archives go to `backups/` inside the data directory by default, on the same disk as the household data. To keep them on a mounted drive or share instead, set `OPENSKYFRAME_BACKUP_DESTINATION` to its directory, for the server and for its commands alike. While it is mounted, choose **Use this destination** in the Backups section of administration once: that writes a marker file there. From then on a backup runs only while the marker is present, so an unmounted mount point is reported as unavailable and nothing is written to the disk beneath it; backups are tried again every 15 minutes until it returns. Archives already written to an earlier destination stay where they are.
@@ -74,6 +76,8 @@ Create a Docker Compose **Application** from the [OpenSkyframe Git repository](h
 On the deployment host, provide `server.pem`, `server.key`, and `ca.pem` in `/srv/openskyframe/tls`. The server certificate must cover the public hostname. Make the server key readable by the container's Node user (UID 1000) and keep the CA private key outside that directory.
 
 In the application's Environment Variables, set `OPENSKYFRAME_ORIGIN` to the exact public HTTPS origin and set `CLOUDFLARE_TUNNEL_TOKEN` to the tunnel token. In Cloudflare, route the public hostname to `https://openskyframe:8443`. Set **Origin Server Name** and **HTTP Host Header** to the public hostname, **Certificate Authority Pool** to `/etc/cloudflared/openskyframe-ca.pem`, and keep origin certificate verification enabled. The tunnel reaches OpenSkyframe through the Compose network. [Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/)
+
+The preview's sign-in page is reachable from the internet, so a stranger's wrong passwords can keep refusing sign-in to browsers the administrator has not signed in from within the last year. A browser they have signed in from keeps its own count and is not affected. If you have no such browser, restart the application in Coolify, which clears the counts, and sign in.
 
 ### Move an existing Compose service without losing its household
 
