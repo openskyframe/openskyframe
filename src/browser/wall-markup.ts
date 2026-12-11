@@ -88,6 +88,14 @@ export const wallHooks = {
   layoutRegion: "data-layout-region",
   layoutWidget: "data-layout-widget",
   layoutMovesTo: "data-layout-moves-to",
+  // The layout editor at the wall display. Its form: its value is the household's current month (YYYY-MM), which the
+  // editor asks the server about and leaves for when the connection is lost. On it, whether the draft it holds
+  // differs from the stored layout ("true" or "false"). The status line that says saving is paused, and why.
+  wallLayoutEditor: "data-wall-layout-editor",
+  layoutDraftChanged: "data-layout-draft-changed",
+  layoutEditorStatus: "data-layout-editor-status",
+  // Its Save button, which the script disables while saving is paused.
+  layoutSave: "data-layout-save",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",

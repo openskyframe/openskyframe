@@ -10,7 +10,7 @@ import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply
 import {
   changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
-  wallCalendarOnlyPath, wallCalendarReturnAddress, wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
+  wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
 } from "./browser/wall-addresses.ts";
 import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
@@ -55,13 +55,18 @@ import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPag
 import { systemClock } from "./system-clock.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
-  calendarPageRevision, disconnectedRegions, periodKey, wallLayoutPaths, wallRegions, widgetPeriods, type WidgetPage,
+  calendarPageRevision, disconnectedRegions, periodKey, sameArrangement, wallLayoutPaths, wallRegions, widgetPeriods,
+  type LayoutArrangement, type LayoutSave, type WidgetPage,
 } from "./wall-layout.ts";
+import {
+  isWallPinShape, wallLayoutWithoutPinPage, wallPinField, wallPinPaths, wallPinRefusal, wallPinRefusalPeriodMessage, wallPinRefusals,
+  wallPinSection, type StoredWallPin, type WallPinNotice,
+} from "./wall-pin.ts";
 import { applyStep, layoutEditorPage, layoutEditorScript, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
-  "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
+  "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath, wallLayoutEditorPath,
 ]);
 
 const headers = {
@@ -287,6 +292,11 @@ interface AdministrationOptions {
   widgetTypes?: readonly WidgetType[];
 }
 
+/** The notice about the wall PIN that administration's address asks for, if it asks for one. */
+function wallPinNoticeOf(asked: string | null): WallPinNotice | undefined {
+  return asked === "set" || asked === "removed" ? asked : undefined;
+}
+
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
@@ -394,8 +404,9 @@ export function openAdministration({
 
   function administrationPage(
     household: { timezone: string },
-    { backupNotice, ...options }: {
+    { backupNotice, wallPinNotice, wallPinRefused, ...options }: {
       error?: string; inError?: "visibility" | "code"; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice;
+      wallPinNotice?: WallPinNotice; wallPinRefused?: boolean;
     } = {},
     status = 200,
   ) {
@@ -407,7 +418,8 @@ export function openAdministration({
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
       restored: restoredSection(store.restored.latest(), household.timezone),
-      wallLayout: wallLayoutSection(store.wallLayout.read().calendarOnly),
+      wallLayout: wallLayoutSection(store.wallLayout.read().calendarOnly)
+        + wallPinSection(store.wallPin.read() !== undefined, { notice: wallPinNotice, refused: wallPinRefused }),
     }), status);
   }
 
@@ -661,6 +673,50 @@ export function openAdministration({
       // meets the refusal period this one may start.
       if (!await isAdministratorPassword(password, administrator)) return countWrongPassword();
       wrongPasswords.clear(display);
+      return "authorized" as const;
+    } finally {
+      passwordTurn.pass();
+    }
+  }
+
+  /**
+   * Whether the wall PIN posted with a Save at the wall layout editor is the stored one, which authorizes that one
+   * save at this wall display; when it is not, what the editor says and the status it is answered with. Nothing is
+   * kept of an authorization: no session is created, and the next Save needs the PIN again.
+   *
+   * Wrong PINs are counted for each wall display by the one limit on wrong passwords, under a count of their own
+   * beside that display's count of wrong series passwords, so neither counts towards the other. The schedule is the
+   * limit's: the fifth consecutive wrong PIN starts a refusal period, during which a Save is refused before its PIN
+   * is checked and counts nothing. An empty PIN and one that is not 4 to 8 digits count as wrong without a check. A
+   * correct PIN clears the count. The check takes its turn as a wall display's password check does.
+   */
+  async function authorizeWallPin(display: string, pin: string, stored: StoredWallPin) {
+    const countedFor = `wall PIN at ${display}`;
+    const refusedInPeriod = () => {
+      const remaining = wrongPasswords.refusalPeriodLeft(countedFor);
+      if (remaining <= 0) return undefined;
+      return {
+        refusal: wallPinRefusalPeriodMessage(Math.ceil(remaining / 60_000)), status: 429, headers: retryAfter(Math.ceil(remaining / 1000)),
+      } as const;
+    };
+    const countWrongPin = () => {
+      wrongPasswords.countWrongPassword(countedFor);
+      return { refusal: wallPinRefusals.wrong.message, status: wallPinRefusals.wrong.status, headers: {} } as const;
+    };
+    const refused = refusedInPeriod();
+    if (refused) return refused;
+    if (!isWallPinShape(pin)) return countWrongPin();
+    if (!await passwordTurn.takeOrWait(display)) {
+      // Nothing was checked, so nothing is counted.
+      return { refusal: wallPinRefusals.busy.message, status: wallPinRefusals.busy.status, headers: retryAfter(busyRetrySeconds) } as const;
+    }
+    try {
+      const refusedSince = refusedInPeriod();
+      if (refusedSince) return refusedSince;
+      // The hashes are compared in constant time. The PIN goes nowhere but into the hash.
+      const hash = await passwordHash(pin, Buffer.from(stored.salt, "hex"), passwordCost);
+      if (!timingSafeEqual(hash, Buffer.from(stored.hash, "hex"))) return countWrongPin();
+      wrongPasswords.clear(countedFor);
       return "authorized" as const;
     } finally {
       passwordTurn.pass();
@@ -1207,7 +1263,8 @@ export function openAdministration({
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
     const switchingCalendarOnly = request.method === "POST" && path === wallCalendarOnlyPath;
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || switchingCalendarOnly) {
+    const editingLayout = readingOrSubmitting && path === wallLayoutEditorPath;
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || switchingCalendarOnly || editingLayout) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -1228,6 +1285,7 @@ export function openAdministration({
         return switched ?? redirect(wallCalendarReturnAddress(form.get(wallFormFields.returnTo)));
       }
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
+      if (editingLayout) return editLayoutAtWall(request, url, display, household.timezone);
       // The clock is read once for the request: the month it shows, the date it marks as today and the revision
       // of what it shows must not come from either side of a household midnight.
       const refreshedAt = now();
@@ -1247,6 +1305,8 @@ export function openAdministration({
         calendarOf: (asked) => widgetCalendars.find(({ period: read }) => periodKey(read) === periodKey(asked))?.calendar,
       };
       const regions = wallRegions(layout, widgetTypes, widgetPage, log);
+      // While a wall PIN is set, the navigation bar offers "Edit layout", and the page's revision says so.
+      const offersEditLayout = store.wallPin.read() !== undefined;
       if (refreshingSnapshot) {
         // A page about an entire series says so, and is told about the series: the occurrence it was reached from
         // may be gone. Every other page about a series is told about its occurrence.
@@ -1264,7 +1324,7 @@ export function openAdministration({
         const reply: SnapshotReply = {
           version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
           canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-          revision: calendarPageRevision(calendarRevision, layout, regions), eventState,
+          revision: calendarPageRevision(calendarRevision, layout, regions, offersEditLayout), eventState,
           perimeterHtml: disconnectedRegions(layout, widgetTypes, widgetPage, log),
         };
         return Response.json(reply, { headers });
@@ -1278,9 +1338,9 @@ export function openAdministration({
       const here = new URL(url);
       here.searchParams.delete("saved");
       return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt, {
-        layout, regions, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
+        layout, regions, offersEditLayout, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
           calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
-        }),
+        }, { editLayout: offersEditLayout }),
       }));
     }
     if (!household) {
@@ -1440,6 +1500,104 @@ export function openAdministration({
   }
 
   /**
+   * The layout editor at a paired wall display, the caller having found it paired. While no wall PIN is set, every
+   * request is answered with the page that says the layout is changed in household administration, and nothing is
+   * stored. With one set, the editor works as it does in administration, and Save stores the draft only with the
+   * wall PIN, which authorizes that one save and creates no session: a correct PIN is answered with the calendar, and
+   * any refusal with the editor holding the draft and an empty PIN field. A Save that would store nothing (a draft
+   * that does not fit, one equal to the stored layout, one held at a revision no longer stored) is answered as in
+   * administration, before any PIN is checked or counted. The PIN is never written into a page.
+   */
+  async function editLayoutAtWall(request: Request, url: URL, display: string, timezone: string) {
+    const pin = store.wallPin.read();
+    if (!pin) return wallHtml(wallLayoutWithoutPinPage(), request.method === "GET" ? 200 : 403);
+    const month = calendarDateFormat(timezone).format(now()).slice(0, 7);
+    const stored = store.wallLayout.read();
+    const editor = (layout: LayoutArrangement, revision: string, options: { notice?: EditorNotice; error?: string; pinRefused?: boolean } = {}) =>
+      layoutEditorPage(layout, revision, widgetTypes, {
+        notice: options.notice, error: options.error,
+        wall: { month, draftChanged: !sameArrangement(stored, layout, widgetTypes), pinRefused: options.pinRefused },
+      });
+    if (request.method === "GET") {
+      const notice: EditorNotice | undefined = url.searchParams.get("layout") === "unchanged" ? "unchanged" : undefined;
+      return wallHtml(editor(stored, stored.revision, { notice }));
+    }
+    const form = new URLSearchParams(await request.text());
+    // The PIN is read once, and taken out of the draft, which has no such field.
+    const typed = form.getAll(wallPinField);
+    form.delete(wallPinField);
+    const keptTypes = new Set(Object.values(stored.regions).flatMap(({ placements }) => placements.map(({ type }) => type)));
+    const posted = typed.length > 1
+      ? { status: "refused", sentence: `The draft holds the field “${wallPinField}” more than once.` } as const
+      : readPostedDraft(form, widgetTypes, keptTypes);
+    if (posted.status === "refused") return wallHtml(refusedDraftPage(posted.sentence, wallLayoutEditorPath), 400);
+    const { layout, revision, step, adding } = posted;
+    if (step.kind !== "save") {
+      const next = applyStep(layout, step, adding, widgetTypes);
+      return wallHtml(editor(next.layout, revision, { error: next.error }), next.error ? 400 : 200);
+    }
+    const paused = refusedWhilePaused({ wall: true, page: (error) => editor(layout, revision, { error }) });
+    if (paused) return paused;
+    /** The answer to a Save that stores nothing whatever its PIN: the draft is unchanged, stale or does not fit. */
+    const answer = (saved: Exclude<LayoutSave, { outcome: "saved" }>) => {
+      if (saved.outcome === "unchanged") return redirect(`${wallLayoutEditorPath}?layout=unchanged`);
+      if (saved.outcome === "stale") {
+        return wallHtml(layoutEditorPage(layout, saved.stored.revision, widgetTypes, {
+          notice: "stale", wall: { month, draftChanged: !sameArrangement(saved.stored, layout, widgetTypes) },
+        }), 409);
+      }
+      return wallHtml(editor(layout, revision), 400);
+    };
+    const foreseen = store.wallLayout.saveOutcome(layout, revision, widgetTypes);
+    if (foreseen.outcome !== "saved") return answer(foreseen);
+    const authorized = await authorizeWallPin(display, typed[0] ?? "", pin);
+    if (authorized !== "authorized") {
+      return wallHtml(editor(layout, revision, { error: authorized.refusal, pinRefused: true }), authorized.status, authorized.headers);
+    }
+    const saved = store.saveWallLayoutAtWall(display, pin, layout, revision, widgetTypes);
+    switch (saved.outcome) {
+      case "saved": return redirect(wallCalendarPath);
+      case "unpaired": return redirect(wallPairingPath);
+      case "pin-changed": return store.wallPin.read()
+        ? wallHtml(editor(layout, revision, { error: wallPinRefusals.changed.message, pinRefused: true }), wallPinRefusals.changed.status)
+        : wallHtml(wallLayoutWithoutPinPage(), 403);
+      default: return answer(saved);
+    }
+  }
+
+  /**
+   * Sets or changes the wall PIN, or removes it, in household administration. Each needs the administrator session.
+   * A PIN that is not 4 to 8 digits is refused, and nothing changes. A PIN is stored only as its hash, made as the
+   * administrator password's is, and is never written into a page or an address.
+   */
+  async function manageWallPin(request: Request, path: string) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const form = new URLSearchParams(await request.text());
+    const paused = refusedWhilePaused({ administration: household });
+    if (paused) return paused;
+    if (path === wallPinPaths.remove) {
+      store.wallPin.remove();
+      return redirect("/admin?wallPin=removed");
+    }
+    const pins = form.getAll(wallPinField);
+    if (pins.length !== 1 || !isWallPinShape(pins[0])) {
+      return administrationPage(household, { error: wallPinRefusal, wallPinRefused: true }, 400);
+    }
+    if (!passwordTurn.takeIfFree()) {
+      return administrationPage(household, { error: "Another request is in progress. The wall PIN was not changed. Try again.", wallPinRefused: true }, 429);
+    }
+    try {
+      const salt = randomBytes(16);
+      const hash = await passwordHash(pins[0], salt, passwordCost);
+      store.wallPin.set({ hash: hash.toString("hex"), salt: salt.toString("hex") });
+    } finally {
+      passwordTurn.pass();
+    }
+    return redirect("/admin?wallPin=set");
+  }
+
+  /**
    * Answers the health request, which needs no session and is answered before the household is claimed. The reply
    * holds no household data, no path and no count, and it does not say why the database could not be read.
    */
@@ -1473,6 +1631,7 @@ export function openAdministration({
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
       if (request.method === "POST" && url.pathname === wallLayoutPaths.calendarOnly) return switchCalendarOnlyInAdministration(request);
+      if (request.method === "POST" && (url.pathname === wallPinPaths.set || url.pathname === wallPinPaths.remove)) return manageWallPin(request, url.pathname);
       if (request.method === "GET" && url.pathname === wallLayoutPaths.editorScript) {
         return new Response(layoutEditorScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
       }
@@ -1524,6 +1683,7 @@ export function openAdministration({
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
             backupNotice,
+            wallPinNotice: wallPinNoticeOf(url.searchParams.get("wallPin")),
           })
           : redirect("/sign-in");
       }

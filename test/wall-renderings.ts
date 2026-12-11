@@ -133,6 +133,21 @@ export async function wallRenderings() {
     const opened = await editor.clone().text();
     await page("layout-editor", editor);
     await page("layout-editor-after-refused-save", post("/admin/layout", pressed(opened, "Save wall layout", { "top.on": "on", "bottom.on": "on" }), admin), 400);
+    // The layout editor at the wall display: with no wall PIN set; then, with one set, the month view that offers
+    // "Edit layout", the editor as opened, after a wrong PIN, and in the refusal period the fifth wrong PIN starts.
+    // The wall PIN is removed again after, so that no other page offers "Edit layout".
+    await page("wall-layout-editor-without-wall-pin", send("/wall/layout", wall));
+    assert.equal((await post("/admin/wall-pin", { pin: "2468" }, admin)).status, 303);
+    await page("month-view-with-wall-pin", send("/wall/calendar?month=2027-06", wall));
+    const wallEditor = await send("/wall/layout", wall);
+    const wallOpened = await wallEditor.clone().text();
+    await page("wall-layout-editor", wallEditor);
+    const withoutClock = await (await post("/wall/layout", pressed(wallOpened, "Remove Clock from the right region"), wall)).text();
+    const saveWithoutClock = (pin: string) => post("/wall/layout", pressed(withoutClock, "Save wall layout", { pin }), wall);
+    await page("wall-layout-editor-after-wrong-pin", saveWithoutClock("1357"), 401);
+    for (const failure of [2, 3, 4, 5]) assert.equal((await saveWithoutClock("1357")).status, 401, `wrong PIN ${failure}`);
+    await page("wall-layout-editor-in-refusal-period", saveWithoutClock("2468"), 429);
+    assert.equal((await post("/admin/wall-pin/remove", {}, admin)).status, 303);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {

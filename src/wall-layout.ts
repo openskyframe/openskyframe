@@ -484,15 +484,25 @@ export function prepareWallLayout(database: DatabaseSync) {
      * stored under a new revision. The caller runs it in one transaction.
      */
     save(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]): LayoutSave {
-      const current = stored();
-      if (sameArrangement(current, layout, registry)) return { outcome: "unchanged" };
-      if (current.revision !== heldRevision) return { outcome: "stale", stored: current };
-      const problems = layoutProblems(layout, registry);
-      if (problems.length > 0) return { outcome: "refused", problems };
-      storeLayout(layout);
-      return { outcome: "saved" };
+      const outcome = saveOutcome(layout, heldRevision, registry);
+      if (outcome.outcome === "saved") storeLayout(layout);
+      return outcome;
     },
+    /**
+     * What `save` would come to now, storing nothing: the wall layout editor asks it before it checks a wall PIN, so
+     * that a Save that would store nothing checks and counts none.
+     */
+    saveOutcome,
   };
+
+  function saveOutcome(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]): LayoutSave {
+    const current = stored();
+    if (sameArrangement(current, layout, registry)) return { outcome: "unchanged" };
+    if (current.revision !== heldRevision) return { outcome: "stale", stored: current };
+    const problems = layoutProblems(layout, registry);
+    if (problems.length > 0) return { outcome: "refused", problems };
+    return { outcome: "saved" };
+  }
 
   /** Writes the layout given, all four regions and the navigation bar, under a new revision. Calendar-only mode stays as it is. */
   function storeLayout({ navigation, regions }: LayoutArrangement) {
@@ -540,8 +550,13 @@ export function sameArrangement(one: LayoutArrangement, other: LayoutArrangement
 
 /**
  * The revision the calendar page carries and the snapshot reply gives: it covers the calendar the page shows, the
- * layout it is arranged in and the regions as rendered, so a wall display reloads when any of them changes.
+ * layout it is arranged in, the regions as rendered and whether the navigation bar offers "Edit layout", which a wall
+ * PIN being set decides, so a wall display reloads when any of them changes.
  */
-export function calendarPageRevision(calendarRevision: string, layout: WallLayout, regions: Partial<Record<RegionName, string>>) {
-  return createHash("sha256").update(JSON.stringify({ calendar: calendarRevision, layout: layout.revision, regions })).digest("hex");
+export function calendarPageRevision(
+  calendarRevision: string, layout: WallLayout, regions: Partial<Record<RegionName, string>>, offersEditLayout = false,
+) {
+  // A page that offers no "Edit layout" keeps the revision it had before the wall PIN arrived.
+  const covered = { calendar: calendarRevision, layout: layout.revision, regions, ...(offersEditLayout ? { offersEditLayout } : {}) };
+  return createHash("sha256").update(JSON.stringify(covered)).digest("hex");
 }

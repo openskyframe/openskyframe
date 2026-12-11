@@ -106,6 +106,10 @@ _Avoid_: Instance, slot
 One of three ready-made arrangements of regions and widgets ("Right rail", "Top strip", "Left agenda") that the layout editor can apply to the draft as a starting point. It leaves the **Navigation bar** where it is, and the **Layout** does not remember which preset it came from.
 _Avoid_: Template (the stylesheet's grid templates), theme (the design system's), profile (a household member's)
 
+**Wall PIN**
+The optional number of 4 to 8 digits an **Administrator** sets in household administration that lets a person at a paired **Wall display** save a change to the **Layout** there. It authorizes that one save and opens nothing else; while none is set, the **Layout** is changed only in household administration.
+_Avoid_: Passcode, password (which is the **Administrator**'s), lock (nothing is locked: one save is authorized)
+
 **Pending calendar edit**
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.
 
