@@ -99,7 +99,8 @@ export async function startAdministrationServer(options: ServerOptions) {
       }
       const result = await application.handle(new Request(origin + request.url, { method: request.method, headers, body }));
       const content = await result.text();
-      response.writeHead(result.status, Object.fromEntries(result.headers));
+      // As a list of names and values: a reply that sets two cookies has two headers of one name.
+      response.writeHead(result.status, [...result.headers].flat());
       response.end(content);
     }
 

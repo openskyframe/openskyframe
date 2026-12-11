@@ -295,6 +295,22 @@ test("the archive, opened with the recovery key, is a database that passes its i
   assert.equal((await household.send("/wall/calendar?month=2027-06", recordedWall)).status, 200);
 });
 
+test("a backup archive of a household with a recognized browser holds no recognized browser", async (t) => {
+  const household = await recordedHousehold(t);
+  const recoveryKey = await setUpBackups(household);
+
+  assert.equal((await household.post("/admin/backups", {}, household.admin)).status, 303);
+
+  const [name] = destinationFiles(household);
+  const { database: archived, bytes } = await openedArchive(t, join(destination(household), name), recoveryKey);
+  assert.deepEqual(rowsOf(archived, "recognized_browser"), []);
+  withDatabase(household.directory, (live) => {
+    const [browser, ...others] = live.prepare("SELECT token_hash FROM recognized_browser").all();
+    assert.ok(browser, "The administrator signed in from a browser");
+    for (const { token_hash: hash } of [browser, ...others]) assert.ok(!bytes.includes(String(hash)));
+  });
+});
+
 /** A component that stores a credential, standing in for an integration: a later build's migration adds its table. */
 const integration: typeof householdMigrations[number] = {
   number: householdMigrations.length + 1,
@@ -420,7 +436,7 @@ test("every table of the household database after every migration is declared to
     + "with every column classified as a live credential, a setting to keep or not a secret; and whether a restore clears it.");
 });
 
-test("today's tables are declared as they were kept and left out before: wall display credentials and pending pairing codes are live credentials, the administrator password hash and the backup public key are settings to keep, and every other table holds no secret", () => {
+test("today's tables are declared as they are kept and left out: wall display credentials, pending pairing codes and recognized browsers' token hashes are live credentials, the administrator password hash and the backup public key are settings to keep, and every other table holds no secret", () => {
   const secrets = Object.fromEntries(credentialRegistry.flatMap((declaration) => declaration.holds === "secrets"
     ? [[declaration.table, Object.fromEntries(Object.entries(declaration.columns).filter(([, { kind }]) => kind !== "not-a-secret")
       .map(([column, { kind }]) => [column, kind]))]]
@@ -429,6 +445,7 @@ test("today's tables are declared as they were kept and left out before: wall di
     household: { administrator_hash: "setting-to-keep" },
     wall_display: { credential_hash: "live-credential", pairing_code: "live-credential" },
     backup_public_key: { public_key: "setting-to-keep" },
+    recognized_browser: { token_hash: "live-credential" },
   });
 });
 

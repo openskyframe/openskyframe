@@ -53,7 +53,7 @@ async function claimedHousehold(t: TestContext) {
   async function signIn(cookie = "") {
     const reply = await household.post("/sign-in", { password }, cookie);
     assert.equal(reply.headers.get("location"), "/admin");
-    const setCookie = reply.headers.get("set-cookie") ?? "";
+    const setCookie = reply.headers.getSetCookie().find((each) => each.startsWith(sessionCookie + "=")) ?? "";
     return { setCookie, cookie: setCookie.split(";")[0] };
   }
   /** Asserts that a cookie opens the administration page, or that it is sent to sign-in. */
