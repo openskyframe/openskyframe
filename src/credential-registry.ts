@@ -6,7 +6,16 @@
 // archive is made from a copy of the household database that has had every live credential removed and every setting
 // to keep written into it as the setting itself, so that an archive and its recovery key together never give live
 // access to a wall display or an integration. A column's name has no effect on what an archive holds.
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+
+/**
+ * Where a setting kept in a store is: the data directory, whose key file the store keeps it under, and every column
+ * of its row, such as the name the store bound the setting to.
+ */
+export interface StoredSettingPlace {
+  directory: string;
+  row: Readonly<Record<string, SQLOutputValue>>;
+}
 
 export type ColumnClassification =
   /**
@@ -19,9 +28,15 @@ export type ColumnClassification =
    * column holds it encrypted under a key that is never in an archive, as the integration secret store does,
    * `readThroughStore` gives the setting from what is stored, and the copy holds the setting, protected there by
    * the recovery key alone. `putIntoStore` does the reverse at the first start after a restore: it gives what the
-   * store keeps for the setting, encrypted under the restored installation's own key.
+   * store keeps for the setting, encrypted under the restored installation's own key. Each is given where the value
+   * is, and gives nothing when the store cannot read the setting, which leaves the copy with no value there. A table
+   * with a column that has them has row identities: it is not a table without rowid.
    */
-  | { kind: "setting-to-keep"; readThroughStore?: (stored: string) => string; putIntoStore?: (setting: string) => string }
+  | {
+    kind: "setting-to-keep";
+    readThroughStore?: (stored: string, place: StoredSettingPlace) => string | undefined;
+    putIntoStore?: (setting: string, place: StoredSettingPlace) => string | undefined;
+  }
   /** A column that is copied as it is. */
   | { kind: "not-a-secret" };
 
@@ -40,17 +55,22 @@ function quoted(name: string) {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
-/** Each column of the tables declared as holding secrets, quoted, with its table and its classification. */
+/** Each column of the tables declared as holding secrets, quoted, with its table, its own name and its classification. */
 function classifiedColumns(declarations: readonly TableDeclaration[]) {
   return declarations.flatMap((declaration) => declaration.holds === "no-secret" ? [] : Object.entries(declaration.columns)
-    .map(([name, classification]) => ({ table: quoted(declaration.table), column: quoted(name), classification })));
+    .map(([name, classification]) => ({ table: quoted(declaration.table), column: quoted(name), name, classification })));
 }
 
-/** Writes each value of a column again as what `change` gives for it. */
-function rewriteColumn(database: DatabaseSync, table: string, column: string, change: (value: string) => string) {
-  const write = database.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`);
-  for (const { value } of database.prepare(`SELECT DISTINCT ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL`).all()) {
-    write.run(change(String(value)), String(value));
+/**
+ * Writes each value of a column again, row by row, as what `change` gives for it and its place, or as null when it
+ * gives nothing.
+ */
+function rewriteColumn(database: DatabaseSync, directory: string, { table, column, name }: { table: string; column: string; name: string },
+  change: (value: string, place: StoredSettingPlace) => string | undefined) {
+  const write = database.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
+  for (const row of database.prepare(`SELECT *, rowid AS "openskyframe row" FROM ${table} WHERE ${column} IS NOT NULL`).all()) {
+    const { "openskyframe row": rowid, ...columns } = row;
+    write.run(change(String(columns[name]), { directory, row: columns }) ?? null, rowid);
   }
 }
 
@@ -66,12 +86,15 @@ export function removeLiveCredentials(database: DatabaseSync, declarations: read
 
 /**
  * Takes the credentials out of a copy of the household database, as each table declares them: a live credential is
- * removed, and a setting to keep that is stored encrypted is written into the copy as the setting.
+ * removed, and a setting to keep that is stored encrypted is written into the copy as the setting, read through the
+ * store of the data directory given.
  */
-export function removeCredentials(copy: DatabaseSync, declarations: readonly TableDeclaration[]) {
+export function removeCredentials(copy: DatabaseSync, declarations: readonly TableDeclaration[], directory: string) {
   removeLiveCredentials(copy, declarations);
-  for (const { table, column, classification } of classifiedColumns(declarations)) {
-    if (classification.kind === "setting-to-keep" && classification.readThroughStore) rewriteColumn(copy, table, column, classification.readThroughStore);
+  for (const { classification, ...column } of classifiedColumns(declarations)) {
+    if (classification.kind === "setting-to-keep" && classification.readThroughStore) {
+      rewriteColumn(copy, directory, column, classification.readThroughStore);
+    }
   }
 }
 
@@ -81,11 +104,14 @@ export function clearInstallationRecords(database: DatabaseSync, declarations: r
 }
 
 /**
- * Puts each setting to keep that a restored household database holds as the setting itself back into the store that
- * keeps it encrypted, as each table declares it: the reverse of what `removeCredentials` does to a copy.
+ * Puts each setting to keep that a restored household database holds as the setting itself back into the store of the
+ * data directory given that keeps it encrypted, as each table declares it: the reverse of what `removeCredentials`
+ * does to a copy.
  */
-export function putSettingsIntoStore(database: DatabaseSync, declarations: readonly TableDeclaration[]) {
-  for (const { table, column, classification } of classifiedColumns(declarations)) {
-    if (classification.kind === "setting-to-keep" && classification.putIntoStore) rewriteColumn(database, table, column, classification.putIntoStore);
+export function putSettingsIntoStore(database: DatabaseSync, declarations: readonly TableDeclaration[], directory: string) {
+  for (const { classification, ...column } of classifiedColumns(declarations)) {
+    if (classification.kind === "setting-to-keep" && classification.putIntoStore) {
+      rewriteColumn(database, directory, column, classification.putIntoStore);
+    }
   }
 }

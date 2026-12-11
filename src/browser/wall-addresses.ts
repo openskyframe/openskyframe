@@ -18,18 +18,129 @@ export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
 export const wallEventEditPath = wallEventsPath + "/edit";
 export const wallEventDeletePath = wallEventsPath + "/delete";
+/** Lists: the index of the household's shared lists, which a new list is posted to, a list's page, and where an item is posted. */
+export const wallListsPath = wallRootPath + "/lists";
+export const wallListPath = wallListsPath + "/view";
+export const wallListItemsPath = wallListsPath + "/items";
+/** Where one press checks an item off, and where one press unchecks it. */
+export const wallListItemCheckPath = wallListItemsPath + "/check";
+export const wallListItemUncheckPath = wallListItemsPath + "/uncheck";
+/** The form that renames a list, which the new name is posted to, and the form that edits an item's text, likewise. */
+export const wallListRenamePath = wallListsPath + "/rename";
+export const wallListItemEditPath = wallListItemsPath + "/edit";
+/** Where one press moves an item up or down among the unchecked items, and where one press removes an item. */
+export const wallListItemMoveUpPath = wallListItemsPath + "/move-up";
+export const wallListItemMoveDownPath = wallListItemsPath + "/move-down";
+export const wallListItemRemovePath = wallListItemsPath + "/remove";
+/** The confirmation that removes every checked item of a list, which the confirmation is posted to. */
+export const wallListRemoveCheckedPath = wallListsPath + "/remove-checked";
+/** The confirmation that deletes an entire list with the administrator password, which the confirmation is posted to. */
+export const wallListDeletePath = wallListsPath + "/delete";
+/**
+ * The lists reply (lists-reply.ts): the revision of what the index or a list's page shows, which an open one of them
+ * asks for to learn whether what it shows has changed, and asked with the content parameter, what it shows. Asked
+ * with the list's query parameter, it is about that list's page; without it, about the index.
+ */
+export const wallListsReplyPath = wallListsPath + "/reply";
+/** The query parameter of the lists reply that asks for what the page shows beside its revision. */
+export const contentParameter = "content";
+/** The query parameter of a list's page that names the list, and of an item's form that names the item. */
+export const listParameter = "list";
+export const itemParameter = "item";
+
+/** The page of one shared list. */
+export function wallListUrl(id: string) {
+  return wallListPath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+/** Meals: the meal plan one week at a time, and a meal slot's form, which is posted to its own address. */
+export const wallMealsPath = wallRootPath + "/meals";
+export const wallMealSlotPath = wallMealsPath + "/slot";
+/** The query parameters of the meals pages: any date of the week a plan shows, and a meal slot's date and slot name. */
+export const weekParameter = "week";
+export const mealDateParameter = "date";
+export const mealSlotParameter = "slot";
+
+/** The meal plan for the week that contains a date. */
+export function wallMealPlanUrl(date: string) {
+  return wallMealsPath + "?" + new URLSearchParams({ [weekParameter]: date });
+}
+
+/** The form of one meal slot. */
+export function wallMealSlotUrl(date: string, slot: string) {
+  return wallMealSlotPath + "?" + new URLSearchParams({ [mealDateParameter]: date, [mealSlotParameter]: slot });
+}
+/** Chores: the chores page, and the address its completion and undo forms are posted to. */
+export const wallChoresPath = wallRootPath + "/chores";
+export const wallChoreCompletionPath = wallChoresPath + "/completion";
+
+/** The lists reply about one list's page, or about the index when no list is named, with or without what it shows. */
+export function wallListsReplyUrl(id: string | undefined, withContent = false) {
+  const query = new URLSearchParams({
+    ...(id === undefined ? {} : { [listParameter]: id }),
+    ...(withContent ? { [contentParameter]: "1" } : {}),
+  });
+  return String(query) === "" ? wallListsReplyPath : wallListsReplyPath + "?" + query;
+}
+
+/** The form that renames a shared list. */
+export function wallListRenameUrl(id: string) {
+  return wallListRenamePath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+
+/** The confirmation that removes every checked item of a shared list. */
+export function wallListRemoveCheckedUrl(id: string) {
+  return wallListRemoveCheckedPath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+
+/** The confirmation that deletes an entire shared list. */
+export function wallListDeleteUrl(id: string) {
+  return wallListDeletePath + "?" + new URLSearchParams({ [listParameter]: id });
+}
+
+/** The form that edits the text of an item of a shared list. */
+export function wallListItemEditUrl(listId: string, itemId: string) {
+  return wallListItemEditPath + "?" + new URLSearchParams({ [listParameter]: listId, [itemParameter]: itemId });
+}
+/** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
+export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
+/**
+ * The layout editor at the wall display, which the navigation bar offers while a wall PIN is set: read it for the
+ * editor, post to it for a draft step or a Save that carries the PIN.
+ */
+export const wallLayoutEditorPath = wallRootPath + "/layout";
 
 /** The live month view of one month (YYYY-MM). */
 export function wallCalendarUrl(month: string) {
   return wallCalendarPath + "?month=" + month;
 }
 
+/**
+ * The address a post that names the calendar address it came from is answered with: that address when it is one of
+ * the wall calendar's, on this server, whatever it asks of the calendar; otherwise the calendar's default address.
+ */
+export function wallCalendarReturnAddress(named: string | null) {
+  const base = "https://return.invalid";
+  if (!named || !named.startsWith("/") || named.startsWith("//")) return wallCalendarPath;
+  let address: URL;
+  try {
+    address = new URL(named, base);
+  } catch {
+    return wallCalendarPath;
+  }
+  if (address.origin !== base || address.pathname !== wallCalendarPath || address.hash) return wallCalendarPath;
+  return address.pathname + address.search;
+}
+
 /** How the calendar's address says that the disconnected calendar page is wanted, whether or not the server answers. */
 export const disconnectedCalendarMark = { parameter: "disconnected", value: "1" };
 
-/** The disconnected calendar page for one month (YYYY-MM). */
-export function disconnectedCalendarUrl(month: string) {
-  return wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value + "&month=" + month;
+/**
+ * The disconnected calendar page for one month (YYYY-MM). Without a month, the page shows the month of the snapshot
+ * the wall display keeps.
+ */
+export function disconnectedCalendarUrl(month?: string) {
+  const address = wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value;
+  return month === undefined ? address : address + "&month=" + month;
 }
 
 /**

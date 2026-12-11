@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chores · OpenSkyframe</title>
+  <link rel="stylesheet" href="/styles.css">
+  
+</head>
+<body class="wall-calendar">
+  <a class="skip-link" href="#centre">Skip to main content</a><main id="centre" tabindex="-1">
+    <header>
+      <div>
+        <h1>Chores</h1>
+      </div>
+    </header>
+    <section class="chores" aria-labelledby="chores-today">
+      <h2 id="chores-today">Today, <time datetime="2027-06-10">Thursday, June 10, 2027</time></h2>
+      
+      <ul class="chore-occurrences">
+        <li class="chore-occurrence completed">
+          <div class="chore-text">
+            <p class="chore-title">Feed the cat &amp; &quot;fish&quot;</p>
+            <p class="chore-assignee">Household</p>
+            <p class="notes">Half a scoop &lt;dry&gt;</p>
+            <p class="chore-state">Completed at <time datetime="2027-06-10T17:00:00.000Z">12:00 PM</time></p>
+          </div>
+          <form method="post" action="/wall/chores/completion">
+            <input type="hidden" name="chore" value="random">
+            <input type="hidden" name="date" value="2027-06-10">
+            <input type="hidden" name="state" value="open">
+            <button type="submit" class="undo" aria-label="Undo Feed the cat &amp; &quot;fish&quot;, Household">Undo</button>
+          </form>
+        </li>
+      </ul>
+    </section></main><nav class="navigation-bar" aria-label="Navigation bar"><a href="/wall/calendar">Calendar</a><a href="/wall/chores" aria-current="page">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals">Meals</a></nav>
+  <script></script>
+</body>
+</html>

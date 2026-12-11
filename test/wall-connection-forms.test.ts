@@ -63,11 +63,14 @@ function openForm(
   const page = inMemoryPage({
     kind: "form",
     action: "Saving",
-    month: "2027-06",
-    event: which === "edit" ? "event-7" : undefined,
+    subject: {
+      about: "event",
+      month: "2027-06",
+      event: which === "edit" ? "event-7" : undefined,
+      ...(occurrence === undefined ? {} : { occurrence }),
+      ...(scope === undefined ? {} : { scope }),
+    },
     address: which === "edit" ? editAddress : addAddress,
-    ...(occurrence === undefined ? {} : { occurrence }),
-    ...(scope === undefined ? {} : { scope }),
   }, (told) => moments.push({
     told,
     at: display.clock.now(),
@@ -117,7 +120,7 @@ test("a form opened after a disconnection is revealed only once the old snapshot
 /** A form with nothing in the way of saving. */
 const savingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
-  showsDraft: true, showsCurrentEvent: true, error: "",
+  showsDraft: true, showsCurrentEvent: true, error: "", subjectReplacedBy: "",
 };
 const connectionLost: FormState = {
   ...savingAllowed, message: "Calendar connection lost. Saving is unavailable.", canSubmit: false, showsCurrentEvent: false,
@@ -1193,7 +1196,7 @@ test("pressing \"Review current occurrence\" on an occurrence form asks its own 
 });
 
 test("the pages about an entire series send no change by fetch: the series form, the series review and the series deletion confirmation are each handed to the browser after a snapshot request, and the script reads their revision alone", async () => {
-  const about = { kind: "form", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" } as const;
+  const about = { kind: "form", subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" } } as const;
   for (const [name, view] of [
     ["the series form", { ...about, action: "Saving", address: editAddress }],
     // The series review is posted to the series form's address, with the password typed on it.
@@ -1517,7 +1520,7 @@ test("a change refused as stale after the offline signal shows the current event
   assert.deepEqual(form.shown, {
     message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
     showsDraft: true, showsCurrentEvent: true,
-    error: "Another wall display changed this event. Review it, then save again.",
+    error: "Another wall display changed this event. Review it, then save again.", subjectReplacedBy: "",
   });
   assert.equal(form.currentEvent, "<h2>Dentist at 4 pm</h2>");
   assert.equal(form.revision, "revision-2");
@@ -1976,4 +1979,165 @@ test("a series form is not sent while the calendar connection is lost or wall ed
     assert.equal(form.shown?.showsDraft, true);
     assert.deepEqual(form.fields, { ...typed, password: "typed at the wall display" });
   }
+});
+
+// --- A form about something else the server stores: it names no event and no month (#166) ---
+
+const storedAddress = "/wall/stored/rename";
+const storedDraft = { name: "Groceries for the holiday" };
+
+/** Opens a form whose subject is something the server stores other than an event, with a draft already typed into it. */
+function openStoredForm(display = wallDisplay()) {
+  const network = inMemoryNetwork(display.clock);
+  const moments: Moment[] = [];
+  const page = inMemoryPage({ kind: "form", action: "Saving", subject: { about: "stored", name: "List" }, address: storedAddress }, (told) => moments.push({
+    told,
+    at: display.clock.now(),
+    kept: display.snapshots.lastKept(),
+    markedDisconnected: display.snapshots.wasDisconnected(),
+    requests: network.requests.length,
+    shown: page.form.shown,
+    fields: { ...page.form.fields },
+    currentEvent: page.form.currentEvent,
+    revision: page.form.revision,
+  }));
+  Object.assign(page.form.fields, storedDraft);
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  const changeRequests = () => network.requests.filter((request) => request.form !== undefined);
+  return { display, network, page, form: page.form, moments, changeRequests };
+}
+
+/** An open form about something stored whose first snapshot request was answered. */
+async function connectedStoredForm() {
+  const opened = openStoredForm();
+  await settled();
+  opened.network.requests[0].reply(200, snapshotReply());
+  await settled();
+  return opened;
+}
+
+const storedSavingAllowed: FormState = { ...savingAllowed };
+const storedSavingPaused: FormState = {
+  ...savingAllowed, message: "Server connection lost. Saving is paused.", canSubmit: false,
+  subjectReplacedBy: "Unavailable while disconnected",
+};
+
+test("a form that names no event and no month asks for a snapshot that names nothing, and saving is allowed once the server answers", async () => {
+  const { network, form } = await connectedStoredForm();
+
+  assert.deepEqual(network.requests.map((request) => [request.url, request.method]), [["/wall/snapshot", "GET"]]);
+  assert.deepEqual(form.shown, storedSavingAllowed);
+  assert.deepEqual(form.fields, storedDraft);
+});
+
+test("a form that names no event and no month keeps its draft and pauses saving at the moment the server is lost, and allows it again at the moment the server answers", async () => {
+  const { display, network, page, form, moments } = await connectedStoredForm();
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[1].fail();
+  await settled();
+  const lost = moments.at(-1);
+  assert.equal(lost?.told, "show form");
+  assert.equal(lost?.at, noon + 15_000);
+  assert.deepEqual(lost?.fields, storedDraft);
+  assert.deepEqual(lost?.shown, storedSavingPaused);
+
+  // A press while saving is paused sends nothing, and the household goes on typing.
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests.length, 2);
+  form.fields.name = "Groceries for the long weekend";
+  const typedWhilePaused = { ...form.fields };
+
+  display.clock.advance(3_000);
+  await settled();
+  assert.equal(network.requests.length, 3);
+  // The calendar's permissions play no part in a form about something else the server stores.
+  network.requests[2].reply(200, snapshotReply({ canEdit: false }));
+  await settled();
+  const restored = moments.at(-1);
+  assert.equal(restored?.told, "show form");
+  assert.equal(restored?.at, noon + 18_000);
+  assert.deepEqual(restored?.fields, typedWhilePaused);
+  assert.deepEqual(restored?.shown, storedSavingAllowed);
+  assert.equal(network.requests[2].url, "/wall/snapshot");
+});
+
+test("a form that names no event and no month pauses saving at the offline signal, with its draft kept", async () => {
+  const { network, moments } = await connectedStoredForm();
+
+  network.goOffline();
+  await settled();
+
+  assert.equal(moments.at(-1)?.told, "show form");
+  assert.deepEqual(moments.at(-1)?.fields, storedDraft);
+  assert.deepEqual(moments.at(-1)?.shown, storedSavingPaused);
+});
+
+test("a form that names no event and no month is posted by the module, and when the server refuses it with status 409 the draft stays as typed and the refusal's message is shown", async () => {
+  const { network, page, form, moments, changeRequests } = await connectedStoredForm();
+
+  page.pressSubmit();
+  await settled();
+  assert.equal(network.requests[1].url, "/wall/snapshot");
+  network.requests[1].reply(200, snapshotReply());
+  await settled();
+  assert.deepEqual(changeRequests().map((request) => [request.url, request.method, request.form, request.asksForJson]), [
+    [storedAddress, "POST", new URLSearchParams({ revision: "revision-1", ...storedDraft }).toString(), true],
+  ]);
+  assert.equal(form.nativeSubmissions, 0);
+
+  const message = "Another wall display changed this list. Your draft is kept.";
+  changeRequests()[0].reply(409, changeReply({
+    outcome: "stale", message, currentEventHtml: "<h2>Groceries</h2>", revision: "revision-2",
+  }));
+  await settled();
+
+  const refused = moments.at(-1);
+  assert.equal(refused?.told, "show form");
+  assert.deepEqual(refused?.fields, storedDraft);
+  assert.deepEqual(refused?.shown, { ...storedSavingAllowed, error: message });
+  assert.equal(refused?.revision, "revision-2");
+  assert.equal(refused?.currentEvent, "<h2>Groceries</h2>");
+});
+
+test("a form that names no event and no month, whose change is answered as missing, keeps its draft and says the thing it changes is no longer available", async () => {
+  const { network, page, form, changeRequests } = await connectedStoredForm();
+
+  page.pressSubmit();
+  await settled();
+  network.requests[1].reply(200, snapshotReply());
+  await settled();
+  changeRequests()[0].reply(404, changeReply({ outcome: "missing" }));
+  await settled();
+
+  assert.deepEqual(form.shown, { ...storedSavingAllowed, error: "List no longer available." });
+  assert.deepEqual(form.fields, storedDraft);
+  assert.equal(network.requests.length, 3);
+});
+
+test("a form that names no event and no month says the server, not the calendar server, is unavailable or did not accept the change", async () => {
+  const { display, network, page, form, changeRequests } = await connectedStoredForm();
+  display.clock.advance(15_000);
+  await settled();
+  network.requests[1].reply(500, "Internal error");
+  await settled();
+  assert.deepEqual(form.shown, {
+    ...storedSavingAllowed, message: "The server is unavailable. Saving is paused.", canSubmit: false, showsCurrentEvent: false,
+  });
+
+  display.clock.advance(3_000);
+  await settled();
+  network.requests[2].reply(200, snapshotReply());
+  await settled();
+  page.pressSubmit();
+  await settled();
+  network.requests[3].reply(200, snapshotReply());
+  await settled();
+  changeRequests()[0].reply(500, "Internal error");
+  await settled();
+
+  assert.deepEqual(form.shown, { ...storedSavingAllowed, error: "The server did not accept this change." });
+  assert.deepEqual(form.fields, storedDraft);
 });

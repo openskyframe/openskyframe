@@ -7,6 +7,7 @@ import { mock } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { disconnectedMonthPage } from "../src/month-view.ts";
 import { updateHoldFile } from "../src/updates.ts";
+import { pressed } from "./layout-editor-form.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -17,24 +18,31 @@ const occurrenceQuery = `event=${lesson}&month=2027-07&occurrence=2027-07-14`;
 const noEvent = "00000000-0000-4000-8000-000000000000";
 const noEventQuery = `event=${noEvent}&month=2027-06`;
 const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
+const wateredPlants = "a7b8c9d0-e1f2-4a3b-9c4d-5e6f7a8b9c0d";
+const sweptKitchen = "d0e1f2a3-b4c5-4d6e-8f7a-8b9c0d1e2f3a";
 
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
  * script nor a styling change touches a recorded page, and the values the server draws at random, which
- * are an add form's request id, a pairing code, and the revision of an event that was changed through the server.
+ * are an add form's request id, a pairing code, a chore definition's identity, and the revision of an event or a list that
+ * was changed through the server.
  */
 export function comparable(page: string) {
   return page
     .replace(/(<script(?![^>]*\ssrc=)[^>]*>)[\s\S]*?(<\/script>)/g, "$1$2")
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
-    .replace(/(data-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
+    .replace(/(name="chore" value=")[0-9a-f-]{36}"/g, '$1random"')
+    .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 
-/** Removes from a change reply the one value the server draws at random: the token of the receipt an applied change is given. */
+/**
+ * Removes from a change reply the values the server draws at random: the token of the receipt an applied change is
+ * given, and the revision of a list that was changed through the server.
+ */
 export function comparableChangeReply(reply: string) {
-  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"');
+  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"').replace(/("revision":")[0-9a-f-]{36}"/, '$1random"');
 }
 
 /**
@@ -113,6 +121,130 @@ export async function wallRenderings() {
     }
 
     await page("month-view", send("/wall/calendar?month=2027-06", wall));
+    // The same month in calendar-only mode, stored directly under a fixed revision so that the page's revision is
+    // the same on every run; then the household has stored no layout again, as before.
+    const layoutTable = (statements: string) => {
+      const opened = new DatabaseSync(join(directory, "household.sqlite3"));
+      try {
+        opened.exec(statements);
+      } finally {
+        opened.close();
+      }
+    };
+    layoutTable("INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 1, 'calendar-only')");
+    await page("month-view-calendar-only", send("/wall/calendar?month=2027-06", wall));
+    layoutTable("DELETE FROM wall_layout");
+    // Lists: the index with none, then with two, one of which has items in the order they were added and one checked.
+    await page("lists-index-empty", send("/wall/lists", wall));
+    const groceries = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d";
+    for (const [requestId, name] of [[groceries, "Groceries & \"essentials\""], ["1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b", "Packing"]]) {
+      assert.equal((await post("/wall/lists", { requestId, name }, wall)).status, 303, name);
+    }
+    const eggs = "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f";
+    for (const [requestId, text] of [["3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d", "Milk"], ["4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e", "Bread <wholemeal>"],
+      [eggs, "Eggs & \"free range\""]]) {
+      assert.equal((await post("/wall/lists/items", { list: groceries, requestId, text }, wall)).status, 303, text);
+    }
+    // One item checked off, so that the list page shows both of its sections.
+    assert.equal((await post("/wall/lists/items/check", { list: groceries, item: eggs }, wall)).status, 303);
+    await page("lists-index", send("/wall/lists", wall));
+    await page("list-page", send(`/wall/lists/view?list=${groceries}`, wall));
+    // The forms that rename a list and edit an item, then each after a save from a page that held an older revision.
+    const milk = "3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d";
+    await page("rename-list-form", send(`/wall/lists/rename?list=${groceries}`, wall));
+    await page("item-form", send(`/wall/lists/items/edit?list=${groceries}&item=${milk}`, wall));
+    await page("rename-list-form-after-stale-save",
+      post("/wall/lists/rename", { list: groceries, revision: "out-of-date", name: "Saturday <market>" }, wall), 409);
+    await page("item-form-after-stale-save",
+      post("/wall/lists/items/edit", { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" }, wall), 409);
+    // The rename and item forms as the wall display's script sends them: refused because the list changed, refused
+    // as invalid, and about an item that is not there; and the rename form's request for the list as it is now.
+    const renaming = { list: groceries, revision: "out-of-date", name: "Saturday <market>" };
+    const editing = { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" };
+    await change("rename-list-form-stale", "/wall/lists/rename?list=" + groceries, renaming, 409);
+    await change("item-form-stale", `/wall/lists/items/edit?list=${groceries}&item=${milk}`, editing, 409);
+    await askForCurrentEvent("rename-list-form-current-list", "/wall/lists/rename?list=" + groceries);
+    // The list's revision as the rename form's request for the list as it is now gives it.
+    const listRevisionNow = async () => (await (await app.handle(new Request(origin + "/wall/lists/rename?list=" + groceries, {
+      headers: { Cookie: wall, Accept: "application/json" },
+    }))).json()).revision as string;
+    const listRevision = await listRevisionNow();
+    await change("rename-list-form-invalid", "/wall/lists/rename?list=" + groceries, { ...renaming, revision: listRevision, name: " " }, 400);
+    await change("item-form-invalid", `/wall/lists/items/edit?list=${groceries}&item=${milk}`, { ...editing, revision: listRevision, text: "" }, 400);
+    await change("rename-list-form-missing", "/wall/lists/rename?list=" + noEvent, { ...renaming, list: noEvent }, 404);
+    await change("item-form-missing", `/wall/lists/items/edit?list=${groceries}&item=${noEvent}`, { ...editing, item: noEvent }, 404);
+    // The list page after a move from a page that held an older revision, and the confirmation that removes the checked items.
+    await page("list-page-after-stale-move", post("/wall/lists/items/move-down", { list: groceries, item: milk, revision: "out-of-date" }, wall), 409);
+    await page("remove-checked-confirmation", send(`/wall/lists/remove-checked?list=${groceries}`, wall));
+    // The confirmation that deletes the list, then after a post from a confirmation drawn before the list changed,
+    // and after a wrong password, which is the wall display's first. After too many wrong passwords is below, once
+    // the series pages have added theirs to the same count.
+    await page("list-deletion-confirmation", send(`/wall/lists/delete?list=${groceries}`, wall));
+    await page("list-deletion-confirmation-after-stale-deletion",
+      post("/wall/lists/delete", { list: groceries, revision: "out-of-date", password: "" }, wall), 409);
+    await page("list-deletion-confirmation-after-wrong-password",
+      post("/wall/lists/delete", { list: groceries, revision: listRevision, password: "" }, wall), 401);
+    // The layout editor in administration, as opened, and answered to a Save whose right region would need more
+    // units than the top and bottom regions leave it.
+    const editor = await send("/admin/layout", admin);
+    const opened = await editor.clone().text();
+    await page("layout-editor", editor);
+    await page("layout-editor-after-refused-save", post("/admin/layout", pressed(opened, "Save wall layout", { "top.on": "on", "bottom.on": "on" }), admin), 400);
+    // Meals: a slot's form, then the week with entries and empty slots, then the form after a stale save against an
+    // entry changed since it was opened and against a slot cleared since then.
+    const dinner = "/wall/meals/slot?date=2027-06-10&slot=dinner";
+    const lunch = "/wall/meals/slot?date=2027-06-10&slot=lunch";
+    await page("meal-slot-form", send(dinner, wall));
+    for (const [address, entry] of [[dinner, "Tacos & \"rice\""], [lunch, "Soup <tomato>"], ["/wall/meals/slot?date=2027-06-06&slot=breakfast", "Pancakes"]]) {
+      assert.equal((await post(address, { revision: "initial", entry }, wall)).status, 303, entry);
+    }
+    await page("meal-plan", send("/wall/meals", wall));
+    await page("meal-slot-form-after-stale-save", post(dinner, { revision: "initial", entry: "Pizza" }, wall), 409);
+    const lunchRevision = (await (await send(lunch, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
+    assert.equal((await post(lunch, { revision: lunchRevision, entry: "" }, wall)).status, 303);
+    await page("meal-slot-form-after-stale-save-against-a-cleared-slot", post(lunch, { revision: lunchRevision, entry: "Salad" }, wall), 409);
+    // Chores: the page with none, then with an open occurrence of a chore whose title and notes need escaping, then
+    // with it completed at noon in the household timezone.
+    await page("chores-empty", send("/wall/chores", wall));
+    assert.equal((await post("/admin/chores", { title: "Feed the cat & \"fish\"", notes: "Half a scoop <dry>", schedule: "daily" }, admin)).status, 303);
+    const chores = await (await send("/wall/chores", wall)).text();
+    await page("chores-open", send("/wall/chores", wall));
+    const chore = chores.match(/name="chore" value="([^"]+)"/)?.[1] ?? "";
+    assert.equal((await post("/wall/chores/completion", { chore, date: "2027-06-10", state: "completed" }, wall)).status, 303);
+    await page("chores-completed", send("/wall/chores", wall));
+    // Then with due and overdue occurrences: a chore scheduled every day from June 8 that nobody completed, and a
+    // weekly one on Tuesdays and Thursdays from then whose overdue occurrence on June 8 was completed today.
+    const choreDatabase = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      choreDatabase.exec(`
+        INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision) VALUES
+          ('${wateredPlants}', 'Water the plants', '', 'daily', '2027-06-08', '', NULL, 'b8c9d0e1-f2a3-4b4c-8d5e-6f7a8b9c0d1e'),
+          ('${sweptKitchen}', 'Sweep the kitchen', 'Under the table too', 'weekly', '2027-06-08', 'tuesday,thursday', NULL, 'c9d0e1f2-a3b4-4c5d-9e6f-7a8b9c0d1e2f');
+      `);
+    } finally {
+      choreDatabase.close();
+    }
+    assert.equal((await send("/wall/chores", wall)).status, 200);
+    assert.equal((await post("/wall/chores/completion", { chore: sweptKitchen, date: "2027-06-08", state: "completed" }, wall)).status, 303);
+    await page("chores-due-and-overdue", send("/wall/chores", wall));
+    // Then with the overdue occurrence of Water the plants on June 8 skipped by the administrator.
+    assert.equal((await post("/admin/chores/skip", { chore: wateredPlants, date: "2027-06-08" }, admin)).status, 303);
+    await page("chores-skipped", send("/wall/chores", wall));
+    // The layout editor at the wall display: with no wall PIN set; then, with one set, the month view that offers
+    // "Edit layout", the editor as opened, after a wrong PIN, and in the refusal period the fifth wrong PIN starts.
+    // The wall PIN is removed again after, so that no other page offers "Edit layout".
+    await page("wall-layout-editor-without-wall-pin", send("/wall/layout", wall));
+    assert.equal((await post("/admin/wall-pin", { pin: "2468" }, admin)).status, 303);
+    await page("month-view-with-wall-pin", send("/wall/calendar?month=2027-06", wall));
+    const wallEditor = await send("/wall/layout", wall);
+    const wallOpened = await wallEditor.clone().text();
+    await page("wall-layout-editor", wallEditor);
+    const withoutClock = await (await post("/wall/layout", pressed(wallOpened, "Remove Clock from the right region"), wall)).text();
+    const saveWithoutClock = (pin: string) => post("/wall/layout", pressed(withoutClock, "Save wall layout", { pin }), wall);
+    await page("wall-layout-editor-after-wrong-pin", saveWithoutClock("1357"), 401);
+    for (const failure of [2, 3, 4, 5]) assert.equal((await saveWithoutClock("1357")).status, 401, `wrong PIN ${failure}`);
+    await page("wall-layout-editor-in-refusal-period", saveWithoutClock("2468"), 429);
+    assert.equal((await post("/admin/wall-pin/remove", {}, admin)).status, 303);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {
@@ -222,15 +354,18 @@ export async function wallRenderings() {
     // Cancel on the review: the series form again, holding the draft.
     await page("series-form-after-review-cancel", post("/wall/events/edit?" + seriesChange, { ...tuesdays, back: "form" }, wall));
     // A series edit that needs no review, and a series deletion, each posted without the password. With the review
-    // above, the second of these is the wall display's fifth wrong password, which starts a refusal period.
+    // and the list deletion above, the third of these is the wall display's fifth wrong password, which starts a
+    // refusal period.
     const renamed = { ...tuesdays, title: "Cello lesson", startsAt: "2027-07-05T16:00", endsAt: "2027-07-05T17:00", weekdays: "wednesday", password: "" };
     await page("series-form-after-wrong-password", post("/wall/events/edit?" + seriesChange, renamed, wall), 401);
     await page("series-deletion-confirmation-after-wrong-password", post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall), 401);
-    for (const failure of [4, 5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
+    for (const failure of [5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
     await page("series-form-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...renamed, password }, wall), 429);
     await page("series-review-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...reviewed, password }, wall), 429);
     await page("series-deletion-confirmation-after-too-many-wrong-passwords",
       post("/wall/events/delete?" + seriesChange, { ...series, password }, wall), 429);
+    await page("list-deletion-confirmation-after-too-many-wrong-passwords",
+      post("/wall/lists/delete", { list: groceries, revision: await listRevisionNow(), password }, wall), 429);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
     // The four changes the wall display's script sends, each refused because event details are restricted now, and
@@ -251,8 +386,17 @@ export async function wallRenderings() {
     // Each refused again while an update hold is in place, as one is between preparing and ending an update.
     writeFileSync(join(directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
     await changes("paused", 503);
+    const listChanges = async (outcome: string, status: number) => {
+      await change(`rename-list-form-${outcome}`, "/wall/lists/rename?list=" + groceries,
+        { list: groceries, revision: await listRevisionNow(), name: "Saturday market" }, status);
+      // Each applied change replaces the list's revision, so each change holds the revision as it is now.
+      await change(`item-form-${outcome}`, `/wall/lists/items/edit?list=${groceries}&item=${milk}`,
+        { list: groceries, item: milk, revision: await listRevisionNow(), text: "Oat milk" }, status);
+    };
+    await listChanges("paused", 503);
     rmSync(join(directory, updateHoldFile));
     await changes("applied", 200);
+    await listChanges("applied", 200);
     return { pages, replies, changeReplies };
   } finally {
     app.close();

@@ -420,7 +420,7 @@ test("every table of the household database after every migration is declared to
     + "with every column classified as a live credential, a setting to keep or not a secret; and whether a restore clears it.");
 });
 
-test("today's tables are declared as they were kept and left out before: wall display credentials and pending pairing codes are live credentials, the administrator password hash and the backup public key are settings to keep, and every other table holds no secret", () => {
+test("today's tables are declared as they were kept and left out before: wall display credentials and pending pairing codes are live credentials, the administrator password hash, the wall PIN hash and the backup public key are settings to keep, the integration secret store keeps its live credentials and its settings to keep apart, and every other table holds no secret", () => {
   const secrets = Object.fromEntries(credentialRegistry.flatMap((declaration) => declaration.holds === "secrets"
     ? [[declaration.table, Object.fromEntries(Object.entries(declaration.columns).filter(([, { kind }]) => kind !== "not-a-secret")
       .map(([column, { kind }]) => [column, kind]))]]
@@ -429,6 +429,8 @@ test("today's tables are declared as they were kept and left out before: wall di
     household: { administrator_hash: "setting-to-keep" },
     wall_display: { credential_hash: "live-credential", pairing_code: "live-credential" },
     backup_public_key: { public_key: "setting-to-keep" },
+    integration_secrets: { live_credential: "live-credential", setting_to_keep: "setting-to-keep" },
+    wall_pin: { pin_hash: "setting-to-keep" },
   });
 });
 

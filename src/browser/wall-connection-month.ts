@@ -19,6 +19,7 @@ export function connectMonthView(adapters: WallDisplayAdapters, snapshots: Snaps
         title: view.title,
         month: view.month,
         calendarHtml: view.calendarHtml,
+        perimeterHtml: view.perimeterHtml,
         refreshedAt: view.refreshedAt,
         expiresAt: view.refreshedAt + snapshotLifetime,
       }, view.requestedAt, true);

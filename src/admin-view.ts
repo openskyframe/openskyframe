@@ -2,12 +2,12 @@ import { applicationVersion } from "./application-version.ts";
 import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
-import { pageDocument } from "./page-shell.ts";
+import { profilesPaths } from "./household-profiles.ts";
+import { choresPaths } from "./chores.ts";
+import { escapeHtml, pageDocument } from "./page-shell.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
 
-export function escapeHtml(value: string) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-}
+export { escapeHtml };
 
 /** A moment as administration shows it, in the household timezone. */
 export function time(at: number, timezone: string) {
@@ -15,26 +15,58 @@ export function time(at: number, timezone: string) {
   return `<time datetime="${new Date(at).toISOString()}">${escapeHtml(shown)}</time>`;
 }
 
-export function adminPage(title: string, content: string, scriptPath?: string) {
+export function adminPage(title: string, content: string, scriptPath?: string | readonly string[]) {
+  const scripts = scriptPath === undefined ? [] : typeof scriptPath === "string" ? [scriptPath] : scriptPath;
   return pageDocument({
     title, layout: "sheet",
-    head: scriptPath ? `<script src="${escapeHtml(scriptPath)}" defer></script>` : "",
+    head: scripts.map((path) => `<script src="${escapeHtml(path)}" defer></script>`).join(""),
     body: `<main><p class="brand">OpenSkyframe</p><section><h1>${title}</h1>${content}</section></main>`,
   });
 }
 
+/** The id of a page's error, by which the field the error is about is described. */
+export const pageErrorId = "page-error";
+
 export function errorMessage(error?: string) {
-  return error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : "";
+  return error ? `<p class="error" role="alert" id="${pageErrorId}">${escapeHtml(error)}</p>` : "";
 }
 
-export function setupPage(error?: string) {
+/**
+ * The attributes a field takes from the page's error. The field the error is about is marked invalid, is described
+ * by the error before its own help, and has focus when the page opens, so that the error is announced with it and
+ * the field is where typing goes next. `help` is the id of the field's own help, if it has one.
+ */
+export function fieldErrorAttributes(inError: boolean, help?: string) {
+  const describedBy = [inError ? pageErrorId : "", help ?? ""].filter(Boolean).join(" ");
+  return `${describedBy ? ` aria-describedby="${describedBy}"` : ""}${inError ? ' aria-invalid="true" autofocus' : ""}`;
+}
+
+/**
+ * The account a password manager keeps the administrator password under. The household has one administrator, who
+ * has no name of their own, so the account is named for the role. The field is not shown, and it has no name, so
+ * the server is never sent it.
+ */
+const administratorAccount = '<input type="text" autocomplete="username" value="Administrator" hidden>';
+
+/**
+ * The administrator password field of a page at the wall display that asks for it, with a line saying what it
+ * authorizes. Nothing fills it in: a page answering a refused post shows it empty. `refused` marks the field as the
+ * one the page's error is about.
+ */
+export function administratorPasswordField(name: string, authorizes: string, refused = false) {
+  return `<label>Administrator password<input type="password" name="${name}" required maxlength="${administratorPasswordLength.max}" autocomplete="new-password" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(refused, "password-help")}></label>
+      <div id="password-help" class="help">The password authorizes ${authorizes} only. It does not sign this wall display in.</div>`;
+}
+
+export function setupPage(error?: string, inError?: "setupCode" | "password") {
   const { min, max } = administratorPasswordLength;
   return adminPage("Claim this installation", `
     <p>Use the one-time setup code shown on the server console.</p>
     ${errorMessage(error)}
     <form method="post" action="/setup">
-      <label>Setup code<input name="setupCode" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-      <label>Administrator password<input name="password" type="password" required minlength="${min}" maxlength="${max}" autocomplete="new-password" aria-describedby="password-help"></label>
+      ${administratorAccount}
+      <label>Setup code<input name="setupCode" required autocomplete="off" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(inError === "setupCode")}></label>
+      <label>Administrator password<input name="password" type="password" required minlength="${min}" maxlength="${max}" autocomplete="new-password"${fieldErrorAttributes(inError === "password", "password-help")}></label>
       <div id="password-help" class="help">Use at least ${min} characters.</div>
       <label>Household timezone<select name="timezone" required>
         ${householdTimezones.map((timezone) => `<option>${escapeHtml(timezone)}</option>`).join("")}
@@ -43,11 +75,12 @@ export function setupPage(error?: string) {
     </form>`);
 }
 
-export function signInPage(error?: string) {
+export function signInPage(error?: string, passwordRefused = false) {
   return adminPage("Administrator sign-in", `
     ${errorMessage(error)}
     <form method="post" action="/sign-in">
-      <label>Administrator password<input name="password" type="password" required maxlength="${administratorPasswordLength.max}" autocomplete="current-password"></label>
+      ${administratorAccount}
+      <label>Administrator password<input name="password" type="password" required maxlength="${administratorPasswordLength.max}" autocomplete="current-password"${fieldErrorAttributes(passwordRefused)}></label>
       <button type="submit">Sign in</button>
     </form>
     <p class="actions"><a href="${wallPairingPath}">Set up a wall display</a></p>`);
@@ -57,9 +90,12 @@ export function householdPage(
   timezone: string,
   displays: number[],
   calendar: CalendarSettings,
-  { error, approved, calendarSaved, backups = "", backupFailure = "", updates = "", restored = "", version = applicationVersion }: {
-    error?: string; approved?: boolean; calendarSaved?: boolean; backups?: string; backupFailure?: string; updates?: string; restored?: string;
-    version?: string;
+  {
+    error, inError, approved, calendarSaved, backups = "", backupFailure = "", updates = "", restored = "", wallLayout = "",
+    version = applicationVersion,
+  }: {
+    error?: string; inError?: "visibility" | "code"; approved?: boolean; calendarSaved?: boolean; backups?: string; backupFailure?: string;
+    updates?: string; restored?: string; wallLayout?: string; version?: string;
   } = {},
 ) {
   return adminPage("Household administration", `
@@ -71,7 +107,7 @@ export function householdPage(
     <h2>Native calendar</h2>
     ${calendarSaved ? '<p role="status">Calendar settings saved.</p>' : ""}
     <form method="post" action="/admin/calendar">
-      <label>Calendar visibility<select name="visibility">
+      <label>Calendar visibility<select name="visibility"${fieldErrorAttributes(inError === "visibility")}>
         ${Object.entries(calendarVisibilityLabels).map(([value, label]) =>
           `<option value="${value}"${value === calendar.visibility ? " selected" : ""}>${label}</option>`).join("")}
       </select></label>
@@ -83,7 +119,7 @@ export function householdPage(
     <p>Open <a href="${wallPairingPath}">the wall display page</a> on the display browser, then enter its pairing code here.</p>
     ${approved ? '<p role="status">Wall display approved.</p>' : ""}
     <form method="post" action="/admin/displays">
-      <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+      <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(inError === "code")}></label>
       <button type="submit">Approve display</button>
     </form>
     ${displays.length ? `<ul class="displays">${displays.map((id) => `
@@ -93,8 +129,11 @@ export function householdPage(
           <button type="submit" aria-label="Revoke wall display ${id}">Revoke</button>
         </form>
       </li>`).join("")}</ul>` : ""}
+    ${wallLayout}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
+    <p><a href="${profilesPaths.page}">Household profiles</a></p>
+    <p><a href="${choresPaths.page}">Chores</a></p>
     <p><a href="${diagnosticsPaths.page}">Diagnostics</a></p>
     <form class="actions" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`);
 }

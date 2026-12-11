@@ -21,6 +21,11 @@ export type CalendarSnapshot = {
   /** The server's clock, shown to the household as the time of the last refresh. */
   refreshedAt: number;
   expiresAt: number;
+  /**
+   * The regions around the calendar as the disconnected calendar page shows them (kept-regions.ts). Absent from a
+   * snapshot kept before the regions were, which is shown with the calendar alone; empty when no region is on.
+   */
+  perimeterHtml?: string;
 };
 
 /** A kept snapshot. Its lifetime is measured on the wall display's own clock, from the start of its request. */
@@ -44,7 +49,8 @@ function validSnapshot(value: unknown): value is CalendarSnapshot {
     && (snapshot.month === undefined || (typeof snapshot.month === "string" && calendarMonthPattern.test(snapshot.month)))
     && typeof snapshot.refreshedAt === "number" && Number.isSafeInteger(snapshot.refreshedAt) && snapshot.refreshedAt > 0
     && typeof snapshot.expiresAt === "number" && Number.isSafeInteger(snapshot.expiresAt)
-    && snapshot.expiresAt - snapshot.refreshedAt === snapshotLifetime;
+    && snapshot.expiresAt - snapshot.refreshedAt === snapshotLifetime
+    && (snapshot.perimeterHtml === undefined || typeof snapshot.perimeterHtml === "string");
 }
 
 export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies) {
@@ -141,9 +147,9 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
         }
 
         // The server's clock labels the refresh. The browser measures its lifetime from request start.
-        const { version, title, month, calendarHtml, refreshedAt, expiresAt } = snapshot;
+        const { version, title, month, calendarHtml, refreshedAt, expiresAt, perimeterHtml } = snapshot;
         const checkedAt = Math.max(time, previous?.checkedAt ?? time);
-        const kept: KeptSnapshot = { version, title, month, calendarHtml, refreshedAt, expiresAt, requestedAt, checkedAt };
+        const kept: KeptSnapshot = { version, title, month, calendarHtml, refreshedAt, expiresAt, perimeterHtml, requestedAt, checkedAt };
         storage.setItem(snapshotKey, JSON.stringify(kept));
       } catch { /* The live calendar remains usable if snapshots cannot be stored. */ }
       return true;

@@ -264,6 +264,196 @@ function restoredHousehold(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 7: household profiles. Each holds the identity the server drew for it, its name, the key of its
+ * colour in the palette and its position in the household's order, which no two share. A household from before has
+ * none. The palette keys are stable wire names, written here as they are stored.
+ */
+function householdProfiles(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE household_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      colour TEXT NOT NULL CHECK (colour IN ('sky', 'teal', 'violet', 'rose', 'indigo', 'moss', 'clay', 'slate')),
+      position INTEGER NOT NULL UNIQUE
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 8: the integration secret store. Each secret is kept under its name, encrypted, in the column that
+ * says what it is: a live credential or a setting to keep, never both. The key it is encrypted under is not here.
+ */
+function integrationSecrets(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE integration_secrets (
+      name TEXT PRIMARY KEY,
+      live_credential TEXT,
+      setting_to_keep TEXT,
+      CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 9: the household's layout of the wall display, one record beside the household record. So far it
+ * holds the navigation bar's position, and the revision every stored change of the layout draws anew. A household
+ * from before has none stored, and is shown the default layout.
+ */
+function wallLayout(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_layout (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
+      revision TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 10: the regions of the household's layout. A region record for each of the four regions, on or off
+ * with its size, and the widget placements of each region in order, each with its type, its size and its type's
+ * options. A household with no region records is shown the default regions, which is how a household from before is
+ * shown them, with its navigation bar where it was.
+ */
+function wallLayoutRegions(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_layout_region (
+      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
+      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
+      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
+    ) STRICT;
+    CREATE TABLE wall_widget_placement (
+      region TEXT NOT NULL REFERENCES wall_layout_region (region),
+      position INTEGER NOT NULL CHECK (position >= 0),
+      type TEXT NOT NULL,
+      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
+      options TEXT NOT NULL,
+      PRIMARY KEY (region, position)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 11: calendar-only mode, held on the layout's record. A household from before has it off, and keeps
+ * its arrangement as it was.
+ */
+function wallLayoutCalendarOnly(database: DatabaseSync) {
+  database.exec("ALTER TABLE wall_layout ADD COLUMN calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))");
+}
+
+/**
+ * Schema version 12: the wall PIN, one record beside the household record, held as a slow hash with its salt, as the
+ * administrator password is. A household from before has none, so the layout cannot be changed at a wall display
+ * until the administrator sets one.
+ */
+function wallPin(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 13: the household's shared lists. Each list holds the identity it was created with, its name and the
+ * one revision that every change to it or to any of its items replaces. Each item belongs to one list, which takes
+ * its items with it when it is deleted, and holds its identity, its text, its place in the list's manual order and,
+ * when it is checked, the time it was checked. A household from before has no lists.
+ */
+function sharedLists(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE shared_lists (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      revision TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE shared_list_items (
+      id TEXT PRIMARY KEY,
+      list_id TEXT NOT NULL REFERENCES shared_lists (id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      checked_at INTEGER
+    ) STRICT;
+    CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
+  `);
+}
+
+/**
+ * Schema version 14: the household's meal plan. One record for each meal slot that has ever been saved, by its
+ * calendar date and its slot name, holding its meal entry, or nothing once the slot was cleared, and the revision
+ * that every stored change to it replaces. A slot without a record is empty at the initial revision, which is how a
+ * household from before is shown every slot.
+ */
+function mealPlan(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE meal_slots (
+      date TEXT NOT NULL,
+      slot TEXT NOT NULL CHECK (slot IN ('breakfast', 'lunch', 'dinner', 'snack')),
+      entry TEXT,
+      revision TEXT NOT NULL,
+      PRIMARY KEY (date, slot)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 15: chores. Each chore definition holds the identity the server drew for it, its title, its notes,
+ * the household date its schedule starts on, the last household date its occurrences were created through, or
+ * nothing before the first, and its revision. Every definition so far is a shared chore scheduled every day. Each
+ * chore occurrence is one definition on one due date, at most one for each pair, holding the time it was completed,
+ * or nothing while it is open. A household from before has no chores.
+ */
+function chores(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE chore_definitions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      first_date TEXT NOT NULL,
+      caught_up_to TEXT,
+      revision TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE chore_occurrences (
+      definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
+      due_date TEXT NOT NULL,
+      completed_at INTEGER,
+      PRIMARY KEY (definition_id, due_date)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 16: chore schedules. Each chore definition holds its schedule's kind: once on its first date, every
+ * day from it, or every week from it on the weekdays it holds, named and separated by commas as a weekly series'
+ * weekdays are, and empty for any other kind. A household from before has only chores scheduled every day.
+ */
+function choreSchedules(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE chore_definitions ADD COLUMN schedule TEXT NOT NULL DEFAULT 'daily' CHECK (schedule IN ('once', 'daily', 'weekly'));
+    ALTER TABLE chore_definitions ADD COLUMN weekdays TEXT NOT NULL DEFAULT '';
+  `);
+}
+
+/**
+ * Schema version 17: chore archival. Each chore definition holds the household date it was archived on, from which
+ * it produces no further occurrence, or nothing while it is current. A household from before has no archived chore.
+ */
+function choreArchival(database: DatabaseSync) {
+  database.exec("ALTER TABLE chore_definitions ADD COLUMN archived_on TEXT;");
+}
+
+/**
+ * Schema version 18: skipped chore occurrences. Each chore occurrence holds the instant the administrator skipped it,
+ * or nothing while it is not skipped; a skipped occurrence was open and is never completed as well. A household from
+ * before has no skipped occurrence.
+ */
+function skippedChoreOccurrences(database: DatabaseSync) {
+  database.exec("ALTER TABLE chore_occurrences ADD COLUMN skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL);");
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -275,6 +465,18 @@ export const householdMigrations: readonly Migration[] = [
   { number: 4, name: "recovery key checks", change: recoveryKeyChecks },
   { number: 5, name: "backup destination confirmations", change: backupDestinationConfirmations },
   { number: 6, name: "restored household", change: restoredHousehold },
+  { number: 7, name: "household profiles", change: householdProfiles },
+  { number: 8, name: "integration secrets", change: integrationSecrets },
+  { number: 9, name: "wall layout", change: wallLayout },
+  { number: 10, name: "wall layout regions", change: wallLayoutRegions },
+  { number: 11, name: "calendar-only mode", change: wallLayoutCalendarOnly },
+  { number: 12, name: "wall PIN", change: wallPin },
+  { number: 13, name: "shared lists", change: sharedLists },
+  { number: 14, name: "meal plan", change: mealPlan },
+  { number: 15, name: "chores", change: chores },
+  { number: 16, name: "chore schedules", change: choreSchedules },
+  { number: 17, name: "chore archival", change: choreArchival },
+  { number: 18, name: "skipped chore occurrences", change: skippedChoreOccurrences },
 ];
 
 /**

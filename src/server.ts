@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pathToFileURL } from "node:url";
 import { openAdministration } from "./administration.ts";
 import { applicationVersion } from "./application-version.ts";
@@ -47,7 +50,33 @@ function reject(response: ServerResponse, status: number, message: string) {
   response.end(message);
 }
 
-export async function startAdministrationServer(options: ServerOptions) {
+/** What answers the listener's requests: one handler, opened once the listener knows its origin. */
+export interface RequestHandler {
+  handle(request: Request): Promise<Response>;
+  close(): void;
+}
+
+/** The listener closes a connection after this long without activity. A long-lived reply sends something more often. */
+const idleTimeout = 30_000;
+
+/**
+ * Sends a reply's body as the handler produces it, byte for byte. When the browser goes away before the body ends,
+ * the body is cancelled, which the handler observes as its stream's cancellation.
+ */
+async function sendReply(reply: Response, response: ServerResponse) {
+  response.writeHead(reply.status, Object.fromEntries(reply.headers));
+  if (!reply.body) {
+    response.end();
+    return;
+  }
+  await pipeline(Readable.fromWeb(reply.body as NodeReadableStream<Uint8Array>), response);
+}
+
+/** Starts the HTTPS listener and answers every request it accepts with the handler `open` returns for its origin. */
+export async function startHttpsListener(
+  options: Pick<ServerOptions, "host" | "port" | "certPath" | "keyPath" | "origin">,
+  open: (origin: string) => RequestHandler,
+) {
   const server = createServer({
     cert: readFileSync(options.certPath),
     key: readFileSync(options.keyPath),
@@ -55,7 +84,7 @@ export async function startAdministrationServer(options: ServerOptions) {
     requestTimeout: 15_000,
     headersTimeout: 10_000,
   });
-  server.setTimeout(30_000);
+  server.setTimeout(idleTimeout);
 
   await new Promise<void>((resolve, rejectListen) => {
     server.once("error", rejectListen);
@@ -75,11 +104,7 @@ export async function startAdministrationServer(options: ServerOptions) {
       throw new Error("Set OPENSKYFRAME_ORIGIN to the HTTPS address that browsers use to reach this server.");
     }
     const origin = parsed.origin;
-    const application = openAdministration({
-      directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
-      version: options.version, backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
-      log: options.log,
-    });
+    const handler = open(origin);
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
       if (request.headers.host?.toLowerCase() !== parsed.host || !request.url?.startsWith("/") || request.url.startsWith("//")) {
@@ -97,10 +122,7 @@ export async function startAdministrationServer(options: ServerOptions) {
       for (const [name, value] of Object.entries(request.headers)) {
         if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
       }
-      const result = await application.handle(new Request(origin + request.url, { method: request.method, headers, body }));
-      const content = await result.text();
-      response.writeHead(result.status, Object.fromEntries(result.headers));
-      response.end(content);
+      await sendReply(await handler.handle(new Request(origin + request.url, { method: request.method, headers, body })), response);
     }
 
     server.on("request", (request, response) => {
@@ -112,18 +134,31 @@ export async function startAdministrationServer(options: ServerOptions) {
 
     return {
       origin,
-      get setupCode() { return application.setupCode; },
       async close() {
         await new Promise<void>((resolve, rejectClose) => {
           server.close((error) => error ? rejectClose(error) : resolve());
         });
-        application.close();
+        handler.close();
       },
     };
   } catch (error) {
     server.close();
     throw error;
   }
+}
+
+export async function startAdministrationServer(options: ServerOptions) {
+  let application: ReturnType<typeof openAdministration> | undefined;
+  const listener = await startHttpsListener(options, (origin) => application = openAdministration({
+    directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
+    version: options.version, backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
+    log: options.log,
+  }));
+  return {
+    origin: listener.origin,
+    get setupCode() { return application?.setupCode; },
+    close: () => listener.close(),
+  };
 }
 
 async function main() {
