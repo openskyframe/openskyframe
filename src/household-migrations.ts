@@ -342,6 +342,21 @@ function wallLayoutCalendarOnly(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 12: the wall PIN, one record beside the household record, held as a slow hash with its salt, as the
+ * administrator password is. A household from before has none, so the layout cannot be changed at a wall display
+ * until the administrator sets one.
+ */
+function wallPin(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -358,6 +373,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 9, name: "wall layout", change: wallLayout },
   { number: 10, name: "wall layout regions", change: wallLayoutRegions },
   { number: 11, name: "calendar-only mode", change: wallLayoutCalendarOnly },
+  { number: 12, name: "wall PIN", change: wallPin },
 ];
 
 /**

@@ -20,6 +20,11 @@ export const wallEventEditPath = wallEventsPath + "/edit";
 export const wallEventDeletePath = wallEventsPath + "/delete";
 /** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
 export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
+/**
+ * The layout editor at the wall display, which the navigation bar offers while a wall PIN is set: read it for the
+ * editor, post to it for a draft step or a Save that carries the PIN.
+ */
+export const wallLayoutEditorPath = wallRootPath + "/layout";
 
 /** The live month view of one month (YYYY-MM). */
 export function wallCalendarUrl(month: string) {

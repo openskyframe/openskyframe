@@ -20,6 +20,7 @@ import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
+import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
 import type { WidgetType } from "./wall-widgets.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
@@ -65,6 +66,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...householdProfileTables,
   ...integrationSecretTables,
   ...wallLayoutTables,
+  ...wallPinTables,
 ];
 
 /**
@@ -135,6 +137,7 @@ export function openHouseholdStore(
     const profiles = prepareHouseholdProfiles(database);
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
     const wallLayout = prepareWallLayout(database);
+    const wallPin = prepareWallPin(database);
     restored.putSettingsBack(credentials, directory, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
@@ -205,6 +208,22 @@ export function openHouseholdStore(
        */
       saveWallLayout(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
         return transaction("IMMEDIATE", () => wallLayout.save(layout, heldRevision, registry));
+      },
+      /** The wall PIN's record, which administration sets, changes and removes. */
+      wallPin,
+      /**
+       * Saves a layout from the layout editor at a wall display, whose wall PIN was found to be the one given: the
+       * pairing check, the check that the wall PIN is still that one, the comparison with the stored layout, the
+       * check that it fits and the write are one transaction. A wall display no longer paired, or a wall PIN removed
+       * or changed meanwhile, stores nothing.
+       */
+      saveWallLayoutAtWall(display: string, checkedPin: StoredWallPin, layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
+        return transaction("IMMEDIATE", () => {
+          if (!displays.paired(display)) return { outcome: "unpaired" } as const;
+          const current = wallPin.read();
+          if (current?.hash !== checkedPin.hash || current.salt !== checkedPin.salt) return { outcome: "pin-changed" } as const;
+          return wallLayout.save(layout, heldRevision, registry);
+        });
       },
       /** Turns calendar-only mode on or off: the comparison with the stored state and the write are one transaction. */
       switchCalendarOnly(on: boolean) {
