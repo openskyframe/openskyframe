@@ -12,6 +12,7 @@ import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
 import { connectMonthView } from "./wall-connection-month.ts";
+import type { Appearance } from "./appearance.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -196,6 +197,10 @@ export type WallView = MonthView | EventDetailsView | FormView | DisconnectedVie
 export type WallPage = {
   /** What the page is, read once. Undefined on a page the module has no part in. */
   view: WallView | undefined;
+  /** The wall display's appearance as the page states it now. Undefined on a page that states none. */
+  appearance(): Appearance | undefined;
+  /** Draws the page in this appearance from now on. Undefined: in none, as the browser prefers. */
+  applyAppearance(appearance: Appearance | undefined): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;

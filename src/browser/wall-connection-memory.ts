@@ -1,6 +1,7 @@
 // In-memory adapters for the wall display's connection module: a wall display that exists only in a test.
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
+import type { Appearance } from "./appearance.ts";
 import type {
   DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, MonthView, WallClock, WallNetwork,
   WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
@@ -201,11 +202,17 @@ export type RenderedView =
 /**
  * One page as the server rendered it (`rendered`; undefined for a page the connection module has no part in).
  * `told` is called at the moment of each instruction, so a test can record what was true just then.
+ * `stated` is the wall display's appearance as the server stated it on the page; undefined for a page that states none.
  */
-export function inMemoryPage(rendered: RenderedView | undefined, told: (instruction: PageInstruction) => void = () => undefined) {
+export function inMemoryPage(
+  rendered: RenderedView | undefined,
+  told: (instruction: PageInstruction) => void = () => undefined,
+  stated?: Appearance,
+) {
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
+  let appearance = stated;
   let screen: DisconnectedScreen | undefined;
   const happens = (happened: WallPageEvent) => { for (const listener of listeners) listener(happened); };
   const tell = (instruction: PageInstruction) => {
@@ -279,6 +286,8 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     : rendered;
   const page: WallPage = {
     view,
+    appearance: () => appearance,
+    applyAppearance(applied) { appearance = applied; },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; tell("hide"); },
     goTo(url) { tell("go to " + url); },

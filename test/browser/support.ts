@@ -119,6 +119,11 @@ export async function unclaimedHousehold(t: TestContext, preferences: BrowserPre
       await pairWall(admin, other, origin);
       return other;
     },
+    /** Stops the server, so that nothing answers at its address. */
+    async stopServer() {
+      await server?.close();
+      server = undefined;
+    },
     async restartServer() {
       await server?.close();
       server = undefined;
@@ -143,7 +148,9 @@ export async function setWallAppearance(admin: Page, display: number, appearance
   if (appearance.theme) await admin.getByRole("combobox", { name: `Theme of ${which}`, exact: true }).selectOption(appearance.theme);
   if (appearance.effects) await admin.getByRole("combobox", { name: `Effects of ${which}`, exact: true }).selectOption(appearance.effects);
   await admin.getByRole("button", { name: `Save appearance of ${which}`, exact: true }).click();
-  await admin.getByRole("status").filter({ hasText: `Appearance of ${which} saved` }).waitFor();
+  // The page it was saved from may show the status message of an earlier save, so the message is waited for by what it says.
+  const chosen = Object.entries(appearance).map(([part, value]) => `${value} ${part}`).join(", ");
+  await admin.getByRole("status").filter({ hasText: new RegExp(`Appearance of ${which} saved:.*${chosen}`) }).waitFor();
 }
 
 // A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in

@@ -4,6 +4,7 @@ import { setImmediate as settled } from "node:timers/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
+import type { Appearance } from "../src/browser/appearance.ts";
 import { invalidationKey, snapshotKey, snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
 import { connectWallDisplay, type DisconnectedScreen, type MonthView, type WallClock } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
@@ -13,6 +14,8 @@ const noon = Date.UTC(2027, 5, 1, 12);
 const june = "<table><tr><td>Dentist</td></tr></table>";
 const juneWithSwimming = "<table><tr><td>Dentist</td><td>Swimming</td></tr></table>";
 const privateJune = "<table><tr><td>Private appointment</td></tr></table>";
+const darkAndReduced: Appearance = { theme: "dark", effects: "reduced" };
+const lightAndFull: Appearance = { theme: "light", effects: "full" };
 const disconnectedJune = "go to /wall/calendar?disconnected=1&month=2027-06";
 
 /** What the server answers a snapshot request with. */
@@ -44,6 +47,7 @@ function wallDisplay(now = noon) {
   function openMonthView(
     rendered: Partial<MonthView> = {},
     browser: { disconnectedPage?: "ready" | "installing" | "unsupported" } = {},
+    appearance?: Appearance,
   ) {
     const network = inMemoryNetwork(clock, browser);
     const moments: Moment[] = [];
@@ -62,7 +66,7 @@ function wallDisplay(now = noon) {
       kept: snapshots.lastKept(),
       markedDisconnected: snapshots.wasDisconnected(),
       requests: network.requests.length,
-    }));
+    }), appearance);
     connectWallDisplay({ storage, clock, network, page });
     const moment = (told: string) => moments.filter((each) => each.told === told);
     return { network, page, moments, moment };
@@ -72,7 +76,7 @@ function wallDisplay(now = noon) {
   /** Opens the disconnected calendar page at the address for `month`, with the server not answering until the test says so. */
   function openDisconnectedPage(month: string | null = "2027-06", clock: WallClock = displayClock) {
     const network = inMemoryNetwork(clock);
-    const moments: (Moment & { screen: DisconnectedScreen | undefined })[] = [];
+    const moments: (Moment & { screen: DisconnectedScreen | undefined; appearance: Appearance | undefined })[] = [];
     const page = inMemoryPage({ kind: "disconnected", month }, (told) => moments.push({
       told,
       at: clock.now(),
@@ -80,6 +84,7 @@ function wallDisplay(now = noon) {
       markedDisconnected: snapshots.wasDisconnected(),
       requests: network.requests.length,
       screen: page.screen(),
+      appearance: page.appearance(),
     }));
     connectWallDisplay({ storage, clock, network, page });
     return { network, page, moments };
@@ -1653,6 +1658,151 @@ async function connectedLivePage(view: object) {
   await settled();
   return { storage, clock, network, page };
 }
+
+// #124: the wall display's appearance.
+for (const { view } of livePages) {
+  const kind = (view as { kind: string }).kind;
+
+  test(`a page of kind "${kind}" is drawn in the appearance a snapshot reply carries, and in the one a later reply carries instead, and stays open`, async () => {
+    const storage = inMemoryStorage();
+    const clock = inMemoryClock(noon);
+    const network = inMemoryNetwork(clock);
+    const page = inMemoryPage(view as Parameters<typeof inMemoryPage>[0], undefined, lightAndFull);
+    connectWallDisplay({ storage, clock, network, page });
+    await settled();
+    const seen: (Appearance | undefined)[] = [page.appearance()];
+    const sameCalendar = { ...snapshotReply(june, noon), eventState: "current" };
+    for (const [index, appearance] of [darkAndReduced, { theme: "light", effects: "reduced" }].entries()) {
+      network.requests[index].reply(200, { ...sameCalendar, appearance });
+      await settled();
+      seen.push(page.appearance());
+      clock.advance(15_000);
+      await settled();
+    }
+
+    assert.deepEqual(seen, [lightAndFull, darkAndReduced, { theme: "light", effects: "reduced" }]);
+    assert.equal(page.revealed(), true);
+    assert.deepEqual(page.instructions.filter((told) => told !== "show form"), ["reveal"]);
+  });
+}
+
+test("a snapshot reply's appearance is kept with the snapshot, and the one a later reply carries replaces it", async () => {
+  const display = wallDisplay();
+  const { network } = display.openMonthView();
+  await settled();
+  network.requests[0].reply(200, { ...snapshotReply(june, noon), appearance: darkAndReduced });
+  await settled();
+  assert.deepEqual(display.snapshots.lastKept()?.appearance, darkAndReduced);
+
+  display.clock.advance(15_000);
+  await settled();
+  network.requests[1].reply(200, { ...snapshotReply(june, noon + 15_000), appearance: lightAndFull });
+  await settled();
+  assert.deepEqual(display.snapshots.lastKept()?.appearance, lightAndFull);
+});
+
+test("an opened month view has kept the appearance it states by the time it is revealed, so a display that loses the server before its first reply is still drawn in it", async () => {
+  const display = wallDisplay();
+
+  const { moment } = display.openMonthView({}, {}, darkAndReduced);
+  await settled();
+
+  assert.deepEqual(moment("reveal")[0].kept?.appearance, darkAndReduced);
+});
+
+test("a snapshot reply that is not kept changes no appearance, and one without an appearance leaves the page as it is", async () => {
+  const display = wallDisplay();
+  const { network, page } = display.openMonthView({}, {}, darkAndReduced);
+  await settled();
+  network.requests[0].reply(200, snapshotReply(june, noon));
+  await settled();
+  assert.deepEqual(page.appearance(), darkAndReduced);
+
+  display.clock.advance(15_000);
+  await settled();
+  // The connection is lost with a request in flight: its late reply is not applied.
+  network.goOffline();
+  network.requests[1].reply(200, { ...snapshotReply(june, noon + 15_000), appearance: lightAndFull });
+  await settled();
+  assert.deepEqual(page.appearance(), darkAndReduced);
+});
+
+for (const [what, appearance] of [["theme", { theme: "sepia", effects: "full" }], ["effects", { theme: "dark", effects: "none" }], ["shape", "dark"], ["absence", null]] as const) {
+  test(`a snapshot reply whose appearance has an unknown ${what} is neither kept nor applied`, async () => {
+    const display = wallDisplay();
+    const { network, page } = display.openMonthView({}, {}, darkAndReduced);
+    await settled();
+
+    network.requests[0].reply(200, { ...snapshotReply(juneWithSwimming, noon, "revision-2"), appearance });
+    await settled();
+
+    assert.deepEqual(page.appearance(), darkAndReduced);
+    assert.equal(display.snapshots.lastKept()?.calendarHtml, june);
+  });
+}
+
+for (const [what, kept, expected] of [
+  ["the kept appearance", darkAndReduced, darkAndReduced],
+  ["the light theme and full effects when the kept snapshot has no appearance", undefined, lightAndFull],
+] as const) {
+  test(`a disconnected calendar page is drawn in ${what} from its opening, before the kept calendar is shown`, async () => {
+    const display = wallDisplay();
+    await display.snapshots.keep({ ...snapshotReply(june, noon), appearance: kept }, noon);
+
+    const { moments, page } = display.openDisconnectedPage();
+    // Nothing was awaited: the page has not looked at its snapshot yet and shows no calendar.
+    assert.equal(moments.length, 0);
+    assert.deepEqual(page.appearance(), expected);
+    await settled();
+
+    assert.equal(moments[0].screen?.calendar?.html, june);
+    assert.deepEqual(moments[0].appearance, expected);
+    assert.deepEqual(page.appearance(), expected);
+  });
+}
+
+test("a disconnected calendar page with nothing kept states no appearance, and follows the browser's preference", async () => {
+  const { page } = wallDisplay().openDisconnectedPage();
+  await settled();
+
+  assert.equal(page.screen()?.title, "Connection lost");
+  assert.equal(page.appearance(), undefined);
+});
+
+for (const ending of ["its 24 hours are up", "another page clears it", "the display's clock is found set back"]) {
+  test(`a disconnected calendar page states no appearance any more once ${ending}, and its calendar is off the screen`, async () => {
+    const display = wallDisplay();
+    await display.snapshots.keep({ ...snapshotReply(june, noon), appearance: darkAndReduced }, noon);
+    const { page } = display.openDisconnectedPage();
+    await settled();
+    assert.deepEqual(page.appearance(), darkAndReduced);
+
+    if (ending.startsWith("its")) display.clock.advance(day);
+    else if (ending.startsWith("another")) display.storage.clearedElsewhere();
+    else {
+      display.clock.setBack(60 * 60 * 1000);
+      display.clock.advance(60_000);
+    }
+    await settled();
+
+    assert.equal(page.screen()?.calendar, undefined);
+    assert.equal(page.appearance(), undefined);
+  });
+}
+
+test("a disconnected calendar page stays in its appearance while it reconnects, so that a dark wall display does not turn bright on its way to the live calendar", async () => {
+  const display = wallDisplay();
+  await display.snapshots.keep({ ...snapshotReply(june, noon), appearance: darkAndReduced }, noon);
+  const { network, page } = display.openDisconnectedPage();
+  await settled();
+
+  network.requests[0].reply(200);
+  await settled();
+
+  assert.equal(page.screen()?.title, "Reconnecting");
+  assert.deepEqual(page.appearance(), darkAndReduced);
+  assert.equal(page.instructions.at(-1), "go to /wall/calendar?month=2027-06");
+});
 
 for (const { view } of livePages) {
   const kind = (view as { kind: string }).kind;

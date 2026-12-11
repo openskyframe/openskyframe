@@ -1,11 +1,13 @@
 // A wall display's appearance as Firefox draws it: the theme and effects the administrator saved for the display,
-// whatever the kiosk browser prefers, on the next page the display opens.
+// whatever the kiosk browser prefers, on the next page the display opens, on the page it already has open, and on the
+// disconnected calendar page.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { themes, type Theme } from "../../src/design-tokens.ts";
+import { assertKeyboardReachesEveryControl } from "./page-semantics.ts";
 import { pairedEditingWall, replaceWithNewPage, setWallAppearance } from "./support.ts";
-import { effectsShown, movingParts, referenceScreen } from "./touch-target-walk.ts";
+import { assertEveryControlIsTouchSized, effectsShown, movingParts, referenceScreen } from "./touch-target-walk.ts";
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
 
@@ -83,4 +85,83 @@ test("a wall display in reduced-effects mode has no backdrop filter, translucent
   assert.notDeepEqual(await moving(wall), [], "month view with full effects");
   await wall.emulateMedia({ reducedMotion: "reduce" });
   assert.deepEqual(await moving(wall), [], "month view with full effects in a browser that asks for reduced motion");
+});
+
+/** The wall display's calendar with one event, whose notes open from a disclosure. */
+async function monthWithAnEvent(paired: Page, origin: string) {
+  const wall = await replaceWithNewPage(paired, origin + "/wall/calendar?month=2027-06");
+  await wall.getByRole("link", { name: "Add event" }).click();
+  await wall.getByLabel("Title").fill("Picnic");
+  await wall.getByLabel("Notes").fill("Bring a blanket");
+  await wall.getByLabel("Start", { exact: true }).fill("2027-06-19T12:00");
+  await wall.getByLabel("End", { exact: true }).fill("2027-06-19T14:00");
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByRole("link", { name: "Picnic" }).waitFor();
+  return wall;
+}
+
+/** Waits until the page's root element states the appearance, or none. */
+async function waitForAppearance(page: Page, theme: Theme | undefined, effects: string | undefined) {
+  await page.waitForFunction(([theme, effects]) => document.documentElement.dataset.theme === theme
+    && document.documentElement.dataset.effects === effects, [theme, effects], { timeout: 25_000 });
+}
+
+test("an appearance saved in Household administration appears on an open month view of the wall display without a reload, and again when it is changed back", { timeout: 120_000 }, async (t) => {
+  const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: referenceScreen });
+  const wall = await replaceWithNewPage(paired, origin + "/wall/calendar?month=2027-06");
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+  assert.equal((await drawnTheme(wall)).theme, "light");
+  assert.notDeepEqual(await effectsShown(wall), []);
+  // A reload would lose this.
+  await wall.evaluate(() => { (window as unknown as { stayed?: boolean }).stayed = true; });
+  const stayed = () => wall.evaluate(() => (window as unknown as { stayed?: boolean }).stayed === true);
+
+  await setWallAppearance(admin, 1, { theme: "dark", effects: "reduced" });
+  await waitForAppearance(wall, "dark", "reduced");
+  assert.equal((await drawnTheme(wall)).theme, "dark");
+  assert.deepEqual(await effectsShown(wall), []);
+  assert.deepEqual(await movingParts(wall), []);
+  assert.equal(await stayed(), true);
+
+  await setWallAppearance(admin, 1, { theme: "light", effects: "full" });
+  await waitForAppearance(wall, "light", "full");
+  assert.equal((await drawnTheme(wall)).theme, "light");
+  assert.notDeepEqual(await effectsShown(wall), []);
+  assert.equal(await wall.getByRole("heading", { name: "June 2027" }).isVisible(), true);
+  assert.equal(await stayed(), true);
+});
+
+test("with the server stopped, the disconnected calendar of a wall display set to dark with reduced effects is dark, opaque and still in a browser that prefers light, with touch-sized controls that show focus, and once its snapshot is cleared it follows the browser", { timeout: 120_000 }, async (t) => {
+  const { admin, wall: paired, origin, display, stopServer } = await pairedEditingWall(t, { colorScheme: "light", viewport: referenceScreen });
+  const wall = await monthWithAnEvent(paired, origin);
+  await setWallAppearance(admin, 1, { theme: "dark", effects: "reduced" });
+  await waitForAppearance(wall, "dark", "reduced");
+
+  await stopServer();
+  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Picnic", { exact: true }).waitFor();
+  const screen = "disconnected calendar page";
+  const assertDarkOpaqueAndStill = async (page: Page) => {
+    assert.equal((await drawnTheme(page)).theme, "dark");
+    assert.deepEqual(await effectsShown(page), []);
+    assert.deepEqual(await movingParts(page), []);
+  };
+  await assertDarkOpaqueAndStill(wall);
+  assert.ok(await wall.locator("a[href], summary").count() >= 2, "Expected Try again and an event's disclosure");
+  await assertEveryControlIsTouchSized(wall, screen);
+  await assertKeyboardReachesEveryControl(wall, screen);
+
+  // A page the display opens afresh while the server is stopped has the appearance too. It then clears the snapshot.
+  const other = await display.newPage();
+  await other.goto(origin + "/wall/calendar?month=2027-06");
+  await other.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await assertDarkOpaqueAndStill(other);
+  await other.evaluate(() => localStorage.clear());
+
+  await wall.getByRole("heading", { name: "Connection lost" }).waitFor();
+  await waitForAppearance(wall, undefined, undefined);
+  assert.equal((await drawnTheme(wall)).theme, "light");
+  assert.notDeepEqual(await effectsShown(wall), []);
+  await wall.emulateMedia({ colorScheme: "dark" });
+  assert.equal((await drawnTheme(wall)).theme, "dark");
 });
