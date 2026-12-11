@@ -1,7 +1,7 @@
 // The meal plan: the household's meal slots across every date, seen one week at a time. A meal slot is a calendar
 // date and one of four slot names, and holds at most one meal entry, a single line of text. This module owns what a
 // week is, how a slot is addressed and what an entry may be, and knows nothing about pages or wall displays.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { dateOf, dayOf, isCalendarDate } from "./browser/calendar-date.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
@@ -168,3 +168,13 @@ export function prepareMealPlan(database: DatabaseSync) {
 }
 
 export type MealWeek = ReturnType<ReturnType<typeof prepareMealPlan>["week"]>;
+
+/**
+ * The revision of a week of the plan, which the plan page carries and the meal plan reply repeats: drawn from its seven
+ * dates and the revision of each of their slots, so a page that shows the week is out of date once any of its slots
+ * has been saved, and a page of another week has another revision.
+ */
+export function weekRevision(week: MealWeek) {
+  const shown = week.map(({ date, slots }) => [date, slots.map(({ revision }) => revision)]);
+  return createHash("sha256").update(JSON.stringify(shown)).digest("base64url");
+}

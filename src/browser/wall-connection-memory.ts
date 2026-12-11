@@ -3,7 +3,8 @@
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type { ListsContent } from "./lists-reply.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, MonthView, WallClock,
+  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, MealPlanView, MonthView,
+  WallClock,
   WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
@@ -202,6 +203,7 @@ export type RenderedView =
   | EventDetailsView
   | RenderedForm
   | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
+  | MealPlanView
   | Pick<DisconnectedView, "kind" | "month">
   | WithoutAccessView;
 
@@ -282,7 +284,10 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
         form.revision = revision;
         tell("put current event");
       },
-      hasDraft: () => Object.values(form.fields).some((value) => value.trim() !== ""),
+      // On a meal slot's form, which may be rendered with an entry, an empty field is a draft too once it was typed into.
+      hasDraft: () => view.subject.about === "stored" && view.subject.staysOnlyWithDraft
+        ? Object.keys(form.fields).length > 0
+        : Object.values(form.fields).some((value) => value.trim() !== ""),
       putPage(content) {
         form.pageContent = content;
         form.pagesPut.push(content);

@@ -58,8 +58,18 @@ async function mealsHousehold(t: TestContext, { now = thursdayNoon } = {}) {
     return save(await openSlot(date, slot), entry);
   }
 
+  /** A request as the wall display's script sends it, asking for JSON: a save when fields are given, and otherwise a GET. */
+  async function script(path: string, fields?: Record<string, string> | Fields, cookie: string = wall ?? "") {
+    const sent = await app.handle(new Request(origin + path, {
+      method: fields ? "POST" : "GET",
+      headers: { Origin: origin, Cookie: cookie, Accept: "application/json" },
+      ...(fields ? { body: new URLSearchParams(fields) } : {}),
+    }));
+    return { status: sent.status, body: await sent.json() as Record<string, string> };
+  }
+
   return {
-    directory, admin, wall, clock, send, post, openSlot, save, plan,
+    directory, admin, wall, clock, send, post, openSlot, save, plan, script,
     page: async (path = meals) => (await send(path, wall)).text(),
     restart() {
       app.close();
@@ -108,12 +118,14 @@ function fieldValue(page: string, name: string) {
   return page.match(new RegExp(`<input[^>]* name="${name}"[^>]* value="([^"]*)"`))?.[1];
 }
 
+/** The error line's words, when it is shown. */
 function errorOf(page: string) {
-  return page.match(/<p class="error" role="alert" id="page-error">([^<]*)<\/p>/)?.[1];
+  return page.match(/<p class="error" role="alert" id="page-error" data-mutation-error>([^<]+)<\/p>/)?.[1];
 }
 
+/** The meal entry the panel of what is reviewed shows, when it is shown. */
 function currentShown(page: string) {
-  return page.match(/<div class="current-meal"><h2>Current meal entry<\/h2><p>([^<]*)<\/p><\/div>/)?.[1];
+  return page.match(/<div class="current-meal" data-reviewed-event>\s*<h2>Current meal entry<\/h2>\s*<p>([^<]*)<\/p>\s*<\/div>/)?.[1];
 }
 
 function storedSlots(directory: string) {
@@ -605,4 +617,121 @@ test("the plan's title and heading state the dates its week covers", async (t) =
     assert.equal(titleOf(page), `Meals, ${dates} · OpenSkyframe`, week);
     assert.match(page, new RegExp(`<h1>Meals, ${dates}</h1>`), week);
   }
+});
+
+
+test("a slot's form sent by the wall display's script is answered with a change reply: applied with the week to return to, stale with the entry as it is now and its revision, invalid with the draft's refusal, and missing for an address that names no slot (#178)", async (t) => {
+  const home = await mealsHousehold(t);
+  const mine = await home.openSlot("2027-06-10", "dinner");
+  assert.equal((await home.plan("2027-06-10", "dinner", "Pizza")).status, 303);
+  const [pizza] = storedSlots(home.directory);
+
+  const stale = await home.script(mine.path, withFields(mine.fields, { entry: "Tacos" }));
+  assert.deepEqual(stale, { status: 409, body: {
+    outcome: "stale", message: "Another wall display changed this meal slot. Review the current meal entry before saving yours.",
+    currentEventHtml: "<h2>Current meal entry</h2>\n      <p>Pizza</p>", revision: pizza.revision,
+  } });
+  assert.deepEqual(storedSlots(home.directory), [pizza]);
+
+  const reviewed = withFields(mine.fields, { entry: "Tacos\nrice", revision: String(pizza.revision) });
+  assert.deepEqual(await home.script(mine.path, reviewed), { status: 400, body: { outcome: "invalid", message: "Enter the meal entry on one line." } });
+  assert.deepEqual(storedSlots(home.directory), [pizza]);
+
+  const applied = await home.script(mine.path, withFields(mine.fields, { entry: "Tacos", revision: String(pizza.revision) }));
+  assert.deepEqual(applied, { status: 200, body: { outcome: "applied", location: "/wall/meals?week=2027-06-06" } });
+  assert.equal(entryShown(await home.page(), "2027-06-10", "dinner"), "Tacos");
+
+  // A form opened from a calendar view returns there.
+  const fromCalendar = "/wall/meals/slot?date=2027-06-10&slot=lunch&returnTo=%2Fwall%2Fcalendar%3Fmonth%3D2027-06";
+  assert.deepEqual(await home.script(fromCalendar, { revision: "initial", entry: "Soup" }),
+    { status: 200, body: { outcome: "applied", location: "/wall/calendar?month=2027-06" } });
+  for (const address of ["/wall/meals/slot?date=2027-02-30&slot=dinner", "/wall/meals/slot?date=2027-06-10&slot=brunch"]) {
+    assert.deepEqual(await home.script(address, { revision: "initial", entry: "Tacos" }), { status: 404, body: { outcome: "missing" } }, address);
+    assert.deepEqual(await home.script(address), { status: 404, body: { outcome: "missing" } }, address);
+  }
+});
+
+test("a GET of a slot's form that asks for JSON is answered with the slot as it is now, as a stale save is, and stores nothing (#178)", async (t) => {
+  const home = await mealsHousehold(t);
+  const form = await home.openSlot("2027-06-10", "dinner");
+  assert.equal((await home.plan("2027-06-10", "dinner", "Pizza")).status, 303);
+  const [pizza] = storedSlots(home.directory);
+
+  const current = await home.script(form.path);
+  assert.deepEqual(current, await home.script(form.path, withFields(form.fields, { entry: "Tacos" })));
+  assert.equal(current.body.revision, pizza.revision);
+  assert.deepEqual(storedSlots(home.directory), [pizza]);
+
+  // A slot that was cleared says so.
+  assert.equal((await home.plan("2027-06-10", "dinner", "")).status, 303);
+  const cleared = await home.script(form.path);
+  assert.equal(cleared.body.message, "Another wall display cleared this meal slot, which is now empty. Save to plan your meal entry in it.");
+  assert.equal(cleared.body.currentEventHtml, "<h2>Current meal entry</h2>\n      <p>This meal slot is now empty.</p>");
+});
+
+test("a slot's form sent by the script while writes are paused is answered paused with status 503, and from a display that is not paired or was revoked not permitted with status 403, and nothing is stored (#178)", async (t) => {
+  const home = await mealsHousehold(t);
+  const form = await home.openSlot("2027-06-10", "dinner");
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+  const paused = await home.script(form.path, withFields(form.fields, { entry: "Tacos" }));
+  assert.equal(paused.status, 503);
+  assert.equal(paused.body.outcome, "paused");
+  rmSync(join(home.directory, updateHoldFile));
+
+  for (const cookie of ["", "openskyframe_wall=unknown"]) {
+    assert.deepEqual(await home.script(form.path, withFields(form.fields, { entry: "Tacos" }), cookie), { status: 403, body: { outcome: "not-permitted" } });
+    assert.deepEqual(await home.script(form.path, undefined, cookie), { status: 403, body: { outcome: "not-permitted" } });
+  }
+  assert.equal((await home.post("/admin/displays/revoke", { displayId: "1" }, home.admin)).status, 303);
+  assert.deepEqual(await home.script(form.path, withFields(form.fields, { entry: "Tacos" })), { status: 403, body: { outcome: "not-permitted" } });
+  assert.deepEqual(await home.script(form.path), { status: 403, body: { outcome: "not-permitted" } });
+  assert.deepEqual(storedSlots(home.directory), []);
+});
+
+/** The revision the plan page carries for the week it shows. */
+function planRevision(page: string) {
+  return page.match(/<div class="meal-plan" data-meal-plan-revision="([^"]+)">/)?.[1];
+}
+
+test("the meal plan reply gives the revision the plan page of the same address carries, which a save in that week changes and a save in another week does not (#178)", async (t) => {
+  const home = await mealsHousehold(t);
+  const reply = async (query = "") => {
+    const sent = await home.send("/wall/meals/reply" + query, home.wall);
+    assert.equal(sent.status, 200, query);
+    assert.match(sent.headers.get("content-type") ?? "", /^application\/json/);
+    return await sent.json() as { revision: string };
+  };
+  const thisWeek = await reply();
+  assert.deepEqual(Object.keys(thisWeek), ["revision"]);
+  assert.equal(thisWeek.revision, planRevision(await home.page()));
+  assert.deepEqual(await reply("?week=2027-06-12"), thisWeek);
+  const nextWeek = await reply("?week=2027-06-13");
+  assert.notEqual(nextWeek.revision, thisWeek.revision);
+  assert.equal(nextWeek.revision, planRevision(await home.page("/wall/meals?week=2027-06-13")));
+
+  assert.equal((await home.plan("2027-06-14", "dinner", "Curry")).status, 303);
+  assert.deepEqual(await reply(), thisWeek);
+  assert.notEqual((await reply("?week=2027-06-13")).revision, nextWeek.revision);
+
+  assert.equal((await home.plan("2027-06-10", "dinner", "Tacos")).status, 303);
+  const changed = await reply();
+  assert.notEqual(changed.revision, thisWeek.revision);
+  assert.equal(changed.revision, planRevision(await home.page()));
+  // A save that stores nothing keeps the revision.
+  assert.equal((await home.plan("2027-06-10", "dinner", "Tacos")).status, 303);
+  assert.deepEqual(await reply(), changed);
+  // Once the household date is in the next week, the reply with no week is about that week.
+  home.clock.now = sundayMidnight;
+  assert.equal((await reply()).revision, planRevision(await home.page("/wall/meals?week=2027-06-13")));
+});
+
+test("the meal plan reply answers a display that is not paired or was revoked with status 403 and the page that clears the kept snapshot, never with a redirect (#178)", async (t) => {
+  const home = await mealsHousehold(t);
+  const refused = async (cookie: string) => {
+    const sent = await home.send("/wall/meals/reply", cookie);
+    return { status: sent.status, clears: (await sent.text()).includes("data-clear-calendar-snapshot") };
+  };
+  assert.deepEqual(await refused(""), { status: 403, clears: true });
+  assert.equal((await home.post("/admin/displays/revoke", { displayId: "1" }, home.admin)).status, 303);
+  assert.deepEqual(await refused(home.wall), { status: 403, clears: true });
 });

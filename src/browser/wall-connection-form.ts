@@ -47,6 +47,12 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // On the index and a list's page: what the page shows around its form, and what its messages call what it changes.
   // Undefined on every other form.
   const page = view.subject.about === "stored" && view.subject.page ? { ...view.subject.page, name: view.subject.name } : undefined;
+  // Whether a lost connection leaves for the disconnected calendar while no draft is open on it: the index, a list's
+  // page and a meal slot's form. Every other form stays, whatever it holds. A meal slot's form the server rendered
+  // with an error was refused a save of the draft it was rendered with, which is open on it whether or not it has been
+  // typed into since.
+  const leavesWithoutDraft = page !== undefined
+    || (view.subject.about === "stored" && view.subject.staysOnlyWithDraft === true && view.renderedError === "");
   const words = serverWordsOf(view);
   // The add form, a form about an entire series, which carries the administrator password, and the form of the
   // index or a list's page, which adds something new: the browser sends it as an ordinary form. Of such a form's
@@ -191,8 +197,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     },
     /**
      * The draft stays as visible as it was: the household can read it and go on typing through an outage. Of anything
-     * else the server stores nothing else stays: the index or a list's page with no draft in progress leaves for the
-     * disconnected calendar, and every other page says "Unavailable while disconnected" in place of its subject.
+     * else the server stores nothing else stays: the index, a list's page and a meal slot's form with no draft in
+     * progress leave for the disconnected calendar, and every other page says "Unavailable while disconnected" in place
+     * of its subject.
      */
     afterConnectionLoss() {
       losses++;
@@ -200,7 +207,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         show(words.connectionLost, { showsDraft, showsCurrentEvent: false });
         return "stay";
       }
-      if (page && !view.hasDraft()) return { goTo: disconnectedCalendarUrl() };
+      if (leavesWithoutDraft && !view.hasDraft()) return { goTo: disconnectedCalendarUrl() };
       show(words.connectionLost, { showsDraft, showsCurrentEvent: true, subjectReplacedBy: unavailableWhileDisconnected });
       return "stay";
     },

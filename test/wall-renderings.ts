@@ -22,7 +22,8 @@ const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
  * script nor a styling change touches a recorded page, and the values the server draws at random, which
- * are an add form's request id, a pairing code, and the revision of an event or a list that was changed through the server.
+ * are an add form's request id, a pairing code, the revision of an event or a list that was changed through the server,
+ * and the revision of a week of the meal plan, which is drawn from its slots' revisions.
  */
 export function comparable(page: string) {
   return page
@@ -30,6 +31,7 @@ export function comparable(page: string) {
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
     .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
+    .replace(/(data-meal-plan-revision=")[\w-]{43}"/g, '$1random"')
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 
@@ -42,7 +44,8 @@ export function comparableChangeReply(reply: string) {
 }
 
 /**
- * Every wall page, every kind of snapshot reply, every change reply and one current-event reply, for one fixed household on one fixed day,
+ * Every wall page, every kind of snapshot reply, every change reply and the current-state reply of an event, a list
+ * and a meal slot, for one fixed household on one fixed day,
  * each exactly as the server sends it apart from what `comparable` and `comparableChangeReply` remove.
  */
 export async function wallRenderings() {
@@ -196,6 +199,15 @@ export async function wallRenderings() {
     }
     await page("meal-plan", send("/wall/meals", wall));
     await page("meal-slot-form-after-stale-save", post(dinner, { revision: "initial", entry: "Pizza" }, wall), 409);
+    // The slot's form as the wall display's script sends it (#178): refused because the slot changed, refused as
+    // invalid, and about an address that names no slot; and its request for the slot as it is now.
+    const dinnerRevisionNow = async () => (await (await app.handle(new Request(origin + dinner, {
+      headers: { Cookie: wall, Accept: "application/json" },
+    }))).json()).revision as string;
+    await change("meal-slot-form-stale", dinner, { revision: "initial", entry: "Pizza" }, 409);
+    await askForCurrentEvent("meal-slot-form-current-entry", dinner);
+    await change("meal-slot-form-invalid", dinner, { revision: await dinnerRevisionNow(), entry: "Pizza\nand salad" }, 400);
+    await change("meal-slot-form-missing", "/wall/meals/slot?date=2027-02-30&slot=dinner", { revision: "initial", entry: "Pizza" }, 404);
     const lunchRevision = (await (await send(lunch, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
     assert.equal((await post(lunch, { revision: lunchRevision, entry: "" }, wall)).status, 303);
     await page("meal-slot-form-after-stale-save-against-a-cleared-slot", post(lunch, { revision: lunchRevision, entry: "Salad" }, wall), 409);
@@ -371,9 +383,13 @@ export async function wallRenderings() {
         { list: groceries, item: milk, revision: await listRevisionNow(), text: "Oat milk" }, status);
     };
     await listChanges("paused", 503);
+    const mealChange = async (outcome: string, status: number) =>
+      change(`meal-slot-form-${outcome}`, dinner, { revision: await dinnerRevisionNow(), entry: "Pizza" }, status);
+    await mealChange("paused", 503);
     rmSync(join(directory, updateHoldFile));
     await changes("applied", 200);
     await listChanges("applied", 200);
+    await mealChange("applied", 200);
     return { pages, replies, changeReplies };
   } finally {
     app.close();

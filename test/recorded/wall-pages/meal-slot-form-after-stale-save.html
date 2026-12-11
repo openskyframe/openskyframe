@@ -9,9 +9,13 @@
 </head>
 <body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Dinner on Thursday, June 10, 2027</h1>
     <p>Meal plan</p>
-    <p class="error" role="alert" id="page-error">Another wall display changed this meal slot. Review the current meal entry before saving yours.</p>
-    <div class="current-meal"><h2>Current meal entry</h2><p>Tacos &amp; &quot;rice&quot;</p></div>
-    <form method="post" action="/wall/meals/slot?date=2027-06-10&amp;slot=dinner">
+    <p class="error" role="alert" id="page-error" data-mutation-error>Another wall display changed this meal slot. Review the current meal entry before saving yours.</p>
+    <p data-mutation-status role="status" hidden><span></span></p>
+    <div class="current-meal" data-reviewed-event>
+      <h2>Current meal entry</h2>
+      <p>Tacos &amp; &quot;rice&quot;</p>
+    </div>
+    <form method="post" action="/wall/meals/slot?date=2027-06-10&amp;slot=dinner" data-stored-form="Meal slot">
       <input type="hidden" name="revision" value="random">
       <label>Meal entry<input name="entry" autocomplete="off" aria-describedby="meal-entry-help" value="Pizza"></label>
       <div id="meal-entry-help" class="help">One line of up to 200 characters. Save an empty line to clear this meal slot.</div>
