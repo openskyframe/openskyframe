@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import {
+  adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, householdPage, setupPage, signInPage, type FieldInError,
+} from "./admin-view.ts";
+import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -41,7 +44,7 @@ import type { Migration } from "./household-migrations.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
-import { pageStyleSources } from "./page-shell.ts";
+import { pageStyleSources, statingAppearance } from "./page-shell.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
@@ -380,7 +383,7 @@ export function openAdministration({
   function administrationPage(
     household: { timezone: string },
     { backupNotice, ...options }: {
-      error?: string; inError?: "visibility" | "code"; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice;
+      error?: string; inError?: FieldInError; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backupNotice?: BackupNotice;
     } = {},
     status = 200,
   ) {
@@ -1159,6 +1162,66 @@ export function openAdministration({
     return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
   }, editWallOccurrence, editWallSeries, { makesSeries: true });
 
+  /** The answer to a paired wall display that asks for the month view, its snapshot, the add form or a saved event. */
+  async function answerPairedWall(
+    request: Request, url: URL, display: string, timezone: string,
+    { creatingEvent, refreshingSnapshot, savedEventHandler }: {
+      creatingEvent: boolean; refreshingSnapshot: boolean;
+      savedEventHandler?: (opened: SavedEventRequest, access: StoredWallEvent) => Response | Promise<Response>;
+    },
+  ) {
+    if (creatingEvent) return createWallEvent(request, url, display, timezone);
+    if (savedEventHandler) return openSavedWallEvent(request, url, display, timezone, savedEventHandler);
+    // The clock is read once for the request: the month it shows, the date it marks as today and the revision
+    // of what it shows must not come from either side of a household midnight.
+    const refreshedAt = now();
+    const today = calendarDateFormat(timezone).format(refreshedAt);
+    const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), timezone);
+    const occurrenceDate = url.searchParams.get(occurrenceParameter);
+    const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
+    if (!view) {
+      return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
+    }
+    const { calendar } = view;
+    if (refreshingSnapshot) {
+      // A page about an entire series says so, and is told about the series: the occurrence it was reached from
+      // may be gone. Every other page about a series is told about its occurrence.
+      const heldRevision = url.searchParams.get("revision");
+      const asked = view.event;
+      const aboutSeries = asked?.status === "visible" && asked.event.recurrence !== undefined
+        && namedOnce(url.searchParams.getAll(scopeParameter)) === changeScopes.series;
+      const event = !aboutSeries ? asked && withOccurrence(asked, occurrenceDate)
+        : reachesSeries(occurrenceDate, heldRevision !== asked.event.revision) ? asked
+        : { status: "missing", canEdit: asked.canEdit } as const;
+      const eventState: SnapshotEventState | undefined = event?.status === "visible"
+        ? event.event.revision === heldRevision ? "current" : "changed"
+        : event?.status;
+      const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar);
+      const reply: SnapshotReply = {
+        version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
+        canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
+        revision: calendarRevision, eventState,
+      };
+      return Response.json(reply, { headers });
+    }
+    const token = url.searchParams.get("saved") ?? "";
+    const receipt = eventReceipts.get(token);
+    const matches = receipt?.display === display;
+    if (matches) eventReceipts.delete(token);
+    const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
+    return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
+  }
+
+  /**
+   * A page answered to a paired wall display, with its root element stating the display's appearance, which is read
+   * as the page is sent. Any other answer, and an answer to a display that is no longer paired, is sent as it is.
+   */
+  async function inDisplayAppearance(display: string, response: Response) {
+    const appearance = store.displays.appearance(display);
+    if (!appearance || !response.headers.get("content-type")?.startsWith("text/html")) return response;
+    return new Response(statingAppearance(await response.text(), appearance), { status: response.status, headers: response.headers });
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -1202,46 +1265,7 @@ export function openAdministration({
         return wallHtml(adminPage("Display access required",
           `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
       }
-      if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
-      if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
-      // The clock is read once for the request: the month it shows, the date it marks as today and the revision
-      // of what it shows must not come from either side of a household midnight.
-      const refreshedAt = now();
-      const today = calendarDateFormat(household.timezone).format(refreshedAt);
-      const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), household.timezone);
-      const occurrenceDate = url.searchParams.get(occurrenceParameter);
-      const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
-      if (!view) {
-        return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
-      }
-      const { calendar } = view;
-      if (refreshingSnapshot) {
-        // A page about an entire series says so, and is told about the series: the occurrence it was reached from
-        // may be gone. Every other page about a series is told about its occurrence.
-        const heldRevision = url.searchParams.get("revision");
-        const asked = view.event;
-        const aboutSeries = asked?.status === "visible" && asked.event.recurrence !== undefined
-          && namedOnce(url.searchParams.getAll(scopeParameter)) === changeScopes.series;
-        const event = !aboutSeries ? asked && withOccurrence(asked, occurrenceDate)
-          : reachesSeries(occurrenceDate, heldRevision !== asked.event.revision) ? asked
-          : { status: "missing", canEdit: asked.canEdit } as const;
-        const eventState: SnapshotEventState | undefined = event?.status === "visible"
-          ? event.event.revision === heldRevision ? "current" : "changed"
-          : event?.status;
-        const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar);
-        const reply: SnapshotReply = {
-          version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
-          canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-          revision: calendarRevision, eventState,
-        };
-        return Response.json(reply, { headers });
-      }
-      const token = url.searchParams.get("saved") ?? "";
-      const receipt = eventReceipts.get(token);
-      const matches = receipt?.display === display;
-      if (matches) eventReceipts.delete(token);
-      const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
-      return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
+      return inDisplayAppearance(display, await answerPairedWall(request, url, display, household.timezone, { creatingEvent, refreshingSnapshot, savedEventHandler }));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
@@ -1280,6 +1304,20 @@ export function openAdministration({
     }
     const id = Number(form.get("displayId"));
     if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
+    if (path === displayAppearancePath) {
+      const theme = form.get(appearanceFields.theme);
+      const effects = form.get(appearanceFields.effects);
+      if (!isAppearanceTheme(theme) || !isAppearanceEffects(effects)) {
+        return administrationPage(household, {
+          error: "Choose the light or dark theme and full or reduced effects.",
+          inError: { display: id, field: isAppearanceTheme(theme) ? "effects" : "theme" },
+        }, 400);
+      }
+      if (!store.displays.setAppearance(id, { theme, effects })) {
+        return administrationPage(household, { error: "That wall display is not paired. Nothing was saved." }, 404);
+      }
+      return redirect(`/admin?${appearanceSavedParameter}=${id}`);
+    }
     store.displays.revoke(id);
     return redirect("/admin");
   }
@@ -1331,7 +1369,7 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
-      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
+      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke" || url.pathname === displayAppearancePath)) {
         return manageDisplay(request, url.pathname);
       }
       if (request.method === "POST" && (Object.values(backupPaths) as string[]).includes(url.pathname)) {
@@ -1375,6 +1413,7 @@ export function openAdministration({
           ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
+            appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
             backupNotice,
           })
           : redirect("/sign-in");

@@ -8,6 +8,12 @@
  * A test refuses any of these names written anywhere else under src/.
  */
 export const wallHooks = {
+  // Every page rendered for a paired wall display, on its root element: the display's appearance, its theme ("light"
+  // or "dark") and its effects ("full" or "reduced"). The stylesheet draws the page by them; a page without them
+  // follows the browser's preferences.
+  appearanceTheme: "data-theme",
+  appearanceEffects: "data-effects",
+
   // Month view. The calendar element: its value is the month, and its content is the snapshot's calendar.
   pairedCalendar: "data-paired-calendar",
   // On the calendar element: the server's clock when the page was rendered.

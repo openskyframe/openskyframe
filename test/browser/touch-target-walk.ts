@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { themes, type Theme } from "../../src/design-tokens.ts";
-import { reducedEffectsClass } from "../../src/stylesheet.ts";
+import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import {
-  allowWallEditing, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword, unclaimedHousehold,
-  type BrowserPreferences,
+  allowWallEditing, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
+  unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
@@ -93,7 +93,7 @@ async function assertReadable(page: Page, screen: string, sizes: Record<string, 
 
 // Every part of the page that moves (an element, or its ::before or ::after, with a transition or an animation longer
 // than zero), whether it belongs to a control, and how long each movement lasts in ms.
-function movingParts(page: Page) {
+export function movingParts(page: Page) {
   return page.evaluate(() => {
     const controls = "a[href], button, summary, input, select, textarea";
     const milliseconds = (list: string) => list.split(",").map((value) => parseFloat(value) * (value.trim().endsWith("ms") ? 1 : 1000));
@@ -112,7 +112,7 @@ function movingParts(page: Page) {
 }
 
 // What reduced effects remove: a backdrop filter, a translucent surface, and motion. Each finding names the element.
-function effectsShown(page: Page) {
+export function effectsShown(page: Page) {
   return page.evaluate(() => [...document.querySelectorAll<HTMLElement>("*")].flatMap((element) => {
     const style = getComputedStyle(element);
     const alpha = Number(/rgba\([^)]*,\s*([\d.]+)\)/.exec(style.backgroundColor)?.[1] ?? 1);
@@ -146,9 +146,14 @@ async function assertMotionAndReducedEffects(page: Page, screen: string, prefere
   await page.emulateMedia({ reducedMotion: "reduce" });
   await still("with reduced motion");
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
-  await page.evaluate((name) => document.documentElement.classList.add(name), reducedEffectsClass);
+  // Reduced-effects mode as a wall display's appearance states it on the root element, on any page.
+  const stated = await page.evaluate((hook) => document.documentElement.getAttribute(hook), wallHooks.appearanceEffects);
+  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "reduced"), wallHooks.appearanceEffects);
   await still("in reduced-effects mode");
-  await page.evaluate((name) => document.documentElement.classList.remove(name), reducedEffectsClass);
+  await page.evaluate(({ hook, stated }) => {
+    if (stated === null) document.documentElement.removeAttribute(hook);
+    else document.documentElement.setAttribute(hook, stated);
+  }, { hook: wallHooks.appearanceEffects, stated });
 }
 
 // What a browser in forced-colours mode draws without fills or shadows, read with forced colours emulated: every
@@ -272,7 +277,10 @@ async function assertTheme(page: Page, screen: string, preferences: BrowserPrefe
     assert.ok(seen.fields.every((scheme) => scheme === "dark"), `${screen}: expected fields drawn dark, got ${seen.fields.join(", ")}`);
     return;
   }
-  assert.deepEqual(seen, { ...expected("light"), fields: seen.fields.length ? ["normal"] : [] }, `${screen}: expected the light theme`);
+  // A page that states the light theme of a wall display's appearance draws its fields in the light scheme; any
+  // other page leaves them to the browser, which draws them light when it prefers light or states nothing.
+  const light = seen.fields.length ? [await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme === "light" ? "light" : "normal")] : [];
+  assert.deepEqual(seen, { ...expected("light"), fields: light }, `${screen}: expected the light theme`);
   await page.emulateMedia({ colorScheme: "no-preference" });
   assert.deepEqual(await drawn(), seen, `${screen}: expected the light theme when the browser states no colour scheme`);
   await page.emulateMedia({ colorScheme: preferences.colorScheme ?? "light" });
@@ -359,6 +367,21 @@ const entries: Entry[] = [
     await admin.getByLabel("Pairing code").fill("NOT-A-CODE");
     await admin.getByRole("button", { name: "Approve display" }).click();
     await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+
+  // The wall display's appearance, saved in the theme the walk's browsers prefer: a wall display is drawn in its
+  // appearance, whatever its browser prefers, so the wall pages that follow are drawn in the theme the walk checks.
+  { screen: "household administration with a saved appearance", async arrive({ admin }) {
+    const dark = await admin.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+    await setWallAppearance(admin, 1, { theme: dark ? "dark" : "light", effects: "full" });
+    const controls = [
+      admin.getByRole("combobox", { name: "Theme of wall display 1", exact: true }),
+      admin.getByRole("combobox", { name: "Effects of wall display 1", exact: true }),
+      admin.getByRole("button", { name: "Save appearance of wall display 1", exact: true }),
+      admin.getByRole("button", { name: "Revoke wall display 1", exact: true }),
+    ];
+    assertTouchSized(...await Promise.all(controls.map(target)));
     return admin;
   } },
 
