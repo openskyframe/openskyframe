@@ -1322,10 +1322,12 @@ export function openAdministration({
       list ? listPage(list, navigation, { draft, error }) : listsIndexPage(lists, navigation, { draft, error });
     if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
     if (marking && list) {
-      // Checking and unchecking say what is wanted and carry no revision: they apply to the list as it is now.
+      // Checking and unchecking say what is wanted and carry no revision: they apply to the list as it is now. An
+      // item the list does not have is answered as missing before writes paused, as a move or a removal is.
+      const item = form.get(listFormFields.item) ?? "";
+      if (![...list.unchecked, ...list.checked].some(({ id }) => id === item)) return wallHtml(missingItemPage(list.id), 404);
       const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId: randomUUID(), typed: "" }, error) });
       if (paused) return paused;
-      const item = form.get(listFormFields.item) ?? "";
       const result = store.markWallListItem(display, list.id, item, path === wallListItemCheckPath ? now() : undefined);
       switch (result.status) {
         case "unpaired": return displayAccessRequired();

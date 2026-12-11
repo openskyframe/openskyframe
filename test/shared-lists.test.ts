@@ -626,6 +626,26 @@ test("checking or unchecking from a wall display whose pairing was revoked is re
   assert.deepEqual(stored(home.directory), before);
 });
 
+test("checking or unchecking an item that was removed is answered with status 404 and a link back to the list while writes are paused too, as a move or a removal is", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread"]);
+  await home.press(address, "Check off Bread");
+  const page = await home.page(address);
+  const database = new DatabaseSync(join(home.directory, "household.sqlite3"));
+  try {
+    database.exec("DELETE FROM shared_list_items");
+  } finally {
+    database.close();
+  }
+
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+  for (const name of ["Check off Milk", "Uncheck Bread", "Remove Milk"]) {
+    const response = await home.press(address, name, page);
+    assert.equal(response.status, 404, name);
+    assert.deepEqual(linksOf(await response.text()), [{ name: "Return to the list", href: address }], name);
+  }
+});
+
 /** The address of the link on a page with the accessible name given, such as "Rename list" or "Edit Milk". */
 function linkNamed(page: string, name: string) {
   const link = Array.from(page.matchAll(/<a([^>]*)>([^<]*)<\/a>/g))
