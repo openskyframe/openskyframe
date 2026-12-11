@@ -93,7 +93,7 @@ exit "$(cat "$STATE/status-$count")"`);
 
 const updateTo = `openskyframe update --to ${newVersion}`;
 
-test("the update script only relays: it performs exactly the parts the update command names, each once and in the order named, reports each part's result to the next call, and stops when the last line is finished:", async (t) => {
+test("the update script decides nothing itself: it performs exactly the parts the update command names, each once and in the order named, reports each part's result to the next call, and stops when the last line is finished:", async (t) => {
   // An order no update has, with the install of the version named failing.
   const path = machine(t, [
     { lines: ["Starting.", "next-part: start"] },

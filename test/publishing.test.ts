@@ -17,8 +17,27 @@ function triggers(text: string) {
   return lines.slice(start + 1, end).filter((line) => line.trim() && !line.trim().startsWith("#"));
 }
 
-/** What writes to a registry: a permission to write packages, a login, a push, or a joined image published. */
-const publishing = /packages:\s*write|docker (login|push)|imagetools create/;
+/** The text of each job of a workflow, by its key under the top-level `jobs:` block. */
+function jobs(text: string) {
+  const lines = text.split("\n");
+  const start = lines.indexOf("jobs:");
+  assert.ok(start >= 0, "Expected a top-level jobs: block");
+  const found = new Map<string, string>();
+  let key: string | undefined;
+  for (const line of lines.slice(start + 1)) {
+    const heading = /^  ([\w-]+):$/.exec(line);
+    if (heading) key = heading[1];
+    else if (/^\S/.test(line)) break;
+    if (key) found.set(key, `${found.get(key) ?? ""}${line}\n`);
+  }
+  return found;
+}
+
+/**
+ * What publishes: a permission to write packages or the repository, a registry login, a push, a joined image
+ * published, or a GitHub release made or added to.
+ */
+const publishing = /packages:\s*write|contents:\s*write|docker (login|push)|imagetools create|gh release (create|upload)/;
 
 test("the release workflow runs only when a version tag is pushed", () => {
   assert.deepEqual(triggers(workflow("release.yml")), ["  push:", '    tags: ["v*"]']);
@@ -29,6 +48,43 @@ test("every workflow but the release workflow publishes nothing: an ordinary mer
   assert.ok(others.includes("ci.yml"));
   for (const name of others) assert.doesNotMatch(workflow(name), publishing, name);
   assert.match(workflow("release.yml"), publishing);
+});
+
+test("on a version tag, the server and client packages of both architectures are built from the tag's release tree with ci.yml's build code, and attached with their SHA256SUMS to the tag's release", () => {
+  const release = jobs(workflow("release.yml"));
+  const packages = release.get("packages") ?? "";
+  for (const architecture of ["amd64", "arm64"]) assert.match(packages, new RegExp(`architecture: ${architecture}, runner: ubuntu-24\\.04`));
+  // The build ci.yml runs, given the tag rather than a -ci. version.
+  assert.match(workflow("ci.yml"), /test\/server-package\/build-packages\.sh "\$RUNNER_TEMP\/packages"\n/);
+  assert.match(workflow("ci.yml"), /node packaging\/client-package\.ts "\$RUNNER_TEMP\/client-package" --architecture "\$ARCHITECTURE"\n/);
+  assert.match(packages, /test\/server-package\/build-packages\.sh "\$RUNNER_TEMP\/packages" --version-tag "\$TAG"\n/);
+  assert.match(packages, /node packaging\/client-package\.ts "\$RUNNER_TEMP\/packages" --architecture "\$ARCHITECTURE" --version-tag "\$TAG"\n/);
+  assert.match(packages, /TAG: \$\{\{ github\.ref_name \}\}/);
+  assert.doesNotMatch(packages, /-ci\./);
+  for (const name of ["openskyframe", "openskyframe-client"]) assert.match(packages, new RegExp(`for name in .*\\b${name}\\b`));
+
+  const attach = release.get("release-packages") ?? "";
+  assert.match(attach, /needs: packages\n/);
+  assert.match(attach, /pattern: packages-\*/);
+  for (const name of ["openskyframe", "openskyframe-client"]) {
+    for (const architecture of ["amd64", "arm64"]) assert.match(attach, new RegExp(`"${name}_\\$\\{version\\}_${architecture}\\.deb"`));
+  }
+  assert.match(attach, /sha256sum -- \*\.deb > SHA256SUMS\n/);
+  assert.match(attach, /sha256sum --check --strict SHA256SUMS/);
+  assert.match(attach, /gh release upload "\$TAG" --clobber -- \*\.deb SHA256SUMS\n/);
+});
+
+test("only the job that attaches the packages to the release may write to the repository, and it runs no code of the repository", () => {
+  const release = jobs(workflow("release.yml"));
+  assert.deepEqual([...release.keys()], ["image", "publish", "packages", "release-packages"]);
+  for (const [name, text] of release) {
+    assert.equal(/contents:\s*write/.test(text), name === "release-packages", name);
+    assert.match(text, /permissions:\n/, name);
+  }
+  assert.match(workflow("release.yml"), /^permissions:\n  contents: read\n/m);
+  const attach = release.get("release-packages") ?? "";
+  assert.match(attach, /permissions:\n      contents: write\n    env:/);
+  assert.doesNotMatch(attach, /actions\/checkout|npm |node /);
 });
 
 test("each committed test patch applies to the source as it is, and changes only the server's source", () => {

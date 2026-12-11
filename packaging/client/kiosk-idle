@@ -7,7 +7,8 @@
 # Usage: /usr/lib/openskyframe-client/kiosk-idle
 set -eu
 lib=$(dirname "$(readlink -f "$0")")
-seconds=$("$lib/node/bin/node" "$lib/app/src/client/display-blanking.ts")
+# A configuration that cannot be read ends the reading with an error, which leaves no idle time to read.
+seconds=$("$lib/node/bin/node" "$lib/app/src/client/display-blanking.ts") || seconds=
 case $seconds in
   '' | *[!0-9]*) echo "kiosk-idle: the idle time could not be read, so the display is never blanked." >&2; exit 1 ;;
 esac

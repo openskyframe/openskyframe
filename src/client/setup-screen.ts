@@ -29,6 +29,12 @@ export const clientPort = 47380;
 
 export const setupScreenFields = { serverAddress: "serverAddress", certificateAuthority: "certificateAuthority", idleMinutes: "idleMinutes" } as const;
 
+/**
+ * A configuration file that is not JSON is taken for nothing saved here, so that the setup screen is shown; the
+ * launcher reports it once, as the client starts.
+ */
+const damagedReportedByLauncher = { report: () => undefined };
+
 /** The largest form the setup screen reads: an address and one certificate. */
 const largestForm = 256 * 1024;
 
@@ -40,8 +46,25 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
 };
 
-function setupPage({ address = "", error = "", needsCertificateAuthority = false, idleMinutes = String(defaultIdleMinutes) } = {}) {
+interface SetupPageOptions {
+  address?: string;
+  error?: string;
+  needsCertificateAuthority?: boolean;
+  idleMinutes?: string;
+  /** The address saved already, if any. */
+  saved?: string;
+}
+
+/**
+ * The setup screen. With an address saved already, it offers a way back to the wall display at that address that
+ * changes nothing (#307).
+ */
+function setupPage({ address = "", error = "", needsCertificateAuthority = false, idleMinutes = String(defaultIdleMinutes), saved }: SetupPageOptions = {}) {
   const { serverAddress, certificateAuthority } = setupScreenFields;
+  const leave = saved
+    ? `
+    <p class="actions"><a href="${clientPages.start}">Back to the wall display</a></p>`
+    : "";
   return adminPage("Set up this wall display", `
     <p>Enter the HTTPS address that the server's setup printed. The address is tested before it is saved.</p>
     ${errorMessage(error)}
@@ -52,7 +75,7 @@ function setupPage({ address = "", error = "", needsCertificateAuthority = false
       <label>Blank the display after this many idle minutes<input name="${setupScreenFields.idleMinutes}" type="number" required min="0" max="${longestIdleMinutes}" step="1" inputmode="numeric" value="${escapeHtml(idleMinutes)}" aria-describedby="idle-minutes-help"></label>
       <div id="idle-minutes-help" class="help">In the kiosk session, the display turns off after this many minutes without a touch, and the next touch turns it on. 0 keeps it on. A change takes effect when the kiosk session next starts.</div>
       <button type="submit">Test and save</button>
-    </form>`);
+    </form>${leave}`);
 }
 
 function savedPage(origin: string) {
@@ -72,6 +95,12 @@ function refusal(outcome: Exclude<AddressTestOutcome, "accepted">, origin: strin
       return `The server at ${at} could not be reached. Check the address, and that the server is running and on this network. Nothing was saved.`;
     case "unverifiable":
       return `The server at ${at} answered, but its certificate could not be verified. Choose the household's certificate authority file and test again. Nothing was saved.`;
+    case "certificate-for-another-address":
+      return `The server at ${at} answered, but its certificate was issued for another address. Enter the address the server's setup printed, `
+        + "or renew the server's certificate for this address, and test again. Nothing was saved.";
+    case "certificate-not-valid-now":
+      return `The server at ${at} answered, but its certificate has expired or is not valid yet. Check this machine's date and time, `
+        + "or renew the server's certificate, and test again. Nothing was saved.";
     case "not-openskyframe":
       return `The server at ${at} answered, but not as an OpenSkyframe server. Check the address. Nothing was saved.`;
   }
@@ -106,6 +135,11 @@ async function readBody(request: IncomingMessage) {
 export async function startSetupScreen({ configuration, profile, port = 0, certificateTool = certutil }: SetupScreenOptions) {
   let origin = "";
 
+  /** The setup screen, offering the way back to the wall display while an address is saved. */
+  function screen(options: Omit<SetupPageOptions, "saved"> = {}) {
+    return setupPage({ ...options, saved: readClientConfiguration(configuration, damagedReportedByLauncher)?.serverAddress });
+  }
+
   function send(response: ServerResponse, status: number, body: string, type = headers["Content-Type"]) {
     response.writeHead(status, { ...headers, "Content-Type": type });
     response.end(body);
@@ -113,27 +147,27 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
 
   async function save(request: IncomingMessage, response: ServerResponse) {
     const body = await readBody(request);
-    if (!body) return send(response, 413, setupPage({ error: "That form is too large: choose the certificate authority file, ca.pem." }));
+    if (!body) return send(response, 413, screen({ error: "That form is too large: choose the certificate authority file, ca.pem." }));
     let form;
     try {
       form = await new Request(origin, { method: "POST", headers: { "content-type": request.headers["content-type"] ?? "" }, body }).formData();
     } catch {
-      return send(response, 400, setupPage({ error: "Submit the form on this screen." }));
+      return send(response, 400, screen({ error: "Submit the form on this screen." }));
     }
     const typed = String(form.get(setupScreenFields.serverAddress) ?? "");
     const typedIdle = form.get(setupScreenFields.idleMinutes);
     const idleMinutes = typedIdle === null
-      ? savedIdleMinutes(configuration)
+      ? savedIdleMinutes(configuration, damagedReportedByLauncher)
       : readIdleMinutes(String(typedIdle));
     if (idleMinutes === undefined) {
-      return send(response, 400, setupPage({
+      return send(response, 400, screen({
         address: typed, idleMinutes: String(typedIdle),
         error: `Enter the idle time as a whole number of minutes from 0 to ${longestIdleMinutes}. 0 keeps the display on. Nothing was saved.`,
       }));
     }
     const address = serverOrigin(typed);
     if (!address) {
-      return send(response, 400, setupPage({ address: typed, idleMinutes: String(idleMinutes), error: "Enter the server's HTTPS address, such as https://192.168.1.20:8443." }));
+      return send(response, 400, screen({ address: typed, idleMinutes: String(idleMinutes), error: "Enter the server's HTTPS address, such as https://192.168.1.20:8443." }));
     }
     const upload = form.get(setupScreenFields.certificateAuthority);
     let given: X509Certificate | undefined;
@@ -144,7 +178,7 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
         given = undefined;
       }
       if (!given?.ca) {
-        return send(response, 400, setupPage({
+        return send(response, 400, screen({
           address, needsCertificateAuthority: true, idleMinutes: String(idleMinutes),
           error: "That file is not a certificate authority's certificate. Choose the household's certificate authority file, ca.pem. Nothing was saved.",
         }));
@@ -154,7 +188,7 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
     const trusted = given ?? (saved ? new X509Certificate(readFileSync(saved)) : undefined);
     const outcome = await testServerAddress(address, trusted);
     if (outcome !== "accepted") {
-      return send(response, 400, setupPage({
+      return send(response, 400, screen({
         address, needsCertificateAuthority: outcome === "unverifiable", idleMinutes: String(idleMinutes), error: refusal(outcome, address),
       }));
     }
@@ -169,19 +203,19 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
     // the loopback address.
     if (request.headers.host !== new URL(origin).host) return send(response, 403, adminPage("Request denied", ""));
     if (request.method === "GET" && url.pathname === stylesheetPath) return send(response, 200, stylesheet, "text/css; charset=utf-8");
-    const saved = readClientConfiguration(configuration)?.serverAddress;
+    const saved = readClientConfiguration(configuration, damagedReportedByLauncher)?.serverAddress;
     if (request.method === "GET" && url.pathname === clientPages.start && saved) {
       response.writeHead(303, { ...headers, Location: wallHandoverUrl(saved) });
       response.end();
       return;
     }
     if (request.method === "GET" && (url.pathname === clientPages.start || url.pathname === clientPages.setup)) {
-      return send(response, 200, setupPage({ address: saved, idleMinutes: String(savedIdleMinutes(configuration)) }));
+      return send(response, 200, screen({ address: saved, idleMinutes: String(savedIdleMinutes(configuration, damagedReportedByLauncher)) }));
     }
     if (request.method === "POST" && url.pathname === clientPages.setup) {
       if (request.headers.origin !== origin) return send(response, 403, adminPage("Request denied", ""));
       save(request, response).catch((error: unknown) => {
-        send(response, 500, setupPage({ error: `The address could not be saved: ${String(error)}` }));
+        send(response, 500, screen({ error: `The address could not be saved: ${String(error)}` }));
       });
       return;
     }

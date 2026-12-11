@@ -1,9 +1,10 @@
 // The packaged client's configuration: the server address it opens, the household's certificate authority it was
 // given, and the idle time after which the kiosk session blanks the display. It holds no display pairing credential: that stays in the client's own browser profile (spec #90).
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { writeWholeSync } from "../part-written-file.ts";
 
 /** Where the client keeps its configuration and its browser profile, by the XDG base directory rules. */
 export interface ClientDirectories {
@@ -47,26 +48,43 @@ export interface ClientConfiguration {
   idleMinutes: number;
 }
 
-/** What the configuration file holds, unchecked, or nothing when there is none. */
-function savedFile(directory: string) {
+/** How a configuration file that is not JSON is read: reported and taken for nothing saved, or refused with an error. */
+export type DamagedConfiguration = { report: (line: string) => void } | "refused";
+
+/**
+ * What the configuration file holds, unchecked, or nothing when there is none. A file that is not JSON is reported
+ * and taken for nothing saved, so that the client shows the setup screen, where saving an address writes it again,
+ * instead of failing at every start; or, when it is refused, is a SyntaxError.
+ */
+function savedFile(directory: string, damaged: DamagedConfiguration) {
   const file = join(directory, configurationFile);
   if (!existsSync(file)) return undefined;
-  return JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown; idleMinutes?: unknown };
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as { serverAddress?: unknown; idleMinutes?: unknown } | null;
+  } catch (error) {
+    if (!(error instanceof SyntaxError) || damaged === "refused") throw error;
+    damaged.report(`The OpenSkyframe client's configuration ${file} could not be read, so nothing saved is used: ${error.message}`);
+    return undefined;
+  }
 }
+
+/** By default a damaged configuration file is reported on standard error, which the kiosk session's journal keeps. */
+const reportedOnStandardError: DamagedConfiguration = { report: (line) => console.error(line) };
 
 /**
  * The saved idle time, or the default when none is saved. It is read whether or not an address is saved yet, so that a
  * machine prepared for the kiosk with an idle time in its configuration keeps it from the first session start.
  */
-export function savedIdleMinutes(directory: string) {
-  return readIdleMinutes(String(savedFile(directory)?.idleMinutes ?? "")) ?? defaultIdleMinutes;
+export function savedIdleMinutes(directory: string, damaged: DamagedConfiguration = reportedOnStandardError) {
+  return readIdleMinutes(String(savedFile(directory, damaged)?.idleMinutes ?? "")) ?? defaultIdleMinutes;
 }
 
-/** The saved configuration, or nothing before the first address was saved. */
-export function readClientConfiguration(directory: string): ClientConfiguration | undefined {
-  const serverAddress = savedFile(directory)?.serverAddress;
+/** The saved configuration, or nothing before the first address was saved or when the file saved is damaged. */
+export function readClientConfiguration(directory: string, damaged: DamagedConfiguration = reportedOnStandardError): ClientConfiguration | undefined {
+  const saved = savedFile(directory, damaged);
+  const serverAddress = saved?.serverAddress;
   if (typeof serverAddress !== "string") return undefined;
-  return { serverAddress, idleMinutes: savedIdleMinutes(directory) };
+  return { serverAddress, idleMinutes: readIdleMinutes(String(saved?.idleMinutes ?? "")) ?? defaultIdleMinutes };
 }
 
 /** The saved certificate authority's file, when one was given. */
@@ -75,20 +93,14 @@ export function savedCertificateAuthority(directory: string) {
   return existsSync(file) ? file : undefined;
 }
 
-/** Writes a file whole or not at all, readable by only its owner. */
-function writeWhole(file: string, contents: string) {
-  writeFileSync(`${file}.part`, contents, { mode: 0o600 });
-  renameSync(`${file}.part`, file);
-}
-
 /**
  * Saves the server address and, when one was given, the certificate authority it was verified with. Returns the
  * saved certificate authority's file.
  */
 export function saveClientConfiguration(directory: string, configuration: ClientConfiguration, certificateAuthority?: X509Certificate) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  if (certificateAuthority) writeWhole(join(directory, certificateAuthorityFile), certificateAuthority.toString());
-  writeWhole(join(directory, configurationFile), `${JSON.stringify({ serverAddress: configuration.serverAddress, idleMinutes: configuration.idleMinutes }, null, 2)}\n`);
+  if (certificateAuthority) writeWholeSync(join(directory, certificateAuthorityFile), certificateAuthority.toString());
+  writeWholeSync(join(directory, configurationFile), `${JSON.stringify({ serverAddress: configuration.serverAddress, idleMinutes: configuration.idleMinutes }, null, 2)}\n`);
   return savedCertificateAuthority(directory);
 }
 

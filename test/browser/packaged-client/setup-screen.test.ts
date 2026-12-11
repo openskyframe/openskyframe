@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -90,6 +91,37 @@ test("the setup screen saves a reachable address whose certificate verifies agai
   await approveShownPairingCode(admin, wall);
 });
 
+test("after the handed-over wall page's pairing code expires, and after its display pairing is revoked, the wall page shows a new pairing code without the address being entered on it", { timeout: 60_000 }, async (t) => {
+  const { server, certificates, wall, directory } = await clientBeforeSetup(t);
+  const admin = await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  const connectRequests = connectRequestsOf(wall);
+  await testAndSave(wall, server.origin, certificates.caPath);
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  const firstCode = (await wall.locator("code").innerText()).trim();
+
+  // The code's five minutes run out, as the server keeps them.
+  const database = new DatabaseSync(join(directory, "data", "household.sqlite3"));
+  t.after(() => database.close());
+  database.prepare("UPDATE wall_display SET pairing_expires_at = 0 WHERE pairing_code IS NOT NULL").run();
+
+  // The wall page finds the code expired, goes back to the bare wall address and asks for a new code by itself.
+  await wall.locator("code").filter({ hasNotText: firstCode }).waitFor({ timeout: 15_000 });
+  assert.equal(new URL(wall.url()).origin, server.origin);
+  assert.equal(new URL(wall.url()).hash, "");
+  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }, { serverUrl: server.origin }]);
+  await approveShownPairingCode(admin, wall);
+
+  // The administrator revokes the display pairing: the wall page shows a new code, again with no address entered.
+  // The one display paired, whichever number its second request got.
+  const revoke = admin.getByRole("button", { name: /^Revoke wall display \d+$/ });
+  assert.equal(await revoke.count(), 1);
+  await revoke.click();
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor({ timeout: 30_000 });
+  assert.equal(await wall.getByRole("heading", { name: "Connect this wall display", exact: true }).count(), 0);
+  assert.deepEqual(connectRequests, [{ serverUrl: server.origin }, { serverUrl: server.origin }, { serverUrl: server.origin }]);
+  await approveShownPairingCode(admin, wall);
+});
+
 test("the setup screen reopened on a kiosk with a saved address offers it and the idle time, and a changed address saved there hands over to the new server's wall page, which shows its pairing code without the address being entered on it", { timeout: 60_000 }, async (t) => {
   const { server: first, configuration, wall, directory, screen } = await clientBeforeSetup(t);
   // The kiosk's configuration, as its setup screen saved it: the first server's address and the idle time chosen.
@@ -116,6 +148,25 @@ test("the setup screen reopened on a kiosk with a saved address offers it and th
   assert.deepEqual(readClientConfiguration(configuration), { serverAddress: second.origin, idleMinutes: 25 });
   assert.deepEqual(connectRequests, [{ serverUrl: second.origin }]);
   await approveShownPairingCode(admin, wall);
+});
+
+test("the setup screen reopened with an address saved offers a touch-sized way back to the wall display, which leaves setup without changing anything", { timeout: 60_000 }, async (t) => {
+  const { server, certificates, configuration, wall, directory, screen } = await clientBeforeSetup(t);
+  await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  await testAndSave(wall, server.origin, certificates.caPath);
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  const saved = readFileSync(join(configuration, "client.json"), "utf8");
+
+  await wall.goto(`${screen}/setup`);
+  await wall.getByLabel("Server address").fill("https://192.0.2.1:8443");
+  const back = wall.getByRole("link", { name: "Back to the wall display" });
+  const box = await back.boundingBox();
+  assert.ok(box && box.width >= 48 && box.height >= 48, `the way back is ${box?.width} by ${box?.height} CSS px`);
+  await back.click();
+
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  assert.equal(new URL(wall.url()).origin, server.origin);
+  assert.equal(readFileSync(join(configuration, "client.json"), "utf8"), saved);
 });
 
 test("a browser that opens the wall page by itself, with no address saved by a packaged client, is still asked for the server address", { timeout: 60_000 }, async (t) => {

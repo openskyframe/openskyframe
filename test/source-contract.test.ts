@@ -194,6 +194,16 @@ test("the household database's, the server lock's and the setup code's file name
   assert.deepEqual(found, []);
 });
 
+test("a file written whole is given its part-written name only by the shared writer, which every other module uses", () => {
+  // A name of its own beside the one asked for, such as `${path}.part` or `${path}.tmp`, spelled in a string.
+  const ownPartName = /\.(?:part|partial|tmp)\b/g;
+  const inStrings = (file: string) => segments(read(file)).filter(({ kind }) => kind === "string").flatMap(({ start, text }) =>
+    [...text.matchAll(ownPartName)].map((match) => `${file}:${lineAt(read(file), start + match.index)}: ${match[0]}`));
+  const found = sourceFiles().filter((file) => file !== "part-written-file.ts").flatMap(inStrings);
+
+  assert.deepEqual(found, []);
+});
+
 /**
  * The terms GLOSSARY.md lists after _Avoid_. A term that any entry qualifies, with a parenthesis, a following
  * "which" or "on its own", is avoided only in one sense and right in another (a snapshot, a backup, a schedule),

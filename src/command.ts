@@ -613,6 +613,11 @@ const updateCommand: Command = async (args, options) => {
 /** The command that shows the setup code, as the installation's administrator runs it on the server. */
 const setupCodeCommandLine = (environment: Record<string, string | undefined>) => `${readServerSettings(environment).commandLine} setup-code`;
 
+/** The first line of what an unexpected error says, such as "EACCES: permission denied, open '…'". */
+function oneLineReason(error: unknown) {
+  return (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim() || "no reason was given.";
+}
+
 function certificateLocations(environment: Record<string, string | undefined>) {
   const { directory, certPath, keyPath, certificateAuthorityDirectory } = readServerSettings(environment);
   if (!certPath || !keyPath) return undefined;
@@ -641,13 +646,13 @@ const setUpCertificatesCommand: Command = async (args, { environment = {} }) => 
   if (!locations) return { status: 1, output: settingsForCertificates };
   let setUp;
   try {
-    setUp = setUpCertificates(locations, address, environment);
+    setUp = setUpCertificates(locations, address, environment, readServerSettings(environment).renewCommandLine);
   } catch (error) {
-    return { status: 1, output: error instanceof CertificateSetupRefused ? error.message : "The certificates could not be issued." };
+    return { status: 1, output: error instanceof CertificateSetupRefused ? error.message : `The certificates could not be issued: ${oneLineReason(error)}` };
   }
   const said = setUp.outcome === "unchanged"
     ? `The certificate authority and the server certificate for ${address} exist already. Nothing was changed. `
-      + "To issue a new server certificate, run renew-certificate."
+      + `To issue a new server certificate, run ${readServerSettings(environment).renewCommandLine}.`
     : setUp.authority === "issued"
       ? `The certificate authority and a server certificate for ${address} were issued.`
       : `A server certificate for ${address} was issued from the certificate authority already there.`;
@@ -658,8 +663,15 @@ const setUpCertificatesCommand: Command = async (args, { environment = {} }) => 
   };
 };
 
-/** How long a restarted server has to answer its health check after a renewal, in seconds. */
+/** How long a restarted server has to answer its health check after a renewal, in seconds, once its restart has ended. */
 const restartedHealthWait = 30;
+
+/**
+ * How long the program that restarts the server after a renewal has to end, in seconds. A restart through the native
+ * package's service unit stops the server within systemd's default stop limit, 90 seconds, then starts it within the
+ * unit's TimeoutStartSec, 90 seconds, which covers the unit's own health wait. It is apart from the health wait above.
+ */
+export const restartProgramLimit = 90 + 90;
 
 function readRenewArguments(args: readonly string[]) {
   const restartAt = args.indexOf(restartFlag);
@@ -686,7 +698,7 @@ const renewCertificateCommand: Command = async (args, { environment = {} }) => {
   try {
     address = renewServerCertificate(locations, asked.address, environment);
   } catch (error) {
-    return { status: 1, output: error instanceof CertificateSetupRefused ? error.message : "The server certificate could not be renewed." };
+    return { status: 1, output: error instanceof CertificateSetupRefused ? error.message : `The server certificate could not be renewed: ${oneLineReason(error)}` };
   }
   const lines = [`A new server certificate for ${address} was issued from the same certificate authority: `
     + "a device that trusts the certificate authority needs no change.", ...authorityFileLines(locations)];
@@ -696,7 +708,7 @@ const renewCertificateCommand: Command = async (args, { environment = {} }) => {
   }
   const [program = "", ...programArgs] = asked.restart;
   try {
-    execFileSync(program, programArgs, { env: { PATH: process.env.PATH, ...environment }, stdio: "ignore", timeout: restartedHealthWait * 1000 });
+    execFileSync(program, programArgs, { env: { PATH: process.env.PATH, ...environment }, stdio: "ignore", timeout: restartProgramLimit * 1000 });
   } catch {
     lines.push(`The server could not be restarted with ${program}. Restart it through its service manager: it presents the new certificate once restarted.`);
     return { status: 1, output: lines.join("\n") };

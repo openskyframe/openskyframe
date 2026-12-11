@@ -1,6 +1,12 @@
 #!/bin/sh
-# Stops the server and takes it out of the boot when the package is removed. An upgrade leaves it as it is.
+# Stops the server and takes it out of the boot when the package is removed. An upgrade leaves it as it is. When the
+# server cannot be stopped, the removal fails, so that no server is left running from files that are gone. A unit the
+# service manager does not know has nothing to stop.
 set -e
-if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-  systemctl disable --now --quiet openskyframe.service || true
+if [ "$1" = remove ] && [ -d /run/systemd/system ] \
+  && [ "$(systemctl show --property LoadState --value openskyframe.service 2>/dev/null || true)" = loaded ]; then
+  if ! systemctl disable --now --quiet openskyframe.service; then
+    echo "openskyframe: the server could not be stopped, so the package was not removed. Run \"sudo systemctl disable --now openskyframe\", then remove the package again." >&2
+    exit 1
+  fi
 fi

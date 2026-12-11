@@ -15,6 +15,9 @@ if [ "$1" = configure ]; then
   install -d -m 0700 /var/cache/openskyframe /var/cache/openskyframe/packages
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
+    # An upgrade restarts a running server on the new version at once. Installed by openskyframe-update, the server
+    # is stopped here and stays stopped until its start part; installed directly, it is restarted with no backup taken,
+    # which is why the README names openskyframe-update as the supported way to update.
     if [ -n "${2-}" ]; then systemctl try-restart openskyframe.service; fi
   fi
   if [ ! -e /etc/openskyframe/tls/server.pem ]; then

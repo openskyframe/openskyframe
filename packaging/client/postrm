@@ -1,6 +1,15 @@
 #!/bin/sh
-# Purging the client deletes what kiosk autostart kept. The kiosk account and its home, which holds the wall
-# display's profile, are kept, so that no later account takes the account's number.
+# Purging the client deletes what kiosk autostart kept, unless kiosk autostart is still recorded as on: that record
+# names the display manager the machine booted to before, and is kept until that display manager is given back. The
+# kiosk account and its home, which holds the wall display's profile, are kept, so that no later account takes the
+# account's number.
 set -e
-if [ "$1" = purge ]; then rm -rf /var/lib/openskyframe-client; fi
+state=/var/lib/openskyframe-client/kiosk-autostart
+if [ "$1" = purge ]; then
+  if [ -f "$state" ]; then
+    echo "openskyframe-client: kiosk autostart is still recorded as on, so $state is kept. It names the display manager to start at boot again, if any: enable it with \"sudo systemctl enable <display manager>\", then delete /var/lib/openskyframe-client." >&2
+  else
+    rm -rf /var/lib/openskyframe-client
+  fi
+fi
 if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi

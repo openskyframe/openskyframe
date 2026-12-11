@@ -18,7 +18,8 @@ type ChangingField = Field & { addEventListener(type: Change, listener: () => vo
 
 /** The parts of a browser window a live wall page uses. A page passes its own global object. */
 export type WallPageWindow = BrowserWindow & {
-  location: { origin: string; hash: string };
+  location: { origin: string; pathname: string; hash: string };
+  sessionStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   fetch(path: string): Promise<{ status: number }>;
 };
 
@@ -35,9 +36,12 @@ export function startWallPage(browser: WallPageWindow) {
   });
   connectHandedOverAddress({
     origin: browser.location.origin,
+    path: browser.location.pathname,
     fragment: browser.location.hash,
     addressField,
     submit: () => addressField?.form?.requestSubmit(),
+    // Reading `sessionStorage` itself can throw, so it is read where the behaviour expects that.
+    session: () => browser.sessionStorage,
   });
 
   if (find(hookSelector(wallHooks.pairingCode))) {

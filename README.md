@@ -71,6 +71,29 @@ Run each command from the server's shell as `node src/command.ts <command>`, wit
 - `restore <backup archive> [--replace-household]`: with the server stopped, restores a backup archive onto the data directory.
 - `update --to <version>`, `prepare-update`, `complete-update` and `roll-back-update --reason <reason>`: update the installation, or end an update that did not finish.
 
+## Install the native server package
+
+The native server package (`openskyframe`, a `.deb` for Debian 13 on AMD64 and ARM64, provisional) runs the server as a systemd service with its own pinned Node.js. The GitHub release of each version carries the server package and the packaged client for both architectures, with a `SHA256SUMS` file; check the packages you downloaded with `sha256sum --check --ignore-missing SHA256SUMS`. Install the package and set the server up, as root:
+
+```bash
+apt install ./openskyframe_<version>_<architecture>.deb
+openskyframe-setup <the LAN address browsers open the server at>
+```
+
+`openskyframe-setup` issues the certificate authority and the server certificate, starts the server at boot and now, and prints the server's address and the command that shows the setup code. Its commands are `openskyframe <command>`, run as root.
+
+### Update the native server package
+
+Update with the update script, as root, giving it the new version's package:
+
+```bash
+openskyframe-update openskyframe_<new version>_<architecture>.deb
+```
+
+The first update also needs the installed version's package as a second argument, so that a rollback can install it again. The update script takes a pre-update backup, installs the new version, checks the server's health, and rolls back to the installed version if the new one fails.
+
+**Do not install a newer package directly** with `apt install` or `dpkg -i`. Installing a newer `.deb` directly restarts a running server on the new version straight away, with no backup taken first and nothing to roll back to if the new version fails. `openskyframe-update` is the supported way to update.
+
 ## Deploy a hosted preview with Coolify
 
 Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can assemble the release tree from the clone and build the image from it with the repository's `Dockerfile`, as a development build whose build identity is the commit checked out. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
@@ -118,7 +141,7 @@ Turn off password saving in the wall browser's profile. In Firefox, open **Setti
 
 The packaged client (`openskyframe-client`, a `.deb` for Debian 13 on AMD64 and ARM64, provisional) makes the machine behind the touchscreen a wall display. It opens the server's wall page full-screen in Debian's Firefox ESR, which it installs as a dependency, in a Firefox profile of its own that keeps the display pairing and the disconnected calendar snapshot across restarts and never offers to save a password.
 
-On first launch, **OpenSkyframe wall display** (or `openskyframe-client`) opens the client's setup screen. Enter the server's HTTPS address and, when the server's certificate comes from the household's certificate authority, choose that authority's `ca.pem` file, which the server's certificate setup named. **Test and save** saves the address only when the server answers and its certificate verifies; otherwise it says whether the server could not be reached or its certificate could not be verified. There is no way to continue past a certificate that does not verify. The wall page then opens and shows the pairing code by itself, without asking for the address again: approve that code under **Wall displays** in the signed-in administrator browser, as above. Later launches open the saved address directly.
+On first launch, **OpenSkyframe wall display** (or `openskyframe-client`) opens the client's setup screen. Enter the server's HTTPS address and, when the server's certificate comes from the household's certificate authority, choose that authority's `ca.pem` file, which the server's certificate setup named. **Test and save** saves the address only when the server answers and its certificate verifies; otherwise it says whether the server could not be reached or its certificate could not be verified. There is no way to continue past a certificate that does not verify. The wall page then opens and shows the pairing code by itself, without asking for the address again: approve that code under **Wall displays** in the signed-in administrator browser, as above. Later launches open the saved address directly. When a pairing code expires unapproved, or the display pairing is revoked, the wall page shows a new pairing code by itself, again without asking for the address.
 
 To change the server address, close the wall display and open **OpenSkyframe wall display setup** (or run `openskyframe-client --setup`). The setup screen shows the saved address; the address saved there is the one the next launch opens. `openskyframe-client --help` lists these options. The client keeps its configuration in `~/.config/openskyframe-client` and its profile in `~/.local/share/openskyframe-client/profile`, and serves its own start page and setup screen on `127.0.0.1:47380` while it runs; a second launch while one is running says so and exits.
 
