@@ -3,7 +3,8 @@
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type { ListsContent } from "./lists-reply.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, MonthView, WallClock,
+  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, ListsConfirmationView,
+  MonthView, WallClock,
   WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
@@ -202,6 +203,7 @@ export type RenderedView =
   | EventDetailsView
   | RenderedForm
   | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
+  | ListsConfirmationView
   | Pick<DisconnectedView, "kind" | "month">
   | WithoutAccessView;
 

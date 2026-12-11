@@ -49,6 +49,9 @@ export const wallHooks = {
   // An element that shows a list, or the lists, beside a form's draft: replaced by "Unavailable while disconnected"
   // while the server is lost, and asked for afresh when it answers again.
   storedContent: "data-stored-content",
+  // The form of a confirmation about a shared list, which holds no draft: the one that removes the checked items and
+  // the one that deletes the list. Such a page leaves for the disconnected calendar page when the server is lost.
+  listsConfirmation: "data-lists-confirmation",
 
   // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
   // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.

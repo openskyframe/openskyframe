@@ -301,13 +301,14 @@ function checkedCount(count: number) {
 
 /**
  * The confirmation that removes every checked item of a list, which says how many there are and holds the list's
- * revision, so that confirming removes exactly the items checked when it was drawn. Cancel returns to the list.
+ * revision, so that confirming removes exactly the items checked when it was drawn. Cancel returns to the list. It
+ * leaves for the disconnected calendar page when the server is lost.
  */
 export function removeCheckedPage(list: SharedList) {
   const count = checkedCount(list.checked.length);
   return adminPage("Remove checked items", `
     <p>Remove the ${count} from ${escapeHtml(list.name)}? They cannot be restored.</p>
-    <form method="post" action="${wallListRemoveCheckedPath}">
+    <form method="post" action="${wallListRemoveCheckedPath}" ${wallHooks.listsConfirmation}>
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
       <button type="submit">Remove ${count}</button>
@@ -339,7 +340,8 @@ export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
 /**
  * The confirmation that deletes an entire list: it names the list, says how many items go with it, holds the list's
  * revision, so that a confirmation drawn before the list changed deletes nothing, and asks for the administrator
- * password, which authorizes this one deletion and signs nothing in. Cancel returns to the list.
+ * password, which authorizes this one deletion and signs nothing in. Cancel returns to the list. It leaves for the
+ * disconnected calendar page when the server is lost, with whatever password was typed: that is no draft to keep.
  */
 export function deleteListPage(list: SharedList, { error, passwordRefused }: { error?: string; passwordRefused?: boolean } = {}) {
   const count = list.unchecked.length + list.checked.length;
@@ -350,7 +352,7 @@ export function deleteListPage(list: SharedList, { error, passwordRefused }: { e
   return adminPage("Delete list", `
     ${errorMessage(error)}
     <p>${removes}</p>
-    <form method="post" action="${wallListDeletePath}">
+    <form method="post" action="${wallListDeletePath}" ${wallHooks.listsConfirmation}>
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
       ${administratorPasswordField(listFormFields.password, "this deletion", passwordRefused)}

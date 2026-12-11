@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, testCertificates } from "./support.ts";
+import { claimAndPairWall, launchTrustedFirefox, testAdministratorPassword, testCertificates, unclaimedHousehold } from "./support.ts";
 
 test("when the server stops with text typed into a list's item field, the text stays in the visible field and the words \"Unavailable while disconnected\" replace the list (#173)", { timeout: 90_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-lists-browser-"));
@@ -50,4 +50,38 @@ test("when the server stops with text typed into a list's item field, the text s
   assert.equal(await wall.getByText("Milk", { exact: true }).count(), 0);
   assert.doesNotMatch(await wall.title(), /Groceries/);
   assert.equal(new URL(wall.url()).pathname, "/wall/lists/view");
+});
+
+test("when the server stops, the confirmation that removes the checked items and the one that deletes the list, with a password typed into it, each leave for the disconnected calendar, with nothing of the list on the page (#172)", { timeout: 90_000 }, async (t) => {
+  const { admin, wall, origin, setupCode, stopServer } = await unclaimedHousehold(t);
+  await claimAndPairWall(admin, wall, origin, setupCode);
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Lists" }).click();
+  await wall.getByLabel("List name").fill("Groceries");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+  await wall.getByLabel("Item", { exact: true }).fill("Milk");
+  await wall.getByRole("button", { name: "Add item" }).click();
+  await wall.getByRole("button", { name: "Check off Milk" }).click();
+  await wall.getByRole("heading", { name: "Checked items", exact: true }).waitFor();
+  const listAddress = wall.url();
+
+  // A second page of the same wall display holds the deletion confirmation, the password typed.
+  const deletion = await wall.context().newPage();
+  await deletion.goto(listAddress);
+  await deletion.getByRole("link", { name: "Delete list" }).click();
+  await deletion.getByRole("heading", { name: "Delete list" }).waitFor();
+  await deletion.getByLabel("Administrator password").fill(testAdministratorPassword);
+  await wall.getByRole("link", { name: "Remove checked items" }).click();
+  await wall.getByRole("heading", { name: "Remove checked items" }).waitFor();
+
+  await stopServer();
+  // Each confirmation asks the server again within 15 seconds, and finds it gone.
+  for (const page of [wall, deletion]) {
+    await page.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected"), { timeout: 25_000 });
+    await page.locator("[data-snapshot-calendar]").waitFor({ state: "attached" });
+    const text = await page.locator("body").innerText();
+    for (const word of ["Groceries", "Milk", "Remove checked items", "Delete list"]) assert.doesNotMatch(text, new RegExp(word));
+    assert.equal(await page.getByLabel("Administrator password").count(), 0);
+    assert.doesNotMatch(await page.title(), /Groceries/);
+  }
 });
