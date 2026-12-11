@@ -305,3 +305,20 @@ test("each check-off control of the widget is named by its item's text and its l
   assert.deepEqual(widgets.map(({ controls }) => controls),
     [["Check off Milk in Groceries", "Check off Bread & \"butter\" in Groceries"], ["Check off Milk in Packing"]]);
 });
+
+test("the widget's check-off controls each have a name of their own when items share a text, naming the item by its place among them as the list's page does", async (t) => {
+  const home = await listsHousehold(t, { [groceries]: { name: "Groceries", items: ["Milk", "Bread", "Milk"] } });
+  await home.place(groceries);
+
+  const [widget] = listsWidgets(await home.page(june));
+
+  assert.deepEqual(widget.controls, ["Check off Milk, 1st in Groceries", "Check off Bread in Groceries", "Check off Milk, 2nd in Groceries"]);
+  assert.equal(new Set(widget.controls).size, widget.controls.length);
+  const listPage = await home.page(`/wall/lists/view?list=${groceries}`);
+  for (const name of ["Check off Milk, 1st", "Check off Bread", "Check off Milk, 2nd"]) assert.match(listPage, new RegExp(`aria-label="${name}"`));
+
+  // The 2nd Milk is the one checked off from the widget, and the other is named alone again.
+  assert.equal((await home.press(await home.page(june), "Check off Milk, 2nd in Groceries")).status, 303);
+  assert.deepEqual(listsWidgets(await home.page(june))[0].controls, ["Check off Milk in Groceries", "Check off Bread in Groceries"]);
+  assert.match(await home.page(`/wall/lists/view?list=${groceries}`), /aria-label="Remove Milk, checked"/);
+});

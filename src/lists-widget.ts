@@ -5,7 +5,7 @@
 // "Unavailable while disconnected", with nothing of the list.
 import { wallLayoutEditorPath, wallListItemCheckPath, wallListUrl } from "./browser/wall-addresses.ts";
 import { listFormFields, wallFormFields } from "./browser/wall-markup.ts";
-import { uncheckedCount } from "./lists-view.ts";
+import { itemNames, uncheckedCount } from "./lists-view.ts";
 import { escapeHtml } from "./page-shell.ts";
 import type { SharedList, SharedListSummary } from "./shared-lists.ts";
 import type { WidgetExample, WidgetSize, WidgetType } from "./wall-widgets.ts";
@@ -29,13 +29,16 @@ export const noListsWords = "The household has no lists.";
 export const noItemsWords = "This list has no items.";
 export const everyItemCheckedWords = "Every item of this list is checked.";
 
-/** The check-off control of one item: the same post as the list page's, which returns to the calendar address given. */
-function checkOff(list: SharedList, item: { id: string; text: string }, returnTo: string) {
+/**
+ * The check-off control of one item: the same post as the list page's, which returns to the calendar address given.
+ * It names the item as the list page's controls do (`itemNames`), and the list.
+ */
+function checkOff(list: SharedList, item: { id: string; text: string }, name: string, returnTo: string) {
   return `<li><form method="post" action="${wallListItemCheckPath}">`
     + `<input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">`
     + `<input type="hidden" name="${listFormFields.item}" value="${escapeHtml(item.id)}">`
     + `<input type="hidden" name="${wallFormFields.returnTo}" value="${escapeHtml(returnTo)}">`
-    + `<button type="submit" class="widget-check" aria-label="Check off ${escapeHtml(item.text)} in ${escapeHtml(list.name)}">`
+    + `<button type="submit" class="widget-check" aria-label="Check off ${escapeHtml(name)} in ${escapeHtml(list.name)}">`
     + `<span class="widget-check-box"></span><span class="widget-item-text">${escapeHtml(item.text)}</span></button></form></li>`;
 }
 
@@ -68,6 +71,7 @@ export function listsWidget(source: ListsWidgetSource, examples: readonly Widget
         return { state: "empty", content: words.map((each) => `<p class="widget-empty">${each}</p>`).join("") + settings };
       }
       const count = itemsShown[size] ?? 0;
+      const names = itemNames(list);
       const shown = list.unchecked.slice(0, count);
       const more = list.unchecked.length - shown.length;
       const heading = { href: wallListUrl(list.id), name: `${listsWidgetTitle}: ${list.name}, open the list` };
@@ -78,7 +82,7 @@ export function listsWidget(source: ListsWidgetSource, examples: readonly Widget
       }
       return {
         state: "ready", heading,
-        content: counted + `<ol class="widget-list-items">${shown.map((item) => checkOff(list, item, returnTo)).join("")}</ol>`
+        content: counted + `<ol class="widget-list-items">${shown.map((item) => checkOff(list, item, names.get(item.id)?.name ?? item.text, returnTo)).join("")}</ol>`
           + (more > 0 ? `<p class="widget-list-more">${more} more</p>` : ""),
       };
     },

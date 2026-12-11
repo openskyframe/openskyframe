@@ -681,7 +681,7 @@ test("a valid item edit redirects to the list page, which shows the new text in 
   assert.equal(response.status, 303);
   assert.equal(response.headers.get("location"), address);
   assert.deepEqual(itemsShown(await home.page(address)), ["Milk", "Wholemeal bread"]);
-  const eggs = await home.open(linkNamed(await home.page(address), "Edit Eggs"));
+  const eggs = await home.open(linkNamed(await home.page(address), "Edit Eggs, checked"));
   assert.equal((await home.post(eggs.path, withFields(eggs.fields, { text: "Free range eggs" }), home.wall)).status, 303);
   assert.deepEqual(checkedShown(await home.page(address)), ["Free range eggs"]);
 });
@@ -859,6 +859,40 @@ function controlsShown(page: string, heading: string) {
     ([, text, row]) => [text, Array.from(row.matchAll(/aria-label="([^"]*)"/g), ([, name]) => name)]));
 }
 
+test("every control of a list page has a name of its own when items share a text: a checked item's controls say it is checked, and items of one section that share a text are named by their place among them, while an item whose text is its own keeps its plain name", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Milk", "Bread", "Milk", "Milk", "Tea"]);
+  await home.press(address, "Check off Milk, 4th");
+  await home.press(address, "Check off Milk, 3rd");
+  await home.press(address, "Check off Tea");
+
+  const page = await home.page(address);
+  const names = (heading: string) => {
+    const section = page.slice(page.indexOf(`<h2>${heading}</h2>`)).match(/<ol[^>]*>([\s\S]*?)<\/ol>/)?.[1] ?? "";
+    return Array.from(section.matchAll(/aria-label="([^"]*)"/g), ([, name]) => name);
+  };
+  assert.deepEqual(names("Unchecked items"), [
+    "Edit Milk, 1st", "Move down Milk, 1st", "Remove Milk, 1st", "Check off Milk, 1st",
+    "Edit Milk, 2nd", "Move up Milk, 2nd", "Move down Milk, 2nd", "Remove Milk, 2nd", "Check off Milk, 2nd",
+    "Edit Bread", "Move up Bread", "Remove Bread", "Check off Bread",
+  ]);
+  // Latest checked first: Tea, then the Milk checked second, which was the 3rd, then the 4th.
+  assert.deepEqual(names("Checked items"), [
+    "Edit Tea, checked", "Remove Tea, checked", "Uncheck Tea",
+    "Edit Milk, checked, 1st", "Remove Milk, checked, 1st", "Uncheck Milk, 1st",
+    "Edit Milk, checked, 2nd", "Remove Milk, checked, 2nd", "Uncheck Milk, 2nd",
+  ]);
+  const every = [...names("Unchecked items"), ...names("Checked items")];
+  assert.deepEqual(every.filter((name, at) => every.indexOf(name) !== at), []);
+
+  // Each name reaches its own item: removing the checked 2nd Milk leaves the other checked Milk, named alone again.
+  assert.equal((await home.press(address, "Remove Milk, checked, 2nd")).status, 303);
+  const after = await home.page(address);
+  assert.deepEqual(checkedShown(after), ["Tea", "Milk"]);
+  assert.match(after, /aria-label="Remove Milk, checked"/);
+  assert.deepEqual(itemsShown(after), ["Milk", "Milk", "Bread"]);
+});
+
 const listChanged = "Another wall display changed this list, so nothing was moved or removed. The list is shown as it is now.";
 
 test("moving an item up or down redirects to the list page, where it is before the nearest unchecked item above it or after the nearest below it", async (t) => {
@@ -899,7 +933,7 @@ test("the first unchecked item has no move-up control, the last no move-down con
     Bread: ["Edit Bread", "Move up Bread", "Move down Bread", "Remove Bread", "Check off Bread"],
     Eggs: ["Edit Eggs", "Move up Eggs", "Remove Eggs", "Check off Eggs"],
   });
-  assert.deepEqual(controlsShown(page, "Checked items"), { Tea: ["Edit Tea", "Remove Tea", "Uncheck Tea"] });
+  assert.deepEqual(controlsShown(page, "Checked items"), { Tea: ["Edit Tea, checked", "Remove Tea, checked", "Uncheck Tea"] });
   assert.doesNotMatch(page, /<style|\sstyle=/i);
 });
 
@@ -925,7 +959,7 @@ test("each move and removal replaces the list's revision", async (t) => {
   await home.press(address, "Check off C");
   const seen = [stored(home.directory).revisions[0].revision];
 
-  for (const name of ["Move down A", "Move up A", "Remove C", "Remove B"]) {
+  for (const name of ["Move down A", "Move up A", "Remove C, checked", "Remove B"]) {
     assert.equal((await home.press(address, name)).status, 303, name);
     const { revision } = stored(home.directory).revisions[0];
     assert.ok(!seen.includes(revision), name);
@@ -988,7 +1022,7 @@ test("a move, a removal or a removal of the checked items posted with a revision
   const before = stored(home.directory);
 
   for (const { path, fields } of [
-    pressed(old, "Move up Bread"), pressed(old, "Move down Milk"), pressed(old, "Remove Milk"), pressed(old, "Remove Eggs"), confirmation,
+    pressed(old, "Move up Bread"), pressed(old, "Move down Milk"), pressed(old, "Remove Milk"), pressed(old, "Remove Eggs, checked"), confirmation,
   ]) {
     const response = await home.post(path, fields, home.wall);
     assert.equal(response.status, 409, path);

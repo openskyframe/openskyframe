@@ -134,6 +134,36 @@ export function listsIndexPage(
     </section>` });
 }
 
+/** A whole number as an ordinal: 1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st. */
+function ordinal(count: number) {
+  const tens = count % 100;
+  const suffix = tens >= 11 && tens <= 13 ? "th" : ["th", "st", "nd", "rd"][count % 10] ?? "th";
+  return `${count}${suffix}`;
+}
+
+/**
+ * What the controls of each item of a list name it by, by the item's identity, so that no two controls of a list's
+ * page, nor of the lists widget, share a name: the item's text alone while no other item of its section has that
+ * text, and otherwise the text with the item's place among the items of its section that share it, as "Milk, 2nd".
+ * A checked item's name says that it is checked: "Milk, checked", "Milk, checked, 2nd". Its uncheck control says
+ * so by its own word, and names it by the rest.
+ */
+export function itemNames(list: SharedList) {
+  const names = new Map<string, { name: string; uncheck?: string }>();
+  for (const [items, checked] of [[list.unchecked, false], [list.checked, true]] as const) {
+    const sharing = new Map<string, number>();
+    for (const { text } of items) sharing.set(text, (sharing.get(text) ?? 0) + 1);
+    const placed = new Map<string, number>();
+    for (const { id, text } of items) {
+      const place = (placed.get(text) ?? 0) + 1;
+      placed.set(text, place);
+      const shared = (sharing.get(text) ?? 0) > 1 ? `, ${ordinal(place)}` : "";
+      names.set(id, checked ? { name: `${text}, checked${shared}`, uncheck: text + shared } : { name: text + shared });
+    }
+  }
+  return names;
+}
+
 /** A one-press control of an item, which posts the list, the item and, when given, the revision the page held. */
 function itemControl(action: string, listId: string, itemId: string, label: string, name: string, revision?: string) {
   return `<form method="post" action="${action}">
@@ -151,22 +181,26 @@ interface Neighbours {
 }
 
 /**
- * One item with its controls, each named after the item: the link to its form; on an unchecked item, a move-up
- * control when an unchecked item is above it and a move-down control when one is below it; a remove control; and
- * the one-press control that turns it over, check off on an unchecked item and uncheck on a checked one. Moves and
- * removals carry the list's revision, so that one from a page drawn before the list changed is refused. A checked
- * item's text is struck through, so that the two are told apart by more than the section they are in.
+ * One item with its controls, each named after the item as `itemNames` gives it: the link to its form; on an
+ * unchecked item, a move-up control when an unchecked item is above it and a move-down control when one is below it;
+ * a remove control; and the one-press control that turns it over, check off on an unchecked item and uncheck on a
+ * checked one. Moves and removals carry the list's revision, so that one from a page drawn before the list changed
+ * is refused. A checked item's text is struck through, so that the two are told apart by more than the section they
+ * are in.
  */
-function itemRow(list: SharedList, { id, text }: ListItem, neighbours?: Neighbours) {
+function itemRow(list: SharedList, names: ReturnType<typeof itemNames>, { id, text }: ListItem, neighbours?: Neighbours) {
   const shown = escapeHtml(text);
-  const [action, label] = neighbours ? [wallListItemCheckPath, "Check off"] : [wallListItemUncheckPath, "Uncheck"];
-  const control = (path: string, words: string, revision?: string) => itemControl(path, list.id, id, words, shown, revision);
+  const named = names.get(id) ?? { name: text };
+  const name = escapeHtml(named.name);
+  const [action, label, turnedName] = neighbours
+    ? [wallListItemCheckPath, "Check off", name] : [wallListItemUncheckPath, "Uncheck", escapeHtml(named.uncheck ?? named.name)];
+  const control = (path: string, words: string, revision?: string) => itemControl(path, list.id, id, words, name, revision);
   return `
         <li><span class="item-text">${neighbours ? shown : `<s>${shown}</s>`}</span><a href="${
-          escapeHtml(wallListItemEditUrl(list.id, id))}" aria-label="Edit ${shown}">Edit</a>${
+          escapeHtml(wallListItemEditUrl(list.id, id))}" aria-label="Edit ${name}">Edit</a>${
           neighbours?.above ? control(wallListItemMoveUpPath, "Move up", list.revision) : ""}${
           neighbours?.below ? control(wallListItemMoveDownPath, "Move down", list.revision) : ""}${
-          control(wallListItemRemovePath, "Remove", list.revision)}${control(action, label)}</li>`;
+          control(wallListItemRemovePath, "Remove", list.revision)}${itemControl(action, list.id, id, label, turnedName)}</li>`;
 }
 
 /**
@@ -175,8 +209,9 @@ function itemRow(list: SharedList, { id, text }: ListItem, neighbours?: Neighbou
  */
 function listParts(list: SharedList) {
   const last = list.unchecked.length - 1;
+  const names = itemNames(list);
   const items = list.unchecked.length
-    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, item, { above: index > 0, below: index < last })).join("")}
+    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, names, item, { above: index > 0, below: index < last })).join("")}
       </ol>`
     : list.checked.length ? "<p>Every item of this list is checked.</p>" : "<p>This list has no items yet.</p>";
   return {
@@ -188,7 +223,7 @@ function listParts(list: SharedList) {
       `,
     checked: !list.checked.length ? "" : `
       <h2>Checked items</h2>
-      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, item)).join("")}
+      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, names, item)).join("")}
       </ol>
       <a href="${escapeHtml(wallListRemoveCheckedUrl(list.id))}">Remove checked items</a>`,
   };
