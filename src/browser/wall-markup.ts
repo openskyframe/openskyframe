@@ -10,7 +10,8 @@
 export const wallHooks = {
   // Every page rendered for a paired wall display, on its root element: the display's appearance, its theme ("light"
   // or "dark") and its effects ("full" or "reduced"). The stylesheet draws the page by them; a page without them
-  // follows the browser's preferences.
+  // follows the browser's preferences. The wall scripts set them again from a snapshot reply, and on the disconnected
+  // calendar page from the kept snapshot.
   appearanceTheme: "data-theme",
   appearanceEffects: "data-effects",
 

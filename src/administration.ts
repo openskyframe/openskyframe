@@ -1179,7 +1179,8 @@ export function openAdministration({
     const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), timezone);
     const occurrenceDate = url.searchParams.get(occurrenceParameter);
     const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
-    if (!view) {
+    const appearance = store.displays.appearance(display);
+    if (!view || !appearance) {
       return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
     }
     const { calendar } = view;
@@ -1200,7 +1201,7 @@ export function openAdministration({
       const reply: SnapshotReply = {
         version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
         canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-        revision: calendarRevision, eventState,
+        revision: calendarRevision, appearance, eventState,
       };
       return Response.json(reply, { headers });
     }

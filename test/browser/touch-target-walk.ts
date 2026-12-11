@@ -35,7 +35,7 @@ const smallerForAReason: { screen: string; control: string; reason: string }[] =
 const reasonsUsed = new Set<(typeof smallerForAReason)[number]>();
 
 // Every link, button, summary and form control showing on the page, measured where the layout put it.
-async function assertEveryControlIsTouchSized(page: Page, screen: string) {
+export async function assertEveryControlIsTouchSized(page: Page, screen: string) {
   const controls = await page.evaluate(() => {
     const pressable = "a[href], button, summary, select, textarea, input:not([type=hidden]), [role=button], [role=link]";
     return [...document.querySelectorAll<HTMLElement>(pressable)].filter((element) => element.checkVisibility()).map((element) => {
@@ -129,8 +129,8 @@ export function effectsShown(page: Page) {
  * reduced motion, and a page in reduced-effects mode, get the same opaque, still rendering: nothing moves, nothing is
  * blurred and no surface lets the page show through.
  */
-async function assertMotionAndReducedEffects(page: Page, screen: string, preferences: BrowserPreferences) {
-  if (preferences.reducedMotion !== "reduce") {
+async function assertMotionAndReducedEffects(page: Page, screen: string, preferences: BrowserPreferences, reducedEffects = false) {
+  if (preferences.reducedMotion !== "reduce" && !reducedEffects) {
     const moving = await movingParts(page);
     assert.ok(moving.length > 0, `${screen}: expected controls to answer a press with a short transition`);
     assert.deepEqual(moving.filter(({ control }) => !control).map(({ part }) => part), [], `${screen}: expected motion on controls only`);
@@ -143,6 +143,7 @@ async function assertMotionAndReducedEffects(page: Page, screen: string, prefere
       `${screen}: expected nothing to move ${how}`);
     assert.deepEqual(await effectsShown(page), [], `${screen}: expected opaque, unblurred surfaces ${how}`);
   };
+  if (reducedEffects) await still("as the page was opened, in reduced-effects mode");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await still("with reduced motion");
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
@@ -292,9 +293,12 @@ type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page }
 /**
  * One page or state the walk opens, in the order it opens them: `arrive` takes the walk there from the entry before
  * and returns the page that shows it, after asserting what is particular to it. `sizes` gives the smallest size of
- * text a role takes on that page beyond what every page gives it.
+ * text a role takes on that page beyond what every page gives it. `reducedEffects` marks a page that states
+ * reduced-effects mode itself.
  */
-type Entry = { screen: string; arrive: (walk: Walk) => Promise<Page>; sizes?: Record<string, number>; fieldInError?: string };
+type Entry = {
+  screen: string; arrive: (walk: Walk) => Promise<Page>; sizes?: Record<string, number>; fieldInError?: string; reducedEffects?: true;
+};
 
 // May 2027 begins on a Saturday: its 31 days span six weeks of a calendar that starts on Sunday.
 const sixWeekMonth = "/wall/calendar?month=2027-05";
@@ -612,6 +616,28 @@ const entries: Entry[] = [
     return wall;
   } },
 
+  // The same page for a wall display in reduced-effects mode, which its kept snapshot says: the display has been back
+  // with the server since the administrator chose it.
+  { screen: "disconnected calendar page in reduced-effects mode", reducedEffects: true, async arrive({ admin, wall, display }) {
+    await setWallAppearance(admin, 1, { effects: "reduced" });
+    await display.setOffline(false);
+    await wall.getByRole("link", { name: "Picnic" }).waitFor();
+    await display.setOffline(true);
+    await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+    await wall.getByText("Picnic", { exact: true }).waitFor();
+    return wall;
+  } },
+  // With its snapshot cleared, as by another of the display's pages: it follows the browser's preference.
+  { screen: "disconnected calendar page with its snapshot cleared", async arrive({ wall, display }) {
+    const other = await display.newPage();
+    await other.goto(wall.url());
+    await other.getByText("Disconnected · Read-only").waitFor();
+    await other.evaluate(() => localStorage.clear());
+    await wall.getByRole("heading", { name: "Connection lost" }).waitFor();
+    await other.close();
+    return wall;
+  } },
+
   // A browser that is not a paired wall display: the administrator's.
   { screen: "display access required", async arrive(walk) {
     walk.unpaired = await walk.admin.context().newPage();
@@ -650,7 +676,7 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertTheme(page, entry.screen, preferences);
     await assertEveryControlIsTouchSized(page, entry.screen);
     await assertReadable(page, entry.screen, entry.sizes ?? {});
-    await assertMotionAndReducedEffects(page, entry.screen, preferences);
+    await assertMotionAndReducedEffects(page, entry.screen, preferences, entry.reducedEffects);
     await assertForcedColoursKeepBoundaries(page, entry.screen, preferences);
     await assertRenderedContrast(page, entry.screen);
     await assertPageStructure(page, entry.screen);

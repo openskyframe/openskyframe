@@ -233,8 +233,21 @@ test("the claim, sign-in and Household administration pages, and the wall pages 
     assert.equal(answer.status, status, what);
     assert.deepEqual(statedAppearance(await answer.text()), darkAndReduced, what);
   }
-  // A snapshot reply is not a page, and is sent as it was.
-  const reply = await send("/wall/snapshot?month=2027-06", wall);
-  assert.equal(reply.headers.get("content-type"), "application/json");
-  assert.doesNotMatch(await reply.text(), /theme|effects/);
+});
+
+test("the snapshot reply carries the wall display's appearance, the default until the administrator chooses another, with its version unchanged, and each wall display is told its own", async (t) => {
+  const household = await pairedHousehold(t);
+  const second = await household.pair();
+  const reply = async (wall: string) => JSON.parse(await (await household.send("/wall/snapshot?month=2027-06", wall)).text());
+  const before = await reply(second);
+  assert.deepEqual(before.appearance, lightAndFull);
+
+  await household.post("/admin/displays/appearance", { displayId: "2", theme: "dark", effects: "reduced" }, household.admin);
+
+  const after = await reply(second);
+  assert.deepEqual(after.appearance, { theme: "dark", effects: "reduced" });
+  assert.deepEqual((await reply(household.wall)).appearance, lightAndFull);
+  assert.equal(after.version, 1);
+  // The appearance is no part of the calendar: the revision the month view compares is the same, so it does not reload.
+  assert.equal(after.revision, before.revision);
 });
