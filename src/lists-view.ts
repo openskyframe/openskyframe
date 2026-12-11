@@ -58,7 +58,8 @@ export const staleItemMessage = "Another wall display changed this list. Review 
 export const listChangedMessage = "Another wall display changed this list, so nothing was moved or removed. The list is shown as it is now.";
 export const invalidListRequestMessage = "The save request is invalid. Try saving again.";
 
-function uncheckedCount(count: number) {
+/** How many of a list's items are unchecked, in words, as the index and the lists widget say it. */
+export function uncheckedCount(count: number) {
   return `${count} unchecked ${count === 1 ? "item" : "items"}`;
 }
 

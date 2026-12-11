@@ -229,6 +229,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "month-view": ["<script>"],
     "month-view-calendar-only": ["<script>"],
     "month-view-with-wall-pin": ["<script>"],
+    "month-view-with-lists-widgets": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
     "occurrence-cancellation": wallScriptAtItsAddress,

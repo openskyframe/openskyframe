@@ -59,6 +59,9 @@ export const wallHooks = {
   // On a widget whose type keeps its content in the disconnected calendar snapshot (kept-regions.ts). Any other widget
   // is kept as its title and "Unavailable while disconnected".
   widgetKept: "data-widget-kept",
+  // On a widget whose type keeps no content: its value is the type's title, which is all the disconnected calendar
+  // shows of its title, since the title on the page may name what it shows, such as a shared list's name.
+  widgetTitle: "data-widget-title",
   widgetUnits: "data-widget-units",
   widgetState: "data-widget-state",
   // The clock widget: its value is the household timezone it shows. Inside it, the time, empty and hidden until the

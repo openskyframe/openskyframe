@@ -278,6 +278,11 @@ export function openHouseholdStore(
        * or nothing when the display is not paired. With a list's identity, that list too, which is absent when there
        * is no such list.
        */
+      /**
+       * The household's shared lists as the lists widget reads them, beside the calendar a paired wall display was
+       * found to see: every list with its count of unchecked items, and one list with its items.
+       */
+      sharedLists: { lists: () => sharedLists.lists(), find: (id: string) => sharedLists.find(id) },
       readWallLists(display: string, listId?: string) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;

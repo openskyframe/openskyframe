@@ -242,7 +242,9 @@ export async function assertControlsAreNamed(page: Page, screen: string) {
   const named = await Promise.all(targets.map(async ({ index, target, summary }) => {
     if (summary || controls[index].control.startsWith("summary")) return { index, target, role: "disclosure", name: summary };
     const snapshot = await page.locator(`[${attribute}="${index}"]`).ariaSnapshot();
-    const line = snapshot.split("\n")[0].match(/^- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?/);
+    // A line whose name holds ": " is written as a YAML string in single quotes, with each quote in it doubled.
+    const first = snapshot.split("\n")[0].replace(/^- '((?:[^']|'')*)'/, (_quoted, inner: string) => `- ${inner.replaceAll("''", "'")}`);
+    const line = first.match(/^- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?/);
     return { index, target, role: line?.[1] ?? "none", name: line?.[2] ? JSON.parse(`"${line[2]}"`) as string : "" };
   }));
   const findings: string[] = named.filter(({ name }) => !name.trim()).map(({ index, role }) => `${controls[index].control} (${role}) has no name`);

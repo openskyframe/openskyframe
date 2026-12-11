@@ -67,6 +67,7 @@ import {
   wallPinSection, type StoredWallPin, type WallPinNotice,
 } from "./wall-pin.ts";
 import { applyStep, layoutEditorPage, layoutEditorScript, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
+import { listsWidget } from "./lists-widget.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
   currentItemContent, currentNameContent, editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listContent, listPage,
@@ -305,7 +306,10 @@ interface AdministrationOptions {
    * test brings its own to stand in for the components'.
    */
   navigationDestinations?: readonly NavigationDestination[];
-  /** The widget types the regions are rendered with: the registered ones. A test brings its own to stand in for a component's. */
+  /**
+   * The widget types the regions are rendered with: the registered ones, and the lists widget, which reads the
+   * household's lists. A test brings its own to stand in for a component's.
+   */
   widgetTypes?: readonly WidgetType[];
 }
 
@@ -317,7 +321,7 @@ function wallPinNoticeOf(asked: string | null): WallPinNotice | undefined {
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination], widgetTypes = registeredWidgetTypes,
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination], widgetTypes: givenWidgetTypes,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -348,6 +352,8 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
+  // The lists widget reads the household's lists through the store, so it is built here, beside the registered types.
+  const widgetTypes = givenWidgetTypes ?? [...registeredWidgetTypes, listsWidget(store.sharedLists)];
   const startedAt = now();
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
@@ -1325,7 +1331,11 @@ export function openAdministration({
         case "unpaired": return displayAccessRequired();
         case "missing": return wallHtml(missingListPage(), 404);
         case "item-missing": return wallHtml(missingItemPage(list.id), 404);
-        case "marked": case "unchanged": return redirect(wallListUrl(list.id));
+        // From the lists widget, the check returns to the calendar address the widget is on.
+        case "marked": case "unchanged": {
+          const returnTo = form.get(wallFormFields.returnTo);
+          return redirect(returnTo === null ? wallListUrl(list.id) : wallCalendarReturnAddress(returnTo));
+        }
       }
     }
 
@@ -1741,8 +1751,7 @@ export function openAdministration({
       return editorHtml(layoutEditorPage(stored, stored.revision, widgetTypes, { notice }));
     }
     const stored = store.wallLayout.read();
-    const keptTypes = new Set(Object.values(stored.regions).flatMap(({ placements }) => placements.map(({ type }) => type)));
-    const posted = readPostedDraft(new URLSearchParams(await request.text()), widgetTypes, keptTypes);
+    const posted = readPostedDraft(new URLSearchParams(await request.text()), widgetTypes, stored);
     if (posted.status === "refused") return html(refusedDraftPage(posted.sentence), 400);
     const { layout, revision, step, adding } = posted;
     if (step.kind !== "save") {
@@ -1789,10 +1798,9 @@ export function openAdministration({
     // The PIN is read once, and taken out of the draft, which has no such field.
     const typed = form.getAll(wallPinField);
     form.delete(wallPinField);
-    const keptTypes = new Set(Object.values(stored.regions).flatMap(({ placements }) => placements.map(({ type }) => type)));
     const posted = typed.length > 1
       ? { status: "refused", sentence: `The draft holds the field “${wallPinField}” more than once.` } as const
-      : readPostedDraft(form, widgetTypes, keptTypes);
+      : readPostedDraft(form, widgetTypes, stored);
     if (posted.status === "refused") return wallHtml(refusedDraftPage(posted.sentence, wallLayoutEditorPath), 400);
     const { layout, revision, step, adding } = posted;
     if (step.kind !== "save") {
