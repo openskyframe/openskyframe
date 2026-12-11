@@ -1,7 +1,10 @@
 // The one declaration of OpenSkyframe's design tokens: every colour, size and duration a page is drawn with.
 // The colour roles are the light and dark starting values of docs/product/DESIGN.md §6, unchanged. Every other colour
 // is made from one theme's roles here, as a mix, a translucent material or a shadow, so the stylesheet holds no colour
-// of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme.
+// of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
+// a page for a paired wall display in the theme of the display's appearance.
+
+import { wallHooks } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -31,6 +34,7 @@ export const themes = {
   },
 } as const;
 export type Theme = keyof typeof themes;
+const themeNames = Object.keys(themes) as Theme[];
 export type ColourRole = keyof typeof themes.light;
 
 function rgb(hex: string): Rgb {
@@ -247,7 +251,8 @@ function themeDeclarations(theme: Theme) {
 /**
  * The CSS declaration of every token, which the stylesheet opens with. Nothing else in the stylesheet names a colour.
  * The light theme is declared for every browser; a browser that asks for a dark colour scheme has the dark theme's
- * colours declared over it, and its own controls, such as a date picker, drawn dark.
+ * colours declared over it, and its own controls, such as a date picker, drawn dark. A page that states a wall
+ * display's theme on its root element is drawn in that theme, whatever the browser asks for.
  */
 export function tokenDeclarations() {
   const lines = [
@@ -262,8 +267,17 @@ export function tokenDeclarations() {
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
   ];
-  const dark = ["color-scheme: dark;", ...themeDeclarations("dark")];
-  return `:root {\n  ${lines.join("\n  ")}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    ${dark.join("\n    ")}\n  }\n}`;
+  const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
+  // A page for a paired wall display states its appearance's theme on its root element, which wins over the
+  // browser's preference: the selector is as specific as :root and comes after it, and the rules for reduced effects
+  // come after both, so that a theme's translucent materials do not win over them.
+  const appearance = themeNames.map((theme) =>
+    `[${wallHooks.appearanceTheme}="${theme}"] {\n  ${scheme(theme).join("\n  ")}\n}`);
+  return [
+    `:root {\n  ${lines.join("\n  ")}\n}`,
+    `@media (prefers-color-scheme: dark) {\n  :root {\n    ${scheme("dark").join("\n    ")}\n  }\n}`,
+    ...appearance,
+  ].join("\n");
 }
 
 /**

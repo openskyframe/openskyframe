@@ -9,10 +9,11 @@ import { reducedEffectsDeclarations, tokenDeclarations } from "./design-tokens.t
 export const stylesheetPath = "/styles.css";
 
 /**
- * The class the root element of a page carries in reduced-effects mode: every surface opaque, nothing blurred and
- * nothing moving, as for a browser that asks for reduced motion or reduced transparency.
+ * What selects the root element of a page in reduced-effects mode, the appearance of a paired wall display that
+ * states reduced effects: every surface opaque, nothing blurred and nothing moving, as for a browser that asks for
+ * reduced motion or reduced transparency. It is as specific as :root, and comes after the theme a page states.
  */
-export const reducedEffectsClass = "reduced-effects";
+export const reducedEffectsRoot = `[${wallHooks.appearanceEffects}="reduced"]`;
 
 const reviewed = `[${wallHooks.reviewedEvent}]`;
 const mutationStatus = `[${wallHooks.mutationStatus}]`;
@@ -261,9 +262,13 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 .archives li { display: grid; gap: var(--space-4); padding-top: var(--space-12); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .archive-name { font-weight: 600; }
 .displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
-.displays li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
-  padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
+/* Each paired wall display: its name, its appearance with the control that saves it, and the control that revokes it. */
+.displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
+.displays .display-name { font-weight: 600; }
 .displays form { display: block; }
+.displays form.appearance { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
+.displays form.appearance > label { flex: 1 1 8em; }
+.displays form.appearance > button { flex: none; max-width: 100%; margin-top: 0; }
 
 /* A surface for widgets and popovers: frosted, thicker than glass, so that text on it reads whatever lies under it. */
 .frosted { border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-card);
@@ -274,7 +279,7 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
   :root { ${reducedEffectsDeclarations()} }
 }
-:root.${reducedEffectsClass} { ${reducedEffectsDeclarations()} }
+${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
 
 /* Forced colours draw no fills and no shadows: what a fill or a bar told apart keeps a boundary, and so does every
    control that a fill, an underline or its entry alone set apart. */

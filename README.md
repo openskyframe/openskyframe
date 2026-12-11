@@ -106,7 +106,7 @@ After verifying the backup, start the new application with the same tunnel token
 
 Use a separate browser profile or device on the same trusted HTTPS server. On the wall browser, open the server's `/wall` page. Enter the server's HTTPS URL and choose **Connect display**. In the signed-in administrator browser, enter the displayed pairing code under **Wall displays** and choose **Approve display**. The code expires after five minutes and can be used once.
 
-Use a regular browser profile that keeps cookies and site data. When that profile reopens the server address, it goes directly to the current month and retains the server address for future pairing. For automatic launch, set that address as the wall browser's startup page. To remove a display's access, choose **Revoke** beside it in Household administration.
+Use a regular browser profile that keeps cookies and site data. When that profile reopens the server address, it goes directly to the current month and retains the server address for future pairing. For automatic launch, set that address as the wall browser's startup page. Each display's **Theme** (light or dark) and **Effects** (full or reduced) are set beside it in Household administration and apply to the next page the display opens. To remove a display's access, choose **Revoke** beside it in Household administration.
 
 Turn off password saving in the wall browser's profile. In Firefox, open **Settings → Privacy & Security → Passwords** and clear **Ask to save passwords**. Editing or deleting an entire series at the wall display asks for the administrator password, and a browser that saved it would fill it in for anyone standing at the wall display.
 

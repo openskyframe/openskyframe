@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { contrast, materialExtremes, materials, themes } from "../../src/design-tokens.ts";
 import { startAdministrationServer } from "../../src/server.ts";
-import { reducedEffectsClass } from "../../src/stylesheet.ts";
+import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { launchTrustedFirefox, testCertificates } from "./support.ts";
 import { referenceScreen, walkEveryEntry } from "./touch-target-walk.ts";
@@ -88,7 +88,7 @@ test("the frosted surface, which no page draws yet, is drawn translucent and blu
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.deepEqual(await surface(), opaque);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.evaluate((name) => document.documentElement.classList.add(name), reducedEffectsClass);
+  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "reduced"), wallHooks.appearanceEffects);
   assert.deepEqual(await surface(), opaque);
   assert.deepEqual(describeShortContrast("frosted surface in reduced-effects mode", (await measureContrast(page)).short), []);
 });
