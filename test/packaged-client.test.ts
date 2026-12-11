@@ -233,6 +233,26 @@ test("an address saved on the setup screen is opened on later launches, and the 
   await client.launch([], async (start) => assert.equal(await wallPageOpened(start), handedOver(second.origin)));
 });
 
+test("the setup screen offers a way back to the wall display at the saved address that changes nothing, and none before an address is saved", async (t) => {
+  const { origin, caPath } = await householdServer(t);
+  const client = clientAccount();
+  const back = /<p class="actions"><a href="\/">Back to the wall display<\/a><\/p>/;
+  await client.launch([], async (start) => {
+    assert.doesNotMatch(await (await fetch(new URL("/setup", start))).text(), back);
+    assert.equal((await submitSetup(new URL("/setup", start).href, origin, caPath, "25")).status, 200);
+  });
+  const file = join(client.directories.configuration, "client.json");
+  const saved = readFileSync(file, "utf8");
+
+  await client.launch(["--setup"], async (screen) => {
+    assert.match(await (await fetch(screen)).text(), back);
+    // A refused change offers it too.
+    assert.match((await submitSetup(screen, "https://192.0.2.1:8443", undefined, "-1")).page, back);
+    assert.equal(await wallPageOpened(new URL("/", screen).href), handedOver(origin));
+  });
+  assert.equal(readFileSync(file, "utf8"), saved);
+});
+
 test("a setup request left in the client's configuration opens the setup screen at the next launch only, and an address changed there is the one the launches after it open", async (t) => {
   const first = await householdServer(t);
   const second = await householdServer(t);

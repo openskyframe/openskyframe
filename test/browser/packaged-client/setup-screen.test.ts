@@ -118,6 +118,25 @@ test("the setup screen reopened on a kiosk with a saved address offers it and th
   await approveShownPairingCode(admin, wall);
 });
 
+test("the setup screen reopened with an address saved offers a touch-sized way back to the wall display, which leaves setup without changing anything", { timeout: 60_000 }, async (t) => {
+  const { server, certificates, configuration, wall, directory, screen } = await clientBeforeSetup(t);
+  await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
+  await testAndSave(wall, server.origin, certificates.caPath);
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  const saved = readFileSync(join(configuration, "client.json"), "utf8");
+
+  await wall.goto(`${screen}/setup`);
+  await wall.getByLabel("Server address").fill("https://192.0.2.1:8443");
+  const back = wall.getByRole("link", { name: "Back to the wall display" });
+  const box = await back.boundingBox();
+  assert.ok(box && box.width >= 48 && box.height >= 48, `the way back is ${box?.width} by ${box?.height} CSS px`);
+  await back.click();
+
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  assert.equal(new URL(wall.url()).origin, server.origin);
+  assert.equal(readFileSync(join(configuration, "client.json"), "utf8"), saved);
+});
+
 test("a browser that opens the wall page by itself, with no address saved by a packaged client, is still asked for the server address", { timeout: 60_000 }, async (t) => {
   const { server, certificates, directory } = await clientBeforeSetup(t);
   await administrator(t, directory, certificates.caPath, server.origin, server.setupCode ?? assert.fail("no setup code"));
