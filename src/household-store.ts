@@ -305,6 +305,8 @@ export function openHouseholdStore(
       readWallMealWeek(display: string, date: string) {
         return transaction("DEFERRED", () => displays.paired(display) ? { week: mealPlan.week(date), layout: wallLayout.read() } : undefined);
       },
+      /** The household's meal plan as the meals widget reads it, beside the calendar a paired wall display was found to see. */
+      plannedMeals: { filledSlots: (first: string, last: string) => mealPlan.filledSlots(first, last) },
       /** One meal slot as it is stored now, as a paired wall display may see it, or nothing when the display is not paired. */
       readWallMealSlot(display: string, date: string, slot: MealSlotName) {
         return transaction("DEFERRED", () => displays.paired(display) ? mealPlan.slot(date, slot) : undefined);

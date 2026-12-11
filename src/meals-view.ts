@@ -17,7 +17,8 @@ export const mealsDestination: NavigationDestination = {
   name: "meals", label: "Meals", address: wallMealsPath, order: 30, turnedOn: () => true,
 };
 
-const slotLabels: Record<MealSlotName, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
+/** The four slots' names as they are shown. */
+export const slotLabels: Record<MealSlotName, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
 const dayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 const fullDateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 

@@ -70,6 +70,7 @@ import {
   wallPinSection, type StoredWallPin, type WallPinNotice,
 } from "./wall-pin.ts";
 import { applyStep, layoutEditorPage, layoutEditorScript, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
+import { mealsWidget } from "./meals-widget.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
   currentItemContent, currentNameContent, editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listContent, listPage,
@@ -314,7 +315,10 @@ interface AdministrationOptions {
    * test brings its own to stand in for the components'.
    */
   navigationDestinations?: readonly NavigationDestination[];
-  /** The widget types the regions are rendered with: the registered ones. A test brings its own to stand in for a component's. */
+  /**
+   * The widget types the regions are rendered with: the registered ones, and the meals widget, which reads the
+   * household's meal plan. A test brings its own to stand in for a component's.
+   */
   widgetTypes?: readonly WidgetType[];
 }
 
@@ -326,7 +330,7 @@ function wallPinNoticeOf(asked: string | null): WallPinNotice | undefined {
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination], widgetTypes = registeredWidgetTypes,
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination], widgetTypes: givenWidgetTypes,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -357,6 +361,8 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
+  // The meals widget reads the household's meal plan through the store, so it is built here, beside the registered types.
+  const widgetTypes = givenWidgetTypes ?? [...registeredWidgetTypes, mealsWidget(store.plannedMeals)];
   const startedAt = now();
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
