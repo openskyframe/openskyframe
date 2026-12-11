@@ -257,7 +257,7 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     // The one field, by its name: the form's other fields, a password among them, are not looked at.
     revision: () => form.elements[wallFormFields.revision]?.value,
     read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),
-    putCurrentEvent({ html, revision }) {
+    putCurrent({ html, revision }) {
       const revisionField = form.elements[wallFormFields.revision];
       if (reviewedEvent) reviewedEvent.innerHTML = html;
       panelHolds = html !== "";
@@ -402,6 +402,8 @@ function browserPage(browser: BrowserWindow): WallPage {
   const form = eventForm ?? storedForm;
   const eventDetails = find(wallHooks.eventDetails);
   const layoutEditor = find(wallHooks.wallLayoutEditor);
+  // The confirmations about a shared list, which hold no draft.
+  const listsConfirmation = find(wallHooks.listsConfirmation);
   let view: WallView | undefined;
   if (calendar) view = monthView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
@@ -410,11 +412,13 @@ function browserPage(browser: BrowserWindow): WallPage {
   else if (storedForm) view = storedFormView(browser, storedForm as FormElement);
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
+  else if (listsConfirmation) view = { kind: "lists confirmation" };
   // The month view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor is served shown: it is hidden only as it leaves.
-  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main");
+  // The layout editor and the confirmations about a shared list are served shown: each is hidden only as it leaves.
+  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
+    ?? listsConfirmation?.closest("main");
   const formPage = form?.closest("main");
   return {
     view,

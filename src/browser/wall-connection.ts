@@ -13,6 +13,7 @@ import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
+import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
 import { connectMonthView } from "./wall-connection-month.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
@@ -128,7 +129,8 @@ export type EventFormSubject = {
  * Anything else the server stores, such as a shared list. The snapshot reply says nothing about it and the
  * calendar's permissions play no part in it: its snapshot requests name no month and no event, and tell only
  * whether the server answers, so that saving pauses while it does not. Its change is always sent by this module,
- * and the change reply alone says what became of it.
+ * and the change reply alone says what became of it. It is the one way a form keeps a draft of something the server
+ * stores other than the calendar: shared lists now, and the forms of meals and chores are meant to use it too.
  */
 export type StoredFormSubject = {
   about: "stored";
@@ -175,11 +177,12 @@ export type FormView = {
    */
   read(): string;
   /**
-   * Puts the event as it is now into the "Current event" panel, as the content the server rendered for that panel
-   * (`html`), and its revision into the form, which the next press then carries. Both come from a stale change
-   * reply, to a change or to a request for the current event. Whether the panel is shown is left to the module.
+   * Puts what the form changes as it is now, the event or the list or item, into the panel of what is reviewed, as
+   * the content the server rendered for that panel (`html`), and its revision into the form, which the next press
+   * then carries. Both come from a stale change reply, to a change or to a request for the current state; the reply's
+   * wire key for the content stays `currentEventHtml`. Whether the panel is shown is left to the module.
    */
-  putCurrentEvent(current: { html: string; revision: string }): void;
+  putCurrent(current: { html: string; revision: string }): void;
   /** Whether the household has typed a draft: a field it types into holds more than white space. */
   hasDraft(): boolean;
   /**
@@ -203,7 +206,7 @@ export type FormState = {
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */
   checksRequiredFields: boolean;
-  /** Whether the link back to the calendar is offered. */
+  /** Whether the link back is offered: to the calendar on a form about an event, to Lists on a list's page. */
   offersReturn: boolean;
   showsDraft: boolean;
   /** The "Current event" panel, which the page shows only when it has an event to put in it. */
@@ -267,13 +270,21 @@ export type DisconnectedScreen = {
 };
 
 /**
+ * A confirmation about a shared list: the one that removes the checked items and the one that deletes the list with
+ * the administrator password. It holds no draft, and a typed password is none, so it leaves for the disconnected
+ * calendar page when the server is lost, and nothing of the list stays on screen or in storage.
+ */
+export type ListsConfirmationView = { kind: "lists confirmation" };
+
+/**
  * A page shown to a wall display without access: connect, pairing code, or "Display access required".
  * Nothing of the calendar may be kept once it opens.
  */
 export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
-export type WallView = MonthView | EventDetailsView | FormView | LayoutEditorView | DisconnectedView | WithoutAccessView;
+export type WallView =
+  MonthView | EventDetailsView | FormView | LayoutEditorView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
@@ -321,6 +332,7 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
+  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

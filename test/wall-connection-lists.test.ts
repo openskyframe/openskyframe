@@ -338,7 +338,7 @@ test("a list's page with no draft is replaced by the list as it is now when the 
   assert.equal(blank.page.instructions.at(-1), "reload");
 });
 
-test("a list's page with no draft whose list is gone is replaced by the server's answer, and one with a draft that stayed through a loss says the list is no longer available, with the draft kept", async () => {
+test("a list's page with no draft whose list is gone is replaced by the server's answer, and one with a draft that stayed through a loss says the list is no longer available and offers the way back to Lists, with the draft kept", async () => {
   const empty = await connected("add item", { typed: { text: "" } });
   empty.display.clock.advance(15_000);
   await settled();
@@ -357,10 +357,24 @@ test("a list's page with no draft whose list is gone is replaced by the server's
   typing.latest().reply(404);
   await settled();
   const seen = typing.page.seen();
-  assert.equal(typing.form.shown?.error, "Item no longer available.");
+  assert.equal(seen.message, "List no longer available.");
+  assert.equal(typing.form.shown?.offersReturn, true);
+  assert.equal(seen.canSubmit, false);
+  assert.equal(typing.form.shown?.error, "");
   assert.deepEqual(seen.fields, { text: "Oat milk" });
   assert.equal(seen.pageContent?.parts.items, unavailable);
   assert.equal(typing.network.requests.at(-1)?.url, "/wall/lists/reply?list=groceries");
+
+  // The next answer says so again, and the page stays for the draft.
+  typing.display.clock.advance(3_000);
+  await settled();
+  typing.latest().reply(200, snapshotReply());
+  await settled();
+  typing.latest().reply(404);
+  await settled();
+  assert.equal(typing.page.seen().message, "List no longer available.");
+  assert.equal(typing.form.shown?.offersReturn, true);
+  assert.ok(!typing.page.instructions.includes("reload"));
 });
 
 test("a lists reply that is a server error, or a body that is not a lists reply, pauses saving as a server error does, and the page stays", async () => {
@@ -566,4 +580,64 @@ test("the add form of a list's page is sent by the browser once the server and t
   assert.equal(opened.form.nativeSubmissions, 1);
   assert.deepEqual(opened.network.requests.filter((request) => request.method === "POST"), []);
   assert.ok(!opened.page.instructions.includes("reload"));
+});
+
+/** A confirmation about a list, open on a display: the one that removes the checked items, or the one that deletes the list. */
+async function openConfirmation(display = wallDisplay()) {
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({ kind: "lists confirmation" });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  const latest = () => network.requests.at(-1) as InMemoryRequest;
+  return { display, network, page, latest };
+}
+
+test("a confirmation about a list is shown, asks the server every 15 seconds whether it answers, naming no month, no event and no list, and stays while it does (#172)", async () => {
+  const { display, page, latest, network } = await openConfirmation();
+  assert.equal(page.revealed(), true);
+  assert.equal(latest().url, "/wall/snapshot");
+  latest().reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  assert.equal(latest().url, "/wall/snapshot");
+  latest().reply(200, snapshotReply());
+  await settled();
+  assert.deepEqual(page.instructions, ["reveal"]);
+});
+
+test("a confirmation about a list leaves for the disconnected calendar, hidden first, when the server is lost, and keeps nothing of the list (#172)", async () => {
+  const { display, page, latest } = await openConfirmation();
+  latest().reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  latest().fail();
+  await settled();
+  assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1"]);
+  assert.equal(page.revealed(), false);
+  assertNoListKept(display);
+});
+
+test("a confirmation about a list leaves for the disconnected calendar when the browser goes offline (#172)", async () => {
+  const { network, page, latest } = await openConfirmation();
+  latest().reply(200, snapshotReply());
+  await settled();
+  network.goOffline();
+  await settled();
+  assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1"]);
+});
+
+test("a confirmation about a list that the browser is sending stays for the answer when the browser cancels the request in flight (#172)", async () => {
+  const { display, page, latest } = await openConfirmation();
+  latest().reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  // Confirm is pressed, so the browser starts to leave for the server's answer and cancels the snapshot request.
+  page.startLeaving();
+  latest().cancel();
+  await settled();
+  assert.ok(!page.instructions.some((instruction) => instruction.startsWith("go to")));
 });

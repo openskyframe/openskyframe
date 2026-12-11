@@ -300,7 +300,7 @@ test("pressing \"Review current event\" on a delete confirmation makes exactly o
 
   // At the moment the current-event reply is applied: the event as it is now, the server's message, and the button back
   // to "Delete event". That one GET is all that was sent, and nothing was posted.
-  assert.deepEqual(told(moments).slice(toldBefore), ["put current event", "show form"]);
+  assert.deepEqual(told(moments).slice(toldBefore), ["put current", "show form"]);
   const applied = moments[toldBefore + 1];
   assert.deepEqual(applied.shown, { ...deletingAllowed, error: "Another wall display changed this event. Review it before deleting." });
   assert.equal(applied.requests, 3);

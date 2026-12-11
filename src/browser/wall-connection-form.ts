@@ -124,8 +124,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       else show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
       return;
     }
+    // Only a list's page is told its list is missing: the index is about no one list. It offers the way back to Lists,
+    // and no draft can be saved to a list that is gone.
     if (lists === "missing") {
-      showRefusal(page.name + " no longer available.");
+      show("List no longer available.", { showsDraft: true, showsCurrentEvent: true, offersReturn: true });
       return;
     }
     const lossesBefore = losses;
@@ -251,7 +253,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // No such event, or no longer permitted: the next snapshot reply says which, and what to show.
         await live.askServer();
       } else if (change.outcome === "stale") {
-        view.putCurrentEvent({ html: change.currentEventHtml, revision: change.revision });
+        view.putCurrent({ html: change.currentEventHtml, revision: change.revision });
         holdsCurrent = true;
         showRefusal(change.message, () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" }));
       } else {

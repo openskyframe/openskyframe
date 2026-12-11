@@ -6,7 +6,7 @@
 // all are drawn with the one stylesheet and no style of their own, and every form is sent by the browser and works
 // without scripts.
 import { createHash } from "node:crypto";
-import { adminPage, administratorPasswordField, errorMessage, pageErrorId } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage, pageErrorId, wallPasswordRefusalPeriodMessage } from "./admin-view.ts";
 import {
   wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
   wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl, wallListDeletePath,
@@ -67,11 +67,15 @@ type Navigation = WallFrame["navigation"];
 
 /**
  * The error line and the status line of a lists form with a draft, which the wall display's script fills: the error
- * line with what the server said when it refused the draft, and the status line with what the connection allows.
+ * line with what the server said when it refused the draft, and the status line with what the connection allows. On
+ * a list's page the status line holds the link back to Lists, hidden, which it offers once the list is gone.
  */
-function draftLines(error?: string) {
+function draftLines(error?: string, { offersLists = false } = {}) {
+  const lists = offersLists ? `
+        <a href="${wallListsPath}" ${wallHooks.returnToCalendar} hidden>Return to Lists</a>
+      ` : "";
   return `<p class="error" role="alert" id="${pageErrorId}" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>
-      <p ${wallHooks.mutationStatus} role="status" hidden><span></span></p>`;
+      <p ${wallHooks.mutationStatus} role="status" hidden><span></span>${lists}</p>`;
 }
 
 /** A part of the index or a list's page that shows the lists, by its name: what the lists reply carries of the page. */
@@ -130,6 +134,52 @@ export function listsIndexPage(
     </section>` });
 }
 
+/** A whole number as an ordinal: 1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st. */
+function ordinal(count: number) {
+  const tens = count % 100;
+  const suffix = tens >= 11 && tens <= 13 ? "th" : ["th", "st", "nd", "rd"][count % 10] ?? "th";
+  return `${count}${suffix}`;
+}
+
+/**
+ * What the controls of each item of a list name it by, by the item's identity, so that no two controls of a list's
+ * page, nor of the lists widget, share a name: the item's text alone while no other item of its section has that
+ * text, and otherwise the text with the item's place among the items of its section that share it, as "Milk, 2nd".
+ * A checked item's name says that it is checked: "Milk, checked", "Milk, checked, 2nd". Its uncheck control says
+ * so by its own word, and names it by the rest.
+ */
+export function itemNames(list: SharedList) {
+  const names = new Map<string, { name: string; uncheck?: string }>();
+  const taken = new Set<string>();
+  const uncheckTaken = new Set<string>();
+  /** Gives an item a name, unless another item's control has it already. */
+  function give({ id, text, checkedAt }: ListItem, place: string) {
+    const checked = checkedAt !== undefined;
+    const name = checked ? `${text}, checked${place}` : text + place;
+    const uncheck = text + place;
+    if (taken.has(name) || (checked && uncheckTaken.has(uncheck))) return false;
+    taken.add(name);
+    if (checked) uncheckTaken.add(uncheck);
+    names.set(id, checked ? { name, uncheck } : { name });
+    return true;
+  }
+  const sections = [list.unchecked, list.checked];
+  // Texts no other item of the section has are named first, so that each keeps its plain name. One whose plain name
+  // is taken, as by an unchecked item with the text "Milk, checked" beside a checked "Milk", is given a place too.
+  const placed = sections.map((items) => items.filter((item) =>
+    items.some(({ id, text }) => id !== item.id && text === item.text) || !give(item, "")));
+  for (const items of placed) {
+    const places = new Map<string, number>();
+    for (const item of items) {
+      let place = (places.get(item.text) ?? 0) + 1;
+      // A place another item's own text already spells, as "Milk, 2nd" does, is passed over.
+      while (!give(item, `, ${ordinal(place)}`)) place += 1;
+      places.set(item.text, place);
+    }
+  }
+  return names;
+}
+
 /** A one-press control of an item, which posts the list, the item and, when given, the revision the page held. */
 function itemControl(action: string, listId: string, itemId: string, label: string, name: string, revision?: string) {
   return `<form method="post" action="${action}">
@@ -147,22 +197,26 @@ interface Neighbours {
 }
 
 /**
- * One item with its controls, each named after the item: the link to its form; on an unchecked item, a move-up
- * control when an unchecked item is above it and a move-down control when one is below it; a remove control; and
- * the one-press control that turns it over, check off on an unchecked item and uncheck on a checked one. Moves and
- * removals carry the list's revision, so that one from a page drawn before the list changed is refused. A checked
- * item's text is struck through, so that the two are told apart by more than the section they are in.
+ * One item with its controls, each named after the item as `itemNames` gives it: the link to its form; on an
+ * unchecked item, a move-up control when an unchecked item is above it and a move-down control when one is below it;
+ * a remove control; and the one-press control that turns it over, check off on an unchecked item and uncheck on a
+ * checked one. Moves and removals carry the list's revision, so that one from a page drawn before the list changed
+ * is refused. A checked item's text is struck through, so that the two are told apart by more than the section they
+ * are in.
  */
-function itemRow(list: SharedList, { id, text }: ListItem, neighbours?: Neighbours) {
+function itemRow(list: SharedList, names: ReturnType<typeof itemNames>, { id, text }: ListItem, neighbours?: Neighbours) {
   const shown = escapeHtml(text);
-  const [action, label] = neighbours ? [wallListItemCheckPath, "Check off"] : [wallListItemUncheckPath, "Uncheck"];
-  const control = (path: string, words: string, revision?: string) => itemControl(path, list.id, id, words, shown, revision);
+  const named = names.get(id) ?? { name: text };
+  const name = escapeHtml(named.name);
+  const [action, label, turnedName] = neighbours
+    ? [wallListItemCheckPath, "Check off", name] : [wallListItemUncheckPath, "Uncheck", escapeHtml(named.uncheck ?? named.name)];
+  const control = (path: string, words: string, revision?: string) => itemControl(path, list.id, id, words, name, revision);
   return `
         <li><span class="item-text">${neighbours ? shown : `<s>${shown}</s>`}</span><a href="${
-          escapeHtml(wallListItemEditUrl(list.id, id))}" aria-label="Edit ${shown}">Edit</a>${
+          escapeHtml(wallListItemEditUrl(list.id, id))}" aria-label="Edit ${name}">Edit</a>${
           neighbours?.above ? control(wallListItemMoveUpPath, "Move up", list.revision) : ""}${
           neighbours?.below ? control(wallListItemMoveDownPath, "Move down", list.revision) : ""}${
-          control(wallListItemRemovePath, "Remove", list.revision)}${control(action, label)}</li>`;
+          control(wallListItemRemovePath, "Remove", list.revision)}${itemControl(action, list.id, id, label, turnedName)}</li>`;
 }
 
 /**
@@ -171,8 +225,9 @@ function itemRow(list: SharedList, { id, text }: ListItem, neighbours?: Neighbou
  */
 function listParts(list: SharedList) {
   const last = list.unchecked.length - 1;
+  const names = itemNames(list);
   const items = list.unchecked.length
-    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, item, { above: index > 0, below: index < last })).join("")}
+    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, names, item, { above: index > 0, below: index < last })).join("")}
       </ol>`
     : list.checked.length ? "<p>Every item of this list is checked.</p>" : "<p>This list has no items yet.</p>";
   return {
@@ -184,7 +239,7 @@ function listParts(list: SharedList) {
       `,
     checked: !list.checked.length ? "" : `
       <h2>Checked items</h2>
-      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, item)).join("")}
+      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, names, item)).join("")}
       </ol>
       <a href="${escapeHtml(wallListRemoveCheckedUrl(list.id))}">Remove checked items</a>`,
   };
@@ -221,7 +276,7 @@ export function listPage(
     <section class="lists">${changed ? errorMessage(listChangedMessage) : ""}
       ${contentPart("items", parts.items)}
       <h2>Add an item</h2>
-      ${draftLines(error)}
+      ${draftLines(error, { offersLists: true })}
       <form method="post" action="${wallListItemsPath}" id="add-item" ${wallHooks.storedForm}="Item" ${wallHooks.listsRevision}="${escapeHtml(list.revision)}">
         <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
@@ -301,13 +356,14 @@ function checkedCount(count: number) {
 
 /**
  * The confirmation that removes every checked item of a list, which says how many there are and holds the list's
- * revision, so that confirming removes exactly the items checked when it was drawn. Cancel returns to the list.
+ * revision, so that confirming removes exactly the items checked when it was drawn. Cancel returns to the list. It
+ * leaves for the disconnected calendar page when the server is lost.
  */
 export function removeCheckedPage(list: SharedList) {
   const count = checkedCount(list.checked.length);
   return adminPage("Remove checked items", `
     <p>Remove the ${count} from ${escapeHtml(list.name)}? They cannot be restored.</p>
-    <form method="post" action="${wallListRemoveCheckedPath}">
+    <form method="post" action="${wallListRemoveCheckedPath}" ${wallHooks.listsConfirmation}>
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
       <button type="submit">Remove ${count}</button>
@@ -328,10 +384,7 @@ export type ListDeletionRefusal = { reason: "wrong" } | { reason: "refusal-perio
 export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
   switch (refusal.reason) {
     case "wrong": return "The administrator password is incorrect. Nothing was deleted.";
-    case "refusal-period": {
-      const { minutes } = refusal;
-      return `Too many wrong passwords were entered at this wall display. Nothing was deleted. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
-    }
+    case "refusal-period": return wallPasswordRefusalPeriodMessage(refusal.minutes, "deleted");
     case "busy": return "Another password is being checked. Nothing was deleted. Try again.";
   }
 }
@@ -339,7 +392,8 @@ export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
 /**
  * The confirmation that deletes an entire list: it names the list, says how many items go with it, holds the list's
  * revision, so that a confirmation drawn before the list changed deletes nothing, and asks for the administrator
- * password, which authorizes this one deletion and signs nothing in. Cancel returns to the list.
+ * password, which authorizes this one deletion and signs nothing in. Cancel returns to the list. It leaves for the
+ * disconnected calendar page when the server is lost, with whatever password was typed: that is no draft to keep.
  */
 export function deleteListPage(list: SharedList, { error, passwordRefused }: { error?: string; passwordRefused?: boolean } = {}) {
   const count = list.unchecked.length + list.checked.length;
@@ -350,7 +404,7 @@ export function deleteListPage(list: SharedList, { error, passwordRefused }: { e
   return adminPage("Delete list", `
     ${errorMessage(error)}
     <p>${removes}</p>
-    <form method="post" action="${wallListDeletePath}">
+    <form method="post" action="${wallListDeletePath}" ${wallHooks.listsConfirmation}>
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
       ${administratorPasswordField(listFormFields.password, "this deletion", passwordRefused)}
