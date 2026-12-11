@@ -3,13 +3,22 @@
 # release trees assembled from the checkout and the pinned Node runtime, downloaded from Node.js and checked against
 # its published checksum by the package build: three versions of the checkout, and two test-only builds with an
 # injected fault, each made from a committed test patch in packaging/test-patches/ and versioned as a test build, never as a release.
+# Given a version tag, it builds that release's package alone, with the version the tag gives, as the release workflow
+# publishes it.
 #
-# Usage: test/server-package/build-packages.sh <output directory>
+# Usage: test/server-package/build-packages.sh <output directory> [--version-tag vX.Y.Z]
 set -euo pipefail
-if [ $# -ne 1 ]; then
-  echo "Usage: test/server-package/build-packages.sh <output directory>" >&2
+usage() {
+  echo "Usage: test/server-package/build-packages.sh <output directory> [--version-tag vX.Y.Z]" >&2
   exit 2
-fi
+}
+tag=
+case $# in
+  1) ;;
+  3) if [ "$2" != --version-tag ] || ! [[ "$3" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then usage; fi
+     tag=$3 ;;
+  *) usage ;;
+esac
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -38,6 +47,12 @@ build() {
   node "$source/packaging/release-tree.ts" "$work/tree-$version" --version-tag "v$version" --commit "$commit"
   node "$repo/packaging/server-package.ts" "$work/tree-$version" "$work/$archive" "$work/SHASUMS256.txt" "$out"
 }
+
+if [ -n "$tag" ]; then
+  build "${tag#v}"
+  ls -l "$out"
+  exit 0
+fi
 
 build 0.1.0-ci.1
 build 0.1.0-ci.2
