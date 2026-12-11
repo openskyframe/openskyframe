@@ -1,9 +1,10 @@
 // The packaged client's configuration: the server address it opens, the household's certificate authority it was
 // given, and the idle time after which the kiosk session blanks the display. It holds no display pairing credential: that stays in the client's own browser profile (spec #90).
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { writeWholeSync } from "../part-written-file.ts";
 
 /** Where the client keeps its configuration and its browser profile, by the XDG base directory rules. */
 export interface ClientDirectories {
@@ -75,20 +76,14 @@ export function savedCertificateAuthority(directory: string) {
   return existsSync(file) ? file : undefined;
 }
 
-/** Writes a file whole or not at all, readable by only its owner. */
-function writeWhole(file: string, contents: string) {
-  writeFileSync(`${file}.part`, contents, { mode: 0o600 });
-  renameSync(`${file}.part`, file);
-}
-
 /**
  * Saves the server address and, when one was given, the certificate authority it was verified with. Returns the
  * saved certificate authority's file.
  */
 export function saveClientConfiguration(directory: string, configuration: ClientConfiguration, certificateAuthority?: X509Certificate) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  if (certificateAuthority) writeWhole(join(directory, certificateAuthorityFile), certificateAuthority.toString());
-  writeWhole(join(directory, configurationFile), `${JSON.stringify({ serverAddress: configuration.serverAddress, idleMinutes: configuration.idleMinutes }, null, 2)}\n`);
+  if (certificateAuthority) writeWholeSync(join(directory, certificateAuthorityFile), certificateAuthority.toString());
+  writeWholeSync(join(directory, configurationFile), `${JSON.stringify({ serverAddress: configuration.serverAddress, idleMinutes: configuration.idleMinutes }, null, 2)}\n`);
   return savedCertificateAuthority(directory);
 }
 

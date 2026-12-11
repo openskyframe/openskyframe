@@ -6,9 +6,12 @@
 // archive is opened into, is given by a link, which refuses a name taken by then (`replacing: false`): backup archives,
 // and the archives the open-archive command, a restore and a recovery key check open. A name whose file is replaced
 // each time, such as the update hold, is given by a rename (`replacing: true`): the rollback copy, the update hold and
-// the record of the update under way.
+// the record of the update under way. A small file whose contents are at hand and whose name is replaced, such as the
+// setup code, a certificate or the packaged client's configuration, is written by `writeWholeSync`.
 import { randomBytes } from "node:crypto";
-import { statSync } from "node:fs";
+import {
+  closeSync, constants, fchmodSync, fchownSync, fsyncSync, openSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
 import { link, lstat, open, readdir, rename, rm, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { besideDatabase } from "./household-database.ts";
@@ -55,13 +58,22 @@ async function refuseTaken(path: string) {
   throw Object.assign(new Error(`${path} is already there.`), { code: "EEXIST" });
 }
 
+/** Of the names in a file's directory, those of the part-written files an interrupted writing of it left, with the files SQLite may keep beside one. */
+function leftoversOf(path: string, names: readonly string[]) {
+  const name = basename(path);
+  return names.filter((leftover) =>
+    partWrittenFor(besideDatabase.reduce((name, beside) => name.endsWith(beside) ? name.slice(0, -beside.length) : name, leftover)) === name)
+    .map((leftover) => join(dirname(path), leftover));
+}
+
 /** Removes the part-written files an interrupted writing of a replaced file left, with the files SQLite may keep beside one. */
 async function removeLeftoversOf(path: string) {
-  const name = basename(path);
-  for (const leftover of await readdir(dirname(path))) {
-    const written = partWrittenFor(besideDatabase.reduce((name, beside) => name.endsWith(beside) ? name.slice(0, -beside.length) : name, leftover));
-    if (written === name) await rm(join(dirname(path), leftover), { force: true });
-  }
+  for (const leftover of leftoversOf(path, await readdir(dirname(path)))) await rm(leftover, { force: true });
+}
+
+/** The part-written name of a file, new for this writing. */
+function partWrittenName(path: string) {
+  return `${path}.${randomBytes(8).toString("hex")}.partial`;
 }
 
 /**
@@ -76,7 +88,7 @@ export async function writeWhole(
 ) {
   if (replacing) await removeLeftoversOf(path);
   else await refuseTaken(path);
-  const partWritten = `${path}.${randomBytes(8).toString("hex")}.partial`;
+  const partWritten = partWrittenName(path);
   const file = await open(partWritten, "wx", 0o600);
   try {
     try {
@@ -96,5 +108,33 @@ export async function writeWhole(
   } finally {
     await rm(partWritten, { force: true });
     for (const beside of besideDatabase) await rm(partWritten + beside, { force: true });
+  }
+}
+
+/**
+ * Writes a file whole from contents at hand, replacing the file of that name, as `writeWhole` does with `replacing:
+ * true`: the part-written file is given the mode and, when one is given, the owning account and group asked for, put
+ * on disk, and only then given the name. It is created new, refusing any file or link already under its name and following no link, so
+ * that root writing into a directory another account may write, such as the server's certificate directory, writes
+ * through nothing that account placed there.
+ */
+export function writeWholeSync(
+  path: string, contents: string | Uint8Array, { mode = 0o600, owner }: { mode?: number; owner?: { uid: number; gid: number } } = {},
+) {
+  for (const leftover of leftoversOf(path, readdirSync(dirname(path)))) rmSync(leftover, { force: true });
+  const partWritten = partWrittenName(path);
+  const file = openSync(partWritten, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+  try {
+    try {
+      writeFileSync(file, contents);
+      fchmodSync(file, mode);
+      if (owner) fchownSync(file, owner.uid, owner.gid);
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(partWritten, path);
+  } finally {
+    rmSync(partWritten, { force: true });
   }
 }

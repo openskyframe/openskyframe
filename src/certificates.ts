@@ -5,11 +5,10 @@
 // name them, readable only by the account that owns the certificate directory, which is the server's.
 import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import {
-  chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { writeWholeSync } from "./part-written-file.ts";
 
 /** Where the certificate setup reads and writes, from the settings the server and its commands read. */
 export interface CertificateLocations {
@@ -101,14 +100,8 @@ function issuingIn<T>(directory: string, issue: (temporary: string) => T) {
 function place(written: string, path: string, mode: number) {
   const directory = dirname(path);
   mkdirSync(directory, { recursive: true, mode: 0o755 });
-  const beside = `${path}.part`;
-  writeFileSync(beside, readFileSync(written), { mode, flag: "w" });
-  chmodSync(beside, mode);
-  if (process.getuid?.() === 0) {
-    const owner = statSync(directory);
-    chownSync(beside, owner.uid, owner.gid);
-  }
-  renameSync(beside, path);
+  const owner = process.getuid?.() === 0 ? statSync(directory) : undefined;
+  writeWholeSync(path, readFileSync(written), { mode, owner: owner && { uid: owner.uid, gid: owner.gid } });
 }
 
 function issueAuthority(locations: CertificateLocations, environment: Record<string, string | undefined>) {
