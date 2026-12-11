@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createPrivateKey, X509Certificate } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -132,8 +132,62 @@ test("the setup command run a second time changes no key or certificate and says
 
   const elsewhere = await runCommand(["set-up-certificates", "192.168.50.21"], { environment });
   assert.equal(elsewhere.status, 1);
-  assert.match(elsewhere.output, /is for 192\.168\.50\.20, not 192\.168\.50\.21\. Nothing was changed\. To change the address, run renew-certificate --address 192\.168\.50\.21\./);
+  assert.match(elsewhere.output, /is for 192\.168\.50\.20, not 192\.168\.50\.21\. Nothing was changed\. To change the address, run node src\/command\.ts renew-certificate --address 192\.168\.50\.21\.$/);
   assert.deepEqual(filesUnder(root), before);
+});
+
+test("the setup command names the whole command that renews the certificate, as the installation's settings say the administrator runs it", async (t) => {
+  const { environment: installed } = installation(t);
+  const native = { ...installed, OPENSKYFRAME_COMMAND: "openskyframe" };
+  assert.equal((await runCommand(["set-up-certificates", "192.168.50.20"], { environment: native })).status, 0);
+
+  const again = await runCommand(["set-up-certificates", "192.168.50.20"], { environment: native });
+  assert.match(again.output, /Nothing was changed\. To issue a new server certificate, run openskyframe renew-certificate\.$/m);
+  const elsewhere = await runCommand(["set-up-certificates", "192.168.50.21"], { environment: native });
+  assert.match(elsewhere.output, /To change the address, run openskyframe renew-certificate --address 192\.168\.50\.21\.$/);
+
+  // An installation path that runs the certificate commands in a container of their own, as the Compose path does.
+  const inContainer = await runCommand(["set-up-certificates", "192.168.50.21"], {
+    environment: { ...native, OPENSKYFRAME_CERTIFICATE_COMMAND: "docker compose run --rm certificate-setup" },
+  });
+  assert.match(inContainer.output, /To change the address, run docker compose run --rm certificate-setup renew-certificate --address 192\.168\.50\.21\.$/);
+});
+
+// Run as root, a directory's mode does not keep the command from writing in it.
+const skippedAsRoot = { skip: process.getuid?.() === 0 ? "run as root" : false };
+
+test("a setup that stops after issuing the certificate authority says why in one line, and that the authority was written, and run again issues the server certificate from it", skippedAsRoot, async (t) => {
+  const { environment } = installation(t);
+  const certificateDirectory = dirname(environment.OPENSKYFRAME_TLS_CERT);
+  mkdirSync(certificateDirectory, { mode: 0o555 });
+
+  const stopped = await runCommand(["set-up-certificates", "192.168.50.20"], { environment });
+  chmodSync(certificateDirectory, 0o755);
+
+  assert.equal(stopped.status, 1);
+  const authority = environment.OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR;
+  assert.ok(stopped.output.startsWith(`EACCES: permission denied, open '${environment.OPENSKYFRAME_TLS_KEY}.`), stopped.output);
+  assert.ok(stopped.output.includes(`. ${join(authority, "ca.key")} and ${join(authority, "ca.pem")} were written before it stopped, and nothing else was changed.`),
+    stopped.output);
+  assert.doesNotMatch(stopped.output, /Nothing was changed/);
+  assert.doesNotMatch(stopped.output, /\n/);
+
+  const again = await runCommand(["set-up-certificates", "192.168.50.20"], { environment });
+  assert.equal(again.status, 0, again.output);
+  assert.match(again.output, /^A server certificate for 192\.168\.50\.20 was issued from the certificate authority already there\./);
+});
+
+test("a renewal that cannot write the server certificate says why in one line", skippedAsRoot, async (t) => {
+  const { environment } = installation(t);
+  assert.equal((await runCommand(["set-up-certificates", "192.168.50.20"], { environment })).status, 0);
+  const certificateDirectory = dirname(environment.OPENSKYFRAME_TLS_CERT);
+  chmodSync(certificateDirectory, 0o555);
+
+  const renewed = await runCommand(["renew-certificate"], { environment });
+  chmodSync(certificateDirectory, 0o755);
+
+  assert.equal(renewed.status, 1);
+  assert.match(renewed.output, /^EACCES: permission denied, open '[^\n]*\. Nothing was changed\.$/);
 });
 
 test("renewal issues a new server certificate and key from the same certificate authority, which a device that trusts the authority accepts with no change", async (t) => {

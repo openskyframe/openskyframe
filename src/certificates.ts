@@ -22,8 +22,42 @@ export interface CertificateLocations {
   dataDirectory: string;
 }
 
-/** A failure the certificate setup reports as its one-line reason. Nothing was changed by it. */
-export class CertificateSetupRefused extends Error {}
+/**
+ * A failure the certificate setup reports in one line: its reason, then what it had written before it stopped, or
+ * that nothing was changed, then what to do next, when there is something to say.
+ */
+export class CertificateSetupRefused extends Error {
+  /** The reason alone, without what was written. */
+  readonly reason: string;
+
+  constructor(reason: string, written: readonly string[] = [], next = "") {
+    super([reason, written.length === 0 ? "Nothing was changed."
+      : `${written.join(" and ")} ${written.length === 1 ? "was" : "were"} written before it stopped, and nothing else was changed.`, next]
+      .filter(Boolean).join(" "));
+    this.reason = reason;
+  }
+}
+
+/** The first line of what an error says, such as "EACCES: permission denied, open '/etc/openskyframe/tls/server.key'". */
+function reasonOf(error: unknown) {
+  if (error instanceof CertificateSetupRefused) return error.reason;
+  const said = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim();
+  return said ? `${said}${/[.!?]$/.test(said) ? "" : "."}` : "The certificate setup failed.";
+}
+
+/**
+ * Runs a certificate setup, keeping the files it writes as it goes, so that a failure says which of them it had
+ * written before it stopped instead of that nothing was changed.
+ */
+function settingUp<T>(setUp: (written: string[]) => T): T {
+  const written: string[] = [];
+  try {
+    return setUp(written);
+  } catch (error) {
+    if (error instanceof CertificateSetupRefused && written.length === 0) throw error;
+    throw new CertificateSetupRefused(reasonOf(error), written);
+  }
+}
 
 /** How long the certificate authority is valid, in days, as in the README's procedure. */
 const authorityDays = 3650;
@@ -63,13 +97,13 @@ function checkAuthorityDirectory(locations: CertificateLocations) {
   if (read.some((directory) => within(locations.authorityDirectory, directory) || within(directory, locations.authorityDirectory))) {
     throw new CertificateSetupRefused(
       "Set OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR to a directory apart from the certificate directory and the data directory, "
-      + "which the server reads. Nothing was changed.");
+      + "which the server reads.");
   }
   if (!existsSync(locations.authorityDirectory)) return;
   const status = lstatSync(locations.authorityDirectory);
   if (!status.isDirectory() || (process.getuid && status.uid !== process.getuid())) {
     throw new CertificateSetupRefused(
-      `${locations.authorityDirectory} must be a directory that belongs to the account running this command. Nothing was changed.`);
+      `${locations.authorityDirectory} must be a directory that belongs to the account running this command.`);
   }
 }
 
@@ -78,10 +112,10 @@ function openssl(args: readonly string[], environment: Record<string, string | u
     execFileSync("openssl", args, { env: { PATH: process.env.PATH, ...environment }, stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      throw new CertificateSetupRefused("OpenSSL was not found. Install the openssl package and run the command again. Nothing was changed.");
+      throw new CertificateSetupRefused("OpenSSL was not found. Install the openssl package and run the command again.");
     }
     const said = error instanceof Error && "stderr" in error ? String(error.stderr).trim().split("\n").at(-1) : "";
-    throw new CertificateSetupRefused(`OpenSSL could not issue the certificate${said ? `: ${said}` : ""}. Nothing was changed.`);
+    throw new CertificateSetupRefused(`OpenSSL could not issue the certificate${said ? `: ${said}` : ""}.`);
   }
 }
 
@@ -97,14 +131,15 @@ function issuingIn<T>(directory: string, issue: (temporary: string) => T) {
 }
 
 /** Puts a written file in its place, owner-only or readable by all, and, when run as root, owned as its directory is. */
-function place(written: string, path: string, mode: number) {
+function place(issued: string, path: string, mode: number, written: string[]) {
   const directory = dirname(path);
   mkdirSync(directory, { recursive: true, mode: 0o755 });
   const owner = process.getuid?.() === 0 ? statSync(directory) : undefined;
-  writeWholeSync(path, readFileSync(written), { mode, owner: owner && { uid: owner.uid, gid: owner.gid } });
+  writeWholeSync(path, readFileSync(issued), { mode, owner: owner && { uid: owner.uid, gid: owner.gid } });
+  written.push(path);
 }
 
-function issueAuthority(locations: CertificateLocations, environment: Record<string, string | undefined>) {
+function issueAuthority(locations: CertificateLocations, environment: Record<string, string | undefined>, written: string[]) {
   const { key, certificate } = authorityPaths(locations.authorityDirectory);
   mkdirSync(locations.authorityDirectory, { recursive: true, mode: 0o700 });
   chmodSync(locations.authorityDirectory, 0o700);
@@ -115,11 +150,13 @@ function issueAuthority(locations: CertificateLocations, environment: Record<str
     chmodSync(join(temporary, authorityKeyFile), 0o600);
     chmodSync(join(temporary, authorityCertificateFile), 0o644);
     renameSync(join(temporary, authorityKeyFile), key);
+    written.push(key);
     renameSync(join(temporary, authorityCertificateFile), certificate);
+    written.push(certificate);
   });
 }
 
-function issueServerCertificate(locations: CertificateLocations, address: string, environment: Record<string, string | undefined>) {
+function issueServerCertificate(locations: CertificateLocations, address: string, environment: Record<string, string | undefined>, written: string[]) {
   const authority = authorityPaths(locations.authorityDirectory);
   // Written in the certificate authority's own directory, which only the account running the command can enter.
   issuingIn(locations.authorityDirectory, (temporary) => {
@@ -136,18 +173,18 @@ function issueServerCertificate(locations: CertificateLocations, address: string
       "-days", String(serverCertificateDays), "-extfile", extensions, "-out", certificate], environment);
     openssl(["verify", "-CAfile", authority.certificate, isIP(address) ? "-verify_ip" : "-verify_hostname", address, certificate],
       environment);
-    place(key, locations.keyPath, 0o600);
-    place(certificate, locations.certPath, 0o644);
+    place(key, locations.keyPath, 0o600, written);
+    place(certificate, locations.certPath, 0o644, written);
   });
-  publishAuthority(locations);
+  publishAuthority(locations, written);
 }
 
 /** Writes the certificate authority file beside the server certificate, when it is not there already. */
-function publishAuthority(locations: CertificateLocations) {
+function publishAuthority(locations: CertificateLocations, written: string[]) {
   const published = certificateAuthorityFile(locations);
   const certificate = readFileSync(authorityPaths(locations.authorityDirectory).certificate);
   if (existsSync(published) && readFileSync(published).equals(certificate)) return;
-  place(authorityPaths(locations.authorityDirectory).certificate, published, 0o644);
+  place(authorityPaths(locations.authorityDirectory).certificate, published, 0o644, written);
 }
 
 /** The address a server certificate was issued for: its first IP address or host name. */
@@ -171,36 +208,41 @@ export type CertificateSetup =
 /**
  * Issues the certificate authority and a server certificate for an address, where neither is there yet; with the
  * authority already there, the server certificate only. It changes no key or certificate that exists: when the
- * authority and the server certificate for the address are both there, it does nothing and says so.
+ * authority and the server certificate for the address are both there, it does nothing and says so. `commandLine` is
+ * how the administrator runs the certificate commands, which a refusal names.
  */
-export function setUpCertificates(locations: CertificateLocations, address: string, environment: Record<string, string | undefined>): CertificateSetup {
-  checkAuthorityDirectory(locations);
-  const authority = authorityPaths(locations.authorityDirectory);
-  const present = (path: string) => existsSync(path);
-  const authorityThere = [authority.key, authority.certificate].map(present);
-  const serverThere = [locations.keyPath, locations.certPath].map(present);
-  if (authorityThere.every(Boolean) && serverThere.every(Boolean)) {
-    const issued = issuedFor(locations, address);
-    if (!issued.signed) {
-      throw new CertificateSetupRefused(
-        `The server certificate ${locations.certPath} was not issued by the certificate authority in ${locations.authorityDirectory}. Nothing was changed.`);
+export function setUpCertificates(
+  locations: CertificateLocations, address: string, environment: Record<string, string | undefined>, commandLine: string,
+): CertificateSetup {
+  return settingUp((written) => {
+    checkAuthorityDirectory(locations);
+    const authority = authorityPaths(locations.authorityDirectory);
+    const present = (path: string) => existsSync(path);
+    const authorityThere = [authority.key, authority.certificate].map(present);
+    const serverThere = [locations.keyPath, locations.certPath].map(present);
+    if (authorityThere.every(Boolean) && serverThere.every(Boolean)) {
+      const issued = issuedFor(locations, address);
+      if (!issued.signed) {
+        throw new CertificateSetupRefused(
+          `The server certificate ${locations.certPath} was not issued by the certificate authority in ${locations.authorityDirectory}.`);
+      }
+      if (!issued.covers) {
+        throw new CertificateSetupRefused(`The server certificate is for ${issued.address ?? "another address"}, not ${address}.`, [],
+          `To change the address, run ${commandLine} renew-certificate --address ${address}.`);
+      }
+      publishAuthority(locations, written);
+      return { outcome: "unchanged" };
     }
-    if (!issued.covers) {
-      throw new CertificateSetupRefused(`The server certificate is for ${issued.address ?? "another address"}, not ${address}. Nothing was changed. `
-        + `To change the address, run renew-certificate --address ${address}.`);
+    const existing = [authority.key, authority.certificate, locations.keyPath, locations.certPath].filter(present);
+    if ((authorityThere.some(Boolean) && !authorityThere.every(Boolean)) || serverThere.some(Boolean)) {
+      throw new CertificateSetupRefused(`${existing.join(" and ")} exist${existing.length === 1 ? "s" : ""} already, `
+        + "without the rest of a certificate setup.");
     }
-    publishAuthority(locations);
-    return { outcome: "unchanged" };
-  }
-  const existing = [authority.key, authority.certificate, locations.keyPath, locations.certPath].filter(present);
-  if ((authorityThere.some(Boolean) && !authorityThere.every(Boolean)) || serverThere.some(Boolean)) {
-    throw new CertificateSetupRefused(`${existing.join(" and ")} exist${existing.length === 1 ? "s" : ""} already, `
-      + "without the rest of a certificate setup. Nothing was changed.");
-  }
-  const kept = authorityThere.every(Boolean);
-  if (!kept) issueAuthority(locations, environment);
-  issueServerCertificate(locations, address, environment);
-  return { outcome: "issued", authority: kept ? "kept" : "issued" };
+    const kept = authorityThere.every(Boolean);
+    if (!kept) issueAuthority(locations, environment, written);
+    issueServerCertificate(locations, address, environment, written);
+    return { outcome: "issued", authority: kept ? "kept" : "issued" };
+  });
 }
 
 /**
@@ -209,17 +251,16 @@ export function setUpCertificates(locations: CertificateLocations, address: stri
  * Gives the address it was issued for.
  */
 export function renewServerCertificate(locations: CertificateLocations, address: string | undefined, environment: Record<string, string | undefined>) {
-  checkAuthorityDirectory(locations);
-  const authority = authorityPaths(locations.authorityDirectory);
-  if (!existsSync(authority.key) || !existsSync(authority.certificate)) {
-    throw new CertificateSetupRefused(
-      `There is no certificate authority in ${locations.authorityDirectory}. Run set-up-certificates first. Nothing was changed.`);
-  }
-  let renewedFor = address;
-  if (!renewedFor && existsSync(locations.certPath)) renewedFor = addressOf(new X509Certificate(readFileSync(locations.certPath)));
-  if (!renewedFor) {
-    throw new CertificateSetupRefused("Give the server's address with --address: there is no server certificate to read it from. Nothing was changed.");
-  }
-  issueServerCertificate(locations, renewedFor, environment);
-  return renewedFor;
+  return settingUp((written) => {
+    checkAuthorityDirectory(locations);
+    const authority = authorityPaths(locations.authorityDirectory);
+    if (!existsSync(authority.key) || !existsSync(authority.certificate)) {
+      throw new CertificateSetupRefused(`There is no certificate authority in ${locations.authorityDirectory}. Run set-up-certificates first.`);
+    }
+    let renewedFor = address;
+    if (!renewedFor && existsSync(locations.certPath)) renewedFor = addressOf(new X509Certificate(readFileSync(locations.certPath)));
+    if (!renewedFor) throw new CertificateSetupRefused("Give the server's address with --address: there is no server certificate to read it from.");
+    issueServerCertificate(locations, renewedFor, environment, written);
+    return renewedFor;
+  });
 }
