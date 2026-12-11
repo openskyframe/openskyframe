@@ -46,6 +46,7 @@ import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
+import { recognitionDays } from "./recognized-browsers.ts";
 import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
@@ -107,9 +108,9 @@ function retryAfter(seconds: number) {
 const writePauseStatus = 503;
 const writePauseHeaders = retryAfter(60);
 
-function redirect(path: string, cookie?: string) {
+function redirect(path: string, ...cookies: string[]) {
   const responseHeaders = new Headers({ ...headers, Location: path });
-  if (cookie) responseHeaders.set("Set-Cookie", cookie);
+  for (const each of cookies) responseHeaders.append("Set-Cookie", each);
   return new Response(null, { status: 303, headers: responseHeaders });
 }
 
@@ -309,17 +310,21 @@ export function openAdministration({
   const startedAt = now();
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
-  // Wrong passwords at each wall display are counted for the display, under the hash of its token, and those at
-  // sign-in in the one count every browser shares, under a name no hash can have. Held in memory, as sessions are:
-  // a restart clears the counts.
+  // Wrong passwords at each wall display are counted for the display, under the hash of its token. Those at sign-in
+  // are counted for the recognized browser whose token the request presents, under the hash of that token, and
+  // otherwise in the one count all other browsers share: both under names no wall display's hash can have. Held in
+  // memory, as sessions are: a restart clears the counts.
   const wrongPasswords = wrongPasswordLimit(now);
   const sharedSignInCount = "sign-in:shared";
+  const recognizedSignInCount = (tokenHash: string) => `sign-in:${tokenHash}`;
   const sessions = new Map<string, number>();
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
+  const browserCookie = "__Host-openskyframe-browser";
   const sessionDuration = 8 * 60 * 60;
   const displayCookieDuration = 365 * 24 * 60 * 60;
+  const browserCookieDuration = recognitionDays * 24 * 60 * 60;
 
   /** The administrator session a request carries, when it is one that has not expired. */
   function sessionOf(request: Request) {
@@ -571,26 +576,37 @@ export function openAdministration({
    * Signs the administrator in. Its password is checked only when no other is being checked and none waits to be:
    * otherwise the sign-in is told at once to try again, and nothing was checked, so nothing is counted.
    *
-   * Wrong passwords at sign-in are counted in one count that every browser shares, apart from every wall display's.
-   * The fifth consecutive one starts a refusal period, and each one after it the next, longer period. During a
-   * period a sign-in is refused before its password or the turn is looked at, and neither counts nor extends the
-   * period: it is told how long is left. An empty password and one of a length no administrator password has count
-   * as wrong without a check. A correct one clears the count. Nothing about the connection is read, the client's
-   * address and any forwarded-address header included.
+   * Wrong passwords at sign-in are counted apart from every wall display's: for a recognized browser, one that
+   * presents the valid token an earlier sign-in gave it, in a count of its own, and for all other browsers in one
+   * count they share. A token that is made up, replaced or expired is treated as none. The fifth consecutive one
+   * starts a refusal period, and each one after it the next, longer period. During a period a sign-in is refused
+   * before its password or the turn is looked at, and neither counts nor extends the period: it is told how long is
+   * left. An empty password and one of a length no administrator password has count as wrong without a check. A
+   * correct one clears the count. Nothing about the connection is read, the client's address and any
+   * forwarded-address header included.
+   *
+   * A successful sign-in makes the browser recognized, with a new token in place of the one it presented. That is
+   * stored, so during a write pause the sign-in succeeds without it, and a recognized browser keeps the token it has.
    */
   async function signIn(request: Request) {
     if (!store.household()) return redirect("/setup");
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
     // Asked after the form is read and with nothing awaited before the turn is taken, so that a period that began
     // while the form was read refuses this sign-in.
-    const remaining = wrongPasswords.refusalPeriodLeft(sharedSignInCount);
+    const presented = credentialHash(request, browserCookie);
+    const recognized = presented !== undefined && store.recognizesBrowser(presented) ? presented : undefined;
+    const count = recognized === undefined ? sharedSignInCount : recognizedSignInCount(recognized);
+    const remaining = wrongPasswords.refusalPeriodLeft(count);
     if (remaining > 0) {
       const minutes = Math.ceil(remaining / 60_000);
-      const refusal = `Too many wrong passwords were entered. Sign-in is refused for ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+      const wait = `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+      const refusal = recognized === undefined
+        ? `Too many wrong passwords were entered. Sign-in is refused for ${wait} in browsers the administrator has not signed in from before. A browser the administrator has signed in from is not affected.`
+        : `Too many wrong passwords were entered in this browser. Try again in ${wait}.`;
       return html(signInPage(refusal), 429, retryAfter(Math.ceil(remaining / 1000)));
     }
     const wrongPassword = () => {
-      wrongPasswords.countWrongPassword(sharedSignInCount);
+      wrongPasswords.countWrongPassword(count);
       return html(signInPage("The password is incorrect."), 401);
     };
     const administrator = checkableAgainst(password);
@@ -603,7 +619,13 @@ export function openAdministration({
       passwordTurn.pass();
     }
     if (!correct) return wrongPassword();
-    wrongPasswords.clear(sharedSignInCount);
+    wrongPasswords.clear(count);
+    const cookies: string[] = [];
+    if (!store.writesPaused()) {
+      const browserToken = randomBytes(32).toString("base64url");
+      store.recognizeBrowser(digest(browserToken).toString("hex"), recognized);
+      cookies.push(cookie(browserCookie, browserToken, browserCookieDuration));
+    }
     const signedInAt = now();
     for (const [id, expiry] of sessions) {
       if (expiry <= signedInAt) sessions.delete(id);
@@ -612,7 +634,7 @@ export function openAdministration({
     if (previousSession) sessions.delete(previousSession);
     const token = randomBytes(32).toString("base64url");
     sessions.set(digest(token).toString("hex"), signedInAt + sessionDuration * 1000);
-    return redirect("/admin", cookie(sessionCookie, token, sessionDuration));
+    return redirect("/admin", cookie(sessionCookie, token, sessionDuration), ...cookies);
   }
 
   /**

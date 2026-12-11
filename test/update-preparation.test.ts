@@ -237,6 +237,29 @@ test("under the hold, a refused save from the wall display's event form is answe
   assert.equal(dump(directory), database);
 });
 
+test("under the hold, a sign-in changes no stored data: it makes no browser recognized, and a recognized browser that signs in keeps the token it has", async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const before = opened(t, directory);
+  const recognizedCookie = (reply: Response) => reply.headers.getSetCookie().find((cookie) => cookie.startsWith("__Host-openskyframe-browser="))?.split(";")[0];
+  const browser = recognizedCookie(await before.post("/sign-in", { password }));
+  assert.ok(browser);
+  before.close();
+  assert.equal((await prepare(directory)).status, 0);
+  const household = opened(t, directory);
+  const database = dump(directory);
+
+  for (const cookie of ["", browser]) {
+    const reply = await household.post("/sign-in", { password }, cookie);
+    assert.equal(reply.headers.get("location"), "/admin");
+    assert.equal(recognizedCookie(reply), undefined);
+  }
+
+  assert.equal(dump(directory), database);
+  for (let count = 1; count <= 5; count++) assert.equal((await household.post("/sign-in", { password: "harbour kettle violin moss" })).status, 401);
+  assert.equal((await household.post("/sign-in", { password })).status, 429);
+  assert.equal((await household.post("/sign-in", { password }, browser)).headers.get("location"), "/admin");
+});
+
 test("under the hold, the administrator can sign in and sign out", async (t) => {
   const { household } = await heldHousehold(t);
 

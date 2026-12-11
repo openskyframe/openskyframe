@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -142,6 +142,11 @@ CREATE TABLE restored_household (
       restored_at INTEGER NOT NULL,
       settings_put_back_at INTEGER,
       dismissed_at INTEGER
+    ) STRICT;
+
+CREATE TABLE recognized_browser (
+      token_hash TEXT PRIMARY KEY CHECK (length(token_hash) = 64),
+      issued_at INTEGER NOT NULL
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);
