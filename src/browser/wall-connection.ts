@@ -204,7 +204,7 @@ export type FormState = {
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */
   checksRequiredFields: boolean;
-  /** Whether the link back to the calendar is offered. */
+  /** Whether the link back is offered: to the calendar on a form about an event, to Lists on a list's page. */
   offersReturn: boolean;
   showsDraft: boolean;
   /** The "Current event" panel, which the page shows only when it has an event to put in it. */

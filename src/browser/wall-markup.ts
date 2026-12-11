@@ -35,7 +35,8 @@ export const wallHooks = {
   reviewedEvent: "data-reviewed-event",
   // The status line, holding a `span` for its message.
   mutationStatus: "data-mutation-status",
-  // The link inside the status line that is offered when the event no longer exists.
+  // The link inside the status line that is offered when what the form is about no longer exists: back to the
+  // calendar from an event's form, and back to Lists from a list's page.
   returnToCalendar: "data-return-to-calendar",
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",

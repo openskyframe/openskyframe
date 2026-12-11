@@ -67,11 +67,15 @@ type Navigation = WallFrame["navigation"];
 
 /**
  * The error line and the status line of a lists form with a draft, which the wall display's script fills: the error
- * line with what the server said when it refused the draft, and the status line with what the connection allows.
+ * line with what the server said when it refused the draft, and the status line with what the connection allows. On
+ * a list's page the status line holds the link back to Lists, hidden, which it offers once the list is gone.
  */
-function draftLines(error?: string) {
+function draftLines(error?: string, { offersLists = false } = {}) {
+  const lists = offersLists ? `
+        <a href="${wallListsPath}" ${wallHooks.returnToCalendar} hidden>Return to Lists</a>
+      ` : "";
   return `<p class="error" role="alert" id="${pageErrorId}" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>
-      <p ${wallHooks.mutationStatus} role="status" hidden><span></span></p>`;
+      <p ${wallHooks.mutationStatus} role="status" hidden><span></span>${lists}</p>`;
 }
 
 /** A part of the index or a list's page that shows the lists, by its name: what the lists reply carries of the page. */
@@ -221,7 +225,7 @@ export function listPage(
     <section class="lists">${changed ? errorMessage(listChangedMessage) : ""}
       ${contentPart("items", parts.items)}
       <h2>Add an item</h2>
-      ${draftLines(error)}
+      ${draftLines(error, { offersLists: true })}
       <form method="post" action="${wallListItemsPath}" id="add-item" ${wallHooks.storedForm}="Item" ${wallHooks.listsRevision}="${escapeHtml(list.revision)}">
         <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">

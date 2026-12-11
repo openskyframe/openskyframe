@@ -58,7 +58,9 @@
       </div>
       <h2>Add an item</h2>
       <p class="error" role="alert" id="page-error" data-mutation-error hidden></p>
-      <p data-mutation-status role="status" hidden><span></span></p>
+      <p data-mutation-status role="status" hidden><span></span>
+        <a href="/wall/lists" data-return-to-calendar hidden>Return to Lists</a>
+      </p>
       <form method="post" action="/wall/lists/items" id="add-item" data-stored-form="Item" data-lists-revision="random">
         <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
         <input type="hidden" name="requestId" value="random">

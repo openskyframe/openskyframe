@@ -338,7 +338,7 @@ test("a list's page with no draft is replaced by the list as it is now when the 
   assert.equal(blank.page.instructions.at(-1), "reload");
 });
 
-test("a list's page with no draft whose list is gone is replaced by the server's answer, and one with a draft that stayed through a loss says the list is no longer available, with the draft kept", async () => {
+test("a list's page with no draft whose list is gone is replaced by the server's answer, and one with a draft that stayed through a loss says the list is no longer available and offers the way back to Lists, with the draft kept", async () => {
   const empty = await connected("add item", { typed: { text: "" } });
   empty.display.clock.advance(15_000);
   await settled();
@@ -357,10 +357,24 @@ test("a list's page with no draft whose list is gone is replaced by the server's
   typing.latest().reply(404);
   await settled();
   const seen = typing.page.seen();
-  assert.equal(typing.form.shown?.error, "Item no longer available.");
+  assert.equal(seen.message, "List no longer available.");
+  assert.equal(typing.form.shown?.offersReturn, true);
+  assert.equal(seen.canSubmit, false);
+  assert.equal(typing.form.shown?.error, "");
   assert.deepEqual(seen.fields, { text: "Oat milk" });
   assert.equal(seen.pageContent?.parts.items, unavailable);
   assert.equal(typing.network.requests.at(-1)?.url, "/wall/lists/reply?list=groceries");
+
+  // The next answer says so again, and the page stays for the draft.
+  typing.display.clock.advance(3_000);
+  await settled();
+  typing.latest().reply(200, snapshotReply());
+  await settled();
+  typing.latest().reply(404);
+  await settled();
+  assert.equal(typing.page.seen().message, "List no longer available.");
+  assert.equal(typing.form.shown?.offersReturn, true);
+  assert.ok(!typing.page.instructions.includes("reload"));
 });
 
 test("a lists reply that is a server error, or a body that is not a lists reply, pauses saving as a server error does, and the page stays", async () => {
