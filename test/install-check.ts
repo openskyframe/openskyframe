@@ -108,18 +108,23 @@ export const installCheckFlows = [
   "revoke the display pairing and see the wall display stop",
 ] as const;
 
-/** The flows the check adds when the wall display is the packaged client, each after the flow it follows. */
+/**
+ * The flows the check adds when the wall display is the packaged client, each after the flow it follows. The packaged
+ * client's setup screen hands the address over to the wall page (#305), so its revoke flow takes the place of the core
+ * one: the wall display stops and shows a new pairing code, with no address entered, instead of the connect page.
+ */
 export const packagedClientFlows = {
   restartWhileStopped: "restart the packaged client while the server is stopped and see the disconnected calendar snapshot",
   restartWhileRunning: "restart the packaged client and see the current month without an address or a pairing code",
+  revokeAfterHandover: "revoke the display pairing and see the wall display stop and show a new pairing code without an address entered",
 } as const;
 
 /** The flows the check drives with the wall display given, in order. */
-export function installCheckFlowsFor(wallDisplay: Pick<WallDisplayBrowser, "packagedClient">) {
+export function installCheckFlowsFor(wallDisplay: Pick<WallDisplayBrowser, "packagedClient">): string[] {
   if (!wallDisplay.packagedClient) return [...installCheckFlows];
   const [claim, signIn, connect, create, restart, stop, start, revoke] = installCheckFlows;
   return [claim, signIn, connect, create, restart, stop, packagedClientFlows.restartWhileStopped, start,
-    packagedClientFlows.restartWhileRunning, revoke];
+    packagedClientFlows.restartWhileRunning, packagedClientFlows.revokeAfterHandover];
 }
 
 /** The check failed at the step it names. */
@@ -247,6 +252,10 @@ export async function runInstallCheck({
 
     let admin!: Page;
     let wall!: Page;
+    /** Whether the wall page was given the address by a `#connect=` handover rather than having it typed on it. */
+    let handedOver = false;
+    /** The pairing code the wall display showed when it was first connected, when the check read it. */
+    let firstPairingCode: string | undefined;
     await step(claim, async () => {
       contexts.push(await launchTrustedFirefox(join(directory, "administrator"), certificateAuthority));
       admin = await contexts[0].newPage();
@@ -274,6 +283,9 @@ export async function runInstallCheck({
       await wall.getByLabel("Server address").fill(origin);
       await wall.getByLabel("Certificate authority file").setInputFiles(certificateAuthority);
       await wall.getByRole("button", { name: "Test and save" }).click();
+      handedOver = true;
+      await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor({ timeout: shownWithin });
+      firstPairingCode = (await wall.locator("code").innerText()).trim();
       await approveShownPairingCode(admin, wall, { timeout: shownWithin });
     });
     passed(connect);
@@ -357,15 +369,32 @@ export async function runInstallCheck({
       passed(packagedClientFlows.restartWhileRunning);
     }
 
-    await step(revoke, async () => {
+    // With the address handed over, the wall page remembers it for the browser session and asks for a new pairing code
+    // by itself (#305); a wall page that was given the address by typing it returns to the connect page.
+    const revokeFlow = handedOver ? packagedClientFlows.revokeAfterHandover : revoke;
+    await step(revokeFlow, async () => {
       // The server was restarted, so the administrator signs in again.
       await admin.goto(origin + "/admin");
       await signInTestAdministrator(admin);
       await admin.getByRole("button", { name: /^Revoke wall display/ }).click();
-      await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor({ timeout: shownWithin });
+      if (!handedOver) {
+        await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor({ timeout: shownWithin });
+      } else {
+        await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor({ timeout: shownWithin });
+        const newPairingCode = (await wall.locator("code").innerText()).trim();
+        if (!newPairingCode || newPairingCode === firstPairingCode) {
+          throw new Error(`the wall display shows the pairing code it was first approved with, ${newPairingCode}, not a new one`);
+        }
+        for (const asked of [wall.getByLabel("Server address"), wall.getByLabel("Server URL")]) {
+          if (await asked.count() !== 0) throw new Error("the wall display asks for an address again after its display pairing was revoked");
+        }
+      }
       if (await title().count() !== 0) throw new Error("the wall display still shows the event after its display pairing was revoked");
+      if (await wall.locator("[data-paired-calendar]").count() !== 0) {
+        throw new Error("the wall display still shows the calendar after its display pairing was revoked");
+      }
     });
-    passed(revoke);
+    passed(revokeFlow);
   } finally {
     await wallContext?.close();
     for (const context of contexts.reverse()) await context.close();
