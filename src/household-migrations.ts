@@ -399,6 +399,20 @@ function mealPlan(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 15: the meal overlay, one record beside the household record that says whether the calendar shows
+ * meal entries on their dates. A household from before has none, which is the overlay hidden, and keeps every meal
+ * entry it holds.
+ */
+function mealOverlay(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE meal_overlay (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      shown INTEGER NOT NULL CHECK (shown IN (0, 1))
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -418,6 +432,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 12, name: "wall PIN", change: wallPin },
   { number: 13, name: "shared lists", change: sharedLists },
   { number: 14, name: "meal plan", change: mealPlan },
+  { number: 15, name: "meal overlay", change: mealOverlay },
 ];
 
 /**

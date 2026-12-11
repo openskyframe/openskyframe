@@ -76,7 +76,7 @@ The level of detail a calendar exposes to an authorized **Wall display**. Public
 An **Administrator**'s explicit opt-in to editing a calendar from the **Wall display**. Editing also requires public **Calendar visibility** and a writable calendar.
 
 **Disconnected calendar snapshot**
-The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
+The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server. It includes the **Meal overlay** when the calendar showed it.
 
 **Layout**
 The **Household**'s arrangement of the **Wall display**: its regions, their widgets, the **Navigation bar**'s position and calendar-only mode. Every paired **Wall display** shows the one layout, and a **Household** that has stored none is shown the default.
@@ -152,6 +152,10 @@ A place in the **Household**'s **Meal plan** for breakfast, lunch, dinner, or a 
 **Meal entry**
 The one line of text a **Meal slot** holds; a slot without one is empty.
 _Avoid_: Meal on its own for the stored text, recipe, dish
+
+**Meal overlay**
+The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**.
+_Avoid_: Meal events (meals are not **Events**), meal calendar
 
 **Doorbell overlay**
 A temporary camera view on the **Wall display** tied to a doorbell press source that the **Administrator** has mapped to an approved camera.

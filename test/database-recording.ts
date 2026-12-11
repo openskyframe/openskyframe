@@ -95,6 +95,12 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('2027-06-10', 'lunch', NULL, '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e');
     `,
   },
+  15: {
+    says: "15 (meal overlay), with the meal overlay shown.",
+    rows: `
+      INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1);
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */
