@@ -117,6 +117,7 @@ _Avoid_: Task, which belongs to chores; entry, which belongs to meals
 **Manual order**
 The order the **Household** has given the items of a **Shared list**, which checking an item leaves untouched.
 _Avoid_: Sort order, priority
+
 **Wall PIN**
 The optional number of 4 to 8 digits an **Administrator** sets in household administration that lets a person at a paired **Wall display** save a change to the **Layout** there. It authorizes that one save and opens nothing else; while none is set, the **Layout** is changed only in household administration.
 _Avoid_: Passcode, password (which is the **Administrator**'s), lock (nothing is locked: one save is authorized)

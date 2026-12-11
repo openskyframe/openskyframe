@@ -43,12 +43,14 @@ export const wallHooks = {
 
   // The lists forms with a draft: create a list, add an item, rename a list and edit an item. The form: its value is
   // what its messages call what it changes ("List", "Item"). They share the status line, the error line and the
-  // panel of what is reviewed with the calendar's forms.
+  // panel of what is reviewed with the calendar's forms. With storedContent, the shared hooks of a form about
+  // anything the server stores other than the calendar, which the forms of meals and chores are meant to use too.
   storedForm: "data-stored-form",
   // On the form of the index or of a list's page: the revision of what the page shows, as the lists reply gives it.
   listsRevision: "data-lists-revision",
   // An element that shows a list, or the lists, beside a form's draft: replaced by "Unavailable while disconnected"
-  // while the server is lost, and asked for afresh when it answers again.
+  // while the server is lost, and asked for afresh when it answers again. Shared, as storedForm is: meals and chores
+  // are meant to mark what their pages show beside a draft with it too.
   storedContent: "data-stored-content",
   // The form of a confirmation about a shared list, which holds no draft: the one that removes the checked items and
   // the one that deletes the list. Such a page leaves for the disconnected calendar page when the server is lost.

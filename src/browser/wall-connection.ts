@@ -129,7 +129,8 @@ export type EventFormSubject = {
  * Anything else the server stores, such as a shared list. The snapshot reply says nothing about it and the
  * calendar's permissions play no part in it: its snapshot requests name no month and no event, and tell only
  * whether the server answers, so that saving pauses while it does not. Its change is always sent by this module,
- * and the change reply alone says what became of it.
+ * and the change reply alone says what became of it. It is the one way a form keeps a draft of something the server
+ * stores other than the calendar: shared lists now, and the forms of meals and chores are meant to use it too.
  */
 export type StoredFormSubject = {
   about: "stored";
