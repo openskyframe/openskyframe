@@ -747,6 +747,23 @@ const entries: Entry[] = [
     await wall.getByRole("link", { name: "Groceries 2 unchecked items" }).waitFor();
     return wall;
   } },
+  // The meals widget (#180): the administrator places one in the left region, and the calendar page says that nothing
+  // is planned today and leads to the meal plan; its other state is below, once a meal is planned.
+  { screen: "month view with a meals widget and nothing planned", async arrive({ admin, wall, origin }) {
+    await admin.goto(origin + "/admin/layout");
+    await admin.getByRole("button", { name: "Turn on the left region" }).click();
+    await admin.getByLabel("Widget to add to the left region").selectOption({ label: "Meals today" });
+    await admin.getByRole("button", { name: "Add widget to the left region" }).click();
+    await admin.getByRole("button", { name: "Remove Meals today from the left region" }).waitFor();
+    await admin.getByRole("button", { name: "Save wall layout" }).click();
+    await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
+    // The pointer is where it last pressed: moved off, so that no widget of the calendar page fades under it as it is read.
+    await wall.mouse.move(0, 0);
+    await wall.goto(origin + "/wall/calendar");
+    await wall.getByText("Nothing planned today.").waitFor();
+    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })), await target(wall.getByRole("link", { name: "Plan a meal" })));
+    return wall;
+  } },
   // Meals, from the navigation bar: the week's plan, a slot's form, and the plan with the slot's meal entry.
   { screen: "meal plan", async arrive({ wall }) {
     await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Meals" }).click();
@@ -789,6 +806,25 @@ const entries: Entry[] = [
     assertTouchSized(await target(hide), await target(meal));
     return wall;
   } },
+  // The meals widget once one of today's slots is filled: pressed where its meal entry is, it opens the meal plan.
+  { screen: "month view with a meals widget", async arrive({ wall, origin }) {
+    await wall.goto(origin + "/wall/meals");
+    await wall.locator(".meal-day.today .meal-slots a").first().click();
+    await wall.getByLabel("Meal entry").fill("Pancakes");
+    await wall.getByRole("button", { name: "Save meal" }).click();
+    await wall.getByRole("link", { name: /Breakfast Pancakes$/ }).waitFor();
+    await wall.goto(origin + "/wall/calendar");
+    const entry = wall.getByRole("region", { name: "Meals today" }).getByText("Pancakes", { exact: true });
+    const shown = await entry.boundingBox();
+    assert.ok(shown);
+    await wall.mouse.click(shown.x + shown.width / 2, shown.y + shown.height / 2);
+    await wall.getByRole("heading", { name: /^Meals, /, level: 1 }).waitFor();
+    await wall.mouse.move(0, 0);
+    await wall.goto(origin + "/wall/calendar");
+    await entry.waitFor();
+    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })));
+    return wall;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", async arrive({ wall, display }) {
@@ -829,6 +865,10 @@ const entries: Entry[] = [
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
+      // The meals widget is its title and "Unavailable while disconnected", and nothing of today's plan is kept (#180).
+      const left = wall.getByRole("complementary", { name: "Left region" });
+      assert.deepEqual((await left.locator(".widget").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")), ["Meals today Unavailable while disconnected"]);
+      assert.ok(!(await wall.evaluate(() => Object.values(localStorage).join(" "))).includes("Pancakes"), "The wall display keeps today's meal entry");
       return wall;
     } },
   { screen: "disconnected calendar page with an event's details open", sizes: { ".events summary": 16 }, async arrive({ wall }) {

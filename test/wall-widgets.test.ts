@@ -1,8 +1,11 @@
 // The conformance check of the widget contract: every registered widget type, in every orientation and size it
 // declares, in every state its examples bring out and in the frame's error state, rendered on the calendar page. A
-// component's widget passes through it by being registered (`registeredWidgetTypes`, src/wall-widgets.ts).
+// component's widget passes through it by being registered (`registeredWidgetTypes`, src/wall-widgets.ts), or, when
+// it reads its component's data, by an instance here that reads data of its own.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mealSlotNames } from "../src/meal-plan.ts";
+import { mealsWidget } from "../src/meals-widget.ts";
 import { monthPage, monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
@@ -44,8 +47,17 @@ function accessibleNames(markup: string) {
   return { landmarks, controls };
 }
 
-for (const type of registeredWidgetTypes) {
-  test(`the ${type.title} widget has its title, visible text and accessible names unique on the page, in every orientation, size and state`, () => {
+/** The meals widget, reading meals of its own: every slot of the date filled, and none. */
+const everySlot = mealsWidget({ filledSlots: (date) => mealSlotNames.map((name) => ({ date, name, entry: `A meal for ${name}` })) }, [{ state: "ready" }]);
+const noSlot = mealsWidget({ filledSlots: () => [] }, [{ state: "empty" }]);
+
+const conformed: readonly (readonly [string, WidgetType])[] = [
+  ...registeredWidgetTypes.map((type) => [type.title, type] as const),
+  ["Meals today", everySlot], ["Meals today with nothing planned", noSlot],
+];
+
+for (const [subject, type] of conformed) {
+  test(`the ${subject} widget has its title, visible text and accessible names unique on the page, in every orientation, size and state`, () => {
     let checked = 0;
     for (const orientation of ["column", "row"] as const) {
       for (const size of widgetSizes) {

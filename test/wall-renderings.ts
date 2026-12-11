@@ -219,6 +219,19 @@ export async function wallRenderings() {
     await page("month-view-with-meals", send("/wall/calendar?month=2027-06", wall));
     await reply("meals-shown", "month=2027-06");
     assert.equal((await post("/wall/meals/overlay", { overlay: "hidden", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
+    // The meals widget, stored directly under a fixed revision, in the left region: on June 10, the recorded
+    // household's date, with that date's meals, and the snapshot reply, which holds nothing of it but its title; then
+    // with those meals moved to the day before, so that nothing is planned today, and back again, and the household's layout as it was, as before.
+    layoutTable(`
+      INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 0, 'meals-widget');
+      INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medium'), ('right', 0, 'medium'), ('bottom', 0, 'medium'), ('left', 1, 'medium');
+      INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 0, 'meals', 'medium', '{}');`);
+    await page("month-view-with-meals-widget", send("/wall/calendar?month=2027-06", wall));
+    await reply("meals-widget", "month=2027-06");
+    layoutTable("UPDATE meal_slots SET date = '2027-06-09' WHERE date = '2027-06-10'");
+    await page("month-view-with-empty-meals-widget", send("/wall/calendar?month=2027-06", wall));
+    layoutTable("UPDATE meal_slots SET date = '2027-06-10' WHERE date = '2027-06-09'");
+    layoutTable("DELETE FROM wall_widget_placement; DELETE FROM wall_layout_region; DELETE FROM wall_layout");
     // The layout editor at the wall display: with no wall PIN set; then, with one set, the month view that offers
     // "Edit layout", the editor as opened, after a wrong PIN, and in the refusal period the fifth wrong PIN starts.
     // The wall PIN is removed again after, so that no other page offers "Edit layout".

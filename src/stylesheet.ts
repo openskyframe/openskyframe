@@ -175,6 +175,20 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .widget-title > a:active, .entries-more:active { background: var(--fill-accent-pressed); }
 /* Reaching to the widget's edge, they draw their focus outline inside themselves, where the widget does not cut it off. */
 .widget-title > a:focus-visible, .entries-more:focus-visible { outline-offset: -3px; }
+/* The meals widget (meals-widget.ts): today's filled meal slots, each its slot name above its meal entry, on one line
+   in the medium widget and up to three in the large one. Its title's link reaches over the whole widget, so that the
+   widget is pressed as a whole; with nothing planned, a link to the meal plan stands under the words that say so. */
+.widget[${wallHooks.widget}="meals"] { position: relative; }
+.widget[${wallHooks.widget}="meals"] > .widget-title > a::after { content: ""; position: absolute; inset: 0; }
+.widget-meals { display: grid; align-content: start; gap: var(--space-8); min-height: 0; margin: 0; padding: 0; list-style: none; }
+.widget-meals li { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.widget-meals .meal-entry { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
+${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
+.widget-plan-meal { position: relative; display: flex; align-items: center; align-self: flex-start; min-height: var(--touch); padding: 0 var(--space-16);
+  border: 1px solid var(--color-text-secondary); border-radius: var(--radius-pill); color: var(--color-accent); font-weight: 600; text-decoration: none; }
+.widget-plan-meal:hover { background: var(--fill-accent); }
+.widget-plan-meal:active { background: var(--fill-accent-pressed); }
+.widget-plan-meal:focus-visible { outline-offset: -3px; }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
