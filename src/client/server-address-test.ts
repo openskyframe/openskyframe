@@ -4,10 +4,27 @@ import { X509Certificate } from "node:crypto";
 import { get } from "node:https";
 import { rootCertificates } from "node:tls";
 
-export type AddressTestOutcome = "accepted" | "unreachable" | "unverifiable" | "not-openskyframe";
+/**
+ * What testing an address found. A certificate that does not verify is told apart by why: issued by an authority not
+ * trusted here, which the household's certificate authority file may be; issued for another address; or not valid at
+ * this time, expired or not yet valid.
+ */
+export type AddressTestOutcome = "accepted" | "unreachable" | "unverifiable" | "certificate-for-another-address" | "certificate-not-valid-now"
+  | "not-openskyframe";
 
-/** Codes with which Node reports a certificate that does not verify. */
+/** Codes with which Node reports a certificate issued for another name or address than the one asked. */
+const otherAddressCodes = new Set(["ERR_TLS_CERT_ALTNAME_INVALID", "HOSTNAME_MISMATCH", "IP_ADDRESS_MISMATCH"]);
+/** Codes with which Node reports a certificate outside the time it is valid for. */
+const notValidNowCodes = new Set(["CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID"]);
+/** Codes with which Node reports any other certificate that does not verify, such as one from an unknown issuer. */
 const certificateErrorCodes = /CERT|SIGNATURE|ISSUER|SELF_SIGNED/;
+
+/** What a failed request's error code says of the address tested. */
+export function failedAddressTestOutcome(code: string): Exclude<AddressTestOutcome, "accepted" | "not-openskyframe"> {
+  if (otherAddressCodes.has(code)) return "certificate-for-another-address";
+  if (notValidNowCodes.has(code)) return "certificate-not-valid-now";
+  return certificateErrorCodes.test(code) ? "unverifiable" : "unreachable";
+}
 
 /** The server's HTTPS origin in the address typed, or nothing when it is not an HTTPS address. */
 export function serverOrigin(typed: string) {
@@ -44,7 +61,7 @@ export function testServerAddress(origin: string, certificateAuthority?: X509Cer
     asked.on("timeout", () => asked.destroy());
     asked.on("error", (error) => {
       const code = "code" in error && typeof error.code === "string" ? error.code : "";
-      resolve(certificateErrorCodes.test(code) ? "unverifiable" : "unreachable");
+      resolve(failedAddressTestOutcome(code));
     });
   });
 }

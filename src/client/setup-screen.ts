@@ -78,6 +78,12 @@ function refusal(outcome: Exclude<AddressTestOutcome, "accepted">, origin: strin
       return `The server at ${at} could not be reached. Check the address, and that the server is running and on this network. Nothing was saved.`;
     case "unverifiable":
       return `The server at ${at} answered, but its certificate could not be verified. Choose the household's certificate authority file and test again. Nothing was saved.`;
+    case "certificate-for-another-address":
+      return `The server at ${at} answered, but its certificate was issued for another address. Enter the address the server's setup printed, `
+        + "or renew the server's certificate for this address, and test again. Nothing was saved.";
+    case "certificate-not-valid-now":
+      return `The server at ${at} answered, but its certificate has expired or is not valid yet. Check this machine's date and time, `
+        + "or renew the server's certificate, and test again. Nothing was saved.";
     case "not-openskyframe":
       return `The server at ${at} answered, but not as an OpenSkyframe server. Check the address. Nothing was saved.`;
   }

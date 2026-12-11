@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpsServer } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ import { applicationVersion } from "../src/application-version.ts";
 import { clientDirectories, readClientConfiguration, savedIdleMinutes, setupRequestFile } from "../src/client/client-configuration.ts";
 import { clientProfilePreferences } from "../src/client/client-profile.ts";
 import { readClientArguments, runClient } from "../src/client/launcher.ts";
-import { serverOrigin, testServerAddress } from "../src/client/server-address-test.ts";
+import { failedAddressTestOutcome, serverOrigin, testServerAddress } from "../src/client/server-address-test.ts";
 import { setupScreenFields } from "../src/client/setup-screen.ts";
 import { startAdministrationServer } from "../src/server.ts";
 import { testCertificates } from "./test-certificates.ts";
@@ -44,6 +45,19 @@ async function householdServer(t: TestContext) {
   const server = await startAdministrationServer({ directory: join(directory, "data"), host: "127.0.0.1", port: 0, ...certificates });
   t.after(() => server.close());
   return { origin: server.origin, caPath: certificates.caPath };
+}
+
+/** A server at 127.0.0.1 that answers a health check, with a certificate from its own authority for another address. */
+async function serverForAnotherAddress(t: TestContext) {
+  const directory = join(scratch, `elsewhere-${made += 1}`);
+  mkdirSync(directory);
+  const certificates = testCertificates(directory, "127.0.0.2");
+  const server = createHttpsServer({ cert: readFileSync(certificates.certPath), key: readFileSync(certificates.keyPath) }, (_, response) => {
+    response.end(JSON.stringify({ version: applicationVersion }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { origin: `https://127.0.0.1:${(server.address() as { port: number }).port}`, caPath: certificates.caPath };
 }
 
 /**
@@ -112,6 +126,33 @@ test("testing an address tells a server that cannot be reached apart from one wh
   assert.equal(await testServerAddress(`https://127.0.0.1:${await freePort()}`, authority), "unreachable");
   assert.equal(await testServerAddress(origin), "unverifiable");
   assert.equal(await testServerAddress(origin, authority), "accepted");
+});
+
+test("testing an address tells a certificate issued for another address, and one expired or not yet valid, apart from one whose issuer is not trusted, for which the certificate authority file is asked", async (t) => {
+  const { origin, caPath } = await serverForAnotherAddress(t);
+  const authority = new X509Certificate(readFileSync(caPath));
+  assert.equal(await testServerAddress(origin, authority), "certificate-for-another-address");
+  assert.equal(await testServerAddress(origin), "unverifiable");
+
+  assert.equal(failedAddressTestOutcome("ERR_TLS_CERT_ALTNAME_INVALID"), "certificate-for-another-address");
+  assert.equal(failedAddressTestOutcome("CERT_HAS_EXPIRED"), "certificate-not-valid-now");
+  assert.equal(failedAddressTestOutcome("CERT_NOT_YET_VALID"), "certificate-not-valid-now");
+  for (const code of ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY"]) {
+    assert.equal(failedAddressTestOutcome(code), "unverifiable", code);
+  }
+  assert.equal(failedAddressTestOutcome("ECONNREFUSED"), "unreachable");
+});
+
+test("the setup screen says that a certificate was issued for another address without asking for the certificate authority file, and saves nothing", async (t) => {
+  const { origin, caPath } = await serverForAnotherAddress(t);
+  const client = clientAccount();
+  await client.launch([], async (start) => {
+    const refused = await submitSetup(new URL("/setup", start).href, origin, caPath);
+    assert.equal(refused.status, 400);
+    assert.match(refused.page, new RegExp(`role="alert">The server at ${origin} answered, but its certificate was issued for another address\\.`));
+    assert.doesNotMatch(refused.page, /name="certificateAuthority" type="file"[^>]* required/);
+  });
+  assert.equal(existsSync(join(client.directories.configuration, "client.json")), false);
 });
 
 test("the first launch opens the setup screen full-screen in the client's own profile, which is created with password saving off", async () => {
