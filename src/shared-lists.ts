@@ -288,12 +288,5 @@ export function prepareSharedLists(database: DatabaseSync) {
       return { status: "deleted" } as const;
     },
     mark,
-    /**
-     * Checks an item of a list off at the time given, as `mark` does. Kept for the ordering tables of
-     * test/shared-list-order.test.ts, which read each step by its name.
-     */
-    check: (listId: string, itemId: string, at: number) => mark(listId, itemId, at),
-    /** Unchecks an item of a list, as `mark` does with no time. Kept for the same tables. */
-    uncheck: (listId: string, itemId: string) => mark(listId, itemId, undefined),
   };
 }
