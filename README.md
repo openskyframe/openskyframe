@@ -71,6 +71,29 @@ Run each command from the server's shell as `node src/command.ts <command>`, wit
 - `restore <backup archive> [--replace-household]`: with the server stopped, restores a backup archive onto the data directory.
 - `update --to <version>`, `prepare-update`, `complete-update` and `roll-back-update --reason <reason>`: update the installation, or end an update that did not finish.
 
+## Install the native server package
+
+The native server package (`openskyframe`, a `.deb` for Debian 13 on AMD64 and ARM64, provisional) runs the server as a systemd service with its own pinned Node.js. The GitHub release of each version carries the server package and the packaged client for both architectures, with a `SHA256SUMS` file; check the packages you downloaded with `sha256sum --check --ignore-missing SHA256SUMS`. Install the package and set the server up, as root:
+
+```bash
+apt install ./openskyframe_<version>_<architecture>.deb
+openskyframe-setup <the LAN address browsers open the server at>
+```
+
+`openskyframe-setup` issues the certificate authority and the server certificate, starts the server at boot and now, and prints the server's address and the command that shows the setup code. Its commands are `openskyframe <command>`, run as root.
+
+### Update the native server package
+
+Update with the update script, as root, giving it the new version's package:
+
+```bash
+openskyframe-update openskyframe_<new version>_<architecture>.deb
+```
+
+The first update also needs the installed version's package as a second argument, so that a rollback can install it again. The update script takes a pre-update backup, installs the new version, checks the server's health, and rolls back to the installed version if the new one fails.
+
+**Do not install a newer package directly** with `apt install` or `dpkg -i`. Installing a newer `.deb` directly restarts a running server on the new version straight away, with no backup taken first and nothing to roll back to if the new version fails. `openskyframe-update` is the supported way to update.
+
 ## Deploy a hosted preview with Coolify
 
 Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can assemble the release tree from the clone and build the image from it with the repository's `Dockerfile`, as a development build whose build identity is the commit checked out. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
