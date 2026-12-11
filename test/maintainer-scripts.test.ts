@@ -98,3 +98,37 @@ test("purging the client deletes what kiosk autostart kept, except the record of
   assert.equal(off.run("client/postrm", "purge").status, 0);
   assert.equal(existsSync(off.at("/var/lib/openskyframe-client")), false);
 });
+
+/** A machine with the server package installed, whose service manager knows its unit or not, and stops it or not. */
+function serverMachine(t: TestContext, { loaded, stopping }: { loaded: boolean; stopping: "succeeds" | "fails" }) {
+  const server = machine(t, ["/run/systemd/system"], `case $1 in
+  show) echo ${loaded ? "loaded" : "not-found"} ;;
+  disable) ${stopping === "succeeds" ? "exit 0" : `echo "Job for openskyframe.service failed." >&2; exit 1`} ;;
+  *) exit 0 ;;
+esac`);
+  mkdirSync(server.at("/run/systemd/system"), { recursive: true });
+  return server;
+}
+
+test("removing the server package stops the server and takes it out of the boot, and an upgrade leaves it running", (t) => {
+  const server = serverMachine(t, { loaded: true, stopping: "succeeds" });
+  assert.equal(server.run("server/prerm", "upgrade").status, 0);
+  assert.deepEqual(server.asked(), []);
+  const removed = server.run("server/prerm", "remove");
+  assert.equal(removed.status, 0, removed.output);
+  assert.ok(server.asked().includes("systemctl disable --now --quiet openskyframe.service"), server.asked().join("\n"));
+});
+
+test("removing the server package fails, saying how to stop the server, when the server cannot be stopped", (t) => {
+  const server = serverMachine(t, { loaded: true, stopping: "fails" });
+  const removed = server.run("server/prerm", "remove");
+  assert.equal(removed.status, 1);
+  assert.match(removed.output, /the server could not be stopped, so the package was not removed\. Run "sudo systemctl disable --now openskyframe"/);
+});
+
+test("removing the server package whose unit the service manager does not know has nothing to stop", (t) => {
+  const server = serverMachine(t, { loaded: false, stopping: "fails" });
+  const removed = server.run("server/prerm", "remove");
+  assert.equal(removed.status, 0, removed.output);
+  assert.ok(!server.asked().some((asked) => asked.startsWith("systemctl disable")));
+});
