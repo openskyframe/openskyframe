@@ -1,0 +1,44 @@
+#!/bin/sh
+# Reopens the client setup screen for the kiosk account (spec #90, #307), beside openskyframe-client-kiosk-autostart.
+# Run as root.
+#
+# The kiosk account has a client configuration of its own: the server address and the idle time saved on the kiosk's
+# setup screen. This command leaves a one-time request in it, so that the next start of the kiosk's client opens the
+# setup screen instead of the wall display, offering the saved address and idle time. It then starts the kiosk session
+# again when it is running, which starts the client. An address tested and saved there is the one the wall display
+# opens, and it shows the pairing code. Left without saving, the setup screen is not shown again: the next start
+# opens the wall display at the saved address.
+#
+# From the kiosk: with a keyboard attached, Ctrl+Alt+F2 switches to a console. Sign in there as an administrator of
+# this machine and run "sudo openskyframe-client-kiosk-setup", then press Ctrl+Alt+F1 to return to the kiosk.
+set -eu
+session=openskyframe-client-kiosk.service
+account=openskyframe-kiosk
+# The request's name in the client's configuration: setupRequestFile in src/client/client-configuration.ts.
+request=setup-requested
+
+if [ $# -ne 0 ]; then
+  echo "Usage: openskyframe-client-kiosk-setup, run as root: the kiosk's client opens its setup screen at its next start, to change the server address or the idle time." >&2
+  exit 2
+fi
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run openskyframe-client-kiosk-setup as root." >&2
+  exit 1
+fi
+if ! entry=$(getent passwd "$account"); then
+  echo "There is no kiosk account: kiosk autostart has never been turned on. Turn it on with: sudo openskyframe-client-kiosk-autostart on" >&2
+  exit 1
+fi
+home=$(printf '%s\n' "$entry" | cut -d: -f6)
+# Written as the kiosk account, so that the request and its folder are the account's own, and nothing in that account's
+# home can lead root to write elsewhere. The folder is the account's only, as the setup screen makes it.
+# shellcheck disable=SC2016 # expanded by the account's shell, from its arguments
+runuser -u "$account" -- sh -c 'umask 077 && mkdir -p "$1" && : >"$1/$2"' kiosk-setup "$home/.config/openskyframe-client" "$request"
+systemctl try-restart "$session"
+echo "The kiosk's client opens its setup screen at its next start, offering the saved server address and idle time."
+if systemctl --quiet is-active "$session"; then
+  echo "The kiosk session has started again, showing the setup screen: press Ctrl+Alt+F1 to return to the kiosk."
+else
+  echo "The kiosk session is not running: the setup screen is shown when it next starts, at the next boot with kiosk autostart on."
+fi
+echo "Left without saving, the setup screen is not shown again, and the wall display keeps the saved address."

@@ -6,37 +6,39 @@ OpenSkyframe is a self-hosted family calendar for a shared wall display. The fir
 
 The supported runtime is the one Node.js 24 version pinned in [`.node-version`](.node-version), which the runtime image and the native server package carry. Running from source on Node.js 22.18 or later is a development configuration, not a supported installation. The server and every command refuse to run on a Node.js version outside `>=22.18.0 <25`, naming the version found and that range, before they read a setting or open the household's data ([ADR-0016](docs/adr/0016-supported-node-versions-are-pinned-and-bounded.md)). A Node.js too old to load the server's TypeScript sources fails in Node's own module loader before the check runs, with Node's error instead of that message, and never opens the household's data either. The server uses Node's built-in HTTPS and SQLite support and runs without installing npm packages. Its first line at start is its version.
 
-Provide a TLS certificate and key for the LAN address that a browser will open. If you already have a trusted certificate for that address, use it in the start command below. Otherwise, run this on the server to issue a certificate from a private CA. Substitute the server's actual LAN address in `server_ip`.
+Provide a TLS certificate and key for the LAN address that a browser will open. If you already have a trusted certificate for that address, use it in the start command below. Otherwise, issue a private certificate authority and a server certificate for the server's LAN address (an IP address or a host name) with the certificate setup command, which runs `openssl` and needs it on the `PATH`:
 
 ```bash
 server_ip=192.168.1.25
-(
-  umask 077
-  mkdir -p .openskyframe/tls
-  cd .openskyframe/tls
-  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 \
-    -subj '/CN=OpenSkyframe LAN CA' -keyout ca.key -out ca.pem \
-    -addext 'basicConstraints=critical,CA:TRUE' \
-    -addext 'keyUsage=critical,keyCertSign,cRLSign'
-  openssl req -new -newkey rsa:2048 -nodes -subj '/CN=OpenSkyframe LAN server' \
-    -keyout server.key -out server.csr
-  printf 'subjectAltName=IP:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' \
-    "$server_ip" > server.ext
-  openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
-    -days 365 -extfile server.ext -out server.pem
-)
+export OPENSKYFRAME_TLS_CERT=.openskyframe-tls/server.pem
+export OPENSKYFRAME_TLS_KEY=.openskyframe-tls/server.key
+export OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=.openskyframe-certificate-authority
+node src/command.ts set-up-certificates "$server_ip"
 ```
 
-Copy `ca.pem` to the administrator's device over a trusted channel and import it into the browser or system trust store. In Firefox, open **Settings → Privacy & Security → Certificates → View Certificates → Authorities**. Import the CA and trust it to identify websites. Keep `ca.key` and `server.key` private on the server. [Firefox certificate authority setup](https://support.mozilla.org/en-US/kb/setting-certificate-authorities-firefox)
+The command writes the server certificate and its key where `OPENSKYFRAME_TLS_CERT` and `OPENSKYFRAME_TLS_KEY` say, each key readable only by the account that owns it. The certificate authority's key and certificate go in `OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR`, a directory only the account running the command can enter, which must lie apart from the certificate directory and the data directory, so that the server's account cannot read the key. Run as root, the command gives the server certificate and its key to the account that owns the certificate directory, which should be the server's. Its output names the certificate authority file, `ca.pem` beside the server certificate. Run again, it changes no key or certificate and says so.
+
+Copy the certificate authority file to the administrator's device over a trusted channel and trust it in the browser or system trust store. In Firefox, open **Settings → Privacy & Security → Certificates → View Certificates → Authorities**. Import the certificate authority and trust it to identify websites. [Firefox certificate authority setup](https://support.mozilla.org/en-US/kb/setting-certificate-authorities-firefox)
+
+The server certificate is valid for 365 days and the certificate authority for ten years. Renew the server certificate before it expires, with the same settings:
 
 ```bash
-OPENSKYFRAME_HOST="$server_ip" \
-OPENSKYFRAME_TLS_CERT=.openskyframe/tls/server.pem \
-OPENSKYFRAME_TLS_KEY=.openskyframe/tls/server.key \
-npm start
+node src/command.ts renew-certificate --restart systemctl restart openskyframe
 ```
 
-On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Enter the one-time setup code from the server console, choose an administrator password and household timezone, and sign in. The server writes the setup code to standard error, never to standard output, which carries the operational log: a service manager or container runtime that collects the log does not keep the code. Under Docker Compose, `docker compose logs` shows both streams. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
+Renewal issues a new server certificate and key from the same certificate authority, so a device that already trusts it needs no change. `--address <address>` issues it for another address. With `--restart`, the rest of the line is the program, and its arguments, that restarts the server through the installation's service manager; the command runs it and then runs the health check, which accepts exactly the new certificate. Without `--restart`, restart the server yourself: it presents the new certificate only once restarted.
+
+```bash
+OPENSKYFRAME_HOST="$server_ip" npm start
+```
+
+On the administrator's browser, open the HTTPS URL printed on the server console. The browser should accept the certificate. Show the one-time setup code on the server, with the same settings and as the account the server runs as or as root:
+
+```bash
+node src/command.ts setup-code
+```
+
+Enter it, choose an administrator password and household timezone, and sign in. The server never prints the setup code: it keeps it in a file in the data directory readable only by the server's account, and deletes the file once the first administrator is claimed. The default data directory is `.openskyframe/`. Set `OPENSKYFRAME_DATA_DIR` to use another private directory. Keep that directory across restarts so the same password and timezone remain available. Sign in again after restarting the server.
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 
@@ -52,7 +54,9 @@ node src/command.ts health
 
 It needs no browser and no certificate setup: it accepts exactly the certificate in `OPENSKYFRAME_TLS_CERT`. It waits up to 10 seconds for the server to answer (`--wait <seconds>` changes that), and exits with status 0 when the server is working and a non-zero status with a one-line reason otherwise. `--expect-version <version>` and `--expect-schema-version <number>` also require the server to report that version. The signed-in **Household administration** page shows the running version.
 
-To say which build is running, set `OPENSKYFRAME_BUILD_IDENTITY` to the commit the build was made from, for the server and for its commands alike. The health reply carries it, and the diagnostics report shows it, or says that none was supplied.
+The version is recorded in one place, `src/application-version.ts`. Run from the source directory, the server is a development build: it reports the package manifest's version with `-dev` appended. A release is assembled once into a release tree, from which the runtime image is built: `node packaging/release-tree.ts <destination> [--version-tag vX.Y.Z] [--commit <commit>]` copies the sources, the licence and a notices file, stamps the tag's version into the version file, and stamps the commit, or else the one checked out, as the build identity. Without a version tag the tree is a development build. A version never contains `+`.
+
+The health reply carries the build identity, and the diagnostics report shows it, or says that none was supplied. A release tree carries its own. Run from the source directory, set `OPENSKYFRAME_BUILD_IDENTITY` to the commit, for the server and for its commands alike.
 
 A running server holds its data directory. A second server started on the same directory stops with "A server is already using this data directory."
 
@@ -67,9 +71,32 @@ Run each command from the server's shell as `node src/command.ts <command>`, wit
 - `restore <backup archive> [--replace-household]`: with the server stopped, restores a backup archive onto the data directory.
 - `update --to <version>`, `prepare-update`, `complete-update` and `roll-back-update --reason <reason>`: update the installation, or end an update that did not finish.
 
+## Install the native server package
+
+The native server package (`openskyframe`, a `.deb` for Debian 13 on AMD64 and ARM64, provisional) runs the server as a systemd service with its own pinned Node.js. The GitHub release of each version carries the server package and the packaged client for both architectures, with a `SHA256SUMS` file; check the packages you downloaded with `sha256sum --check --ignore-missing SHA256SUMS`. Install the package and set the server up, as root:
+
+```bash
+apt install ./openskyframe_<version>_<architecture>.deb
+openskyframe-setup <the LAN address browsers open the server at>
+```
+
+`openskyframe-setup` issues the certificate authority and the server certificate, starts the server at boot and now, and prints the server's address and the command that shows the setup code. Its commands are `openskyframe <command>`, run as root.
+
+### Update the native server package
+
+Update with the update script, as root, giving it the new version's package:
+
+```bash
+openskyframe-update openskyframe_<new version>_<architecture>.deb
+```
+
+The first update also needs the installed version's package as a second argument, so that a rollback can install it again. The update script takes a pre-update backup, installs the new version, checks the server's health, and rolls back to the installed version if the new one fails.
+
+**Do not install a newer package directly** with `apt install` or `dpkg -i`. Installing a newer `.deb` directly restarts a running server on the new version straight away, with no backup taken first and nothing to roll back to if the new version fails. `openskyframe-update` is the supported way to update.
+
 ## Deploy a hosted preview with Coolify
 
-Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can build the application from `src/`. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
+Create a Docker Compose **Application** from the [OpenSkyframe Git repository](https://github.com/openskyframe/openskyframe). Select the branch to deploy, set the base directory to `/`, and set the Compose location to `/docker-compose.yml`. Coolify clones the repository so Compose can assemble the release tree from the clone and build the image from it with the repository's `Dockerfile`, as a development build whose build identity is the commit checked out. [Coolify Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
 
 On the deployment host, provide `server.pem`, `server.key`, and `ca.pem` in `/srv/openskyframe/tls`. The server certificate must cover the public hostname. Make the server key readable by the container's Node user (UID 1000) and keep the CA private key outside that directory.
 
@@ -110,6 +137,16 @@ Use a regular browser profile that keeps cookies and site data. When that profil
 
 Turn off password saving in the wall browser's profile. In Firefox, open **Settings → Privacy & Security → Passwords** and clear **Ask to save passwords**. Editing or deleting an entire series at the wall display asks for the administrator password, and a browser that saved it would fill it in for anyone standing at the wall display.
 
+### Use the packaged client as the wall display
+
+The packaged client (`openskyframe-client`, a `.deb` for Debian 13 on AMD64 and ARM64, provisional) makes the machine behind the touchscreen a wall display. It opens the server's wall page full-screen in Debian's Firefox ESR, which it installs as a dependency, in a Firefox profile of its own that keeps the display pairing and the disconnected calendar snapshot across restarts and never offers to save a password.
+
+On first launch, **OpenSkyframe wall display** (or `openskyframe-client`) opens the client's setup screen. Enter the server's HTTPS address and, when the server's certificate comes from the household's certificate authority, choose that authority's `ca.pem` file, which the server's certificate setup named. **Test and save** saves the address only when the server answers and its certificate verifies; otherwise it says whether the server could not be reached or its certificate could not be verified. There is no way to continue past a certificate that does not verify. The wall page then opens and shows the pairing code by itself, without asking for the address again: approve that code under **Wall displays** in the signed-in administrator browser, as above. Later launches open the saved address directly. When a pairing code expires unapproved, or the display pairing is revoked, the wall page shows a new pairing code by itself, again without asking for the address.
+
+To change the server address, close the wall display and open **OpenSkyframe wall display setup** (or run `openskyframe-client --setup`). The setup screen shows the saved address; the address saved there is the one the next launch opens. `openskyframe-client --help` lists these options. The client keeps its configuration in `~/.config/openskyframe-client` and its profile in `~/.local/share/openskyframe-client/profile`, and serves its own start page and setup screen on `127.0.0.1:47380` while it runs; a second launch while one is running says so and exits.
+
+Kiosk autostart is off after installation. `sudo openskyframe-client-kiosk-autostart on` makes the machine boot straight into the wall display from the next boot, with no login and no desktop, as the unprivileged `openskyframe-kiosk` account; `sudo openskyframe-client-kiosk-autostart off` gives the previous login back from the next boot. The kiosk has a setup screen of its own, shown on its first start, where its server address and the idle time before the display blanks are saved. For maintenance, attach a keyboard and press Ctrl+Alt+F2 to switch to a console, and sign in there as an administrator of this machine; Ctrl+Alt+F1 returns to the kiosk. To change the kiosk's server address or idle time, run `sudo openskyframe-client-kiosk-setup` on that console: the kiosk starts again showing its setup screen, with the saved address and idle time. Left without saving, the kiosk keeps its saved address.
+
 ## Check setup and pairing
 
 ```bash
@@ -134,9 +171,24 @@ npx playwright-core install firefox
 npm run test:browser
 ```
 
+The packaged client's setup screen has a Firefox file group of its own, which CI runs in the packaged client's job: `npm run test:browser:packaged-client`, also stopped after 10 minutes.
+
 The browser tests use loopback by default. CI runs the reconnect checkpoint on a private test address in an isolated network namespace without WAN access.
 
 For the native calendar checkpoint sign-off, use a separate wall device on the private LAN. Verify that it trusts the server's HTTPS certificate, that a native event survives a server restart, and that loss of the server shows the read-only snapshot. Record the separate-device result on [the native calendar checkpoint issue](https://github.com/openskyframe/openskyframe/issues/1).
+
+### Run the install check against an installation
+
+The install check drives the core flows through a real Firefox against a running installation it did not start. It asks the installation's health check and reports the version, makes sure a client without the certificate authority is refused, then claims the first administrator, signs in, connects a wall display and approves its display pairing, creates a native event, restarts, stops and starts the server, and revokes the display pairing, checking at each step what the wall display or the administrator's browser shows. Run it against a new installation whose household is not claimed yet, because it claims it. CI runs it against the Compose path on AMD64 and ARM64.
+
+To run it from another machine on the LAN against a Compose installation, use a checkout of this repository after the `npm ci` and Firefox install commands above, with NSS `certutil` installed and SSH access to the server's Docker:
+
+```bash
+DOCKER_HOST=ssh://<account>@<server> npm run install-check -- https://<server address>:8443 \
+  --certificate-authority ca.pem --adapter container --compose-project <Compose project name>
+```
+
+`ca.pem` is the installation's certificate authority file. The container adapter restarts, stops and starts the server, and shows the setup code, with `docker compose` for the project named, whose service is `openskyframe` unless `--service` names another. Leave out `DOCKER_HOST` when the check runs on the server itself. Add `--packaged-client <launcher>` to use the packaged client as the wall display: the check starts `<launcher>` (normally `/usr/bin/openskyframe-client`, run as the account that runs the wall display, with no address saved yet) headless as it would start a Firefox, gives it the address and `ca.pem` on its setup screen, and restarts it once with the server stopped and once with it running. CI runs it so on both architectures, with the client installed in Debian 13. The check exits with status 0 when every flow passed and 1 with a line naming the step that failed, and stops itself after 10 minutes.
 
 ## License
 

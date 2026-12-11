@@ -1,0 +1,245 @@
+name: Release
+
+# A version tag publishes one multi-architecture image to the project's container registry under that version, and
+# nothing else does (spec #90): an ordinary merge runs ci.yml, which publishes nothing. The image of each architecture
+# is built on a native runner of that architecture, installed there from the private-LAN Compose definition, and
+# checked by the install check; only then is that same image, by its image ID, pushed. The publish job joins the two
+# under the version. Beside them, the native server package and the packaged client are built for each architecture
+# from the tag's release tree, with the code ci.yml builds them with, and attached with their SHA256SUMS to the
+# GitHub release of the tag; that last job alone may write to the repository.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY_IMAGE: ghcr.io/openskyframe/openskyframe
+
+jobs:
+  image:
+    name: image (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+      COMPOSE_PROJECT_NAME: openskyframe-release
+      ARCHITECTURE: ${{ matrix.architecture }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      # The version is the tag's, as assembly stamps it: v followed by a version, never with +.
+      - name: Read the version from the tag
+        run: |
+          version=${TAG#v}
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "The tag $TAG is not v followed by a version"
+            exit 1
+          fi
+          {
+            echo "VERSION=$version"
+            echo "IMAGE=$REGISTRY_IMAGE"
+            echo "INSTALL=$RUNNER_TEMP/openskyframe"
+          } >> "$GITHUB_ENV"
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Download Firefox
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Install what Firefox and the install check need from the operating system
+        timeout-minutes: 5
+        run: |
+          npx --no-install playwright-core install-deps firefox
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      - name: Build the image
+        timeout-minutes: 15
+        run: |
+          test/compose-path.sh build "$VERSION"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:$VERSION")" = "linux/$ARCHITECTURE"
+          docker image inspect --format '{{.Id}}' "$IMAGE:$VERSION" | tee "$RUNNER_TEMP/checked-image-id"
+      - name: Install it from the private-LAN Compose definition
+        timeout-minutes: 5
+        run: test/compose-path.sh install "$VERSION"
+      - name: Run the install check, restarting the container engine
+        timeout-minutes: 12
+        run: test/compose-path.sh install-check
+      - name: Show the server's log
+        if: always()
+        run: if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
+      # The image pushed is the one the install check passed against: the same image ID, and the registry's copy is
+      # checked to carry the same layers, by their content digests, and the same creation time. Each architecture's
+      # image goes under the version and its architecture; the publish job joins them under the version alone.
+      - name: Push the checked image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          checked=$(cat "$RUNNER_TEMP/checked-image-id")
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE:$VERSION")" = "$checked"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag "$checked" "$IMAGE:$VERSION-$ARCHITECTURE"
+          docker push "$IMAGE:$VERSION-$ARCHITECTURE"
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE:$VERSION-$ARCHITECTURE" | jq -r '.digest')
+          test -n "$digest"
+          docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE@$digest" >"$RUNNER_TEMP/pushed-config.json"
+          jq -e --argjson layers "$(docker image inspect --format '{{json .RootFS.Layers}}' "$checked")" \
+            --arg architecture "$ARCHITECTURE" '.rootfs.diff_ids == $layers and .architecture == $architecture' \
+            "$RUNNER_TEMP/pushed-config.json"
+          mkdir -p "$RUNNER_TEMP/digests"
+          echo "$digest" > "$RUNNER_TEMP/digests/$ARCHITECTURE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/digests/${{ matrix.architecture }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove the installation
+        if: always()
+        run: test/compose-path.sh remove
+
+  publish:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      # One image reference, the version, that resolves to the AMD64 and the ARM64 image that were checked.
+      - name: Publish the multi-architecture image under the version
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=${TAG#v}
+          amd64=$(cat "$RUNNER_TEMP/digests/amd64")
+          arm64=$(cat "$RUNNER_TEMP/digests/arm64")
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$REGISTRY_IMAGE:$version" "$REGISTRY_IMAGE@$amd64" "$REGISTRY_IMAGE@$arm64"
+          docker buildx imagetools inspect --raw "$REGISTRY_IMAGE:$version" | tee "$RUNNER_TEMP/index.json"
+          jq -e --arg amd64 "$amd64" --arg arm64 "$arm64" '
+            [.manifests[] | select(.platform.os == "linux") | {(.platform.architecture): .digest}] | add
+            | . == {"amd64": $amd64, "arm64": $arm64}' "$RUNNER_TEMP/index.json"
+
+  # The server and client .deb of each architecture, built on a native runner from the release tree of the tag, with
+  # the version the tag gives: the build ci.yml runs, test/server-package/build-packages.sh and
+  # packaging/client-package.ts, given the tag. Nothing here writes anywhere but to this run's artifacts.
+  packages:
+    name: packages (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      ARCHITECTURE: ${{ matrix.architecture }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Build the server package
+        timeout-minutes: 10
+        run: test/server-package/build-packages.sh "$RUNNER_TEMP/packages" --version-tag "$TAG"
+      - name: Build the packaged client
+        timeout-minutes: 5
+        run: node packaging/client-package.ts "$RUNNER_TEMP/packages" --architecture "$ARCHITECTURE" --version-tag "$TAG"
+      # Exactly the two packages, each for this architecture and each with the tag's version, "~" for every "-".
+      - name: Check the packages' architecture and version
+        run: |
+          version=${TAG#v}
+          version=${version//-/\~}
+          for name in openskyframe openskyframe-client; do
+            file="$RUNNER_TEMP/packages/${name}_${version}_${ARCHITECTURE}.deb"
+            test "$(dpkg-deb --field "$file" Package)" = "$name"
+            test "$(dpkg-deb --field "$file" Architecture)" = "$ARCHITECTURE"
+            test "$(dpkg-deb --field "$file" Version)" = "$version"
+          done
+          test "$(find "$RUNNER_TEMP/packages" -name '*.deb' | wc -l)" = 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/packages/*.deb
+          if-no-files-found: error
+          retention-days: 1
+
+  # The four packages and their SHA256SUMS, attached to the GitHub release of the tag, made here when there is none.
+  # This job checks nothing out and runs no code of the repository: it is the only one that may write to it.
+  release-packages:
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          path: ${{ runner.temp }}/packages
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        working-directory: ${{ runner.temp }}/packages
+        run: |
+          version=${TAG#v}
+          version=${version//-/\~}
+          expected=$(printf '%s\n' "openskyframe-client_${version}_amd64.deb" "openskyframe-client_${version}_arm64.deb" \
+            "openskyframe_${version}_amd64.deb" "openskyframe_${version}_arm64.deb" | LC_ALL=C sort)
+          test "$(printf '%s\n' *.deb | LC_ALL=C sort)" = "$expected"
+          LC_ALL=C sha256sum -- *.deb > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          cat SHA256SUMS
+      - name: Attach the packages and SHA256SUMS to the release of the tag
+        working-directory: ${{ runner.temp }}/packages
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            prerelease=()
+            if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes "OpenSkyframe ${TAG#v}." "${prerelease[@]}"
+          fi
+          gh release upload "$TAG" --clobber -- *.deb SHA256SUMS

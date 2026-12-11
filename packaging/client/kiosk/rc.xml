@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  labwc's configuration in the kiosk session (ADR-0017): one window, the client's Firefox, full-screen with no window
+  decorations, and no menu, panel or window switcher. The keys below are taken by the session and do nothing: in
+  Firefox they open a window, a tab, the address bar or another address, and Firefox's kiosk mode does not stop all of
+  them. Because the session binds keys of its own, labwc binds none of its defaults. Ctrl+Alt+F1 to F12, which switch
+  to a console, are labwc's own and are not taken.
+
+  The window keeps its foreign-toplevel handle, so no window rule may set skipTaskbar: labwc removes the handle of a
+  window with skipTaskbar="yes", and display-power then finds no window to hide before blanking (#237).
+-->
+<labwc_config>
+  <core>
+    <decoration>client</decoration>
+    <gap>0</gap>
+  </core>
+  <keyboard>
+    <keybind key="C-n"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-n"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-p"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-t"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-t"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-l"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-d"><action name="Execute" command="true"/></keybind>
+    <keybind key="F6"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-k"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-e"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-j"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-o"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-u"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-p"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-s"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-h"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-b"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-b"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-o"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-h"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-y"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-a"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-i"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-j"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-k"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-c"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-e"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-m"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-S-Delete"><action name="Execute" command="true"/></keybind>
+    <keybind key="C-Return"><action name="Execute" command="true"/></keybind>
+    <keybind key="S-Return"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-Return"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-Home"><action name="Execute" command="true"/></keybind>
+    <keybind key="F1"><action name="Execute" command="true"/></keybind>
+    <keybind key="F7"><action name="Execute" command="true"/></keybind>
+    <keybind key="F10"><action name="Execute" command="true"/></keybind>
+    <keybind key="F11"><action name="Execute" command="true"/></keybind>
+    <keybind key="F12"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-f"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-e"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-v"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-s"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-b"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-t"><action name="Execute" command="true"/></keybind>
+    <keybind key="A-h"><action name="Execute" command="true"/></keybind>
+  </keyboard>
+  <mouse>
+    <context name="Client">
+      <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+    </context>
+  </mouse>
+  <windowRules>
+    <windowRule identifier="*" serverDecoration="no" skipWindowSwitcher="yes"/>
+  </windowRules>
+</labwc_config>

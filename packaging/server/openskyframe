@@ -1,0 +1,16 @@
+#!/bin/sh
+# The command-line entry point of the native server package: the server's own command, run with the server's
+# settings and the bundled Node. Run as root, it runs every subcommand as the service account, so that the files it
+# writes in the data directory stay the server's, except the certificate commands, which run as root because only
+# root reads the certificate authority's key.
+set -e
+case "${1-}" in
+  set-up-certificates | renew-certificate) ;;
+  *) if [ "$(id -u)" -eq 0 ]; then exec runuser -u openskyframe -- "$0" "$@"; fi ;;
+esac
+set -a
+. /etc/openskyframe/openskyframe.env
+if [ -r /etc/openskyframe/address.env ]; then . /etc/openskyframe/address.env; fi
+set +a
+cd /usr/lib/openskyframe/app
+exec /usr/lib/openskyframe/node/bin/node src/command.ts "$@"

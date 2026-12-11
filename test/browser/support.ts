@@ -66,9 +66,22 @@ export async function claimAndPairWall(admin: Page, wall: Page, origin: string, 
 
 export async function pairWall(admin: Page, wall: Page, origin: string) {
   await wall.goto(origin + "/wall");
+  await connectAndApproveWall(admin, wall, origin);
+}
+
+/** From the wall's connect page, already open on the wall display: connects it and approves its display pairing. */
+export async function connectAndApproveWall(admin: Page, wall: Page, origin: string) {
   await wall.getByLabel("Server URL").fill(origin);
   await wall.getByRole("button", { name: "Connect display" }).click();
-  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  await approveShownPairingCode(admin, wall);
+}
+
+/**
+ * Once the wall display shows its pairing code, or is about to, with no address entered on the wall page: approves
+ * the code in administration and waits for the calendar.
+ */
+export async function approveShownPairingCode(admin: Page, wall: Page, { timeout }: { timeout?: number } = {}) {
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor({ timeout });
   const code = (await wall.locator("code").innerText()).trim();
   await admin.getByLabel("Pairing code").fill(code);
   await admin.getByRole("button", { name: "Approve display" }).click();
@@ -76,8 +89,11 @@ export async function pairWall(admin: Page, wall: Page, origin: string) {
   await wall.locator("[data-paired-calendar]").waitFor();
 }
 
-// A server with a claimed household and one approved wall display that is allowed to edit the native calendar.
-export async function pairedEditingWall(t: TestContext) {
+/**
+ * A server with a claimed household and one approved wall display that is allowed to edit the native calendar.
+ * `prepareWallProfile` is given the wall display's Firefox profile directory before Firefox first starts on it.
+ */
+export async function pairedEditingWall(t: TestContext, { prepareWallProfile }: { prepareWallProfile?: (profile: string) => Promise<void> } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
@@ -93,6 +109,7 @@ export async function pairedEditingWall(t: TestContext) {
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   for (const role of ["admin", "wall"]) {
+    if (role === "wall") await prepareWallProfile?.(join(directory, role));
     contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath));
   }
   const admin = await contexts[0].newPage();
@@ -102,7 +119,7 @@ export async function pairedEditingWall(t: TestContext) {
   await admin.getByRole("button", { name: "Save calendar settings" }).click();
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
   return {
-    admin, wall, origin, display: contexts[1],
+    admin, wall, origin, display: contexts[1], wallProfile: join(directory, "wall"),
     /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */
     async pairAnotherWall() {
       const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath);

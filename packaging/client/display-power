@@ -1,0 +1,35 @@
+#!/bin/sh
+# Blanks and wakes the kiosk session's display, run by kiosk-idle's swayidle (#237).
+#
+#   off   minimizes the wall display's window, then powers the display down. With no window shown, the touch that wakes
+#         the display reaches no page, so it activates nothing there.
+#   on    powers the display up, then shows every minimized window again: the touch after it reaches the page.
+#
+# Usage: /usr/lib/openskyframe-client/display-power off|on
+case ${1-} in
+  off)
+    echo "display-power: the idle time has passed, so the display is blanked."
+    wlrctl toplevel minimize || echo "display-power: no window was minimized." >&2
+    wlopm --off '*'
+    ;;
+  on)
+    echo "display-power: input came, so the display is woken."
+    wlopm --on '*'
+    # wlrctl 0.2.2 activates only the first window it matches and stops, and labwc shows a minimized window again when
+    # it is activated; off minimized every window, so focus is asked once for each until none is minimized. The number
+    # of tries is bounded, in case a window stays minimized when activated.
+    shown=0
+    while [ "$shown" -lt 16 ] && wlrctl toplevel focus state:minimized; do shown=$((shown + 1)); done
+    if wlrctl toplevel find state:minimized; then
+      echo "display-power: a window is still minimized after $shown activations." >&2
+    elif [ "$shown" -eq 0 ]; then
+      echo "display-power: no minimized window was shown again." >&2
+    else
+      echo "display-power: $shown window(s) shown again."
+    fi
+    ;;
+  *)
+    echo "Usage: display-power off|on" >&2
+    exit 2
+    ;;
+esac

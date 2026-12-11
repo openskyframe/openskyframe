@@ -1,6 +1,7 @@
 // The command-line entry point of a server installation: `node src/command.ts <subcommand> ...`. Each subcommand
 // exits zero on success, 2 when it was not asked properly, and 1 with a one-line reason on any other failure, so
 // that a deployment wrapper branches on the exit status alone.
+import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request } from "node:https";
@@ -9,7 +10,11 @@ import type { TLSSocket } from "node:tls";
 import { pathToFileURL } from "node:url";
 import { applicationVersion } from "./application-version.ts";
 import { DamagedBackupArchive, MalformedKey, openBackupArchive, WrongRecoveryKey } from "./backup-archive.ts";
+import {
+  CertificateSetupRefused, certificateAuthorityFile, isServerAddress, renewServerCertificate, setUpCertificates, type CertificateLocations,
+} from "./certificates.ts";
 import { healthPath, type HealthReply } from "./health.ts";
+import { keptSetupCode } from "./setup-code.ts";
 import { nodeVersionRefusal } from "./node-runtime.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 import type { Migration } from "./household-migrations.ts";
@@ -86,6 +91,9 @@ type Command = (args: readonly string[], options: CommandOptions) => Promise<Com
 /** The flag that confirms a restore may set aside the household database already in the data directory. */
 const replaceHouseholdFlag = "--replace-household";
 
+/** The flag after which renew-certificate is given the program, and its arguments, that restarts the server. */
+const restartFlag = "--restart";
+
 /** How each subcommand is used, in the one usage line every misuse is answered with. */
 const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + "health [--expect-version <version>] [--expect-schema-version <number>] [--wait <seconds>]; "
@@ -98,7 +106,12 @@ const usage = "Usage: node src/command.ts <subcommand>. Subcommands: "
   + `roll-back-update --reason <${Object.keys(updateRolledBackReasons).join(" | ")}>, with the previous version and the server stopped; `
   + `update --to <version> [--part <${installStepParts.join(" | ")}> --result <succeeded | failed>], with the installed version, `
   + "which prints the next part as its last line (next-part: stop | install <version> | start | check-health <version> <schema version>), "
-  + "or the outcome after \"finished: \" once the update is finished.";
+  + "or the outcome after \"finished: \" once the update is finished, or the reason after \"stopped: \" when it stops with the update not finished; "
+  + "set-up-certificates <address>, which issues the certificate authority and a server certificate for the server's LAN address "
+  + "and changes nothing that exists; "
+  + `renew-certificate [--address <address>] [${restartFlag} <program> [<argument>...]], which issues a new server certificate `
+  + "from the same certificate authority, then restarts the server with the program given and checks its health; "
+  + "setup-code, which shows the one-time setup code until the first administrator is claimed with it.";
 
 /** A failure the command reports as its one-line reason. Waiting longer would not change it. */
 class CommandFailure extends Error {}
@@ -578,7 +591,7 @@ function readUpdateArguments(args: readonly string[]) {
 const updateCommand: Command = async (args, options) => {
   const asked = readUpdateArguments(args);
   if (!asked || (options.installStep && asked.told)) return { status: 2, output: usage };
-  const { askUpdate, finishedPrefix, nextPartLine, updateThrough } = await import("./update-sequence.ts");
+  const { askUpdate, finishedPrefix, nextPartLine, stoppedPrefix, updateThrough } = await import("./update-sequence.ts");
   if (options.installStep) return updateThrough(options.installStep, asked.to);
   const { environment = {}, freeSpace, migrations, version = applicationVersion, log = noOperationalLog } = options;
   const { directory } = readServerSettings(environment);
@@ -594,7 +607,135 @@ const updateCommand: Command = async (args, options) => {
     return { status: answer.status, output: [...answer.lines, finishedPrefix + answer.finished].join("\n") };
   }
   log({ step: "update", outcome: "stopped-unfinished" });
-  return { status: 1, output: [...answer.lines, answer.stopped].join("\n") };
+  return { status: 1, output: [...answer.lines, stoppedPrefix + answer.stopped].join("\n") };
+};
+
+/** The command that shows the setup code, as the installation's administrator runs it on the server. */
+const setupCodeCommandLine = (environment: Record<string, string | undefined>) => `${readServerSettings(environment).commandLine} setup-code`;
+
+/** The first line of what an unexpected error says, such as "EACCES: permission denied, open '…'". */
+function oneLineReason(error: unknown) {
+  return (error instanceof Error ? error.message : String(error)).split("\n")[0]?.trim() || "no reason was given.";
+}
+
+function certificateLocations(environment: Record<string, string | undefined>) {
+  const { directory, certPath, keyPath, certificateAuthorityDirectory } = readServerSettings(environment);
+  if (!certPath || !keyPath) return undefined;
+  return { authorityDirectory: certificateAuthorityDirectory, certPath, keyPath, dataDirectory: directory };
+}
+
+const settingsForCertificates = "Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY to where the server reads its certificate and key.";
+
+/** What every certificate command says about the certificate authority file, once there is one. */
+function authorityFileLines(locations: CertificateLocations) {
+  return [
+    `The certificate authority file is ${certificateAuthorityFile(locations)}. Copy it over a trusted channel, such as a USB drive `
+      + "you carry, to each device that opens OpenSkyframe, and trust it there to identify websites.",
+    `The certificate authority's key stays in ${locations.authorityDirectory}, out of the server's reach.`,
+  ];
+}
+
+/**
+ * Issues the household's private certificate authority and a server certificate for the server's LAN address with
+ * OpenSSL. Run again, it changes no key or certificate that exists and says so.
+ */
+const setUpCertificatesCommand: Command = async (args, { environment = {} }) => {
+  const [address] = args;
+  if (args.length !== 1 || !address || !isServerAddress(address)) return { status: 2, output: usage };
+  const locations = certificateLocations(environment);
+  if (!locations) return { status: 1, output: settingsForCertificates };
+  let setUp;
+  try {
+    setUp = setUpCertificates(locations, address, environment, readServerSettings(environment).renewCommandLine);
+  } catch (error) {
+    return { status: 1, output: error instanceof CertificateSetupRefused ? error.message : `The certificates could not be issued: ${oneLineReason(error)}` };
+  }
+  const said = setUp.outcome === "unchanged"
+    ? `The certificate authority and the server certificate for ${address} exist already. Nothing was changed. `
+      + `To issue a new server certificate, run ${readServerSettings(environment).renewCommandLine}.`
+    : setUp.authority === "issued"
+      ? `The certificate authority and a server certificate for ${address} were issued.`
+      : `A server certificate for ${address} was issued from the certificate authority already there.`;
+  return {
+    status: 0,
+    output: [said, `The server certificate is ${locations.certPath} and its key ${locations.keyPath}.`, ...authorityFileLines(locations),
+      `Once the server has started, show the one-time setup code with: ${setupCodeCommandLine(environment)}`].join("\n"),
+  };
+};
+
+/** How long a restarted server has to answer its health check after a renewal, in seconds, once its restart has ended. */
+const restartedHealthWait = 30;
+
+/**
+ * How long the program that restarts the server after a renewal has to end, in seconds. A restart through the native
+ * package's service unit stops the server within systemd's default stop limit, 90 seconds, then starts it within the
+ * unit's TimeoutStartSec, 90 seconds, which covers the unit's own health wait. It is apart from the health wait above.
+ */
+export const restartProgramLimit = 90 + 90;
+
+function readRenewArguments(args: readonly string[]) {
+  const restartAt = args.indexOf(restartFlag);
+  const own = restartAt === -1 ? args : args.slice(0, restartAt);
+  const restart = restartAt === -1 ? undefined : args.slice(restartAt + 1);
+  if (restart && restart.length === 0) return undefined;
+  if (own.length === 0) return { restart };
+  const [flag, address] = own;
+  if (own.length !== 2 || flag !== "--address" || !address || !isServerAddress(address)) return undefined;
+  return { address, restart };
+}
+
+/**
+ * Issues a new server certificate from the same certificate authority, so a device that trusts it needs no change;
+ * then, given the program that restarts the server through the installation path's service manager, restarts it and
+ * checks its health, which accepts exactly the new certificate.
+ */
+const renewCertificateCommand: Command = async (args, { environment = {} }) => {
+  const asked = readRenewArguments(args);
+  if (!asked) return { status: 2, output: usage };
+  const locations = certificateLocations(environment);
+  if (!locations) return { status: 1, output: settingsForCertificates };
+  let address;
+  try {
+    address = renewServerCertificate(locations, asked.address, environment);
+  } catch (error) {
+    return { status: 1, output: error instanceof CertificateSetupRefused ? error.message : `The server certificate could not be renewed: ${oneLineReason(error)}` };
+  }
+  const lines = [`A new server certificate for ${address} was issued from the same certificate authority: `
+    + "a device that trusts the certificate authority needs no change.", ...authorityFileLines(locations)];
+  if (!asked.restart) {
+    lines.push("Restart the server through its service manager, then run the health command: the server presents the new certificate once restarted.");
+    return { status: 0, output: lines.join("\n") };
+  }
+  const [program = "", ...programArgs] = asked.restart;
+  try {
+    execFileSync(program, programArgs, { env: { PATH: process.env.PATH, ...environment }, stdio: "ignore", timeout: restartProgramLimit * 1000 });
+  } catch {
+    lines.push(`The server could not be restarted with ${program}. Restart it through its service manager: it presents the new certificate once restarted.`);
+    return { status: 1, output: lines.join("\n") };
+  }
+  try {
+    lines.push(`The server was restarted. ${await checkHealth({ wait: restartedHealthWait }, environment)}`);
+    return { status: 0, output: lines.join("\n") };
+  } catch (error) {
+    lines.push(`The server was restarted, and its health check failed: ${error instanceof CommandFailure ? error.message : "it could not be asked."}`);
+    return { status: 1, output: lines.join("\n") };
+  }
+};
+
+/** Shows the one-time setup code the server keeps in the data directory, until it is used. */
+const setupCodeCommand: Command = async (args, { environment = {} }) => {
+  if (args.length !== 0) return { status: 2, output: usage };
+  const { directory } = readServerSettings(environment);
+  let code;
+  try {
+    code = keptSetupCode(directory);
+  } catch {
+    return { status: 1, output: `The setup code could not be read in ${directory}. Run the command as the account the server runs as, or as root.` };
+  }
+  if (!code) {
+    return { status: 1, output: "There is no setup code: the first administrator is claimed already, or the server is not running. Start it and run the command again." };
+  }
+  return { status: 0, output: code };
 };
 
 const commands: Record<string, Command> = {
@@ -607,6 +748,9 @@ const commands: Record<string, Command> = {
   "prepare-update": prepareUpdateCommand,
   [updateEndingCommands.complete]: completeUpdateCommand,
   [updateEndingCommands.rollBack]: rollBackUpdateCommand,
+  "set-up-certificates": setUpCertificatesCommand,
+  "renew-certificate": renewCertificateCommand,
+  "setup-code": setupCodeCommand,
 };
 
 /** The name of every subcommand the release carries. */

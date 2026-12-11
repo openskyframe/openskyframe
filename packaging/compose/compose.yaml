@@ -1,0 +1,88 @@
+# OpenSkyframe on a private LAN: the published image of one version, started with Docker Compose. There is no tunnel:
+# the wall displays and the administrator reach the server over HTTPS on the LAN, with a certificate issued by the
+# household's own certificate authority. (The hosted preview is docker-compose.yml at the repository's root.)
+#
+# The installation directory holds this file, its .env (from env.example), update.sh and renew-certificate.sh. Once,
+# as root:
+#
+#   install -d -o 1000 -g 1000 -m 0755 /srv/openskyframe/tls   # or the directory OPENSKYFRAME_TLS_DIR names
+#   docker compose run --rm certificate-setup set-up-certificates <the server's LAN address>
+#   docker compose up --detach --wait openskyframe
+#   docker compose exec openskyframe node src/command.ts setup-code
+#
+# The server starts again when the machine boots, once Docker does, unless it was stopped by hand.
+#
+# Install step: the one way to install a given version on this path, in four parts, which update.sh performs one at
+# a time as the update command names them, and which can be run by hand the same way:
+#
+#   stop the server       docker compose stop openskyframe
+#   install a version     set OPENSKYFRAME_VERSION=<version> in .env (docker compose pull openskyframe fetches it)
+#   start the server      docker compose up --detach --wait --wait-timeout 120 openskyframe
+#   check health          docker compose exec -T openskyframe node src/command.ts health --expect-version <version>
+#                         --expect-schema-version <schema version>
+#
+# Renewing the server certificate, before it expires a year after it was issued, as root from the installation
+# directory: sh renew-certificate.sh [--address <the server's new LAN address>]. In one command, it renews the
+# certificate with docker compose run --rm certificate-setup renew-certificate, restarts the server with
+# docker compose restart openskyframe, and checks its health as above, stopping at the first step that fails.
+#
+# Backups: to write backup archives to a directory of the host, such as a mounted USB drive, add
+# backup-destination.yaml to COMPOSE_FILE in .env, as env.example shows.
+name: openskyframe
+
+x-server: &server
+  image: "${OPENSKYFRAME_IMAGE:-ghcr.io/openskyframe/openskyframe}:${OPENSKYFRAME_VERSION:?Set OPENSKYFRAME_VERSION in .env to the version to run}"
+  environment: &server-settings
+    OPENSKYFRAME_HOST: "0.0.0.0"
+    OPENSKYFRAME_PORT: "8443"
+    OPENSKYFRAME_ORIGIN: "${OPENSKYFRAME_ORIGIN:?Set OPENSKYFRAME_ORIGIN in .env to the server's HTTPS address on the LAN}"
+    OPENSKYFRAME_DATA_DIR: /var/lib/openskyframe/household
+    OPENSKYFRAME_TLS_CERT: /run/openskyframe-tls/server.pem
+    OPENSKYFRAME_TLS_KEY: /run/openskyframe-tls/server.key
+    # How the administrator runs the server's command on this path, as the server and its commands name it.
+    OPENSKYFRAME_COMMAND: docker compose exec openskyframe node src/command.ts
+
+services:
+  # The server. Its data directory is the household volume, and it reads the certificate directory and nothing of the
+  # certificate authority. The update command's one-off containers are started from this same service definition
+  # (docker compose run openskyframe), with the same settings, data volume and backup destination.
+  openskyframe:
+    <<: *server
+    restart: unless-stopped
+    ports:
+      - "${OPENSKYFRAME_PUBLISH:-8443}:8443"
+    volumes:
+      - household:/var/lib/openskyframe
+      - type: bind
+        source: "${OPENSKYFRAME_TLS_DIR:-/srv/openskyframe/tls}"
+        target: /run/openskyframe-tls
+        read_only: true
+        bind:
+          create_host_path: false
+
+  # The one-off setup container, for the certificate setup and renewal commands only: docker compose run --rm
+  # certificate-setup <command>. It alone mounts the certificate authority's key volume, and it writes the server's
+  # certificate and key into the certificate directory, owned by the server's account. It is never started by up.
+  certificate-setup:
+    <<: *server
+    profiles: [setup]
+    user: root
+    network_mode: none
+    entrypoint: ["node", "src/command.ts"]
+    command: []
+    environment:
+      <<: *server-settings
+      OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR: /var/lib/openskyframe-certificate-authority/authority
+      # How the administrator renews the server certificate on this path, as the certificate setup names it.
+      OPENSKYFRAME_RENEW_COMMAND: sh renew-certificate.sh
+    volumes:
+      - certificate-authority:/var/lib/openskyframe-certificate-authority
+      - type: bind
+        source: "${OPENSKYFRAME_TLS_DIR:-/srv/openskyframe/tls}"
+        target: /run/openskyframe-tls
+        bind:
+          create_host_path: false
+
+volumes:
+  household:
+  certificate-authority:

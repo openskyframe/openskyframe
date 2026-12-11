@@ -1,0 +1,29 @@
+# The kiosk session of kiosk autostart (spec #90, ADR-0017): at boot, the unprivileged kiosk account is logged in on
+# the first console with no login, into labwc running the packaged client full-screen. openskyframe-client-kiosk-autostart
+# enables it in place of the display manager, and gives the display manager back when turned off. The session starts
+# again if it ends, and the session itself starts the client again whenever the client exits.
+[Unit]
+Description=OpenSkyframe wall display kiosk session
+After=systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=openskyframe-kiosk
+# A login session of its own, with its runtime directory, its seat and its devices, as a login on the console has.
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=labwc
+ExecStart=/usr/lib/openskyframe-client/kiosk-session
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

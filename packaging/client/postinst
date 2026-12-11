@@ -1,0 +1,5 @@
+#!/bin/sh
+# Makes the kiosk session's unit known to the service manager. Installing the client never turns kiosk autostart on:
+# openskyframe-client-kiosk-autostart on does.
+set -e
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then systemctl daemon-reload; fi

@@ -133,7 +133,7 @@ async function main() {
   // The first line, before the settings are read and the household database is migrated, so a start that fails
   // still shows which version failed.
   console.log(`OpenSkyframe ${applicationVersion} is starting.`);
-  const { directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination } = readServerSettings(process.env);
+  const { directory, host, port, certPath, keyPath, origin, buildIdentity, backupDestination, commandLine } = readServerSettings(process.env);
   if (!certPath || !keyPath || port === undefined) {
     throw new Error("Set OPENSKYFRAME_TLS_CERT and OPENSKYFRAME_TLS_KEY and use a valid OPENSKYFRAME_PORT.");
   }
@@ -150,8 +150,9 @@ async function main() {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   console.log(`OpenSkyframe ${applicationVersion} is available at ${running.origin}/`);
-  // Standard output carries the operational log, which is collected and kept: the setup code is written apart from it.
-  if (running.setupCode) console.error(`One-time administrator setup code: ${running.setupCode}`);
+  // The setup code is never printed: the log a service manager or container runtime collects would keep it. It is
+  // kept in an owner-only file in the data directory, which the setup-code command shows.
+  if (running.setupCode) console.log(`The first administrator is not claimed yet. Show the one-time setup code with: ${commandLine} setup-code`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

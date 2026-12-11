@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { after, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { applicationVersion } from "../src/application-version.ts";
 import { backupPublicKey, generateRecoveryKey, writeBackupArchive } from "../src/backup-archive.ts";
 import { commandNames, runCommand } from "../src/command.ts";
 import { householdMigrations } from "../src/household-migrations.ts";
@@ -20,7 +21,6 @@ import { databaseFile, privateDataDirectory } from "./recorded-household.ts";
 import { testCertificates } from "./test-certificates.ts";
 import { destination, destinationFiles, opened, prepare, stoppedHousehold } from "./update-household.ts";
 
-const manifest: { version: string } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const host = "127.0.0.1";
 const scratch = mkdtempSync(join(tmpdir(), "openskyframe-command-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -66,7 +66,7 @@ test("the health command exits zero against a running server whose certificate c
 
   const result = await health(port);
 
-  assert.deepEqual(result, { status: 0, output: `OpenSkyframe ${manifest.version} is working, at schema version ${householdMigrations.length}.` });
+  assert.deepEqual(result, { status: 0, output: `OpenSkyframe ${applicationVersion} is working, at schema version ${householdMigrations.length}.` });
 });
 
 test("the health command exits non-zero with a one-line reason when no server answers within its limit", async () => {
@@ -92,11 +92,11 @@ test("the health command waits for a server that starts within its limit", async
 test("the health command given an expected version exits zero when the running server reports it and non-zero when it reports another", async (t) => {
   const { port } = await runningServer(t);
 
-  assert.equal((await health(port, ["--expect-version", manifest.version])).status, 0);
+  assert.equal((await health(port, ["--expect-version", applicationVersion])).status, 0);
   const other = await health(port, ["--expect-version", "9.9.9"]);
 
   assert.equal(other.status, 1);
-  assert.equal(other.output, `The server reports version ${manifest.version}, and version 9.9.9 was expected.`);
+  assert.equal(other.output, `The server reports version ${applicationVersion}, and version 9.9.9 was expected.`);
 });
 
 test("the health command given an expected schema version exits zero when the running server reports it and non-zero when it reports another", async (t) => {
@@ -144,7 +144,7 @@ test("the health command exits non-zero against a server whose health is failing
   const result = await health(port);
 
   assert.equal(result.status, 1);
-  assert.equal(result.output, `OpenSkyframe ${manifest.version} is failing: it cannot read the household database.`);
+  assert.equal(result.output, `OpenSkyframe ${applicationVersion} is failing: it cannot read the household database.`);
 });
 
 test("a command that is not known, and a health command with an argument it does not take, exit 2 and say how the command is used", async () => {
@@ -405,6 +405,9 @@ test("each command the release carries refuses to run on a Node version outside 
     "complete-update": [],
     "roll-back-update": ["--reason", "health-check-failed"],
     update: ["--to", "0.2.0"],
+    "set-up-certificates": ["192.168.50.20"],
+    "renew-certificate": ["--address", "192.168.50.20"],
+    "setup-code": [],
   };
   assert.deepEqual(Object.keys(invocations).sort(), [...commandNames].sort());
   const before = filesUnder(directory);
@@ -415,11 +418,14 @@ test("each command the release carries refuses to run on a Node version outside 
       let read = false;
       const input = new Readable({ read() { read = true; this.push(null); } });
       const result = await runCommand([name, ...args], {
-        nodeVersion, input, environment: { OPENSKYFRAME_DATA_DIR: directory }, log: operationalLog((line) => lines.push(line)),
+        nodeVersion, input, environment: {
+          OPENSKYFRAME_DATA_DIR: directory, OPENSKYFRAME_TLS_CERT: join(elsewhere, "server.pem"),
+          OPENSKYFRAME_TLS_KEY: join(elsewhere, "server.key"), OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR: join(elsewhere, "certificate-authority"),
+        }, log: operationalLog((line) => lines.push(line)),
       });
 
       assert.deepEqual(result, {
-        status: 1, output: `OpenSkyframe ${manifest.version} cannot run on Node ${nodeVersion}: it runs on Node >=22.18.0 <25.`,
+        status: 1, output: `OpenSkyframe ${applicationVersion} cannot run on Node ${nodeVersion}: it runs on Node >=22.18.0 <25.`,
       }, `${name} on Node ${nodeVersion}`);
       assert.deepEqual(lines, [], `${name} on Node ${nodeVersion} wrote to the operational log`);
       assert.equal(read, false, `${name} on Node ${nodeVersion} read its input`);

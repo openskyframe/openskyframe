@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   checks:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     # A run takes about 6 minutes. The steps that have stalled each have a limit of their own below, and the two
     # test commands stop themselves (2 and 10 minutes), so this limit is reached only when something else hangs.
     timeout-minutes: 30
@@ -19,10 +19,15 @@ jobs:
       # as missed and Firefox is downloaded.
       SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
     strategy:
+      fail-fast: false
       matrix:
         # "pinned" is the exact Node 24 version in .node-version, the one supported installations run (ADR-0016).
-        # Node 22 is a development configuration: running from source on Node 22.18 or later stays possible.
-        node: ["22", "pinned"]
+        # Node 22 is a development configuration: running from source on Node 22.18 or later stays possible. The fast
+        # suite and the Firefox suite run on the pinned Node on AMD64 and on a native ARM64 runner (spec #90).
+        include:
+          - { node: "22", runner: ubuntu-24.04 }
+          - { node: pinned, runner: ubuntu-24.04 }
+          - { node: pinned, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +41,8 @@ jobs:
       - name: Typecheck and application tests
         run: npm run check
       # Playwright names a Firefox build for each of its versions and keeps it in ~/.cache/ms-playwright, so the
-      # Playwright version is the whole key. Both jobs of the matrix use the one cache: Firefox does not depend on Node.
+      # Playwright version is the whole key, with the architecture. The jobs on one architecture share the cache:
+      # Firefox does not depend on Node.
       - name: Read the Playwright version
         id: playwright
         run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
@@ -97,22 +103,53 @@ jobs:
       - name: Typecheck and application tests
         run: npm run check
 
+  # The runtime image, built and checked once per architecture, each on a native runner of its own architecture.
   container:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    name: container (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, node-architecture: x64, runner: ubuntu-24.04 }
+          - { architecture: arm64, node-architecture: arm64, runner: ubuntu-24.04-arm }
     env:
       OPENSKYFRAME_ORIGIN: https://127.0.0.1:8443
       COMPOSE_PROJECT_NAME: openskyframe-ci
+      IMAGE: openskyframe-ci-openskyframe
+      ARCHITECTURE: ${{ matrix.architecture }}
+      NODE_ARCHITECTURE: ${{ matrix.node-architecture }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and check the runtime image
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # The release tree, assembled on the runner as the Dockerfile assembles it in its build: a development build,
+      # whose build identity is the commit checked out.
+      - name: Assemble the release tree
+        run: node packaging/release-tree.ts "$RUNNER_TEMP/release-tree"
+      # The hosted-preview Compose definition builds the image with the one Dockerfile, for the runner's architecture.
+      - name: Build the runtime image
+        run: docker compose build --pull openskyframe
+      - name: Check the runtime image
         run: |
-          docker compose build --pull openskyframe
-          # The image must run exactly the Node version pinned in .node-version, not only its major.
+          # The image checked is the one built for this job's architecture.
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/$ARCHITECTURE"
+          # The image's application is the staged release tree: the same paths, bytes and modes, and nothing else.
+          container=$(docker create "$IMAGE")
+          mkdir "$RUNNER_TEMP/image"
+          docker cp "$container:/app" - | tar -x --no-same-owner -p -C "$RUNNER_TEMP/image"
+          docker rm "$container"
+          diff -r --no-dereference "$RUNNER_TEMP/release-tree" "$RUNNER_TEMP/image/app"
+          listing() { (cd "$1" && find . -printf '%y %m %p\n' | sort); }
+          diff <(listing "$RUNNER_TEMP/release-tree") <(listing "$RUNNER_TEMP/image/app")
+          # The image runs as an unprivileged user, carries no package manager, and runs exactly the Node version
+          # pinned in .node-version, not only its major, for this job's architecture.
           docker run --rm --network none -i --env "PINNED_NODE_VERSION=$(tr -d '[:space:]' <.node-version)" \
-            --entrypoint /bin/sh openskyframe-ci-openskyframe -es <<'SH'
+            --env NODE_ARCHITECTURE --entrypoint /bin/sh "$IMAGE" -es <<'SH'
           test "$(id -u)" = 1000
           for tool in npm npx corepack yarn; do
             if command -v "$tool"; then
@@ -122,32 +159,415 @@ jobs:
           done
           node --input-type=module <<'JS'
           import assert from "node:assert/strict";
-          import { openAdministration } from "./src/administration.ts";
           assert.match(process.env.PINNED_NODE_VERSION ?? "", /^\d+\.\d+\.\d+$/);
           assert.equal(process.versions.node, process.env.PINNED_NODE_VERSION);
-          const origin = "https://127.0.0.1:8443";
-          const app = openAdministration({ directory: "/var/lib/openskyframe/household", origin });
-          try {
-            const response = await app.handle(new Request(origin));
-            assert.equal(response.status, 303);
-            assert.equal(response.headers.get("location"), "/setup");
-          } finally {
-            app.close();
-          }
+          assert.equal(process.arch, process.env.NODE_ARCHITECTURE);
           JS
+          # The image carries OpenSSL, and the certificate setup command issues with it a server certificate that
+          # verifies against the certificate authority it issued.
+          command -v openssl
+          export OPENSKYFRAME_TLS_CERT=/tmp/tls/server.pem OPENSKYFRAME_TLS_KEY=/tmp/tls/server.key \
+            OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=/tmp/certificate-authority OPENSKYFRAME_DATA_DIR=/tmp/household
+          node src/command.ts set-up-certificates 192.168.50.20
+          openssl verify -CAfile /tmp/tls/ca.pem -verify_ip 192.168.50.20 /tmp/tls/server.pem
           SH
+      # The server started from the image, with a certificate made for the check, is healthy by the image's own
+      # health check within a fixed limit, and its health reply over HTTPS and its diagnostics report the
+      # development build's version the image was built with and, as its build identity, the commit it was built from.
+      - name: Start the runtime image and check its health
+        timeout-minutes: 3
+        run: |
+          tls="$RUNNER_TEMP/tls"
+          mkdir "$tls"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=127.0.0.1 \
+            -addext subjectAltName=IP:127.0.0.1 -keyout "$tls/server.key" -out "$tls/server.pem"
+          chmod 0644 "$tls/server.key" "$tls/server.pem"
+          docker run --detach --name openskyframe-image-check --publish 127.0.0.1:8443:8443 \
+            --env OPENSKYFRAME_HOST=0.0.0.0 --env OPENSKYFRAME_PORT=8443 --env OPENSKYFRAME_ORIGIN \
+            --env OPENSKYFRAME_DATA_DIR=/var/lib/openskyframe/household \
+            --env OPENSKYFRAME_TLS_CERT=/run/openskyframe-tls/server.pem --env OPENSKYFRAME_TLS_KEY=/run/openskyframe-tls/server.key \
+            --mount "type=bind,src=$tls,dst=/run/openskyframe-tls,readonly" "$IMAGE"
+          trap 'docker logs openskyframe-image-check; docker rm --force openskyframe-image-check' EXIT
+          health=starting
+          for _ in $(seq 90); do
+            health=$(docker inspect --format '{{.State.Health.Status}}' openskyframe-image-check)
+            if [ "$health" != starting ]; then break; fi
+            sleep 1
+          done
+          if [ "$health" != healthy ]; then
+            echo "The image's health check reports $health"
+            docker inspect --format '{{json .State.Health}}' openskyframe-image-check
+            exit 1
+          fi
+          development_version="$(node -p 'require("./package.json").version')-dev"
+          built_from=$(git rev-parse HEAD)
+          docker exec openskyframe-image-check node src/command.ts health --expect-version "$development_version"
+          reply=$(curl --silent --show-error --fail --cacert "$tls/server.pem" "$OPENSKYFRAME_ORIGIN/health")
+          echo "$reply"
+          jq --exit-status --arg version "$development_version" --arg built "$built_from" \
+            '.status == "working" and .version == $version and .buildIdentity == $built' <<<"$reply"
+          docker exec openskyframe-image-check node src/command.ts diagnostics >"$RUNNER_TEMP/diagnostics"
+          grep -Fx "  Application version: $development_version" "$RUNNER_TEMP/diagnostics"
+          grep -Fx "  Build identity: $built_from" "$RUNNER_TEMP/diagnostics"
       - name: Scan OpenSkyframe and Cloudflared images
         run: |
-          # Grype v0.122.1 for Linux amd64.
-          scanner=anchore/grype@sha256:f51a9094a94d5842328a89f11175dfbec7ca7cf148c7fdd0030d1747cff7df7f
+          # Grype v0.122.1, its image index: each runner runs the scanner built for its own architecture.
+          scanner=anchore/grype@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c
           cloudflared_image=$(docker compose config --format json | jq -er '.services.cloudflared.image')
           docker pull "$cloudflared_image"
           scan_dir=$(mktemp -d)
           trap 'rm -rf -- "$scan_dir"' EXIT
-          for image in openskyframe-ci-openskyframe "$cloudflared_image"; do
-            printf 'Scan %s\n' "$image"
+          for image in "$IMAGE" "$cloudflared_image"; do
+            test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCHITECTURE"
+            printf 'Scan %s for %s\n' "$image" "$ARCHITECTURE"
             docker image save --output "$scan_dir/image.tar" "$image"
             chmod 0644 "$scan_dir/image.tar"
             docker run --rm --mount "type=bind,src=$scan_dir/image.tar,dst=/scan/image.tar,readonly" \
               "$scanner" docker-archive:/scan/image.tar
           done
+
+  # The Compose path (spec #90), once per architecture, each on a native runner, from the private-LAN Compose
+  # definition in packaging/compose, as an administrator installs and updates it: test/compose-path.sh says how. The
+  # images are built in CI from this checkout, under a test-only name and never published: the versions an
+  # installation is updated between, and two test builds with an injected fault, each built from a committed test
+  # patch (packaging/test-patches). The install check runs against the first version, its restart step restarting
+  # the container engine; the install step installs the second by hand, and the update script, run as root with no
+  # Node on its PATH, updates to the third and then, rolled back each time, to each test build.
+  install-check:
+    name: install check (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+      COMPOSE_PROJECT_NAME: openskyframe-install-check
+      IMAGE: localhost/openskyframe-ci
+      ARCHITECTURE: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Install what Firefox and the install check need from the operating system
+        timeout-minutes: 5
+        run: |
+          npx --no-install playwright-core install-deps firefox
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      - name: Name the installation directory
+        run: echo "INSTALL=$RUNNER_TEMP/openskyframe" >> "$GITHUB_ENV"
+      - name: Build the images of three versions and two test builds with an injected fault
+        timeout-minutes: 15
+        run: |
+          for version in 0.1.0-ci.1 0.1.0-ci.2 0.1.0-ci.3; do test/compose-path.sh build "$version"; done
+          test/compose-path.sh build 0.1.0-ci.4-failing-migration packaging/test-patches/failing-migration.patch
+          test/compose-path.sh build 0.1.0-ci.4-failing-health-check packaging/test-patches/failing-health-check.patch
+          git diff --exit-code
+          for version in 0.1.0-ci.1 0.1.0-ci.2 0.1.0-ci.3 0.1.0-ci.4-failing-migration 0.1.0-ci.4-failing-health-check; do
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:$version")" = "linux/$ARCHITECTURE"
+          done
+      - name: Install the first version from the private-LAN Compose definition
+        timeout-minutes: 5
+        run: test/compose-path.sh install 0.1.0-ci.1
+      - name: Run the install check with the container adapter, restarting the container engine
+        timeout-minutes: 12
+        run: test/compose-path.sh install-check
+      - name: Set up backups
+        timeout-minutes: 2
+        run: test/compose-path.sh set-up-backups
+      - name: Install the second version with the install step
+        timeout-minutes: 4
+        run: test/compose-path.sh install-step 0.1.0-ci.2
+      - name: Update to the third version with the update script
+        timeout-minutes: 6
+        run: test/compose-path.sh update 0.1.0-ci.3 completed
+      - name: Update to a test build whose migration fails, which is rolled back
+        timeout-minutes: 8
+        run: test/compose-path.sh update 0.1.0-ci.4-failing-migration rolled-back
+      - name: Update to a test build whose health check fails, which is rolled back
+        timeout-minutes: 6
+        run: test/compose-path.sh update 0.1.0-ci.4-failing-health-check rolled-back
+      - name: Show the server's log
+        if: always()
+        run: if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
+
+  # The native server package (ADR-0017, #233), once per architecture, each on a native runner: the packages built
+  # from release trees of the checkout and the pinned Node, checked against its published checksum, and two test-only
+  # builds with an injected fault, versioned as test builds and never published; then installed in a Debian 13
+  # container whose init is systemd and checked from the runner, the install check with the service adapter included.
+  server-package:
+    name: server package (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Install what Firefox and the install check need from the operating system
+        timeout-minutes: 5
+        run: |
+          npx --no-install playwright-core install-deps firefox
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      - name: Build the server packages
+        timeout-minutes: 10
+        run: |
+          test/server-package/build-packages.sh "$RUNNER_TEMP/packages"
+          test "$(dpkg-deb --field "$RUNNER_TEMP"/packages/openskyframe_0.1.0~ci.1_*.deb Architecture)" = "${{ matrix.architecture }}"
+      - name: Install, set up, check, restart, update and remove the package under systemd
+        timeout-minutes: 25
+        run: timeout --signal=TERM --kill-after=10s 1440s test/server-package/check-in-systemd.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/server-package-check"
+
+  # The packaged client (#234): its .deb, built for each architecture and installed in Debian 13, is the wall display
+  # of the install check against a Compose server. The check starts the client's own launcher headless, as it would
+  # start a Firefox, and restarts it, once with the server stopped and once running.
+  packaged-client:
+    name: packaged client (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+      OPENSKYFRAME_ORIGIN: https://127.0.0.1:8443
+      COMPOSE_PROJECT_NAME: openskyframe-packaged-client
+      IMAGE: openskyframe-packaged-client-openskyframe
+      ARCHITECTURE: ${{ matrix.architecture }}
+      CLIENT_CONTAINER: openskyframe-packaged-client-debian
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Build the packaged client
+        timeout-minutes: 5
+        run: node packaging/client-package.ts "$RUNNER_TEMP/client-package" --architecture "$ARCHITECTURE"
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Install what Firefox and the install check need from the operating system
+        timeout-minutes: 5
+        run: |
+          npx --no-install playwright-core install-deps firefox
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      # The packaged client's Firefox tests run here, as a file group of their own, so that the Firefox suite of the
+      # checks job stays within its limit.
+      - name: The packaged client's setup screen in Firefox
+        run: npm run test:browser:packaged-client
+      - name: Build the runtime image
+        timeout-minutes: 10
+        run: |
+          docker compose build --pull openskyframe
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/$ARCHITECTURE"
+      - name: Issue the certificates with the image's certificate setup command
+        run: |
+          sudo install -d -o 1000 -g 1000 -m 0755 /srv/openskyframe/tls
+          docker run --rm --user root --network none \
+            --env OPENSKYFRAME_TLS_CERT=/run/openskyframe-tls/server.pem \
+            --env OPENSKYFRAME_TLS_KEY=/run/openskyframe-tls/server.key \
+            --env OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=/var/lib/openskyframe-certificate-authority/authority \
+            --mount type=bind,src=/srv/openskyframe/tls,dst=/run/openskyframe-tls \
+            --mount type=volume,src=openskyframe-packaged-client-certificate-authority,dst=/var/lib/openskyframe-certificate-authority \
+            "$IMAGE" node src/command.ts set-up-certificates 127.0.0.1
+      - name: Start the server with Compose
+        timeout-minutes: 3
+        run: |
+          printf 'services:\n  openskyframe:\n    ports: ["127.0.0.1:8443:8443"]\n' >"$RUNNER_TEMP/published-port.yml"
+          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/published-port.yml" up --no-build --wait --wait-timeout 90 openskyframe
+      # Debian 13, on the runner's network so that the client reaches the server at the address the household would
+      # give, and the check reaches the client's Firefox at the address it reports. The certificate authority file is
+      # at the same path in both, since the check hands the client's Firefox that path on the setup screen.
+      - name: Install the packaged client in Debian 13
+        timeout-minutes: 8
+        run: |
+          docker run --detach --name "$CLIENT_CONTAINER" --network host --shm-size 1g \
+            --mount type=bind,src="$RUNNER_TEMP/client-package",dst=/packages,readonly \
+            --mount type=bind,src=/srv/openskyframe/tls,dst=/srv/openskyframe/tls,readonly \
+            debian:trixie sleep infinity
+          docker exec "$CLIENT_CONTAINER" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /packages/*.deb'
+          docker exec "$CLIENT_CONTAINER" useradd --create-home wall
+          test "$(docker exec "$CLIENT_CONTAINER" dpkg-query -W -f '${Architecture} ${Version}' openskyframe-client)" = \
+            "$ARCHITECTURE $(node -p 'require("./package.json").version')~dev"
+          printf '#!/bin/sh\nexec docker exec -i --user wall --env HOME=/home/wall %s openskyframe-client "$@"\n' "$CLIENT_CONTAINER" \
+            >"$RUNNER_TEMP/packaged-client"
+          chmod +x "$RUNNER_TEMP/packaged-client"
+      - name: Run the install check with the packaged client as the wall display
+        timeout-minutes: 14
+        run: |
+          npm run install-check -- "$OPENSKYFRAME_ORIGIN" --certificate-authority /srv/openskyframe/tls/ca.pem \
+            --adapter container --compose-project "$COMPOSE_PROJECT_NAME" --packaged-client "$RUNNER_TEMP/packaged-client"
+      # Debian's Firefox ESR offers to save passwords unless a profile turns it off; Firefox records the settings it
+      # ran with in the profile.
+      - name: Check that the client's Firefox ran with password saving off
+        run: |
+          docker exec "$CLIENT_CONTAINER" grep -qxF 'user_pref("signon.rememberSignons", false);' \
+            /home/wall/.local/share/openskyframe-client/profile/prefs.js
+      - name: Show the server's log
+        if: always()
+        run: docker compose logs openskyframe
+
+  # Kiosk autostart (#235): the packaged client installed in Debian 13 booted with systemd, with a stand-in display
+  # manager, booted with kiosk autostart off, on and off again. With it on, the install check runs against the kiosk
+  # session's own client, against a Compose server, and the kiosk session blanks its display after idle and wakes it on
+  # a touch (#237). The check runs only on CI's runners: it boots systemd in a privileged container and opens a login
+  # session on a console.
+  kiosk-autostart:
+    name: kiosk autostart (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { architecture: amd64, runner: ubuntu-24.04 }
+          - { architecture: arm64, runner: ubuntu-24.04-arm }
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+      OPENSKYFRAME_ORIGIN: https://127.0.0.1:8443
+      COMPOSE_PROJECT_NAME: openskyframe-kiosk-autostart
+      IMAGE: openskyframe-kiosk-autostart-openskyframe
+      ARCHITECTURE: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Build the packaged client
+        timeout-minutes: 5
+        run: node packaging/client-package.ts "$RUNNER_TEMP/client-package" --architecture "$ARCHITECTURE"
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright's Firefox from the cache
+        id: firefox
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download Firefox
+        if: steps.firefox.outputs.cache-hit != 'true'
+        timeout-minutes: 7
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --signal=TERM --kill-after=10s 120s npx --no-install playwright-core install firefox; then exit 0; fi
+            echo "Attempt $attempt to download Firefox failed or was stopped after 120 seconds"
+          done
+          exit 1
+      - name: Install what Firefox and the install check need from the operating system
+        timeout-minutes: 5
+        run: npx --no-install playwright-core install-deps firefox
+      # Ubuntu 24.04 forbids unprivileged user namespaces to programs without an AppArmor profile, and so the kiosk's
+      # Firefox its sandbox; Debian 13, where the client runs, does not.
+      - name: Allow unprivileged user namespaces as Debian 13 does
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the runtime image
+        timeout-minutes: 10
+        run: |
+          docker compose build --pull openskyframe
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/$ARCHITECTURE"
+      - name: Issue the certificates with the image's certificate setup command
+        run: |
+          sudo install -d -o 1000 -g 1000 -m 0755 /srv/openskyframe/tls
+          docker run --rm --user root --network none \
+            --env OPENSKYFRAME_TLS_CERT=/run/openskyframe-tls/server.pem \
+            --env OPENSKYFRAME_TLS_KEY=/run/openskyframe-tls/server.key \
+            --env OPENSKYFRAME_CERTIFICATE_AUTHORITY_DIR=/var/lib/openskyframe-certificate-authority/authority \
+            --mount type=bind,src=/srv/openskyframe/tls,dst=/run/openskyframe-tls \
+            --mount type=volume,src=openskyframe-kiosk-autostart-certificate-authority,dst=/var/lib/openskyframe-certificate-authority \
+            "$IMAGE" node src/command.ts set-up-certificates 127.0.0.1
+      - name: Start the server with Compose
+        timeout-minutes: 3
+        run: |
+          printf 'services:\n  openskyframe:\n    ports: ["127.0.0.1:8443:8443"]\n' >"$RUNNER_TEMP/published-port.yml"
+          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/published-port.yml" up --no-build --wait --wait-timeout 90 openskyframe
+      - name: Boot with kiosk autostart off, on and off again, run the install check against the kiosk session, and blank and wake its display
+        timeout-minutes: 45
+        run: |
+          timeout --signal=TERM --kill-after=10s 2640s test/client-package/check-kiosk-in-systemd.sh \
+            "$RUNNER_TEMP/client-package" "$OPENSKYFRAME_ORIGIN" /srv/openskyframe/tls/ca.pem "$COMPOSE_PROJECT_NAME"
+      - name: Show the server's log
+        if: always()
+        run: docker compose logs openskyframe
