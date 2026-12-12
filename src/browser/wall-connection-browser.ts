@@ -72,7 +72,7 @@ export type BrowserWindow = {
   performance: { now(): number };
   Date: { now(): number };
   /** Absent where the page's sizes are not followed, as in a test's browser. */
-  ResizeObserver?: new (callback: () => void) => { observe(target: unknown): void };
+  ResizeObserver?: new (callback: () => void) => { observe(target: unknown): void; disconnect(): void };
   AbortSignal: { timeout(duration: number): unknown };
   fetch(
     url: string,
@@ -304,14 +304,21 @@ function drawRegions(
   });
 }
 
-/** Calls an action whenever one of the elements changes size, as when the text size or the font changes. */
+/**
+ * Calls an action whenever one of the elements changes size, as when the text size or the font changes, and gives
+ * back what stops it.
+ */
 export function resizeWatcher(browser: Pick<BrowserWindow, "ResizeObserver">) {
   return (elements: PageElement[]) => (action: () => void) => {
-    if (!browser.ResizeObserver) return;
+    if (!browser.ResizeObserver) return () => {};
     const observer = new browser.ResizeObserver(action);
     for (const element of elements) observer.observe(element);
+    return () => observer.disconnect();
   };
 }
+
+/** What stops the watch on the week headings each holder last drew: one watch for each holder, its latest drawing's. */
+const weekHeadingWatches = new WeakMap<PageElement, () => void>();
 
 type Sized = PageElement & {
   getBoundingClientRect(): { height: number };
@@ -323,12 +330,17 @@ type Sized = PageElement & {
  * view: the live page, or the disconnected page's kept snapshot each time it is drawn.
  */
 export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
+  // The disconnected page draws its snapshot again into the same holder: the headings it drew before are gone.
+  weekHeadingWatches.get(within)?.();
+  weekHeadingWatches.delete(within);
   const week = within.querySelector(".week-view") as Sized | null;
   if (!week) return;
   // A heading's content: its link on a live page, its date once the links are taken out of a kept snapshot.
   const headings = Array.from(week.querySelectorAll(".week h2 > :first-child")) as Sized[];
+  const watch = resizeWatcher(browser)(headings);
   keepWeekHeadingsWhole({
-    headings, week, property: weekHeadingProperty, outline: focusOutlineRoom, whenResized: resizeWatcher(browser)(headings),
+    headings, week, property: weekHeadingProperty, outline: focusOutlineRoom,
+    whenResized: (action) => { weekHeadingWatches.set(within, watch(action)); },
   });
 }
 

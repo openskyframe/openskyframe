@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fitClock, keepToolbarClear, keepWeekHeadingsWhole } from "../src/browser/text-size-fit.ts";
+import { fitWeekHeadings, type PageElement } from "../src/browser/wall-connection-browser.ts";
 
 // A size change the browser would report, which the test makes happen.
 function resizes() {
@@ -63,4 +64,35 @@ test("the week view is given the height its tallest date heading needs, with roo
   headings[1].height = 72.8;
   resize();
   assert.equal(properties.get("--week-date-heading-needed"), "84.8px");
+});
+
+test("each drawing of a kept week view watches its date headings with one size observer, and the one before it stops watching", () => {
+  // A browser's size observers, each watching until it is disconnected.
+  const watching = new Set<object>();
+  const browser = {
+    ResizeObserver: class {
+      constructor(_action: () => void) {}
+      observe() { watching.add(this); }
+      disconnect() { watching.delete(this); }
+    },
+  };
+  // What holds the kept snapshot: a week view of seven headings, drawn again each time, or no week view at all.
+  const drawn = (week: boolean) => ({
+    querySelector: (selector: string) => week && selector === ".week-view" ? {
+      style: { setProperty: () => {} },
+      querySelectorAll: () => Array.from({ length: 7 }, () => ({ getBoundingClientRect: () => ({ height: 72.8 }) })),
+    } : null,
+  }) as unknown as PageElement;
+  const snapshot = drawn(true);
+  for (let drawing = 0; drawing < 3; drawing += 1) fitWeekHeadings(browser, snapshot);
+  assert.equal(watching.size, 1, "Expected one observer after three drawings of the same week");
+  // Another holder keeps its own observer.
+  fitWeekHeadings(browser, drawn(true));
+  assert.equal(watching.size, 2);
+  // The same holder drawn with something other than a week view watches nothing.
+  const holder = drawn(true);
+  fitWeekHeadings(browser, holder);
+  Object.assign(holder, drawn(false));
+  fitWeekHeadings(browser, holder);
+  assert.equal(watching.size, 2);
 });
