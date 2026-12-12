@@ -300,6 +300,8 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .all-day-region .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
 .timed-region { flex: 1; min-height: 0; overflow-y: auto; display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
   grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
+/* The timed region is a keyboard stop of its own: its outline is drawn inside it, where nothing around it cuts it off. */
+.timed-region:focus-visible { outline-offset: -3px; }
 .timed-region > ol { display: contents; }
 .timed-region li { display: block; }
 /* An hour: its label in the axis and a line across the region. A skipped hour is an empty band. */
