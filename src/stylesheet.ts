@@ -2,8 +2,8 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
-import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } from "./design-tokens.ts";
+import { hookSelector, timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
+import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
@@ -141,6 +141,8 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* Whether the display may edit, last in the bar: quiet text, which no one presses, kept on one line. */
+.navigation-bar .access { margin-left: var(--space-8); white-space: nowrap; }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
    calendar is shown with and leads nowhere. */
 .navigation-bar form { display: flex; margin: 0; }
@@ -227,13 +229,20 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .widget .widget-check:focus-visible { outline-offset: -3px; }
 .widget-check-box { flex: none; width: var(--space-24); height: var(--space-24); border: 2px solid var(--color-accent); border-radius: var(--radius-compact); }
 .widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A calendar view's toolbar, and the "Connection lost" header: two rows of a fixed height (--toolbar, toolbarHeight in
+   design-tokens.ts), the heading's line over one row of controls, so that no heading, font or control moves the
+   calendar. The heading keeps to one line; one too long for its row ends in an ellipsis and is still read whole. Only
+   controls that do not fit their row, as at a larger text size, make it taller. The rows' content gives the height,
+   rather than a least height, which a grid row of the centre would hold the toolbar to when its controls wrap. */
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
-  padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
-  border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-${sizes.toolbar.rowGap});
+  padding: var(--space-${sizes.toolbar.padding}) var(--space-16) var(--space-${sizes.toolbar.padding}) var(--space-32);
+  border: ${sizes.toolbar.edge}px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
-.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); }
-.wall-calendar h1 { font-size: var(--type-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-24); max-width: 100%; }
+.wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${toolbarHeadingLineHeight}; letter-spacing: -0.02em; }
+/* A calendar view's heading alone keeps to one line; a list's name on the lists' pages wraps between words (below). */
+.wall-calendar ${hookSelector(wallHooks.toolbar)} h1 { white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
 .access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .connection time { font-variant-numeric: tabular-nums; }
 .receipt, .connection${connectionMessage} { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill); font-size: var(--type-label); font-weight: 600; }
@@ -275,7 +284,7 @@ a.entry:active { background: var(--fill-accent-pressed); }
 nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with
    regions beside it at a larger text size. */
-.wall-calendar header nav { flex-wrap: wrap; }
+.wall-calendar header nav { flex-wrap: wrap; max-width: 100%; }
 /* Previous, Today and Next, and the view selector: each a segmented control. In the selector the open view is told
    by a filled segment, heavier type and an underline. */
 .month-steps, .view-selector { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }

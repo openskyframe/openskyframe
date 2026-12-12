@@ -38,8 +38,9 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
     const describe = (element: Element) => `${element.localName}${element.classList.length ? `.${[...element.classList].join(".")}` : ""} "${
       (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40)}"`;
     const crosses = (a: Box, b: Box) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
-    // The box between an element and the nearest box that scrolls it that cuts off what overflows it. What a box that
-    // scrolls holds beyond its edges is scrolled to, not cut off, so the search stops there.
+    // The box between an element and the nearest box that scrolls it that cuts off what overflows it, in the direction
+    // it cuts: a box that clips sideways alone, as a heading kept to one line does, lets its text rise and fall past its
+    // line. What a box that scrolls holds beyond its edges is scrolled to, not cut off, so the search stops there.
     const clippedBy = (element: Element, box: Box) => {
       for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
         const style = getComputedStyle(ancestor);
@@ -47,7 +48,9 @@ async function assertNothingClippedOrOverlapped(page: Page, screen: string) {
         if (/auto|scroll/.test(style.overflowY) && /auto|scroll/.test(style.overflowX)) return null;
         const outer = ancestor.getBoundingClientRect();
         const left = outer.left + ancestor.clientLeft, top = outer.top + ancestor.clientTop;
-        if (box.left < left - 1 || box.top < top - 1 || box.right > left + ancestor.clientWidth + 1 || box.bottom > top + ancestor.clientHeight + 1) return ancestor;
+        const sideways = style.overflowX !== "visible", upright = style.overflowY !== "visible";
+        if (sideways && (box.left < left - 1 || box.right > left + ancestor.clientWidth + 1)) return ancestor;
+        if (upright && (box.top < top - 1 || box.bottom > top + ancestor.clientHeight + 1)) return ancestor;
       }
       return null;
     };

@@ -123,7 +123,7 @@ The state of the **Layout** in which every **Region** is hidden on every **Wall 
 _Avoid_: Full screen, focus mode, presentation mode
 
 **Navigation bar**
-The one bar, at the top or the bottom of a main screen of the **Wall display**, that leads to the calendar and the other turned-on parts of OpenSkyframe. It holds no way into administration.
+The one bar, at the top or the bottom of a main screen of the **Wall display**, that leads to the calendar and the other turned-on parts of OpenSkyframe. It ends by saying whether the display may edit: "Wall editing permitted" while the **Wall editing permission** is granted on a public, writable calendar, and "Read-only" otherwise. It holds no way into administration.
 _Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
 
 **Region**

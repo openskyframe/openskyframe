@@ -32,9 +32,9 @@ Only show enabled modules in normal navigation. Keep administrative settings acc
 | | Optional TOP widget region                                            | |
 | +----------------------------------------------------------------------+ |
 | +----------+ +-------------------------------------------+ +-----------+ |
-| | LEFT     | | Month/year   Today   < >   View   + Event  | | RIGHT     | |
-| | widgets  | | Family member filters                     | | widgets   | |
-| | optional | |                                           | | optional  | |
+| | LEFT     | | Month/year                                | | RIGHT     | |
+| | widgets  | | View   < Today >   + Event                | | widgets   | |
+| | optional | | Family member filters                     | | optional  | |
 | |          | |       PRIMARY CALENDAR                    | |           | |
 | |          | |       MONTH GRID                          | |           | |
 | |          | |                                           | |           | |
@@ -63,7 +63,7 @@ The diagram is conceptual, not to scale. Regions can be independently enabled. T
 
 Monthly layout displays seven weekday columns and the correct number of visible weeks (four to six as appropriate; a fixed six-week layout is a prototype option). Clearly distinguish current date, selected date, out-of-month dates and weekends without color alone. Week start, locale, time format and timezone need configuration. Preserve correct all-day/multi-day rendering and visually differentiate time-specific events.
 
-Authorized full-detail event cards show title, time where applicable, member association and a recognizable status when sync is pending or failed. Busy-only cards show availability and time. Hidden events are omitted from the display and its data. A private or confidential Google event is at most busy-only on the wall, including on a full-detail calendar. For overcrowded days, show a readable subset and a labelled overflow control (e.g. +3 more). Tapping the overflow opens a day agenda. Week/day views provide clear all-day and timed regions. Agenda presents a chronological list. Keep Today, next/previous and view selector in predictable locations.
+Authorized full-detail event cards show title, time where applicable, member association and a recognizable status when sync is pending or failed. Busy-only cards show availability and time. Hidden events are omitted from the display and its data. A private or confidential Google event is at most busy-only on the wall, including on a full-detail calendar. For overcrowded days, show a readable subset and a labelled overflow control (e.g. +3 more). Tapping the overflow opens a day agenda. Week/day views provide clear all-day and timed regions. Agenda presents a chronological list. Keep Today, next/previous and view selector in predictable locations. A calendar view's toolbar is two rows of one fixed height in every view, month and font, whether the display may edit or not, so that the calendar below it never moves: the view's heading on the top row, kept to one line, and the controls on the row below it (the view selector, Previous, Today and Next, and Add event, with room for later controls such as a meals toggle). At 1920 x 1080 the toolbar is 145 px tall at the default text size (`toolbarHeight` in `src/design-tokens.ts`), and a heading too long for its row, as at a larger text size, ends in an ellipsis and is still read whole as the heading and the page's title. Whether the display may edit ("Wall editing permitted" or "Read-only") holds for the whole display, so the navigation bar says it, as its last item, rather than the toolbar.
 
 Proposed editing flow: tap a day or **Add event**, open an editor, choose time/date, members, details, and recurrence, then show local save confirmation and separate sync status. The native calendar is the default destination. The person creating an event can choose another permitted calendar. The destination stays fixed after creation. Show read-only state before editing. Confirm deletion with the calendar and scope. Offer **This occurrence** and **Entire series** with administrator authorization for a series edit or deletion. Preserve work in progress and show when an edit needs review. Protected administration shows conflicting versions and resolution controls. In disconnected mode, show the authorized snapshot, last refresh time and read-only indicator until expiry. Drag-to-reschedule remains deferred pending touch and keyboard testing. See [wall editing](../adr/0002-wall-calendar-editing-permissions.md), [edit review](../adr/0004-administrator-review-for-google-calendar-edits.md), and [snapshot expiry](../adr/0003-disconnected-calendar-snapshot-expiration.md).
 
@@ -114,7 +114,7 @@ Type sizes are given in rem and stated here as drawn. The stylesheet sets the ro
 | Type token | rem | Drawn | Used for |
 | --- | --- | --- | --- |
 | type.secondary | 0.9375 rem | 16.875 px | An event's time, its Details disclosure, help text, the weekdays of a series |
-| type.label | 1 rem | 18 px | Field labels, legends, weekday headings, the brand mark, the toolbar's access and connection lines, receipts, an event's calendar and details text |
+| type.label | 1 rem | 18 px | Field labels, legends, weekday headings, the brand mark, the navigation bar's wall editing state, the "Connection lost" header's connection lines, receipts, an event's calendar and details text |
 | type.event | 1.0625 rem | 19.125 px | An event's entry in the month |
 | type.body | 1.125 rem | 20.25 px | Fields, checkboxes, buttons and links drawn as controls, a recovery key |
 | type.heading | 1.5 rem | 27 px | A section heading on a sheet, an event's time on its details page |

@@ -25,7 +25,7 @@ function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, 
     calendarOf: () => calendar?.(now) ?? { canEdit: false, events: [] },
   });
   const page = calendarViewPage({ kind: "month", date: "2027-06-01" }, monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, now, undefined, {
-    layout, regions: rendered, navigation: navigationBar([], calendarDestination.name, layout.navigation),
+    layout, regions: rendered, navigation: navigationBar([], calendarDestination.name, layout.navigation, undefined, { canEdit: false }),
   });
   return { page, region: rendered[region] ?? "" };
 }

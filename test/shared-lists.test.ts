@@ -421,7 +421,19 @@ test("the month view links to Lists, with the month it shows when its address na
   assert.match(bar(await (await home.send("/wall/calendar", home.wall)).text()),
     /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists">Lists<\/a><form [^>]*action="\/wall\/calendar-only"/);
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
-    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a>');
+    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><p class="access">Read-only</p>');
+  }
+});
+
+test("the lists pages' navigation bar ends by saying whether the display may edit, as the calendar's does", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const state = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>[\s\S]*<p class="access">([^<]*)<\/p><\/nav>/)?.[1];
+
+  for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) assert.equal(state(page), "Read-only");
+  assert.equal((await home.post("/admin/calendar", { visibility: "public", wallEditing: "on" }, home.admin)).status, 303);
+  for (const page of [await home.index(), await (await home.send(address, home.wall)).text(), await (await home.send("/wall/calendar", home.wall)).text()]) {
+    assert.equal(state(page), "Wall editing permitted");
   }
 });
 
@@ -433,7 +445,7 @@ test("while a wall PIN is set, the lists pages offer Edit layout in their naviga
 
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
     assert.equal(bar(page),
-      '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/layout">Edit layout</a>');
+      '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/layout">Edit layout</a><p class="access">Read-only</p>');
   }
 });
 

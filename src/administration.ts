@@ -1364,10 +1364,11 @@ export function openAdministration({
     const carried = carriedCalendarView(url.search);
     const view = store.readWallLists(display, listId);
     if (!view) return sentByScript ? changeReply({ outcome: "not-permitted" }) : form || replying ? displayAccessRequired() : redirect(wallPairingPath);
-    // The lists' main screen offers "Edit layout" while a wall PIN is set, as every main screen does. The
-    // calendar-only switch stays on the calendar page alone.
+    // The lists' main screen offers "Edit layout" while a wall PIN is set, as every main screen does, and says
+    // whether the display may edit the calendar, as every main screen's bar does. The calendar-only switch stays on
+    // the calendar page alone.
     const navigation = navigationBar(navigationDestinations, listsDestination.name, view.layout.navigation, undefined, {
-      editLayout: store.wallPin.read() !== undefined, view: carried,
+      editLayout: store.wallPin.read() !== undefined, view: carried, canEdit: store.nativeCalendar.wallCanEdit(),
     });
     const { lists, list } = view;
     if (replying) {
@@ -1655,7 +1656,7 @@ export function openAdministration({
       layout, regions, offersEditLayout, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
         calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
       // The other destinations carry the view this page's address names, as its widgets do: the wall returns to it.
-      }, { editLayout: offersEditLayout, view: addressed }),
+      }, { editLayout: offersEditLayout, view: addressed, canEdit: calendar.canEdit }),
     }));
   }
 

@@ -134,6 +134,27 @@ test("a household that has stored no layout gets the calendar page with one navi
   assert.notEqual(bar.name, calendarNavigation);
 });
 
+test("the navigation bar says whether wall editing is permitted, as text after its controls, in every calendar view, and the calendar's toolbar says neither", async (t) => {
+  const home = await household(t);
+  const views = ["/wall/calendar?month=2027-06", "/wall/calendar?view=week&date=2027-06-09", "/wall/calendar?view=day&date=2027-06-09", "/wall/calendar?view=agenda&date=2027-06-09"];
+  const states = [["Read-only", {}], ["Wall editing permitted", { visibility: "public", wallEditing: "on" }]] as const;
+
+  for (const [state, settings] of states) {
+    if (Object.keys(settings).length) await home.post("/admin/calendar", settings, home.admin);
+    for (const path of views) {
+      const page = await home.calendar(path);
+      const bar = navigationBarOf(page);
+      // The state is the bar's last text, after its links and the calendar-only switch, and is no live region: it
+      // does not change while the page is shown, since a change to it changes the page's revision and the page is
+      // loaded again.
+      assert.match(bar.markup, new RegExp(`</form><p class="access">${state}</p></nav>$`), `${path}: ${bar.markup}`);
+      const toolbar = page.match(/<header data-toolbar>[\s\S]*?<\/header>/)?.[0] ?? "";
+      assert.ok(toolbar, `${path}: expected the calendar's toolbar`);
+      assert.doesNotMatch(toolbar, /Read-only|Wall editing permitted|class="access"/, path);
+    }
+  }
+});
+
 test("the first focusable element of the calendar page is a skip link whose target is the centre", async (t) => {
   const home = await household(t);
 
