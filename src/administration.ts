@@ -15,8 +15,8 @@ import {
 import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
-  occurrenceFields, readEventFields, readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, staleDeletionMessage,
-  validateEvent, wallEventDeletionPage, wallEventDetailsPage,
+  occurrenceFields, readEventFields, readRepeatingEventFields, removedProfileRefusal, savedEventFields, seriesDeletionPage, seriesReviewPage,
+  staleDeletionMessage, validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
 import {
@@ -51,8 +51,10 @@ import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
 import { restoredPaths, restoredSection } from "./restore-view.ts";
-import { firstUnusedPaletteKey, profilesPaths } from "./household-profiles.ts";
-import { missingProfilePage, profileEditPage, profileRefusalMessage, profilesPage, type ProfileDraft } from "./profiles-view.ts";
+import { firstUnusedPaletteKey, isProfileMove, profilesPaths, type ProfileDeletionCheck } from "./household-profiles.ts";
+import {
+  missingProfilePage, profileDeletionPage, profileEditPage, profileRefusalMessage, profilesPage, type ProfileDraft,
+} from "./profiles-view.ts";
 import { systemClock } from "./system-clock.ts";
 
 const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
@@ -273,12 +275,17 @@ interface AdministrationOptions {
   log?: OperationalLog;
   /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
   diagnosticsSections?: readonly DiagnosticsSectionSource[];
+  /**
+   * The checks asked before a household profile is deleted, each of which may refuse with a reason the administrator
+   * is shown. A test brings its own to stand in for a component that refuses, such as chores.
+   */
+  profileDeletionChecks?: readonly ProfileDeletionCheck[];
 }
 
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [],
+  log = noOperationalLog, diagnosticsSections = [], profileDeletionChecks,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -291,7 +298,7 @@ export function openAdministration({
   }
   let store: ReturnType<typeof openHouseholdStore>;
   try {
-    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now });
+    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now, profileDeletionChecks });
   } catch (error) {
     releaseDataDirectory();
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
@@ -1127,6 +1134,11 @@ export function openAdministration({
       return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status, authorized.headers);
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
+    // A profile the edit assigns was deleted while the password was checked: the form is refused as one posted with
+    // that profile is, with the profiles there are now.
+    if (result.status === "removed profile") {
+      return wallHtml(editSeriesPage(fields, { ...current, profiles: result.profiles }, removedProfileRefusal(result.profiles)), 400);
+    }
     return refusedChange(result, current, staleRevision, false) ?? receipt();
   };
 
@@ -1318,16 +1330,26 @@ export function openAdministration({
   }
 
   /**
-   * The profiles page, the edit form of one profile, and the posts that add a profile and change one. Every request
-   * needs the administrator session and is refused without one as calendar settings are.
+   * The profiles page, the edit form of one profile, the deletion confirmation, and the posts that add, change, move
+   * and delete a profile. Every request needs the administrator session and is refused without one as calendar
+   * settings are. A request about a profile the household does not have is answered as missing.
    */
   async function manageProfiles(request: Request, url: URL) {
     const household = store.household();
     if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
-    if (request.method === "GET" && url.pathname === profilesPaths.page) return showProfiles();
+    const missing = () => html(missingProfilePage(), 404);
     if (request.method === "GET") {
-      const profile = store.profiles.find(url.searchParams.get("profile") ?? "");
-      return profile ? html(profileEditPage(profile)) : html(missingProfilePage(), 404);
+      if (url.pathname === profilesPaths.page) return showProfiles();
+      const id = url.searchParams.get("profile") ?? "";
+      if (url.pathname === profilesPaths.edit) {
+        const profile = store.profiles.find(id);
+        return profile ? html(profileEditPage(profile)) : missing();
+      }
+      if (url.pathname === profilesPaths.delete) {
+        const deletion = store.readProfileDeletion(id);
+        return deletion ? html(profileDeletionPage(deletion)) : missing();
+      }
+      return html(adminPage("Page unavailable", ""), 404);
     }
     const form = new URLSearchParams(await request.text());
     const draft = { name: form.get("name") ?? "", colour: form.get("colour") ?? "" };
@@ -1339,12 +1361,35 @@ export function openAdministration({
       return redirect(profilesPaths.page);
     }
     const id = form.get("profile") ?? "";
+    if (url.pathname === profilesPaths.move) {
+      const direction = form.get("direction");
+      if (!isProfileMove(direction)) return html(adminPage("Invalid move", "<p>Move a profile earlier or later.</p>"), 400);
+      if (!store.profiles.find(id)) return missing();
+      const paused = refusedWhilePaused({ page: (error) => profilesPage(store.profiles.list(), { offered: firstUnusedPaletteKey(store.profiles.list()), error }) });
+      if (paused) return paused;
+      return store.profiles.move(id, direction).status === "missing" ? missing() : redirect(profilesPaths.page);
+    }
+    if (url.pathname === profilesPaths.delete) {
+      const shown = store.readProfileDeletion(id);
+      if (!shown) return missing();
+      const paused = refusedWhilePaused({ page: (error) => profileDeletionPage(shown, { error }) });
+      if (paused) return paused;
+      // The checks are asked again in the transaction that deletes: a reason that arose since the confirmation was
+      // shown refuses the deletion too.
+      const deleted = store.profiles.delete(id);
+      if (deleted.status === "missing") return missing();
+      if (deleted.status === "refused") {
+        const refused = store.readProfileDeletion(id) ?? shown;
+        return html(profileDeletionPage({ ...refused, refusals: deleted.refusals }, { error: `${deleted.profile.name} was not deleted.` }), 409);
+      }
+      return redirect(profilesPaths.page);
+    }
     const profile = store.profiles.find(id);
-    if (!profile) return html(missingProfilePage(), 404);
+    if (!profile) return missing();
     const paused = refusedWhilePaused({ page: (error) => profileEditPage(profile, { draft, error }) });
     if (paused) return paused;
     const changed = store.profiles.change(id, draft.name, draft.colour);
-    if (changed.status === "missing") return html(missingProfilePage(), 404);
+    if (changed.status === "missing") return missing();
     if (changed.status === "refused") return html(profileEditPage(profile, { draft, error: profileRefusalMessage(changed.refusal) }), 400);
     return redirect(profilesPaths.page);
   }

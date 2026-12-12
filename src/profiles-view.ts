@@ -55,16 +55,32 @@ function checkedIn(draft: ProfileDraft | undefined, fallback: PaletteKey): Palet
 }
 
 /**
- * The profiles page: every profile in the household's order, each shown as its label with its colour's name and an
- * Edit control named after it, and the add form, with the draft given when it was refused. With the most profiles a
- * household has, the page says so in place of the add form.
+ * One profile on the profiles page: its label, its colour's name, and its controls, each named after it. The first
+ * profile has no Move earlier and the last no Move later. Both moves are one form, posted as a browser posts it.
+ */
+function profileItem(profile: HouseholdProfile, index: number, count: number) {
+  const name = escapeHtml(profile.name);
+  const about = `profile=${encodeURIComponent(profile.id)}`;
+  const moves = [
+    index > 0 ? `<button type="submit" name="direction" value="earlier" aria-label="Move ${name} earlier">Move earlier</button>` : "",
+    index < count - 1 ? `<button type="submit" name="direction" value="later" aria-label="Move ${name} later">Move later</button>` : "",
+  ].join("");
+  return `
+      <li>${profileLabel(profile)} <span class="profile-colour">${profilePalette[profile.colour].name}</span>
+        <span class="profile-actions"><a href="${profilesPaths.edit}?${about}" aria-label="Edit ${name}">Edit</a>${moves ? `<form method="post" action="${profilesPaths.move}"><input type="hidden" name="profile" value="${escapeHtml(profile.id)}">${moves}</form>` : ""}<a class="delete-profile" href="${profilesPaths.delete}?${about}" aria-label="Delete ${name}">Delete</a></span></li>`;
+}
+
+/**
+ * The profiles page: every profile in the household's order, each shown as its label with its colour's name and its
+ * Edit, Move earlier, Move later and Delete controls, and the add form, with the draft given when it was refused.
+ * With the most profiles a household has, the page says so in place of the add form.
  */
 export function profilesPage(
   profiles: readonly HouseholdProfile[],
   { offered, draft, error }: { offered: PaletteKey; draft?: ProfileDraft; error?: string },
 ) {
-  const list = profiles.length ? `<ul class="profiles">${profiles.map((profile) => `
-      <li>${profileLabel(profile)} <span class="profile-colour">${profilePalette[profile.colour].name}</span> <a href="${profilesPaths.edit}?profile=${encodeURIComponent(profile.id)}" aria-label="Edit ${escapeHtml(profile.name)}">Edit</a></li>`).join("")}
+  const list = profiles.length
+    ? `<ul class="profiles">${profiles.map((profile, index) => profileItem(profile, index, profiles.length)).join("")}
     </ul>` : "<p>The household has no profiles yet.</p>";
   const full = profiles.length >= largestProfileCount;
   return adminPage("Household profiles", `
@@ -95,4 +111,40 @@ export function missingProfilePage() {
   return adminPage("Profile not found", `
     <p>That profile is no longer in the household.</p>
     <p class="actions"><a href="${profilesPaths.page}">Return to household profiles</a></p>`);
+}
+
+/** A count of things a profile is assigned to, in words: "1 series", "2 single events". */
+function counted(count: number, one: string, many: string) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** What the deletion confirmation shows of a profile: what it is assigned to, and why it may not be deleted now. */
+export interface ProfileDeletion {
+  profile: HouseholdProfile;
+  assigned: { events: number; series: number; occurrences: number };
+  refusals: readonly string[];
+}
+
+/**
+ * The confirmation that names the profile to delete and says how many single events, series and changed occurrences
+ * it is assigned to. When a check refuses the deletion, each reason is shown and nothing confirms it.
+ */
+export function profileDeletionPage({ profile, assigned, refusals }: ProfileDeletion, { error }: { error?: string } = {}) {
+  const name = escapeHtml(profile.name);
+  const counts = `${counted(assigned.events, "single event", "single events")}, ${counted(assigned.series, "series", "series")} and `
+    + counted(assigned.occurrences, "changed occurrence", "changed occurrences");
+  return adminPage(`Delete ${name}`, `
+    ${errorMessage(error)}
+    <p>${profileLabel(profile)}</p>
+    <p>${name} is assigned to ${counts}.</p>
+    ${refusals.length ? `
+    <p id="profile-deletion-refusals">${name} cannot be deleted now:</p>
+    <ul class="refusals" aria-labelledby="profile-deletion-refusals">${refusals.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>
+    <p class="actions"><a href="${profilesPaths.page}">Return to household profiles</a></p>` : `
+    <p>Deleting ${name} removes it from them and from every wall display's profile filter. The events, series and changed occurrences stay.</p>
+    <form method="post" action="${profilesPaths.delete}">
+      <input type="hidden" name="profile" value="${escapeHtml(profile.id)}">
+      <button class="delete-profile" type="submit">Delete ${name}</button>
+      <a class="cancel" href="${profilesPaths.page}">Cancel</a>
+    </form>`}`);
 }

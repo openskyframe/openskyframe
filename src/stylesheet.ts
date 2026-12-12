@@ -190,9 +190,9 @@ button, .cancel, .event-actions a, section > a, .actions a { display: inline-fle
 button { background: var(--color-accent); color: var(--color-surface-calendar); }
 button:hover { background: var(--accent-hover); }
 button:active { background: var(--accent-pressed); }
-button.delete-event { background: var(--color-error); }
-button.delete-event:hover { background: var(--error-hover); }
-button.delete-event:active { background: var(--error-pressed); }
+button.delete-event, button.delete-profile { background: var(--color-error); }
+button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
+button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
 button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button {
   border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
 button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover { background: var(--fill-accent); }
@@ -252,11 +252,17 @@ fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .profiles li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); }
-.profiles li > a { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
-  padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
-  background: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
-.profiles li > a:hover { background: var(--fill-accent); }
-.profiles li > a:active { background: var(--fill-accent-pressed); }
+/* A profile's controls sit at the end of its line, outlined, with Delete in the error colour. */
+.profile-actions, .profile-actions form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.profile-actions { margin-left: auto; }
+.profile-actions a, .profile-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  margin: 0; padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); color: var(--color-accent); font-size: var(--type-body); font-weight: 600; text-decoration: none; }
+.profile-actions a:hover, .profile-actions button:hover { background: var(--fill-accent); }
+.profile-actions a:active, .profile-actions button:active { background: var(--fill-accent-pressed); }
+.profile-actions a.delete-profile { color: var(--color-error); }
+.profile-actions a.delete-profile:hover, .profile-actions a.delete-profile:active { background: var(--fill-error); }
+.refusals { margin: 0 0 var(--space-24); padding-left: var(--space-24); }
 fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }

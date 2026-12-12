@@ -29,7 +29,12 @@ function assertTouchSized(...boxes: Awaited<ReturnType<typeof target>>[]) {
 }
 
 // A control smaller than the minimum, with the reason it may be. Each entry must still be needed.
-const smallerForAReason: { screen: string; control: string; reason: string }[] = [];
+const smallerForAReason: { screen: string; control: string; reason: string }[] = [
+  {
+    screen: "profiles page", control: 'input ""',
+    reason: "Each colour's radio button of the add form is drawn at 24 px inside its label, which is at least 48 px high and as wide as its column, and pressing anywhere on the label chooses the colour.",
+  },
+];
 const reasonsUsed = new Set<(typeof smallerForAReason)[number]>();
 
 // Every link, button, summary and form control showing on the page, measured where the layout put it.
@@ -89,7 +94,9 @@ async function assertReadableAndStill(page: Page, screen: string, sizes: Record<
 }
 
 test("opening, expanding, editing and deleting an event are separate touch targets, and every control on each kind of wall page is touch sized", { timeout: 120_000 }, async (t) => {
-  const { admin, wall: paired, origin, display } = await pairedEditingWall(t);
+  // A stand-in for a component that refuses to delete Teen, so that a refused deletion confirmation is measured too.
+  const refusesTeen = ({ name }: { name: string }) => name === "Teen" ? "Teen has a chore that is not archived." : undefined;
+  const { admin, wall: paired, origin, display } = await pairedEditingWall(t, { profileDeletionChecks: [refusesTeen] });
   // Two household profiles, so that the add form and the edit form offer them and the month view shows their labels.
   await admin.goto(origin + "/admin/profiles");
   for (const name of ["Parent", "Teen"]) {
@@ -97,6 +104,33 @@ test("opening, expanding, editing and deleting an event are separate touch targe
     await admin.getByRole("button", { name: "Add profile" }).click();
     await admin.getByRole("link", { name: `Edit ${name}` }).waitFor();
   }
+  // The profiles page with each profile's Edit, Move and Delete controls. A profile is moved by keyboard, with no
+  // drag: Teen earlier with Enter, and back later with Space.
+  await admin.setViewportSize({ width: 1920, height: 1080 });
+  const profileOrder = () => admin.locator(".profiles .profile-label").allInnerTexts();
+  await assertEveryControlIsTouchSized(admin, "profiles page");
+  await assertKeyboardFocusIsVisible(admin.getByRole("button", { name: "Move Teen earlier" }));
+  await admin.keyboard.press("Enter");
+  await admin.getByRole("button", { name: "Move Parent earlier" }).waitFor();
+  assert.deepEqual(await profileOrder(), ["Teen", "Parent"]);
+  await assertEveryControlIsTouchSized(admin, "profiles page");
+  await admin.getByRole("button", { name: "Move Teen later" }).focus();
+  await admin.keyboard.press("Space");
+  await admin.getByRole("button", { name: "Move Teen earlier" }).waitFor();
+  assert.deepEqual(await profileOrder(), ["Parent", "Teen"]);
+  // A deletion confirmation, and one a check refuses, each left by its way back.
+  await admin.getByRole("link", { name: "Delete Parent" }).click();
+  await admin.getByRole("heading", { name: "Delete Parent" }).waitFor();
+  await assertEveryControlIsTouchSized(admin, "profile deletion confirmation");
+  await assertKeyboardFocusIsVisible(admin.getByRole("button", { name: "Delete Parent" }));
+  await admin.getByRole("link", { name: "Cancel" }).click();
+  await admin.getByRole("link", { name: "Delete Teen" }).click();
+  await admin.getByRole("heading", { name: "Delete Teen" }).waitFor();
+  await admin.getByText("Teen has a chore that is not archived.").waitFor();
+  assert.equal(await admin.getByRole("button", { name: "Delete Teen" }).count(), 0);
+  await assertEveryControlIsTouchSized(admin, "profile deletion confirmation refused by a check");
+  await admin.getByRole("link", { name: "Return to household profiles" }).click();
+  await admin.getByRole("link", { name: "Edit Teen" }).waitFor();
   const june = origin + "/wall/calendar?month=2027-06";
   // The paired page is a live month view, so June opens in a new page (see replaceWithNewPage).
   const wall = await replaceWithNewPage(paired);
