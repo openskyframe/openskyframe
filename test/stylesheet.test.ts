@@ -260,3 +260,14 @@ test("the frosted surface is a shared style built from the declared material", (
   assert.deepEqual(Object.fromEntries(frosted[0].declarations.filter(([name]) => /^(?:background|backdrop-filter)$/.test(name))),
     { background: "var(--frosted)", "backdrop-filter": "var(--frosted-backdrop)" });
 });
+
+test("every surface that lays a translucent material is edged by the theme's edge token, so that in the dark theme its edge stands out from the page", () => {
+  const surfaces = styleRules(stylesheet).filter(({ declarations }) =>
+    declarations.some(([name, value]) => /^background/.test(name) && /var\(--(?:glass|frosted)\)/.test(value)));
+  assert.ok(surfaces.some(({ selector }) => selector === ".frosted"));
+  for (const { selector, declarations } of surfaces) {
+    const border = declarations.find(([name]) => name === "border");
+    assert.ok(border, `${selector} lays a material without an edge`);
+    assert.match(border[1], /var\(--glass-edge\)/, `${selector} is edged by ${border[1]}`);
+  }
+});

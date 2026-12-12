@@ -131,18 +131,20 @@ export function materialExtremes(name: Material, theme: Theme) {
 }
 
 /**
- * What lies outside a surface in each theme. A shadow is a colour at two layered opacities for a low and a raised
- * surface; in the dark theme it is black, since the primary text colour that shades the light theme is the lightest
- * colour there. The edge of a glass surface is a fine line in a role that sets it apart from the page behind it.
+ * How a surface stands off the page in each theme: its shadows and the edge of a translucent surface. A shadow is a
+ * colour at two layered opacities for a low and a raised surface. In the dark theme it is black, the one colour here
+ * that is not a role, and deliberately so: a shadow is darkness, not a colour role, and the primary text colour that
+ * shades the light theme is the lightest colour of the dark one (DESIGN.md §6). The edge of a glass or frosted surface
+ * is a fine line in a role that sets it apart from the page behind it.
  */
-export const outlines = {
+export const depth = {
   light: { shadow: "color.text.primary", low: [0.08, 0.08], raised: [0.08, 0.14], glassEdge: "color.surface.calendar" },
   dark: { shadow: "black", low: [0.32, 0.32], raised: [0.32, 0.48], glassEdge: "color.border" },
 } as const satisfies Record<Theme, { shadow: ColourRole | "black"; low: readonly [number, number]; raised: readonly [number, number]; glassEdge: ColourRole }>;
 
 /** The opaque colour a theme's shadows are made of. */
 export function shadowColour(theme: Theme) {
-  const { shadow } = outlines[theme];
+  const { shadow } = depth[theme];
   return shadow === "black" ? "#000000" : themes[theme][shadow];
 }
 
@@ -165,6 +167,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the focus outline on a solid surface", colour: "color.accent", on: "color.surface.calendar", atLeast: graphic },
   { what: "the focus outline on the page", colour: "color.accent", on: "color.background", atLeast: graphic },
   { what: "the focus outline in a weekend column", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
+  { what: "the focus outline on the glass toolbar", colour: "color.accent", on: "glass", atLeast: graphic },
   { what: "a day number in a weekend column", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
   { what: "the label of a primary control, today's day number, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
   { what: "the label of a hovered primary control", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
@@ -200,6 +203,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the bar that marks an error message", colour: "color.error", on: "fill.error", atLeast: graphic },
   { what: "a receipt or a status message", colour: "color.success", on: "fill.success", atLeast: text },
   { what: "a connection message", colour: "color.warning", on: "fill.warning", atLeast: text },
+  { what: "the text of an unmatched entry on its warning fill", colour: "color.text.primary", on: "fill.warning", atLeast: text },
   { what: "a heading on glass", colour: "color.text.primary", on: "glass", atLeast: text },
   { what: "secondary text on glass", colour: "color.text.secondary", on: "glass", atLeast: text },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
@@ -233,7 +237,7 @@ function customProperty(name: string) {
 // The colours of one theme, as custom properties.
 function themeDeclarations(theme: Theme) {
   const roles = themes[theme];
-  const { low, raised, glassEdge } = outlines[theme];
+  const { low, raised, glassEdge } = depth[theme];
   const shadow = (opacity: number) => `rgb(${rgb(shadowColour(theme)).join(" ")} / ${opacity})`;
   return [
     ...Object.entries(roles).map(([name, value]) => `${customProperty(name)}: ${value};`),
