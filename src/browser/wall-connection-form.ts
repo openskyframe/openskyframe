@@ -13,7 +13,7 @@ import {
   scopeParameter, wallListsReplyUrl,
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
-import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
+import { carriedViewQuery, keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsState } from "./wall-connection-live-page.ts";
@@ -52,6 +52,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // On the index and a list's page: what the page shows around its form, and what its messages call what it changes.
   // Undefined on every other form.
   const page = view.subject.about === "stored" && view.subject.page ? { ...view.subject.page, name: view.subject.name } : undefined;
+  // On a form about anything else the server stores: the calendar view its address carries, the view the wall left.
+  const carried = view.subject.about === "stored" ? view.subject.returnView : undefined;
   // Whether a lost connection leaves for the disconnected calendar while no draft is open on it: the index, a list's
   // page, and the rename and item forms. Every other form stays, whatever it holds. A rename or item form the server
   // rendered with an error was refused a save of the draft it was rendered with, which is open on it whether or not it
@@ -144,7 +146,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     const lossesBefore = losses;
     const { requestFailed } = live.sendingRequest();
     try {
-      const reply = await network.request({ url: wallListsReplyUrl(page.list, true), timeout: serverAnswerTimeout });
+      const reply = await network.request({ url: wallListsReplyUrl(page.list, true, carried), timeout: serverAnswerTimeout });
       const fresh = reply.status >= 200 && reply.status <= 299 ? readListsReply(await reply.text()) : undefined;
       if (losses !== lossesBefore || live.isLeaving()) return;
       if (fresh?.content === undefined) {
@@ -161,8 +163,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
 
   const live = keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery(): Record<string, string> {
-      // A form about anything else the server stores asks only whether the server answers.
-      if (event === undefined || returnView === undefined) return {};
+      // A form about anything else the server stores asks only whether the server answers, about the view the wall left.
+      if (event === undefined || returnView === undefined) return carriedViewQuery(carried);
       if (event.event === undefined) return calendarViewParameters(returnView);
       // The form holds a newer revision once the household has reviewed a stale change. A form about one
       // occurrence of a series asks about that occurrence: the series' one revision changes with any of them.
@@ -216,7 +218,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         show(words.connectionLost, { showsDraft, showsCurrentEvent: false });
         return "stay";
       }
-      if (leavesWithoutDraft && !view.hasDraft()) return { goTo: disconnectedCalendarViewUrl() };
+      if (leavesWithoutDraft && !view.hasDraft()) return { goTo: disconnectedCalendarViewUrl(carried) };
       show(words.connectionLost, { showsDraft, showsCurrentEvent: true, subjectReplacedBy: unavailableWhileDisconnected });
       return "stay";
     },

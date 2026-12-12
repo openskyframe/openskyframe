@@ -136,7 +136,8 @@ test("the lists widget shows its list's name, its count of unchecked items, its 
 
   assert.equal(widget.state, "ready");
   assert.equal(widget.title, "Shared list: Groceries");
-  assert.equal(widget.titleLink, `/wall/lists/view?list=${groceries}`);
+  // It carries the month the calendar shows, as the navigation bar's link to Lists does.
+  assert.equal(widget.titleLink, `/wall/lists/view?list=${groceries}&amp;month=2027-06`);
   assert.equal(widget.count, "5 unchecked items");
   assert.deepEqual(widget.items, ["Milk", "Bread <wholemeal>", "Eggs"]);
   assert.equal(widget.more, "2 more");
@@ -321,4 +322,24 @@ test("the widget's check-off controls each have a name of their own when items s
   assert.equal((await home.press(await home.page(june), "Check off Milk, 2nd in Groceries")).status, 303);
   assert.deepEqual(listsWidgets(await home.page(june))[0].controls, ["Check off Milk in Groceries", "Check off Bread in Groceries"]);
   assert.match(await home.page(`/wall/lists/view?list=${groceries}`), /aria-label="Remove Milk, checked"/);
+});
+
+test("on a week view the widget's link to its list carries the week, and checking an item from the widget returns to that week (owner's ruling on the spec #81 flow-down)", async (t) => {
+  const home = await listsHousehold(t, { [groceries]: { name: "Groceries", items: ["Milk", "Bread"] } });
+  await home.place(groceries);
+  const week = "/wall/calendar?view=week&date=2027-06-10";
+
+  const [widget] = listsWidgets(await home.page(week));
+  assert.equal(unescaped(widget.titleLink ?? ""), `/wall/lists/view?list=${groceries}&view=week&date=2027-06-10`);
+  const listPage = await home.page(unescaped(widget.titleLink ?? ""));
+  assert.match(listPage, /<a href="\/wall\/calendar\?view=week&amp;date=2027-06-10">Calendar<\/a>/);
+
+  const checked = await home.press(await home.page(week), "Check off Bread in Groceries");
+  assert.equal(checked.status, 303);
+  assert.equal(checked.headers.get("location"), week);
+  // A return address with a view the calendar cannot show stays on the calendar, on this server.
+  const elsewhere = await home.post("/wall/lists/items/check", {
+    list: groceries, item: "00000000-0000-4000-8000-000000000001", returnTo: "//example.invalid/wall/calendar?view=week&date=2027-06-10",
+  }, home.wall);
+  assert.equal(elsewhere.headers.get("location"), "/wall/calendar");
 });

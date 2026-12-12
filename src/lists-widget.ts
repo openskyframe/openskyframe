@@ -3,7 +3,7 @@
 // returns to the calendar address the widget is on, then how many more there are. Its one option is which list it
 // shows, which also tells its widgets apart. It keeps no content while disconnected: the frame shows its title and
 // "Unavailable while disconnected", with nothing of the list.
-import { wallLayoutEditorPath, wallListItemCheckPath, wallListUrl } from "./browser/wall-addresses.ts";
+import { carriedCalendarView, wallLayoutEditorPath, wallListItemCheckPath, wallListUrl } from "./browser/wall-addresses.ts";
 import { listFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { itemNames, uncheckedCount } from "./lists-view.ts";
 import { escapeHtml } from "./page-shell.ts";
@@ -74,7 +74,9 @@ export function listsWidget(source: ListsWidgetSource, examples: readonly Widget
       const names = itemNames(list);
       const shown = list.unchecked.slice(0, count);
       const more = list.unchecked.length - shown.length;
-      const heading = { href: wallListUrl(list.id), name: `${listsWidgetTitle}: ${list.name}, open the list` };
+      // The list's page carries the calendar view the widget is on, as the navigation bar's link to Lists does.
+      const shownView = carriedCalendarView(returnTo.slice(Math.max(0, returnTo.indexOf("?"))));
+      const heading = { href: wallListUrl(list.id, shownView), name: `${listsWidgetTitle}: ${list.name}, open the list` };
       const counted = `<p class="widget-list-count">${uncheckedCount(list.unchecked.length)}</p>`;
       if (shown.length === 0) {
         const words = list.checked.length === 0 ? noItemsWords : everyItemCheckedWords;

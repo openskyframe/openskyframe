@@ -2,7 +2,7 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
-import { calendarViewInQuery, calendarViewMarked, calendarViewNamed, wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import { calendarViewInQuery, calendarViewMarked, calendarViewNamed, carriedCalendarView, wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { focusOutlineRoom, hookDataKey, hookSelector, listFormFields, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
 import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
@@ -217,6 +217,8 @@ function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
   return formView(browser, form, "Saving", {
     about: "stored",
     name: form.dataset[hookDataKey(wallHooks.storedForm)] ?? "",
+    // The calendar view the page's address carries, which its form's address carries too.
+    returnView: carriedCalendarView(browser.location.search),
     // The index and a list's page carry the revision of what the page shows; the rename and item forms, which are
     // rendered holding what they change, stay on a lost connection only with a draft open.
     ...(pageRevision === undefined
@@ -471,7 +473,7 @@ function browserPage(browser: BrowserWindow): WallPage {
   else if (storedForm) view = storedFormView(browser, storedForm as FormElement);
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
-  else if (listsConfirmation) view = { kind: "lists confirmation" };
+  else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
   // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.

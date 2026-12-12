@@ -50,38 +50,63 @@ export const contentParameter = "content";
 export const listParameter = "list";
 export const itemParameter = "item";
 
-/** The page of one shared list. */
-export function wallListUrl(id: string) {
-  return wallListPath + "?" + new URLSearchParams({ [listParameter]: id });
+/**
+ * The calendar view a lists page's address carries: the view the wall last showed, named as the calendar's own
+ * address names it, by `month` or by `view` and `date`. The lists pages lead back to it, ask for its snapshot and drop
+ * to its disconnected page. Like a return address (`wallCalendarReturnAddress`), it can only ever name the wall
+ * calendar on this server: a carried view is read as a view a wall display can show, or as none, and every address
+ * built from it is the calendar's own path with its parameters.
+ */
+export function carriedCalendarView(query: string): CalendarViewAddress | undefined {
+  return calendarViewInQuery(query);
 }
 
-/** The lists reply about one list's page, or about the index when no list is named, with or without what it shows. */
-export function wallListsReplyUrl(id: string | undefined, withContent = false) {
+/** An address of the lists pages that carries the calendar view given, or the address as it is when none is carried. */
+export function carryingCalendarView(address: string, view: CalendarViewAddress | undefined) {
+  if (view === undefined) return address;
+  return address + (address.includes("?") ? "&" : "?") + calendarViewQuery(view);
+}
+
+/** The calendar a lists page leads back to: the view it carries, or the calendar's own address when it carries none. */
+export function carriedCalendarUrl(view: CalendarViewAddress | undefined) {
+  return view === undefined ? wallCalendarPath : calendarViewUrl(view);
+}
+
+/** The page of one shared list. */
+export function wallListUrl(id: string, view?: CalendarViewAddress) {
+  return carryingCalendarView(wallListPath + "?" + new URLSearchParams({ [listParameter]: id }), view);
+}
+
+/**
+ * The lists reply about one list's page, or about the index when no list is named, with or without what it shows.
+ * What it shows leads on with the calendar view given.
+ */
+export function wallListsReplyUrl(id: string | undefined, withContent = false, view?: CalendarViewAddress) {
   const query = new URLSearchParams({
     ...(id === undefined ? {} : { [listParameter]: id }),
     ...(withContent ? { [contentParameter]: "1" } : {}),
   });
-  return String(query) === "" ? wallListsReplyPath : wallListsReplyPath + "?" + query;
+  return carryingCalendarView(String(query) === "" ? wallListsReplyPath : wallListsReplyPath + "?" + query, withContent ? view : undefined);
 }
 
 /** The form that renames a shared list. */
-export function wallListRenameUrl(id: string) {
-  return wallListRenamePath + "?" + new URLSearchParams({ [listParameter]: id });
+export function wallListRenameUrl(id: string, view?: CalendarViewAddress) {
+  return carryingCalendarView(wallListRenamePath + "?" + new URLSearchParams({ [listParameter]: id }), view);
 }
 
 /** The confirmation that removes every checked item of a shared list. */
-export function wallListRemoveCheckedUrl(id: string) {
-  return wallListRemoveCheckedPath + "?" + new URLSearchParams({ [listParameter]: id });
+export function wallListRemoveCheckedUrl(id: string, view?: CalendarViewAddress) {
+  return carryingCalendarView(wallListRemoveCheckedPath + "?" + new URLSearchParams({ [listParameter]: id }), view);
 }
 
 /** The confirmation that deletes an entire shared list. */
-export function wallListDeleteUrl(id: string) {
-  return wallListDeletePath + "?" + new URLSearchParams({ [listParameter]: id });
+export function wallListDeleteUrl(id: string, view?: CalendarViewAddress) {
+  return carryingCalendarView(wallListDeletePath + "?" + new URLSearchParams({ [listParameter]: id }), view);
 }
 
 /** The form that edits the text of an item of a shared list. */
-export function wallListItemEditUrl(listId: string, itemId: string) {
-  return wallListItemEditPath + "?" + new URLSearchParams({ [listParameter]: listId, [itemParameter]: itemId });
+export function wallListItemEditUrl(listId: string, itemId: string, view?: CalendarViewAddress) {
+  return carryingCalendarView(wallListItemEditPath + "?" + new URLSearchParams({ [listParameter]: listId, [itemParameter]: itemId }), view);
 }
 /** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
 export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";

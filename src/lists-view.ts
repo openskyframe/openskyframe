@@ -11,7 +11,7 @@ import {
   wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
   wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl, wallListDeletePath,
   wallListDeleteUrl,
-  wallListsPath, wallListUrl, wallScriptPath,
+  wallListsPath, wallListUrl, wallScriptPath, carryingCalendarView, type CalendarViewAddress,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, wallHooks } from "./browser/wall-markup.ts";
 import type { ListsContent } from "./browser/lists-reply.ts";
@@ -70,9 +70,9 @@ type Navigation = WallFrame["navigation"];
  * line with what the server said when it refused the draft, and the status line with what the connection allows. On
  * a list's page the status line holds the link back to Lists, hidden, which it offers once the list is gone.
  */
-function draftLines(error?: string, { offersLists = false } = {}) {
+function draftLines(error?: string, { offersLists = false, view }: { offersLists?: boolean; view?: CalendarViewAddress } = {}) {
   const lists = offersLists ? `
-        <a href="${wallListsPath}" ${wallHooks.returnToCalendar} hidden>Return to Lists</a>
+        <a href="${escapeHtml(carryingCalendarView(wallListsPath, view))}" ${wallHooks.returnToCalendar} hidden>Return to Lists</a>
       ` : "";
   return `<p class="error" role="alert" id="${pageErrorId}" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>
       <p ${wallHooks.mutationStatus} role="status" hidden><span></span>${lists}</p>`;
@@ -92,28 +92,34 @@ export function listsIndexRevision(lists: readonly SharedListSummary[]) {
   return createHash("sha256").update(JSON.stringify(shown)).digest("base64url");
 }
 
-/** What the index shows of the lists, by the name of each part: every list by name, each a link to its page that says how many of its items are unchecked. */
-function indexParts(lists: readonly SharedListSummary[]) {
+/**
+ * What the index shows of the lists, by the name of each part: every list by name, each a link to its page that says
+ * how many of its items are unchecked. Each link carries the calendar view the index carries, as every address of the
+ * lists pages does.
+ */
+function indexParts(lists: readonly SharedListSummary[], view?: CalendarViewAddress) {
   return {
     lists: lists.length
       ? `<ul class="shared-lists">${lists.map(({ id, name, uncheckedCount: count }) => `
-      <li><a href="${escapeHtml(wallListUrl(id))}"><span class="list-name">${escapeHtml(name)}</span> <span class="unchecked-count">${uncheckedCount(count)}</span></a></li>`).join("")}
+      <li><a href="${escapeHtml(wallListUrl(id, view))}"><span class="list-name">${escapeHtml(name)}</span> <span class="unchecked-count">${uncheckedCount(count)}</span></a></li>`).join("")}
     </ul>`
       : "<p>The household has no lists yet. Create one by giving it a name.</p>",
   };
 }
 
 /** What the lists reply carries of the index: its tab's title and its parts. */
-export function listsIndexContent(lists: readonly SharedListSummary[]): ListsContent {
-  return { title: "Lists \u00b7 OpenSkyframe", parts: indexParts(lists) };
+export function listsIndexContent(lists: readonly SharedListSummary[], view?: CalendarViewAddress): ListsContent {
+  return { title: "Lists \u00b7 OpenSkyframe", parts: indexParts(lists, view) };
 }
 
 /**
  * The index: every shared list by name, each a link to its page that says how many of its items are unchecked, and
- * the form that creates a list, holding the draft given when it was refused.
+ * the form that creates a list, holding the draft given when it was refused. Its links and its form carry the
+ * calendar view given: the view the wall last showed.
  */
 export function listsIndexPage(
-  lists: readonly SharedListSummary[], navigation: Navigation, { draft, error }: { draft: ListDraft; error?: string },
+  lists: readonly SharedListSummary[], navigation: Navigation,
+  { draft, error, view }: { draft: ListDraft; error?: string; view?: CalendarViewAddress },
 ) {
   return wallFramePage({ title: "Lists", navigation, centre: `
     <header>
@@ -122,10 +128,10 @@ export function listsIndexPage(
       </div>
     </header>
     <section class="lists">
-      ${contentPart("lists", indexParts(lists).lists)}
+      ${contentPart("lists", indexParts(lists, view).lists)}
       <h2>Create a list</h2>
       ${draftLines(error)}
-      <form method="post" action="${wallListsPath}" ${wallHooks.storedForm}="List" ${wallHooks.listsRevision}="${listsIndexRevision(lists)}">
+      <form method="post" action="${escapeHtml(carryingCalendarView(wallListsPath, view))}" ${wallHooks.storedForm}="List" ${wallHooks.listsRevision}="${listsIndexRevision(lists)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
         <label>List name<input name="${listFormFields.name}" required autocomplete="off" aria-describedby="list-name-help" value="${escapeHtml(draft.typed)}"></label>
         <div id="list-name-help" class="help">Up to ${listNameLength.max} characters. Each list has its own name.</div>
@@ -181,8 +187,10 @@ export function itemNames(list: SharedList) {
 }
 
 /** A one-press control of an item, which posts the list, the item and, when given, the revision the page held. */
-function itemControl(action: string, listId: string, itemId: string, label: string, name: string, revision?: string) {
-  return `<form method="post" action="${action}">
+function itemControl(
+  action: string, listId: string, itemId: string, label: string, name: string, revision?: string, view?: CalendarViewAddress,
+) {
+  return `<form method="post" action="${escapeHtml(carryingCalendarView(action, view))}">
           <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(listId)}">
           <input type="hidden" name="${listFormFields.item}" value="${escapeHtml(itemId)}">${revision === undefined ? "" : `
           <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(revision)}">`}
@@ -204,30 +212,33 @@ interface Neighbours {
  * is refused. A checked item's text is struck through, so that the two are told apart by more than the section they
  * are in.
  */
-function itemRow(list: SharedList, names: ReturnType<typeof itemNames>, { id, text }: ListItem, neighbours?: Neighbours) {
+function itemRow(
+  list: SharedList, names: ReturnType<typeof itemNames>, { id, text }: ListItem, neighbours?: Neighbours, view?: CalendarViewAddress,
+) {
   const shown = escapeHtml(text);
   const named = names.get(id) ?? { name: text };
   const name = escapeHtml(named.name);
   const [action, label, turnedName] = neighbours
     ? [wallListItemCheckPath, "Check off", name] : [wallListItemUncheckPath, "Uncheck", escapeHtml(named.uncheck ?? named.name)];
-  const control = (path: string, words: string, revision?: string) => itemControl(path, list.id, id, words, name, revision);
+  const control = (path: string, words: string, revision?: string) => itemControl(path, list.id, id, words, name, revision, view);
   return `
         <li><span class="item-text">${neighbours ? shown : `<s>${shown}</s>`}</span><a href="${
-          escapeHtml(wallListItemEditUrl(list.id, id))}" aria-label="Edit ${name}">Edit</a>${
+          escapeHtml(wallListItemEditUrl(list.id, id, view))}" aria-label="Edit ${name}">Edit</a>${
           neighbours?.above ? control(wallListItemMoveUpPath, "Move up", list.revision) : ""}${
           neighbours?.below ? control(wallListItemMoveDownPath, "Move down", list.revision) : ""}${
-          control(wallListItemRemovePath, "Remove", list.revision)}${itemControl(action, list.id, id, label, turnedName)}</li>`;
+          control(wallListItemRemovePath, "Remove", list.revision)}${itemControl(action, list.id, id, label, turnedName, undefined, view)}</li>`;
 }
 
 /**
  * What a list's page shows of the list, by the name of each part: its name and count of unchecked items, its
  * unchecked items in the manual order, and its checked items, latest checked first, with the way to remove them all.
+ * Every link and control carries the calendar view given.
  */
-function listParts(list: SharedList) {
+function listParts(list: SharedList, view?: CalendarViewAddress) {
   const last = list.unchecked.length - 1;
   const names = itemNames(list);
   const items = list.unchecked.length
-    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, names, item, { above: index > 0, below: index < last })).join("")}
+    ? `<ol class="list-items">${list.unchecked.map((item, index) => itemRow(list, names, item, { above: index > 0, below: index < last }, view)).join("")}
       </ol>`
     : list.checked.length ? "<p>Every item of this list is checked.</p>" : "<p>This list has no items yet.</p>";
   return {
@@ -239,26 +250,28 @@ function listParts(list: SharedList) {
       `,
     checked: !list.checked.length ? "" : `
       <h2>Checked items</h2>
-      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, names, item)).join("")}
+      <ol class="list-items checked-items">${list.checked.map((item) => itemRow(list, names, item, undefined, view)).join("")}
       </ol>
-      <a href="${escapeHtml(wallListRemoveCheckedUrl(list.id))}">Remove checked items</a>`,
+      <a href="${escapeHtml(wallListRemoveCheckedUrl(list.id, view))}">Remove checked items</a>`,
   };
 }
 
 /** What the lists reply carries of a list's page: its tab's title and its parts. */
-export function listContent(list: SharedList): ListsContent {
-  return { title: list.name + " \u00b7 OpenSkyframe", parts: listParts(list) };
+export function listContent(list: SharedList, view?: CalendarViewAddress): ListsContent {
+  return { title: list.name + " \u00b7 OpenSkyframe", parts: listParts(list, view) };
 }
 
 /**
  * A list's page: its name, its unchecked items in the manual order, the form that adds an item, holding the draft
  * given when it was refused, and its checked items, latest checked first, in a section of their own with the way to
- * remove them all. Answering a move or a removal refused because the list changed, it says so above the items.
+ * remove them all. Answering a move or a removal refused because the list changed, it says so above the items. Its
+ * links, forms and controls carry the calendar view given: the view the wall last showed.
  */
 export function listPage(
-  list: SharedList, navigation: Navigation, { draft, error, changed = false }: { draft: ListDraft; error?: string; changed?: boolean },
+  list: SharedList, navigation: Navigation,
+  { draft, error, changed = false, view }: { draft: ListDraft; error?: string; changed?: boolean; view?: CalendarViewAddress },
 ) {
-  const parts = listParts(list);
+  const parts = listParts(list, view);
   // The heading's text is a part of its own, so that the page keeps one main heading when the words "Unavailable
   // while disconnected" replace the list's name.
   return wallFramePage({ title: escapeHtml(list.name), navigation, centre: `
@@ -268,16 +281,16 @@ export function listPage(
         <p class="access" ${wallHooks.storedContent}="count">${parts.count}</p>
       </div>
       <nav aria-label="List navigation">
-        <a href="${escapeHtml(wallListRenameUrl(list.id))}">Rename list</a>
-        <a href="${escapeHtml(wallListDeleteUrl(list.id))}">Delete list</a>
-        <a href="${wallListsPath}">All lists</a>
+        <a href="${escapeHtml(wallListRenameUrl(list.id, view))}">Rename list</a>
+        <a href="${escapeHtml(wallListDeleteUrl(list.id, view))}">Delete list</a>
+        <a href="${escapeHtml(carryingCalendarView(wallListsPath, view))}">All lists</a>
       </nav>
     </header>
     <section class="lists">${changed ? errorMessage(listChangedMessage) : ""}
       ${contentPart("items", parts.items)}
       <h2>Add an item</h2>
-      ${draftLines(error, { offersLists: true })}
-      <form method="post" action="${wallListItemsPath}" id="add-item" ${wallHooks.storedForm}="Item" ${wallHooks.listsRevision}="${escapeHtml(list.revision)}">
+      ${draftLines(error, { offersLists: true, view })}
+      <form method="post" action="${escapeHtml(carryingCalendarView(wallListItemsPath, view))}" id="add-item" ${wallHooks.storedForm}="Item" ${wallHooks.listsRevision}="${escapeHtml(list.revision)}">
         <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
         <label>Item<input name="${listFormFields.text}" required autocomplete="off" aria-describedby="item-text-help" value="${escapeHtml(draft.typed)}"></label>
@@ -317,16 +330,18 @@ export function currentItemContent(item: ListItem) {
  * The form that renames a list, holding the draft and the revision it is saved against. After a save refused
  * because the list changed, the list's current name is shown beside the draft for review.
  */
-export function renameListPage(list: SharedList, { draft, error, stale = false }: { draft: ListEditDraft; error?: string; stale?: boolean }) {
+export function renameListPage(
+  list: SharedList, { draft, error, stale = false, view }: { draft: ListEditDraft; error?: string; stale?: boolean; view?: CalendarViewAddress },
+) {
   return adminPage("Rename list", `
     ${draftLines(error)}${reviewedPanel(stale ? currentNameContent(list) : undefined)}
-    <form method="post" action="${escapeHtml(wallListRenameUrl(list.id))}" ${wallHooks.storedForm}="List">
+    <form method="post" action="${escapeHtml(wallListRenameUrl(list.id, view))}" ${wallHooks.storedForm}="List">
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(draft.revision)}">
       <label>List name<input name="${listFormFields.name}" required autocomplete="off" aria-describedby="list-name-help" value="${escapeHtml(draft.typed)}"></label>
       <div id="list-name-help" class="help">Up to ${listNameLength.max} characters. Each list has its own name.</div>
       <button type="submit">Save name</button>
-      <a class="cancel" href="${escapeHtml(wallListUrl(list.id))}">Cancel</a>
+      <a class="cancel" href="${escapeHtml(wallListUrl(list.id, view))}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
@@ -335,18 +350,19 @@ export function renameListPage(list: SharedList, { draft, error, stale = false }
  * save refused because the list changed, the item's current text is shown beside the draft for review.
  */
 export function editItemPage(
-  listId: string, item: ListItem, { draft, error, stale = false }: { draft: ListEditDraft; error?: string; stale?: boolean },
+  listId: string, item: ListItem,
+  { draft, error, stale = false, view }: { draft: ListEditDraft; error?: string; stale?: boolean; view?: CalendarViewAddress },
 ) {
   return adminPage("Edit item", `
     ${draftLines(error)}${reviewedPanel(stale ? currentItemContent(item) : undefined)}
-    <form method="post" action="${escapeHtml(wallListItemEditUrl(listId, item.id))}" ${wallHooks.storedForm}="Item">
+    <form method="post" action="${escapeHtml(wallListItemEditUrl(listId, item.id, view))}" ${wallHooks.storedForm}="Item">
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(listId)}">
       <input type="hidden" name="${listFormFields.item}" value="${escapeHtml(item.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(draft.revision)}">
       <label>Item<input name="${listFormFields.text}" required autocomplete="off" aria-describedby="item-text-help" value="${escapeHtml(draft.typed)}"></label>
       <div id="item-text-help" class="help">Up to ${itemTextLength.max} characters.</div>
       <button type="submit">Save item</button>
-      <a class="cancel" href="${escapeHtml(wallListUrl(listId))}">Cancel</a>
+      <a class="cancel" href="${escapeHtml(wallListUrl(listId, view))}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
@@ -359,15 +375,15 @@ function checkedCount(count: number) {
  * revision, so that confirming removes exactly the items checked when it was drawn. Cancel returns to the list. It
  * leaves for the disconnected calendar page when the server is lost.
  */
-export function removeCheckedPage(list: SharedList) {
+export function removeCheckedPage(list: SharedList, view?: CalendarViewAddress) {
   const count = checkedCount(list.checked.length);
   return adminPage("Remove checked items", `
     <p>Remove the ${count} from ${escapeHtml(list.name)}? They cannot be restored.</p>
-    <form method="post" action="${wallListRemoveCheckedPath}" ${wallHooks.listsConfirmation}>
+    <form method="post" action="${escapeHtml(carryingCalendarView(wallListRemoveCheckedPath, view))}" ${wallHooks.listsConfirmation}>
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
       <button type="submit">Remove ${count}</button>
-      <a class="cancel" href="${escapeHtml(wallListUrl(list.id))}">Cancel</a>
+      <a class="cancel" href="${escapeHtml(wallListUrl(list.id, view))}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
@@ -395,7 +411,9 @@ export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
  * password, which authorizes this one deletion and signs nothing in. Cancel returns to the list. It leaves for the
  * disconnected calendar page when the server is lost, with whatever password was typed: that is no draft to keep.
  */
-export function deleteListPage(list: SharedList, { error, passwordRefused }: { error?: string; passwordRefused?: boolean } = {}) {
+export function deleteListPage(
+  list: SharedList, { error, passwordRefused, view }: { error?: string; passwordRefused?: boolean; view?: CalendarViewAddress } = {},
+) {
   const count = list.unchecked.length + list.checked.length;
   const name = escapeHtml(list.name);
   const removes = count
@@ -404,25 +422,25 @@ export function deleteListPage(list: SharedList, { error, passwordRefused }: { e
   return adminPage("Delete list", `
     ${errorMessage(error)}
     <p>${removes}</p>
-    <form method="post" action="${wallListDeletePath}" ${wallHooks.listsConfirmation}>
+    <form method="post" action="${escapeHtml(carryingCalendarView(wallListDeletePath, view))}" ${wallHooks.listsConfirmation}>
       <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
       <input type="hidden" name="${listFormFields.revision}" value="${escapeHtml(list.revision)}">
       ${administratorPasswordField(listFormFields.password, "this deletion", passwordRefused)}
       <button type="submit">Delete list</button>
-      <a class="cancel" href="${escapeHtml(wallListUrl(list.id))}">Cancel</a>
+      <a class="cancel" href="${escapeHtml(wallListUrl(list.id, view))}">Cancel</a>
     </form>`, wallScriptPath);
 }
 
 /** The answer about a list the household does not have: it was never there, or it is gone. */
-export function missingListPage() {
+export function missingListPage(view?: CalendarViewAddress) {
   return adminPage("List no longer available", `
     <p>That list is no longer one of the household's lists.</p>
-    <p class="actions"><a href="${wallListsPath}">Return to Lists</a></p>`, wallScriptPath);
+    <p class="actions"><a href="${escapeHtml(carryingCalendarView(wallListsPath, view))}">Return to Lists</a></p>`, wallScriptPath);
 }
 
 /** The answer about an item a list does not have: it was never there, or it was removed. */
-export function missingItemPage(listId: string) {
+export function missingItemPage(listId: string, view?: CalendarViewAddress) {
   return adminPage("Item no longer available", `
     <p>That item is no longer on the list.</p>
-    <p class="actions"><a href="${escapeHtml(wallListUrl(listId))}">Return to the list</a></p>`, wallScriptPath);
+    <p class="actions"><a href="${escapeHtml(wallListUrl(listId, view))}">Return to the list</a></p>`, wallScriptPath);
 }

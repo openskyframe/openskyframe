@@ -3,15 +3,17 @@
 // administrator password typed into the deletion confirmation is not one, and goes with the page.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { disconnectedCalendarViewUrl } from "./wall-addresses.ts";
-import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
+import { carriedViewQuery, keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
-import type { WallDisplayAdapters } from "./wall-connection.ts";
+import type { ListsConfirmationView, WallDisplayAdapters } from "./wall-connection.ts";
 
-export function connectListsConfirmationView(adapters: WallDisplayAdapters, snapshots: SnapshotStore) {
+export function connectListsConfirmationView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: ListsConfirmationView) {
   keepLivePageCurrent(adapters, snapshots, {
-    // The snapshot reply says nothing about a list: that the server answers is all it is asked.
-    snapshotQuery: () => ({}),
+    // The snapshot reply says nothing about a list: that the server answers is all it tells. It is asked about the
+    // calendar view the wall left, so that the snapshot kept stays of that view.
+    snapshotQuery: () => carriedViewQuery(view.returnView),
     afterReply: () => "stay",
-    afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl() }),
+    // The disconnected page of the view the wall left.
+    afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl(view.returnView) }),
   });
 }

@@ -143,6 +143,11 @@ export type StoredFormSubject = {
   /** What its messages call it at the start of a sentence: "List", "Item". */
   name: string;
   /**
+   * The calendar view the page's address carries: the view the wall last showed. The page asks for that view's
+   * snapshot and drops to its disconnected page. Undefined when the address carries none.
+   */
+  returnView?: CalendarViewAddress;
+  /**
    * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as the rename
    * and item forms: without one it leaves for the disconnected calendar, as the index and a list's page do. Left out,
    * a form of its own stays whatever it holds.
@@ -289,7 +294,11 @@ export type DisconnectedScreen = {
  * the administrator password. It holds no draft, and a typed password is none, so it leaves for the disconnected
  * calendar page when the server is lost, and nothing of the list stays on screen or in storage.
  */
-export type ListsConfirmationView = { kind: "lists confirmation" };
+export type ListsConfirmationView = {
+  kind: "lists confirmation";
+  /** The calendar view the page's address carries, as a lists form's subject has it. Undefined when it carries none. */
+  returnView?: CalendarViewAddress;
+};
 
 /**
  * A page shown to a wall display without access: connect, pairing code, or "Display access required".
@@ -351,7 +360,7 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
-  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots);
+  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

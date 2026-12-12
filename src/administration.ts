@@ -18,7 +18,7 @@ import {
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
-  type CalendarViewAddress,
+  carriedCalendarView, carryingCalendarView, type CalendarViewAddress,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
 import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -1360,45 +1360,47 @@ export function openAdministration({
     const aboutOneList = route !== "index" && (!replying || url.searchParams.has(listParameter));
     const listId = !aboutOneList ? undefined : (form ? form.get(listFormFields.list) : url.searchParams.get(listParameter)) ?? "";
     const sentByScript = listSentByScript(request, route);
+    // The calendar view the wall last showed, which every lists address carries and every lists page leads back to.
+    const carried = carriedCalendarView(url.search);
     const view = store.readWallLists(display, listId);
     if (!view) return sentByScript ? changeReply({ outcome: "not-permitted" }) : form || replying ? displayAccessRequired() : redirect(wallPairingPath);
     // The lists' main screen offers "Edit layout" while a wall PIN is set, as every main screen does. The
     // calendar-only switch stays on the calendar page alone.
     const navigation = navigationBar(navigationDestinations, listsDestination.name, view.layout.navigation, undefined, {
-      editLayout: store.wallPin.read() !== undefined,
+      editLayout: store.wallPin.read() !== undefined, view: carried,
     });
     const { lists, list } = view;
     if (replying) {
       if (aboutOneList && !list) return new Response(null, { status: 404, headers });
       const withContent = url.searchParams.has(contentParameter);
       const reply: ListsReply = list
-        ? { revision: list.revision, ...(withContent ? { content: listContent(list) } : {}) }
-        : { revision: listsIndexRevision(lists), ...(withContent ? { content: listsIndexContent(lists) } : {}) };
+        ? { revision: list.revision, ...(withContent ? { content: listContent(list, carried) } : {}) }
+        : { revision: listsIndexRevision(lists), ...(withContent ? { content: listsIndexContent(lists, carried) } : {}) };
       return Response.json(reply, { headers });
     }
-    if (aboutOneList && !list) return sentByScript ? listGoneReply() : wallHtml(missingListPage(), 404);
-    if (editing && list) return editListOrItem(form, url, display, list, renaming, sentByScript);
-    if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation);
-    if (deleting && list) return deleteList(form, display, list);
+    if (aboutOneList && !list) return sentByScript ? listGoneReply() : wallHtml(missingListPage(carried), 404);
+    if (editing && list) return editListOrItem(form, url, display, list, renaming, sentByScript, carried);
+    if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation, carried);
+    if (deleting && list) return deleteList(form, display, list, carried);
     const page = (draft: ListDraft, error?: string) =>
-      list ? listPage(list, navigation, { draft, error }) : listsIndexPage(lists, navigation, { draft, error });
+      list ? listPage(list, navigation, { draft, error, view: carried }) : listsIndexPage(lists, navigation, { draft, error, view: carried });
     if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
     if (marking && list) {
       // Checking and unchecking say what is wanted and carry no revision: they apply to the list as it is now. An
       // item the list does not have is answered as missing before writes paused, as a move or a removal is.
       const item = form.get(listFormFields.item) ?? "";
-      if (![...list.unchecked, ...list.checked].some(({ id }) => id === item)) return wallHtml(missingItemPage(list.id), 404);
+      if (![...list.unchecked, ...list.checked].some(({ id }) => id === item)) return wallHtml(missingItemPage(list.id, carried), 404);
       const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId: randomUUID(), typed: "" }, error) });
       if (paused) return paused;
       const result = store.forPairedDisplay(display, (lists) => lists.mark(list.id, item, path === wallListItemCheckPath ? now() : undefined));
       switch (result.status) {
         case "unpaired": return displayAccessRequired();
-        case "missing": return wallHtml(missingListPage(), 404);
-        case "item-missing": return wallHtml(missingItemPage(list.id), 404);
-        // From the lists widget, the check returns to the calendar address the widget is on.
+        case "missing": return wallHtml(missingListPage(carried), 404);
+        case "item-missing": return wallHtml(missingItemPage(list.id, carried), 404);
+        // From the lists widget, the check returns to the calendar address the widget is on, with the view it shows.
         case "marked": case "unchanged": {
           const returnTo = form.get(wallFormFields.returnTo);
-          return redirect(returnTo === null ? wallListUrl(list.id) : wallCalendarReturnAddress(returnTo));
+          return redirect(returnTo === null ? wallListUrl(list.id, carried) : wallCalendarReturnAddress(returnTo));
         }
       }
     }
@@ -1415,11 +1417,11 @@ export function openAdministration({
     const result = store.forPairedDisplay(display, (lists) => list ? lists.addItem(list.id, requestId, typed) : lists.create(requestId, typed));
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
-      case "missing": return wallHtml(missingListPage(), 404);
+      case "missing": return wallHtml(missingListPage(carried), 404);
       case "refused": return refused(listRefusalMessage(result.refusal), 400);
       case "conflict": return refused(list ? itemConflictMessage : listConflictMessage, 409, false);
-      case "created": return redirect(wallListUrl(requestId));
-      case "added": return redirect(wallListUrl(list?.id ?? ""));
+      case "created": return redirect(wallListUrl(requestId, carried));
+      case "added": return redirect(wallListUrl(list?.id ?? "", carried));
     }
   }
 
@@ -1428,11 +1430,13 @@ export function openAdministration({
    * again, and `shown` as it is now. A wall display no longer paired, or a list that is gone by then, is answered as
    * such: with a change reply when the wall display's script sent the change.
    */
-  function listReadAgain(display: string, listId: string, shown: (current: SharedList) => Response, sentByScript = false) {
+  function listReadAgain(
+    display: string, listId: string, shown: (current: SharedList) => Response, sentByScript = false, carried?: CalendarViewAddress,
+  ) {
     const current = store.readWallLists(display, listId);
     if (!current) return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
     if (current.list) return shown(current.list);
-    return sentByScript ? listGoneReply() : wallHtml(missingListPage(), 404);
+    return sentByScript ? listGoneReply() : wallHtml(missingListPage(carried), 404);
   }
 
   /**
@@ -1455,16 +1459,18 @@ export function openAdministration({
    */
   function editListOrItem(
     form: URLSearchParams | undefined, url: URL, display: string, list: SharedList, renaming: boolean, sentByScript: boolean,
+    carried: CalendarViewAddress | undefined,
   ) {
     const itemId = (form ? form.get(listFormFields.item) : url.searchParams.get(itemParameter)) ?? "";
     const itemOf = (shown: SharedList) => [...shown.unchecked, ...shown.checked].find(({ id }) => id === itemId);
     const item = renaming ? undefined : itemOf(list);
-    const missingItem = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingItemPage(list.id), 404);
+    const missingItem = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingItemPage(list.id, carried), 404);
     if (!renaming && !item) return missingItem();
     const page = (shown: SharedList, draft: ListEditDraft, options: { error?: string; stale?: boolean }, status?: number) => {
-      if (renaming) return wallHtml(renameListPage(shown, { draft, ...options }), status);
+      if (renaming) return wallHtml(renameListPage(shown, { draft, ...options, view: carried }), status);
       const shownItem = itemOf(shown);
-      return shownItem ? wallHtml(editItemPage(shown.id, shownItem, { draft, ...options }), status) : wallHtml(missingItemPage(shown.id), 404);
+      return shownItem ? wallHtml(editItemPage(shown.id, shownItem, { draft, ...options, view: carried }), status)
+        : wallHtml(missingItemPage(shown.id, carried), 404);
     };
     const typed = form?.get(renaming ? listFormFields.name : listFormFields.text) ?? "";
     const stale = (current: SharedList) => {
@@ -1480,23 +1486,23 @@ export function openAdministration({
     const revision = form.get(listFormFields.revision) ?? "";
     if (revision !== list.revision) return stale(list);
     const paused = refusedWhilePaused({
-      wall: true, sentByScript, page: (error) => renaming ? renameListPage(list, { draft: { revision, typed }, error })
-        : item ? editItemPage(list.id, item, { draft: { revision, typed }, error }) : missingItemPage(list.id),
+      wall: true, sentByScript, page: (error) => renaming ? renameListPage(list, { draft: { revision, typed }, error, view: carried })
+        : item ? editItemPage(list.id, item, { draft: { revision, typed }, error, view: carried }) : missingItemPage(list.id, carried),
     });
     if (paused) return paused;
     const result = store.forPairedDisplay(display, (lists) => renaming ? lists.rename(list.id, revision, typed)
       : lists.editItem(list.id, itemId, revision, typed));
     switch (result.status) {
       case "unpaired": return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
-      case "missing": return sentByScript ? listGoneReply() : wallHtml(missingListPage(), 404);
+      case "missing": return sentByScript ? listGoneReply() : wallHtml(missingListPage(carried), 404);
       case "item-missing": return missingItem();
-      case "stale": return listReadAgain(display, list.id, stale, sentByScript);
+      case "stale": return listReadAgain(display, list.id, stale, sentByScript, carried);
       case "refused": {
         const message = listRefusalMessage(result.refusal);
         return sentByScript ? changeReply({ outcome: "invalid", message }) : page(list, { revision, typed }, { error: message }, 400);
       }
       case "unchanged": case "renamed": case "edited": {
-        const location = wallListUrl(list.id);
+        const location = wallListUrl(list.id, carried);
         return sentByScript ? changeReply({ outcome: "applied", location }) : redirect(location);
       }
     }
@@ -1508,14 +1514,19 @@ export function openAdministration({
    * refused because the list changed is answered with the list page as it is now, saying that nothing was moved or
    * removed: there is no draft to keep.
    */
-  function moveOrRemove(form: URLSearchParams | undefined, path: string, display: string, list: SharedList, navigation: WallFrame["navigation"]) {
+  function moveOrRemove(
+    form: URLSearchParams | undefined, path: string, display: string, list: SharedList, navigation: WallFrame["navigation"],
+    carried: CalendarViewAddress | undefined,
+  ) {
     const removingChecked = path === wallListRemoveCheckedPath;
-    if (!form) return removingChecked && list.checked.length ? wallHtml(removeCheckedPage(list)) : redirect(wallListUrl(list.id));
+    if (!form) return removingChecked && list.checked.length ? wallHtml(removeCheckedPage(list, carried)) : redirect(wallListUrl(list.id, carried));
     const itemId = form.get(listFormFields.item) ?? "";
     const revision = form.get(listFormFields.revision) ?? "";
     const shown = (current: SharedList, options: { error?: string; changed?: boolean }) =>
-      listPage(current, navigation, { draft: { requestId: randomUUID(), typed: "" }, ...options });
-    if (!removingChecked && ![...list.unchecked, ...list.checked].some(({ id }) => id === itemId)) return wallHtml(missingItemPage(list.id), 404);
+      listPage(current, navigation, { draft: { requestId: randomUUID(), typed: "" }, ...options, view: carried });
+    if (!removingChecked && ![...list.unchecked, ...list.checked].some(({ id }) => id === itemId)) {
+      return wallHtml(missingItemPage(list.id, carried), 404);
+    }
     if (revision !== list.revision) return wallHtml(shown(list, { changed: true }), 409);
     const paused = refusedWhilePaused({ wall: true, page: (error) => shown(list, { error }) });
     if (paused) return paused;
@@ -1524,10 +1535,10 @@ export function openAdministration({
       : lists.move(list.id, itemId, revision, path === wallListItemMoveUpPath ? "up" : "down"));
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
-      case "missing": return wallHtml(missingListPage(), 404);
-      case "item-missing": return wallHtml(missingItemPage(list.id), 404);
-      case "stale": return listReadAgain(display, list.id, (current) => wallHtml(shown(current, { changed: true }), 409));
-      case "moved": case "unmoved": case "removed": return redirect(wallListUrl(list.id));
+      case "missing": return wallHtml(missingListPage(carried), 404);
+      case "item-missing": return wallHtml(missingItemPage(list.id, carried), 404);
+      case "stale": return listReadAgain(display, list.id, (current) => wallHtml(shown(current, { changed: true }), 409), false, carried);
+      case "moved": case "unmoved": case "removed": return redirect(wallListUrl(list.id, carried));
     }
   }
 
@@ -1537,13 +1548,13 @@ export function openAdministration({
    * counted only on a post that would delete. A refused post is answered with the confirmation, the password field
    * empty; one refused because the list changed shows the list as it is now.
    */
-  async function deleteList(form: URLSearchParams | undefined, display: string, list: SharedList) {
-    if (!form) return wallHtml(deleteListPage(list));
+  async function deleteList(form: URLSearchParams | undefined, display: string, list: SharedList, carried: CalendarViewAddress | undefined) {
+    if (!form) return wallHtml(deleteListPage(list, { view: carried }));
     const revision = form.get(listFormFields.revision) ?? "";
-    const stale = (current: SharedList) => wallHtml(deleteListPage(current, { error: staleListDeletionMessage }), 409);
+    const stale = (current: SharedList) => wallHtml(deleteListPage(current, { error: staleListDeletionMessage, view: carried }), 409);
     if (revision !== list.revision) return stale(list);
     // Nothing would be stored, so the password is neither checked nor counted.
-    const paused = refusedWhilePaused({ wall: true, page: (error) => deleteListPage(list, { error }) });
+    const paused = refusedWhilePaused({ wall: true, page: (error) => deleteListPage(list, { error, view: carried }) });
     if (paused) return paused;
     const authorized = await authorizeAtWallDisplay(display, form.get(listFormFields.password) ?? "");
     if (authorized !== "authorized") {
@@ -1551,15 +1562,15 @@ export function openAdministration({
       const refusal = authorized.reason === "refusal-period"
         ? { reason: authorized.reason, minutes: Math.ceil(authorized.remaining / 60_000) }
         : authorized;
-      return wallHtml(deleteListPage(list, { error: listDeletionRefusalMessage(refusal), passwordRefused: true }), status, headers);
+      return wallHtml(deleteListPage(list, { error: listDeletionRefusalMessage(refusal), passwordRefused: true, view: carried }), status, headers);
     }
     const result = store.forPairedDisplay(display, (lists) => lists.delete(list.id, revision));
     switch (result.status) {
       case "unpaired": return displayAccessRequired();
-      case "missing": return wallHtml(missingListPage(), 404);
+      case "missing": return wallHtml(missingListPage(carried), 404);
       // The list changed while the password was checked.
-      case "stale": return listReadAgain(display, list.id, stale);
-      case "deleted": return redirect(wallListsPath);
+      case "stale": return listReadAgain(display, list.id, stale, false, carried);
+      case "deleted": return redirect(carryingCalendarView(wallListsPath, carried));
     }
   }
 
@@ -1640,7 +1651,8 @@ export function openAdministration({
     return wallHtml(calendarViewPage(calendarView, period, today, calendar, refreshedAt, shownReceipt, {
       layout, regions, offersEditLayout, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
         calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
-      }, { editLayout: offersEditLayout }),
+      // The other destinations carry the view this page shows, as its event links and widgets do: the wall returns to it.
+      }, { editLayout: offersEditLayout, view: calendarView }),
     }));
   }
 

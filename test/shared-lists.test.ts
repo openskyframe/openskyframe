@@ -105,7 +105,7 @@ function pressed(page: string, name: string) {
     .find(([, , content]) => content.includes(`aria-label="${name}"`));
   assert.ok(form, `Expected a control named ${name}`);
   const fields: Fields = Array.from(form[2].matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, field, value]) => [field, value]);
-  return { path: form[1], fields };
+  return { path: form[1].replaceAll("&amp;", "&"), fields };
 }
 
 /** The revision of every stored list, and when each stored item was checked. */
@@ -406,13 +406,13 @@ test("the recorded database at the schema version of shared lists serves its lis
   assert.deepEqual(itemsShown(await send(groceries)), ["Milk", "Bread"]);
 });
 
-test("the month view links to Lists in its navigation bar, and the lists pages are main screens on which Lists is the current destination", async (t) => {
+test("the month view links to Lists, with the month it shows, in its navigation bar, and the lists pages are main screens on which Lists is the current destination", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
   assert.match(bar(await (await home.send("/wall/calendar", home.wall)).text()),
-    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists">Lists<\/a><form [^>]*action="\/wall\/calendar-only"/);
+    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists\?month=2027-06">Lists<\/a><form [^>]*action="\/wall\/calendar-only"/);
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
     assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a>');
   }
@@ -1115,4 +1115,82 @@ test("a move or a removal from a wall display whose pairing was revoked is refus
   assert.equal((await home.send(linkNamed(page, "Remove checked items"), home.wall)).headers.get("location"), "/wall");
 
   assert.deepEqual(stored(home.directory), before);
+});
+
+// --- The calendar view the wall left, which every address of the lists pages carries (owner's ruling on the spec #81 flow-down) ---
+
+const weekQuery = "view=week&date=2027-06-10";
+const weekAddress = "/wall/calendar?" + weekQuery;
+
+/** A page's addresses as the browser reads them: every link's and every form's, each with what it leads to. */
+function addressesOf(page: string) {
+  const unescape = (value: string) => value.replaceAll("&amp;", "&");
+  return [
+    ...Array.from(page.matchAll(/<a[^>]*\shref="([^"]+)"/g), ([, href]) => unescape(href)),
+    ...Array.from(page.matchAll(/<form method="post" action="([^"]+)"/g), ([, action]) => unescape(action)),
+  ];
+}
+
+/** The navigation bar's links, by what each says. */
+function navigationLinks(page: string) {
+  const bar = page.match(/<nav class="navigation-bar"[\s\S]*?<\/nav>/)?.[0] ?? "";
+  return Object.fromEntries(linksOf(bar).map(({ name, href }) => [name, href]));
+}
+
+test("the navigation bar of a week view leads to Lists with that week, and every address of the lists pages carries it, back to the week", async (t) => {
+  const household = await listsHousehold(t);
+  assert.deepEqual(navigationLinks(await household.page(weekAddress)), { Calendar: "/wall/calendar", Lists: "/wall/lists?" + weekQuery });
+
+  const index = await household.page("/wall/lists?" + weekQuery);
+  assert.equal(navigationLinks(index).Calendar, weekAddress);
+  const { path, fields } = postedBy(index);
+  assert.equal(path.replaceAll("&amp;", "&"), "/wall/lists?" + weekQuery);
+  const created = await household.post("/wall/lists?" + weekQuery, withFields(fields, { name: "Groceries" }), household.wall);
+  assert.equal(created.status, 303);
+  const listAddress = created.headers.get("location") ?? "";
+  assert.match(listAddress, /^\/wall\/lists\/view\?list=[^&]+&view=week&date=2027-06-10$/);
+  const added = await household.post("/wall/lists/items?" + weekQuery, withFields(postedBy(await household.page(listAddress), { id: "add-item" }).fields, { text: "Milk" }), household.wall);
+  assert.equal(added.headers.get("location"), listAddress);
+  await household.post("/wall/lists/items?" + weekQuery, withFields(postedBy(await household.page(listAddress), { id: "add-item" }).fields, { text: "Eggs" }), household.wall);
+
+  // The index, the list's page and every sheet reached from it: each address on it carries the week, and the
+  // Calendar link leads back to it.
+  const listPage = await household.page(listAddress);
+  assert.equal(navigationLinks(listPage).Calendar, weekAddress);
+  const checked = await household.press(listAddress, "Check off Eggs", listPage);
+  assert.equal(checked.headers.get("location"), listAddress);
+  const shown = await household.page(listAddress);
+  const sheets = addressesOf(shown).filter((address) => /\/(rename|edit|remove-checked|delete)\?/.test(address));
+  assert.equal(sheets.length, 5, sheets.join(" "));
+  for (const page of [await household.page("/wall/lists?" + weekQuery), shown, ...await Promise.all(sheets.map((address) => household.page(address)))]) {
+    const listsAddresses = addressesOf(page).filter((address) => address.startsWith("/wall/lists"));
+    assert.ok(listsAddresses.length > 0);
+    for (const address of listsAddresses) assert.ok(address.endsWith(weekQuery), address);
+    for (const address of addressesOf(page).filter((each) => each.startsWith("/wall/calendar"))) assert.ok(address === weekAddress || address === "/wall/calendar", address);
+  }
+
+  // Deleting the list leaves for Lists with the week.
+  const deletion = await household.page(sheets.find((address) => address.includes("/delete?")) ?? "");
+  const deleted = await household.post("/wall/lists/delete?" + weekQuery, withFields(postedBy(deletion).fields, { password }), household.wall);
+  assert.equal(deleted.headers.get("location"), "/wall/lists?" + weekQuery);
+});
+
+test("a lists address that names no calendar view a wall display can show carries none, and its pages lead to the wall calendar alone, on this server", async (t) => {
+  const household = await listsHousehold(t);
+  for (const [at, query] of [
+    "view=week&date=//elsewhere.example", "view=week&date=2027-13-40", "view=../admin&date=2027-06-10", "view=year&date=2027-06-10",
+    "month=//elsewhere.example", "month=2027-06%0D%0ALocation:%20https://elsewhere.example", "view=week", "date=2027-06-10",
+  ].entries()) {
+    const index = await household.page("/wall/lists?" + query);
+    assert.equal(navigationLinks(index).Calendar, "/wall/calendar", query);
+    for (const address of addressesOf(index)) assert.ok(!/[?&](view|date|month)=/.test(address), `${query}: ${address}`);
+    const created = await household.post("/wall/lists?" + query, withFields(postedBy(index).fields, { name: "List " + at }), household.wall);
+    assert.match(created.headers.get("location") ?? "", /^\/wall\/lists\/view\?list=[^&]+$/, query);
+  }
+});
+
+test("a month view's navigation bar carries its month to Lists, which leads back to that month", async (t) => {
+  const household = await listsHousehold(t);
+  assert.equal(navigationLinks(await household.page("/wall/calendar?month=2027-08")).Lists, "/wall/lists?month=2027-08");
+  assert.equal(navigationLinks(await household.page("/wall/lists?month=2027-08")).Calendar, "/wall/calendar?month=2027-08");
 });

@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, testAdministratorPassword, testCertificates, unclaimedHousehold } from "./support.ts";
+import {
+  claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testAdministratorPassword, testCertificates, unclaimedHousehold,
+} from "./support.ts";
 
 test("when the server stops with text typed into a list's item field, the text stays in the visible field and the words \"Unavailable while disconnected\" replace the list (#173)", { timeout: 90_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-lists-browser-"));
@@ -128,4 +130,43 @@ test("when the server stops, the rename and item forms with nothing typed into t
     for (const word of ["Groceries", "Milk"]) assert.doesNotMatch(text, new RegExp(word));
     assert.doesNotMatch(await page.title(), /Groceries/);
   }
+});
+
+test("from a week view, the lists pages keep that week in their address: Calendar leads back to it, the snapshot they keep is the week's, and when the server stops a list's page leaves for the disconnected week (owner's ruling on the spec #81 flow-down)", { timeout: 90_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  // The paired page is a live calendar view, so the week opens in a new page (see replaceWithNewPage).
+  const wall = await replaceWithNewPage(household.wall, household.origin + "/wall/calendar?view=week&date=2027-06-23");
+  await wall.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
+  const navigationBar = wall.getByRole("navigation", { name: "Navigation bar" });
+  const carriesTheWeek = (url: URL) => url.searchParams.get("view") === "week" && url.searchParams.get("date") === "2027-06-23";
+
+  await navigationBar.getByRole("link", { name: "Lists" }).click();
+  await wall.waitForURL((url) => url.pathname === "/wall/lists" && carriesTheWeek(url));
+  assert.equal(await navigationBar.getByRole("link", { name: "Calendar" }).getAttribute("href"), "/wall/calendar?view=week&date=2027-06-23");
+  await wall.getByLabel("List name").fill("Groceries");
+  // The list's page asks for the snapshot of the week, which it keeps.
+  const snapshotAsked = wall.waitForRequest((request) => new URL(request.url()).pathname === "/wall/snapshot");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+  assert.ok(carriesTheWeek(new URL(wall.url())), wall.url());
+  assert.ok(carriesTheWeek(new URL((await snapshotAsked).url())));
+  await wall.waitForFunction(() => {
+    const kept = JSON.parse(localStorage.getItem("openskyframe.disconnectedCalendar") ?? "{}");
+    return kept.view === "week" && kept.date === "2027-06-23";
+  });
+
+  // Calendar leads back to the week.
+  await navigationBar.getByRole("link", { name: "Calendar" }).click();
+  await wall.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
+  await navigationBar.getByRole("link", { name: "Lists" }).click();
+  await wall.getByRole("link", { name: /^Groceries/ }).click();
+  await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+
+  await household.stopServer();
+  // The list's page asks the server again within 15 seconds, finds it gone, and leaves for the week it came from.
+  await wall.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected") && carriesTheWeek(url), { timeout: 25_000 });
+  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await wall.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
+  assert.equal(await wall.getByText("Groceries").count(), 0);
 });

@@ -2,7 +2,9 @@
 // calendar and the other turned-on parts of OpenSkyframe. It is distinct from the calendar's own controls, which stay
 // in the calendar's header, and it holds no link to administration (ADR-0005).
 import { escapeHtml } from "./admin-view.ts";
-import { wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath } from "./browser/wall-addresses.ts";
+import {
+  carriedCalendarUrl, carryingCalendarView, wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath, type CalendarViewAddress,
+} from "./browser/wall-addresses.ts";
 import { wallFormFields } from "./browser/wall-markup.ts";
 import type { WallFrame } from "./wall-frame.ts";
 import type { NavigationPosition } from "./wall-layout.ts";
@@ -55,17 +57,24 @@ export const editLayoutLink = "Edit layout";
  * `calendar`, and its bar ends with the calendar-only switch, which returns to the calendar address given. While a
  * wall PIN is set (`editLayout`), "Edit layout" comes after the destinations, beside the switch: it is no destination,
  * and is never marked current.
+ *
+ * `view` is the calendar view the wall last showed: on the calendar's screen the view it shows, and on another screen
+ * the view its address carries. Every destination's link but the calendar's carries it, and on another screen the
+ * calendar's link leads back to it, so that the wall returns to the view it left.
  */
 export function navigationBar(
   registered: readonly NavigationDestination[], current: string, position: NavigationPosition,
-  calendar?: { calendarOnly: boolean; returnTo: string }, { editLayout = false }: { editLayout?: boolean } = {},
+  calendar?: { calendarOnly: boolean; returnTo: string },
+  { editLayout = false, view }: { editLayout?: boolean; view?: CalendarViewAddress } = {},
 ): NonNullable<WallFrame["navigation"]> {
   const destinations = [
     calendarDestination,
     ...registered.filter((destination) => destination.turnedOn()).sort((one, other) => one.order - other.order),
   ];
-  const links = destinations.map(({ name, label, address }) =>
-    `<a href="${escapeHtml(address)}"${name === current ? ' aria-current="page"' : ""}>${escapeHtml(label)}</a>`);
+  const addressOf = ({ name, address }: NavigationDestination) => name !== calendarDestination.name ? carryingCalendarView(address, view)
+    : name === current ? address : carriedCalendarUrl(view);
+  const links = destinations.map((destination) => `<a href="${escapeHtml(addressOf(destination))}"${
+    destination.name === current ? ' aria-current="page"' : ""}>${escapeHtml(destination.label)}</a>`);
   return {
     position,
     markup: `<nav class="navigation-bar" aria-label="${navigationBarName}">${links.join("")}${editLayout
