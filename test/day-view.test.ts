@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { timedRegionHookValues, wallHooks } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
-import { lesson as lessonId, linksOf, postedBy, recital, seriesHousehold, type SeriesHousehold } from "./series-fixture.ts";
+import { lesson as lessonId, linksOf, postedBy, recital, seriesHousehold, toolbarOf, withoutReturnAddress, type SeriesHousehold } from "./series-fixture.ts";
 
 /** Adds a single event to the household's calendar from the wall display. */
 async function addEvent(household: SeriesHousehold, fields: Record<string, string>) {
@@ -76,8 +76,11 @@ test("a day view with a date is headed by that date and its weekday and holds ex
   assert.match(current, /<h1>Monday, January 4, 2027<\/h1>/);
   assert.match(calendarOf(current), /<time datetime="2027-01-04" aria-current="date">Monday, January 4<\/time>/);
   assert.match(calendarOf(current), /<p class="empty">No events on this day\.<\/p>/);
-  assert.equal(await dayPage(household, "2027-01-04"), current);
-  for (const date of ["2027-02-30", "0999-12-31", "10000-01-01", "", "tomorrow"]) assert.equal(await dayPage(household, date), current, date);
+  // The pages differ only in the address the calendar-only switch returns to, which is the one asked for.
+  assert.equal(withoutReturnAddress(await dayPage(household, "2027-01-04")), withoutReturnAddress(current));
+  for (const date of ["2027-02-30", "0999-12-31", "10000-01-01", "", "tomorrow"]) {
+    assert.equal(withoutReturnAddress(await dayPage(household, date)), withoutReturnAddress(current), date);
+  }
   assert.doesNotMatch(calendarOf(june14), /aria-current|class="empty"/);
 });
 
@@ -222,7 +225,7 @@ function selectorOf(page: string) {
 
 test("Previous day and Next day lead across a month and a year boundary, Today leads to the day view with no date, and neither leads outside the dates a wall display can show", async (t) => {
   const household = await seriesHousehold(t);
-  const steps = async (date: string) => linksOf(await dayPage(household, date)).filter(({ name }) => /Previous|Today|Next/.test(name));
+  const steps = async (date: string) => linksOf(toolbarOf(await dayPage(household, date))).filter(({ name }) => /Previous|Today|Next/.test(name));
 
   assert.deepEqual(await steps("2027-12-31"), [
     { name: "Previous day", href: "/wall/calendar?view=day&date=2027-12-30" },
@@ -369,7 +372,7 @@ test("a snapshot request for a day is answered with its calendar without links, 
 
   const reply = await (await household.send("/wall/snapshot?view=day&date=2027-06-14", household.wall)).json();
 
-  assert.deepEqual(Object.keys(reply), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
+  assert.deepEqual(Object.keys(reply), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
   assert.deepEqual([reply.version, reply.title, reply.view, reply.date], [1, "Monday, June 14, 2027", "day", "2027-06-14"]);
   assert.equal(reply.revision, page.match(/data-calendar-revision="([^"]+)"/)?.[1]);
   assert.match(reply.calendarHtml, /Piano lesson/);

@@ -199,8 +199,11 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
   } finally {
     await page.evaluate(() => document.querySelector("[data-keyboard-start]")?.remove());
   }
+  // A control a page takes out of the order on purpose (tabindex -1), such as the layout editor's drag handle, whose
+  // move buttons are the keyboard's way to do the same, is not a stop.
+  const inOrder = controls.filter(({ tabIndex }) => tabIndex !== -1);
   assert.deepEqual(stops.map(({ index, control }) => index === null ? `unlisted ${control}` : controls[index].control),
-    controls.map(({ control }) => control), `${screen}: expected Tab to reach every control once, in the order the page has them`);
+    inOrder.map(({ control }) => control), `${screen}: expected Tab to reach every control once, in the order the page has them`);
 
   const findings: string[] = [];
   for (const stop of stops) if (stop.index !== null) stop.control = controls[stop.index].control;
@@ -247,7 +250,9 @@ export async function assertControlsAreNamed(page: Page, screen: string) {
   const named = await Promise.all(targets.map(async ({ index, target, summary }) => {
     if (summary || controls[index].control.startsWith("summary")) return { index, target, role: "disclosure", name: summary };
     const snapshot = await page.locator(`[${attribute}="${index}"]`).ariaSnapshot();
-    const line = snapshot.split("\n")[0].match(/^- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?/);
+    // A role and name holding ": " are written as one YAML single-quoted key, its own quotes doubled.
+    const first = snapshot.split("\n")[0].replace(/^- '((?:[^']|'')*)'/, (_, quoted: string) => `- ${quoted.replaceAll("''", "'")}`);
+    const line = first.match(/^- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?/);
     return { index, target, role: line?.[1] ?? "none", name: line?.[2] ? JSON.parse(`"${line[2]}"`) as string : "" };
   }));
   const findings: string[] = named.filter(({ name }) => !name.trim()).map(({ index, role }) => `${controls[index].control} (${role}) has no name`);
@@ -269,8 +274,9 @@ const messages = {
   ".error": "alert",
   [[".receipt", ...[wallHooks.connectionMessage, wallHooks.mutationStatus, wallHooks.monthsWithoutOccurrence].map(hookSelector)].join(", ")]: "status",
 };
-// The forms of a wall display's changes to events, among them the series form, whose password is not to be kept.
-const wallChangeForm = hookSelector(wallHooks.eventMutation);
+// The forms of a wall display's changes to events, among them the series form, whose password is not to be kept, and
+// the wall layout editor, whose wall PIN is not to be kept either.
+const wallChangeForm = [wallHooks.eventMutation, wallHooks.wallLayoutEditor].map(hookSelector).join(", ");
 
 /**
  * Checks what a screen reader finds its way by: a title that names the page, one main heading, one main landmark,
@@ -314,8 +320,9 @@ export async function assertPageStructure(page: Page, screen: string) {
       if (!["current-password", "new-password"].includes(password.getAttribute("autocomplete") ?? "")) {
         findings.push(`${describe(password)} does not tell a password manager whether it holds the current password or a new one`);
       }
-      // The administrator's sign-in and claim are kept by a password manager under an account name. The password a
-      // wall display's series form asks for authorizes one change, and is not to be kept on a shared display.
+      // The administrator's sign-in and claim, and the wall PIN set in administration, are kept by a password manager
+      // under an account name. The password a wall display's series form asks for, and the wall PIN its layout editor
+      // asks for, each authorize one change, and are not to be kept on a shared display.
       if (!password.form?.matches(wallChangeForm) && !password.form?.querySelector("input[autocomplete=username]")) {
         findings.push(`${describe(password)} has no account name for a password manager to keep it under`);
       }
@@ -325,24 +332,27 @@ export async function assertPageStructure(page: Page, screen: string) {
   }, { messages, wallChangeForm });
   assert.deepEqual(found.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected a page a screen reader can find its way around`);
 
-  // Text pasted into a password field is kept, as Firefox pastes it from the keyboard.
+  // Text pasted into a password field is kept, as Firefox pastes it from the keyboard: a password, or digits that
+  // fill a field as long as a wall PIN.
   const passwords = page.locator("input[type=password]:visible");
   for (const password of await passwords.all()) {
     const typed = await password.inputValue();
-    await page.evaluate(() => {
+    const longest = await password.evaluate((field) => (field as HTMLInputElement).maxLength);
+    const pasted = longest >= 0 && longest < 30 ? "2468024680".slice(0, longest) : "pasted from a password manager";
+    await page.evaluate((pasted) => {
       const source = document.createElement("input");
-      source.value = "pasted from a password manager";
+      source.value = pasted;
       source.dataset.pasteSource = "";
       document.body.append(source);
       source.focus();
       source.select();
-    });
+    }, pasted);
     await page.keyboard.press("Control+c");
     await page.evaluate(() => document.querySelector("[data-paste-source]")?.remove());
     await password.focus();
     await page.keyboard.press("Control+a");
     await page.keyboard.press("Control+v");
-    assert.equal(await password.inputValue(), "pasted from a password manager", `${screen}: expected a password field to keep pasted text`);
+    assert.equal(await password.inputValue(), pasted, `${screen}: expected a password field to keep pasted text`);
     await password.fill(typed);
   }
 }

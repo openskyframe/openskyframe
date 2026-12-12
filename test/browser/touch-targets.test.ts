@@ -3,15 +3,18 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { Locator, Page } from "playwright-core";
 import { contrast, materialExtremes, materials, themes } from "../../src/design-tokens.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
+import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
+import { withDatabase } from "../recorded-household.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
-import { launchTrustedFirefox, testCertificates } from "./support.ts";
-import { referenceScreen, walkEveryEntry } from "./touch-target-walk.ts";
+import { launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates } from "./support.ts";
+import { assertEveryControlIsTouchSized, assertTouchSized, referenceScreen, target, walkEveryEntry } from "./touch-target-walk.ts";
 
 // The same walk in a dark colour scheme is touch-targets-dark.test.ts, in another group of the Firefox suite.
-test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls, a whole focus outline on each control Tab reaches in reading order and no WCAG 2.2 A or AA violation the automated audit finds, with full effects and in reduced-effects mode", { timeout: 300_000 }, async (t) => {
+test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls, a whole focus outline on each control Tab reaches in reading order and no WCAG 2.2 A or AA violation the automated audit finds, with full effects and in reduced-effects mode", { timeout: 450_000 }, async (t) => {
   await walkEveryEntry(t, {});
 });
 
@@ -91,4 +94,88 @@ test("the frosted surface, which no page draws yet, is drawn translucent and blu
   await page.evaluate((hook) => document.documentElement.setAttribute(hook, "reduced"), wallHooks.appearanceEffects);
   assert.deepEqual(await surface(), opaque);
   assert.deepEqual(describeShortContrast("frosted surface in reduced-effects mode", (await measureContrast(page)).short), []);
+});
+
+// A control the keyboard reaches draws its focus outline: the widgets' links, beside the walk's check of every control.
+async function assertKeyboardFocusIsVisible(control: Locator) {
+  await control.focus();
+  const focus = await control.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { focused: element.matches(":focus-visible"), outline: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+  });
+  assert.equal(focus.focused, true);
+  assert.notEqual(focus.outline, "none");
+  assert.ok(focus.width >= 2, `Expected a visible focus outline, got ${focus.width}px`);
+}
+
+test("each entry of Up next is a touch-sized link, in the default right region and in a top region at its shortest", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const hour = 60 * 60 * 1000;
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  // An event in progress, one later today or tomorrow, and a daily series: Up next shows them by the server's clock.
+  withDatabase(dataDirectory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+    VALUES ('swim', 'timed', '${at(-hour)}', '${at(hour)}', 'Swim practice', '', '', 'America/Chicago'),
+           ('dentist', 'timed', '${at(3 * hour)}', '${at(4 * hour)}', 'Dentist', 'Bring forms', '', 'America/Chicago');
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
+      recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count)
+    VALUES ('reading', 'timed', '${at(2 * hour)}', '${at(2 * hour + hour / 2)}', 'Reading time', '', '', 'America/Chicago', 'daily', NULL, NULL, NULL);
+  `));
+  const entries = async (wall: Page, count: number) => {
+    const links = wall.locator("[data-widget=upcoming] a.entry");
+    await links.first().waitFor();
+    const visible = await links.filter({ visible: true }).all();
+    assert.equal(visible.length, count);
+    for (const link of visible) assertTouchSized(await target(link));
+  };
+
+  let wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar");
+  await entries(wall, 4);
+  await assertEveryControlIsTouchSized(wall, "calendar with Up next");
+  await assertKeyboardFocusIsVisible(wall.locator("[data-widget=upcoming] a.entry").first());
+
+  withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
+    ...defaultRegions,
+    top: { on: true, size: "short", placements: [{ type: "upcoming", size: "small", options: {} }] },
+    right: { on: false, size: "medium", placements: [] },
+  }));
+  wall = await replaceWithNewPage(wall, origin + "/wall/calendar");
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await entries(wall, 1);
+  await assertEveryControlIsTouchSized(wall, "calendar with Up next in a short top region");
+});
+
+test("the agenda's title, each of its four entries and its last line are touch-sized links inside the widget, in the default right region", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const hour = 60 * 60 * 1000;
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  // Six events, one starting each minute from now: today's, unless the household's midnight comes within those minutes.
+  withDatabase(dataDirectory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+    ${Array.from({ length: 6 }, (_, index) => `('agenda-${index}', 'timed', '${at(index * 60_000)}', '${at(index * 60_000 + hour)}',
+      'Agenda event ${index}', '', '', 'America/Chicago')`).join(",")};
+  `));
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar");
+  const agenda = wall.locator("[data-widget=agenda]");
+  await agenda.waitFor();
+  const widget = await target(agenda);
+  const inside = (box: Awaited<ReturnType<typeof target>>, name: string) => assert.ok(box.y >= widget.y && box.y + box.height <= widget.y + widget.height + 0.5,
+    `Expected the ${name} ${JSON.stringify(box)} inside the agenda ${JSON.stringify(widget)}`);
+
+  const shown = await agenda.locator("a.entry").filter({ visible: true }).all();
+  assert.ok(shown.length > 0 && shown.length <= 4);
+  const links: [string, Locator][] = [["title", agenda.getByRole("link", { name: "Today in the calendar" })],
+    ...shown.map((link, index): [string, Locator] => [`entry ${index}`, link])];
+  if (shown.length === 4) links.push(["last line", agenda.getByRole("link", { name: /^\d+ more today$/ })]);
+  for (const [name, link] of links) {
+    const box = await target(link);
+    assertTouchSized(box);
+    inside(box, name);
+  }
+  await assertEveryControlIsTouchSized(wall, "calendar with the agenda");
+  await assertKeyboardFocusIsVisible(agenda.getByRole("link", { name: "Today in the calendar" }));
 });

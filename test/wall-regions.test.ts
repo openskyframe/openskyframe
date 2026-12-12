@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  defaultLayout, layoutProblems, regionCapacity, wallRegions, type LayoutDraft, type RegionLayout, type RegionName,
+  calendarRoom, defaultLayout, layoutPresets, layoutProblems, regionCapacity, regionUnitsUsed, wallRegions, type LayoutDraft, type RegionLayout, type RegionName,
 } from "../src/wall-layout.ts";
+import { sizes } from "../src/design-tokens.ts";
 import { registeredWidgetTypes, type WidgetType } from "../src/wall-widgets.ts";
 
 type DraftRegion = LayoutDraft["regions"][string];
@@ -102,6 +103,22 @@ test("a layout that fits has no problems: the default, and every region on at it
   }), registry), []);
 });
 
+test("with DESIGN.md §3's values every region on at its largest leaves the calendar 1,200 by 624, and a frame with less room refuses regions that leave the calendar less than its least size", () => {
+  const largest = draft({ top: on("tall"), right: on("wide"), bottom: on("tall"), left: on("wide") });
+  assert.deepEqual(calendarRoom(largest), { width: 1200, height: 624 });
+  assert.deepEqual(layoutProblems(largest, registry), []);
+
+  // A frame of 1,600 by 900, with the same margins, gaps, bar and region sizes, and the same least calendar.
+  const smaller = { ...sizes.frame, width: 1600, height: 900 };
+  assert.deepEqual(layoutProblems(draft({ right: on("medium") }), registry, smaller), []);
+  assert.deepEqual(layoutProblems(draft({ right: on("wide"), left: on("narrow") }), registry, smaller), [{
+    region: "calendar", sentence: "The regions that are on leave the calendar 960 by 764 px, less than its least size of 1,120 by 620 px. "
+      + "Turning off a region or making one smaller will fix it.",
+  }]);
+  assert.deepEqual(layoutProblems(draft({ top: on("tall"), bottom: on("short") }), registry, smaller)[0]?.sentence.slice(0, 64),
+    "The regions that are on leave the calendar 1,552 by 488 px, less");
+});
+
 test("a placement whose type is not registered is no problem and takes no units", () => {
   const layout = draft({ right: on("medium", [{ type: "chores", size: "large", options: { anything: "at all" } }, clock()]) });
 
@@ -146,6 +163,73 @@ test("a region's size and a widget's units are names in the markup, with no styl
     top: { on: true, size: "tall", placements: [{ type: "clock", size: "small", options: {} }] },
   }), registeredWidgetTypes, page);
 
-  assert.match(regions.top ?? "", /^<aside class="region" data-region="top" data-region-size="tall" aria-label="Top region"><section class="widget" data-widget="clock" data-widget-units="2"/);
+  assert.match(regions.top ?? "", /^<aside class="region" data-region="top" data-region-size="tall" aria-label="Top region"><section class="widget" data-widget="clock" data-widget-kept data-widget-units="2"/);
   assert.doesNotMatch(regions.top ?? "", /style=/);
+});
+
+test("a layout placing the agenda in the top or the bottom region is refused, naming the widget and the region", () => {
+  const rows: [string, LayoutDraft, { region: string; sentence: string }[]][] = [];
+  for (const region of ["top", "bottom"]) {
+    for (const size of ["small", "medium", "large"]) {
+      rows.push([`${region} ${size}`, draft({ [region]: on("tall", [{ type: "agenda", size, options: {} }]) }), [
+        { region, sentence: `The Today widget cannot be placed in the ${region} region.` },
+      ]]);
+    }
+  }
+
+  for (const [about, layout, problems] of rows) assert.deepEqual(layoutProblems(layout, registeredWidgetTypes), problems, about);
+});
+
+test("the default layout, the clock small, Up next medium and the agenda medium in a medium right region, is valid and uses 7 of the region's 8 units", () => {
+  assert.deepEqual(defaultLayout.regions.right, {
+    on: true, size: "medium", placements: [
+      { type: "clock", size: "small", options: {} }, { type: "upcoming", size: "medium", options: {} }, { type: "agenda", size: "medium", options: {} },
+    ],
+  });
+  assert.deepEqual(layoutProblems(defaultLayout, registeredWidgetTypes), []);
+  assert.equal(regionUnitsUsed(defaultLayout, "right", registeredWidgetTypes), 7);
+  assert.equal(regionCapacity(defaultLayout, "right"), 8);
+});
+
+test("each of the three layout presets is a valid layout with the regions, sizes and widgets the spec lists, and “Right rail” is the default's", () => {
+  const rows: [string, string, Record<string, { size: string; widgets: string[]; used: number; capacity: number }>][] = [
+    ["right-rail", "Right rail", { right: { size: "medium", widgets: ["clock small", "upcoming medium", "agenda medium"], used: 7, capacity: 8 } }],
+    ["top-strip", "Top strip", { top: { size: "medium", widgets: ["clock small", "upcoming medium"], used: 6, capacity: 12 } }],
+    ["left-agenda", "Left agenda", { left: { size: "wide", widgets: ["clock medium", "agenda large"], used: 7, capacity: 8 } }],
+  ];
+  assert.deepEqual(layoutPresets.map(({ name, label }) => [name, label]), rows.map(([name, label]) => [name, label]));
+
+  for (const [name, label, expected] of rows) {
+    const preset = layoutPresets.find((each) => each.name === name);
+    assert.ok(preset, name);
+    const layout = { regions: preset.regions };
+    const shown = Object.fromEntries((["top", "right", "bottom", "left"] as const).filter((region) => preset.regions[region].on).map((region) => {
+      const { size, placements } = preset.regions[region];
+      return [region, {
+        size, widgets: placements.map(({ type, size: widgetSize }) => `${type} ${widgetSize}`),
+        used: regionUnitsUsed(layout, region, registeredWidgetTypes), capacity: regionCapacity(layout, region),
+      }];
+    }));
+    assert.deepEqual(shown, expected, label);
+    assert.deepEqual(layoutProblems(layout, registeredWidgetTypes), [], label);
+  }
+  assert.deepEqual(layoutPresets[0].regions, defaultLayout.regions);
+});
+
+test("an option whose values come from a component's data is checked against the values the component has when the layout is checked, as at Save", () => {
+  let current = [{ value: "groceries", label: "Groceries" }, { value: "hardware", label: "Hardware" }];
+  const changing: WidgetType = { ...lists, options: [{ ...lists.options[0], values: () => current }] };
+  const layout = draft({ right: on("medium", [{ type: "lists", size: "small", options: { list: "hardware" } }]) });
+  const rows: [string, typeof current, { region: string; sentence: string }[]][] = [
+    ["the list is among the component's lists", current, []],
+    ["the list was removed since the draft was made", [{ value: "groceries", label: "Groceries" }], [
+      { region: "right", sentence: "The List widget in the right region cannot have “hardware” for Which list: choose groceries." },
+    ]],
+    ["a list was added and the list is back", [{ value: "groceries", label: "Groceries" }, { value: "garden", label: "Garden" }, { value: "hardware", label: "Hardware" }], []],
+  ];
+
+  for (const [about, values, problems] of rows) {
+    current = values;
+    assert.deepEqual(layoutProblems(layout, [...registeredWidgetTypes, changing]), problems, about);
+  }
 });

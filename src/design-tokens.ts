@@ -312,7 +312,7 @@ export const sizes = {
   // least one hour tall, can be pressed, and the width of the column that labels the hours. Proposed values.
   timedRegion: { hour: 64, hourAxis: 88 },
   // The week view: the height of a date's heading, which holds its full date ("Wednesday, / June 23") on two lines at
-  // the heading size with its link's focus outline whole (88, raised from 80 for F10 of the accessibility record), and
+  // the heading size with its link's focus outline whole (88, raised from 80 for F12 of the accessibility record), and
   // of a lane of its all-day region, each at least the touch size, and the least width of a date's column,
   // in which two blocks side by side are each wider than the touch size at the calendar's least width (1120 less the
   // hour axis and the padding, over seven dates). Proposed values.

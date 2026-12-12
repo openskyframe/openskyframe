@@ -295,8 +295,8 @@ function integrationSecrets(database: DatabaseSync) {
 }
 
 /**
- * Schema version 9: each wall display's appearance, beside its pairing: its theme, light or dark, and its effects,
- * full or reduced. A wall display has the light theme and full effects until the administrator changes them, the ones
+ * Schema version 9: each wall display's appearance, beside its pairing: its theme, light or dark, and its effects, full
+ * or reduced. A wall display has the light theme and full effects until the administrator changes them, the ones
  * already paired when this arrives among them, and its appearance goes with its row when its pairing is revoked.
  */
 function wallDisplayAppearance(database: DatabaseSync) {
@@ -346,6 +346,29 @@ function wallLayoutRegions(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 12: calendar-only mode, held on the layout's record. A household from before has it off, and keeps
+ * its arrangement as it was.
+ */
+function wallLayoutCalendarOnly(database: DatabaseSync) {
+  database.exec("ALTER TABLE wall_layout ADD COLUMN calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))");
+}
+
+/**
+ * Schema version 13: the wall PIN, one record beside the household record, held as a slow hash with its salt, as the
+ * administrator password is. A household from before has none, so the layout cannot be changed at a wall display
+ * until the administrator sets one.
+ */
+function wallPin(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -362,6 +385,8 @@ export const householdMigrations: readonly Migration[] = [
   { number: 9, name: "wall display appearance", change: wallDisplayAppearance },
   { number: 10, name: "wall layout", change: wallLayout },
   { number: 11, name: "wall layout regions", change: wallLayoutRegions },
+  { number: 12, name: "calendar-only mode", change: wallLayoutCalendarOnly },
+  { number: 13, name: "wall PIN", change: wallPin },
 ];
 
 /**

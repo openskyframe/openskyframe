@@ -159,7 +159,7 @@ test("the disconnected calendar page draws each block and bar of a week view's s
   assert.deepEqual(await drawn(), live);
 });
 
-// F10 of the accessibility record: a week view's date headings show the weekday and date in full, as their links'
+// F12 of the accessibility record: a week view's date headings show the weekday and date in full, as their links'
 // names hold them, where their column has room, at the reference screen on two lines; in a narrower column, at the
 // calendar's least size, they show the short form. Either way each heading, and its link's focus outline, is whole.
 test("a week view's date headings show their full date at 1920 by 1080 and their short form at the calendar's least size, whole, in a crowded week with six columns in a day", { timeout: 60_000 }, async (t) => {

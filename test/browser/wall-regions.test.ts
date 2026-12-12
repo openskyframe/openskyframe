@@ -29,7 +29,7 @@ async function boxes(wall: Page) {
 }
 
 test("at 1920 by 1080 with all four regions on at their largest, no two of the navigation bar, the regions and the calendar intersect in either navigation position, and the calendar keeps at least 1,120 by 620", { timeout: 60_000 }, async (t) => {
-  const { admin, wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
   withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
     top: { on: true, size: "tall", placements: [] },
     right: { on: true, size: "wide", placements: defaultRegions.right.placements },
@@ -39,9 +39,10 @@ test("at 1920 by 1080 with all four regions on at their largest, no two of the n
   let wall = paired;
 
   for (const position of ["Bottom", "Top"] as const) {
-    await admin.getByLabel("Navigation bar position").selectOption({ label: position });
-    await admin.getByRole("button", { name: "Save wall layout" }).click();
-    await admin.getByRole("status").filter({ hasText: "Wall layout saved." }).waitFor();
+    // Stored directly, as the regions are: the layout editor would refuse a right region that needs more than the
+    // five units tall top and bottom regions leave it, and the widgets clipped there are no part of this test.
+    withDatabase(dataDirectory, (database) => database.prepare("UPDATE wall_layout SET navigation_position = ?, revision = ?")
+      .run(position.toLowerCase(), `moved-${position}`));
     wall = await replaceWithNewPage(wall);
     await wall.setViewportSize({ width: 1920, height: 1080 });
     await wall.goto(origin + "/wall/calendar?month=2027-06");
@@ -61,6 +62,28 @@ test("at 1920 by 1080 with all four regions on at their largest, no two of the n
       assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1920 && box.y + box.height <= 1080, `${position}: the ${name} ${JSON.stringify(box)} leaves the frame`);
     }
   }
+});
+
+test("at 1920 by 1080 in calendar-only mode, switched on from the navigation bar, the calendar is wider than with the default layout and does not intersect the navigation bar", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(origin + "/wall/calendar?month=2027-06");
+  await wall.locator("[data-paired-calendar]").waitFor();
+  const withRegions = await wall.locator("main").boundingBox();
+  assert.ok(withRegions, "Expected the calendar to be laid out");
+  assert.equal(await wall.getByRole("complementary", { name: "Right region" }).isVisible(), true);
+
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("button", { name: "Hide widgets" }).click();
+  await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("button", { name: "Show widgets" }).waitFor();
+
+  assert.equal(new URL(wall.url()).search, "?month=2027-06");
+  assert.equal(await wall.getByRole("complementary").count(), 0);
+  const laidOut = await boxes(wall);
+  assert.deepEqual(laidOut.map(({ name }) => name), ["navigation bar", "calendar"]);
+  const [bar, calendar] = laidOut.map(({ box }) => box);
+  assert.ok(calendar.width > withRegions.width, `Expected the calendar wider than ${withRegions.width}px, it is ${calendar.width}px`);
+  assert.equal(intersect(bar, calendar), false, `The navigation bar ${JSON.stringify(bar)} meets the calendar ${JSON.stringify(calendar)}`);
 });
 
 test("at a viewport of 1280 by 720 no region is displayed, and the calendar and the navigation bar are", { timeout: 60_000 }, async (t) => {
@@ -99,6 +122,43 @@ test("the clock shows the time the server's household clock gives, on a wall dis
   await wall.clock.fastForward(60_000);
   await wall.waitForFunction((before) => document.querySelector("[data-clock-time]")?.textContent?.replace(/\s/g, " ") !== before, shown);
   assert.equal((await time.innerText()).replace(/\s/g, " "), next);
+});
+
+test("with the server stopped, the disconnected calendar page shows the right region with nothing to tap, the clock advances, and an entry whose end has passed is no longer shown", { timeout: 90_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory, stopServer } = await pairedEditingWall(t);
+  const minute = 60_000;
+  const now = Date.now();
+  // One event that ends in two minutes, and one in an hour.
+  const ending = new Date(now + 2 * minute).toISOString();
+  withDatabase(dataDirectory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+      ('ending', 'timed', '${new Date(now - 10 * minute).toISOString()}', '${ending}', 'Short call', '', '', 'America/Chicago'),
+      ('later', 'timed', '${new Date(now + 60 * minute).toISOString()}', '${new Date(now + 90 * minute).toISOString()}', 'Long walk', '', '', 'America/Chicago');`));
+  const wall = await replaceWithNewPage(paired);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.clock.install({ time: now });
+  await wall.goto(origin + "/wall/calendar");
+  await wall.locator("[data-paired-calendar]").waitFor();
+  await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar")?.includes("data-region"));
+
+  await stopServer();
+  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+
+  const region = wall.getByRole("complementary", { name: "Right region" });
+  await region.waitFor();
+  assert.deepEqual(await region.locator("[data-widget]").evaluateAll((widgets) => widgets.map((widget) => widget.getAttribute("data-widget"))),
+    ["clock", "upcoming", "agenda"]);
+  assert.equal(await region.locator("a, form, button, input").count(), 0);
+  const upNext = (endsAt: number) => region.locator(`[data-widget="upcoming"] [data-entry][data-entry-ends-at="${endsAt}"]`);
+  assert.equal(await upNext(Date.parse(ending)).isVisible(), true);
+  const time = region.locator("[data-clock-time]");
+  await wall.waitForFunction(() => document.querySelector("[data-clock-time]")?.textContent !== "");
+  const before = await time.innerText();
+
+  await wall.clock.fastForward(3 * minute);
+  await wall.waitForFunction((shown) => document.querySelector("[data-clock-time]")?.textContent !== shown, before);
+  await upNext(Date.parse(ending)).waitFor({ state: "hidden" });
+  assert.equal(await upNext(now + 90 * minute).isVisible(), true);
 });
 
 // The skip link takes a place of its own at the top of the frame while it has focus, so the centre, which scrolls

@@ -118,13 +118,17 @@ The last authorized view of the calendar available on a **Wall display** that ha
 The **Household**'s arrangement of the **Wall display**: its regions, their widgets, the **Navigation bar**'s position and calendar-only mode. Every paired **Wall display** shows the one layout, and a **Household** that has stored none is shown the default.
 _Avoid_: Dashboard, theme (the design system's), view, which is what the calendar shows
 
+**Calendar-only mode**
+The state of the **Layout** in which every **Region** is hidden on every **Wall display** and the arrangement is kept, so that turning it off shows the regions again as they were. Anyone at a paired **Wall display** turns it on or off from the **Navigation bar**, which stays; an **Administrator** can too, from household administration.
+_Avoid_: Full screen, focus mode, presentation mode
+
 **Navigation bar**
 The one bar, at the top or the bottom of a main screen of the **Wall display**, that leads to the calendar and the other turned-on parts of OpenSkyframe. It holds no way into administration.
 _Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
 
 **Region**
 One of the four areas of the **Layout** around the calendar (top, right, bottom, left) that can hold widgets. A region is on or off, has one of three sizes, and is one track of equal units that its widgets are packed into in order. The **All-day region** and the **Timed region** of a **Calendar view** are not regions.
-_Avoid_: Rail (but for the name of the "Right rail" layout preset), strip, sidebar, panel (which is what a widget or the review of a change is drawn on), zone
+_Avoid_: Rail (but for the name of the "Right rail" layout preset), strip (but for the name of the "Top strip" layout preset), sidebar, panel (which is what a widget or the review of a change is drawn on), zone
 
 **Widget**
 A built-in panel in a **Region** that shows one kind of **Household** information, drawn by a widget type registered against the widget contract.
@@ -133,6 +137,14 @@ _Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin
 **Widget placement**
 One widget in one **Region** of the **Layout**, with its type, its size and its type's options. A placement whose type is not registered is kept and shown as nothing.
 _Avoid_: Instance, slot
+
+**Layout preset**
+One of three ready-made arrangements of regions and widgets ("Right rail", "Top strip", "Left agenda") that the layout editor can apply to the draft as a starting point. It leaves the **Navigation bar** where it is, and the **Layout** does not remember which preset it came from.
+_Avoid_: Template (the stylesheet's grid templates), theme (the design system's), profile (a household member's)
+
+**Wall PIN**
+The optional number of 4 to 8 digits an **Administrator** sets in household administration that lets a person at a paired **Wall display** save a change to the **Layout** there. It authorizes that one save and opens nothing else; while none is set, the **Layout** is changed only in household administration.
+_Avoid_: Passcode, password (which is the **Administrator**'s), lock (nothing is locked: one save is authorized)
 
 **Pending calendar edit**
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.

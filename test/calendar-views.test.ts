@@ -2,14 +2,14 @@
 // snapshot reply for the view it names.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { seriesHousehold } from "./series-fixture.ts";
+import { seriesHousehold, withoutReturnAddress } from "./series-fixture.ts";
 
 test("a calendar address with an unknown view value is answered with the month view it is answered with today", async (t) => {
   const { send, wall } = await seriesHousehold(t);
   const page = async (address: string) => {
     const response = await send(address, wall);
     assert.equal(response.status, 200, address);
-    return response.text();
+    return withoutReturnAddress(await response.text());
   };
   // The household date is January 4, 2027.
   const currentMonth = await page("/wall/calendar");

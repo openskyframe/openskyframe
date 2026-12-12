@@ -15,10 +15,11 @@ export function time(at: number, timezone: string) {
   return `<time datetime="${new Date(at).toISOString()}">${escapeHtml(shown)}</time>`;
 }
 
-export function adminPage(title: string, content: string, scriptPath?: string) {
+export function adminPage(title: string, content: string, scriptPath?: string | readonly string[]) {
+  const scripts = scriptPath === undefined ? [] : typeof scriptPath === "string" ? [scriptPath] : scriptPath;
   return pageDocument({
     title, layout: "sheet",
-    head: scriptPath ? `<script src="${escapeHtml(scriptPath)}" defer></script>` : "",
+    head: scripts.map((path) => `<script src="${escapeHtml(path)}" defer></script>`).join(""),
     body: `<main><p class="brand">OpenSkyframe</p><section><h1>${title}</h1>${content}</section></main>`,
   });
 }

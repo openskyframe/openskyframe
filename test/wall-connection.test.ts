@@ -60,6 +60,7 @@ function wallDisplay(now = noon) {
       refreshedAt: clock.now() - 20,
       revision: "revision-1",
       requestedAt: clock.now() - 30,
+      perimeterHtml: "",
       ...rendered,
     }, (told) => moments.push({
       told,
@@ -314,6 +315,25 @@ test("a snapshot reply whose revision differs only because the navigation bar mo
 
   assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
   assert.equal(moments[2].kept?.calendarHtml, june);
+});
+
+test("a month view of a month other than the current one reloads its own month's address when the reply's revision differs because the layout changed", async () => {
+  const display = wallDisplay();
+  const september = "<table><tr><td>School starts</td></tr></table>";
+  const { network, moments } = display.openMonthView({ shows: { kind: "month", date: "2027-09-01" }, title: "September 2027", calendarHtml: september });
+  await settled();
+  network.requests[0].reply(200, { ...snapshotReply(september, display.clock.now()), month: "2027-09", title: "September 2027" });
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+
+  // A layout preset was saved: the calendar is the one the page shows, and only the revision has changed.
+  network.requests[1].reply(200, { ...snapshotReply(september, noon + 15_000, "revision-after-a-layout-preset-was-saved"), month: "2027-09", title: "September 2027" });
+  await settled();
+
+  assert.deepEqual(network.requests.map(({ url }) => url), ["/wall/snapshot?month=2027-09", "/wall/snapshot?month=2027-09"]);
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+  assert.equal(moments[2].kept?.month, "2027-09");
 });
 
 test("a failed snapshot request marks the display disconnected and sends it once to the disconnected calendar for its month", async () => {
@@ -774,7 +794,7 @@ const juneScreen = {
   title: "June 2027",
   tabTitle: "June 2027 \u00b7 OpenSkyframe",
   message: "Disconnected \u00b7 Read-only",
-  calendar: { refreshedAt: noon - 5_000, html: june },
+  calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: june, perimeterHtml: "" },
   canRetry: true,
 };
 const connectionLost = {
@@ -1055,7 +1075,7 @@ test("a disconnected calendar page shows the kept agenda with its title, refresh
     title: agendaTitle,
     tabTitle: agendaTitle + " · OpenSkyframe",
     message: "Disconnected · Read-only",
-    calendar: { refreshedAt: noon - 5_000, html: agenda },
+    calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: agenda, perimeterHtml: "" },
     canRetry: true,
   };
   assert.deepEqual(moments.map((each) => each.told), [showAgenda]);
@@ -1521,7 +1541,7 @@ for (const [ending, end] of [
     await settled();
     page.pressTryAgain();
     await settled();
-    assert.deepEqual(page.screen(), juneWhileAsked);
+    assert.deepEqual(page.screen(), { ...juneWhileAsked, calendar: { ...juneScreen.calendar, displayTimeAtRefresh: requestedAt } });
 
     end(display);
     await settled();
@@ -2211,4 +2231,84 @@ test("a live week view keeps its own calendar, goes to its own disconnected addr
 
   assert.deepEqual(disconnected.moments.map((each) => each.told),
     [`show ${weekTitle}: Disconnected · Read-only`, showReconnecting, "go to /wall/calendar?view=week&date=2027-06-16"]);
+});
+
+// #142: the regions in the disconnected calendar snapshot.
+
+/** The default right region as the disconnected calendar page shows it: nothing in it can be tapped. */
+const rightRegion = '<aside class="region" data-region="right" data-region-size="medium" aria-label="Right region">'
+  + '<section class="widget" data-widget="clock" data-widget-kept="" data-widget-units="1" data-widget-state="ready" aria-labelledby="widget-right-1">'
+  + '<p class="widget-title" id="widget-right-1">Clock</p><span class="clock" data-clock="America/Chicago" data-clock-shows="date"><time class="clock-time" data-clock-time="" hidden=""></time>'
+  + '<time class="clock-date" data-clock-date="" datetime="2027-06-01">Tuesday, June 1</time></span></section></aside>';
+
+test("a snapshot reply with perimeterHtml is kept with it, and the disconnected calendar page is given the regions with the calendar and the clock the reply was learned on", async () => {
+  const display = wallDisplay();
+  const { network } = display.openMonthView();
+  await settled();
+  // The server's clock is an hour ahead of the wall display's.
+  network.requests[0].reply(200, { ...snapshotReply(june, noon + 3_600_000), perimeterHtml: rightRegion });
+  await settled();
+
+  assert.equal(display.snapshots.lastKept()?.perimeterHtml, rightRegion);
+  display.clock.advance(1_000);
+  const { page } = display.openDisconnectedPage();
+  await settled();
+
+  assert.deepEqual(page.screen()?.calendar, { refreshedAt: noon + 3_600_000, displayTimeAtRefresh: noon, html: june, perimeterHtml: rightRegion });
+});
+
+test("an opened month view has kept its own regions, without links, with its calendar by the time it is revealed", async () => {
+  const display = wallDisplay();
+
+  const { moment } = display.openMonthView({ perimeterHtml: rightRegion });
+  await settled();
+
+  const [revealed] = moment("reveal");
+  assert.equal(revealed.kept?.perimeterHtml, rightRegion);
+  assert.doesNotMatch(revealed.kept.perimeterHtml, /<a\b|href=/);
+  assert.equal(revealed.kept.calendarHtml, june);
+});
+
+test("a kept snapshot without perimeterHtml is shown with its calendar and no regions, and is not taken for an invalid one", async () => {
+  const display = wallDisplay();
+  await display.snapshots.keep(snapshotReply(june, noon - 5_000), noon - 6_000);
+  assert.equal("perimeterHtml" in (display.snapshots.lastKept() ?? {}), false);
+
+  const { page } = display.openDisconnectedPage();
+  await settled();
+
+  assert.deepEqual(page.screen(), juneScreen);
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, june);
+});
+
+test("a kept snapshot whose perimeterHtml is not text is taken for an invalid one, and the connection-loss screen is shown", async () => {
+  const display = wallDisplay();
+  await display.snapshots.keep({ ...snapshotReply(june, noon - 5_000), perimeterHtml: 1 }, noon - 6_000);
+
+  const { page } = display.openDisconnectedPage();
+  await settled();
+
+  assert.deepEqual(page.screen(), connectionLost);
+});
+
+test("when a snapshot with regions expires, or is cleared as the wall display's access is revoked, the disconnected calendar page shows the connection-loss screen with no region", async () => {
+  for (const ending of ["expires", "revoked"] as const) {
+    const display = wallDisplay();
+    await display.snapshots.keep({ ...snapshotReply(june, noon - 5_000), perimeterHtml: rightRegion }, noon - 6_000);
+    const { page } = display.openDisconnectedPage();
+    await settled();
+    assert.equal(page.screen()?.calendar?.perimeterHtml, rightRegion, ending);
+
+    if (ending === "expires") {
+      for (let passed = 0; passed < day; passed += 60_000) display.clock.advance(60_000);
+    } else {
+      display.openPageWithoutAccess();
+      await settled();
+      display.storage.changedElsewhere(invalidationKey);
+    }
+    await settled();
+
+    assert.deepEqual(page.screen(), connectionLost, ending);
+    assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Right region/, ending);
+  }
 });

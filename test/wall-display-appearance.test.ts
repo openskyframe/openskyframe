@@ -194,7 +194,10 @@ test("an appearance survives closing and reopening the store, and is gone when t
 
 test("every wall page rendered for a paired wall display states its appearance on the root element, the default included, and the pages for a browser that is not one state none", () => {
   const pages = recordedFiles(recorded, "wall-pages/");
-  const notForAPairedDisplay = ["connect", "display-access-required", "disconnected-calendar", "pairing-code"];
+  // The layout editor of household administration is recorded beside the wall pages, and is shown to the administrator.
+  const notForAPairedDisplay = [
+    "connect", "display-access-required", "disconnected-calendar", "pairing-code", "layout-editor", "layout-editor-after-refused-save",
+  ];
   assert.ok(Object.keys(pages).length > notForAPairedDisplay.length + 10);
   for (const [name, page] of Object.entries(pages)) {
     assert.deepEqual(statedAppearance(page), notForAPairedDisplay.includes(name) ? "none" : lightAndFull, name);

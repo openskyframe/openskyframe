@@ -35,9 +35,11 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
-    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
+    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
+  // The regions come after every key the reply had before them, the event state among them (#142).
   for (const state of ["current", "changed", "missing", "restricted"]) {
-    assert.ok(replies[`event-${state}`].endsWith(`,"eventState":"${state}"}`), state);
+    assert.deepEqual(Object.keys(JSON.parse(replies[`event-${state}`])).slice(-2), ["eventState", "perimeterHtml"], state);
+    assert.equal(JSON.parse(replies[`event-${state}`]).eventState, state, state);
   }
   // A request that names an occurrence of a series is answered with the same keys and the same version.
   const eventReplyKeys = Object.keys(JSON.parse(replies["event-current"]));
@@ -179,10 +181,12 @@ test("each page shown to a wall display without access carries the hook that cle
   assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
 });
 
-test("a wall page's only scripts are the wall script, inline on a calendar view and at its address elsewhere, and the disconnected calendar page's own", async () => {
+test("a wall page's only scripts are the wall script, inline on a calendar view and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
+  const layoutEditorScriptAtItsAddress = ['<script src="/layout-editor.js" defer>'];
+  const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
 
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
@@ -201,9 +205,13 @@ test("a wall page's only scripts are the wall script, inline on a calendar view 
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "edit-form-from-agenda": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
+    "layout-editor": layoutEditorScriptAtItsAddress,
+    "layout-editor-after-refused-save": layoutEditorScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
     "month-view-with-crowded-dates": ["<script>"],
+    "month-view-calendar-only": ["<script>"],
+    "month-view-with-wall-pin": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
     "occurrence-cancellation": wallScriptAtItsAddress,
@@ -228,6 +236,10 @@ test("a wall page's only scripts are the wall script, inline on a calendar view 
     "series-review-after-wrong-password": wallScriptAtItsAddress,
     "week-view": ["<script>"],
     "week-view-busy-only": ["<script>"],
+    "wall-layout-editor": bothAtTheirAddresses,
+    "wall-layout-editor-after-wrong-pin": bothAtTheirAddresses,
+    "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,
+    "wall-layout-editor-without-wall-pin": wallScriptAtItsAddress,
   });
 });
 

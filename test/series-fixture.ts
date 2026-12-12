@@ -102,6 +102,19 @@ export function linksOf(page: string) {
   return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>(?:<span class="event-title">)?([^<]+)</g), ([, href, name]) => ({ name, href: unescaped(href) }));
 }
 
+/** A calendar view's toolbar, apart from the links the regions and the navigation bar add. */
+export function toolbarOf(page: string) {
+  return page.slice(page.indexOf("<header"), page.indexOf("</header>"));
+}
+
+/**
+ * A wall page without its calendar-only switch's return address, which is the address the page was asked for
+ * (spec #82), so that two addresses of the one calendar view can be compared.
+ */
+export function withoutReturnAddress(page: string) {
+  return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/, "");
+}
+
 function rows(directory: string, query: string) {
   const database = new DatabaseSync(join(directory, "household.sqlite3"));
   try {

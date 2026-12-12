@@ -116,11 +116,15 @@ function viewSelector(view: CalendarViewAddress, period: Period, today: string) 
 export function calendarViewPage(
   view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, refreshedAt: number,
   receipt: EventReceiptKind | undefined,
-  { layout, navigation, regions }: { layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>> },
+  { layout, navigation, regions, offersEditLayout = false }: {
+    layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>>;
+    /** Whether the navigation bar offers "Edit layout", which the page's revision covers. */
+    offersEditLayout?: boolean;
+  },
 ) {
   const kind = kinds[view.kind];
   const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view);
-  const revision = calendarPageRevision(calendarRevision, layout, regions);
+  const revision = calendarPageRevision(calendarRevision, layout, regions, offersEditLayout);
   const addEventUrl = escapeHtml(newWallEventUrl(view));
   return wallFramePage({ title: heading, guardLiveView: true, navigation, regions, centre: `
     <header ${wallHooks.toolbar}>

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { wallHooks, weekViewHookValues } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
-import { lesson as lessonId, linksOf, postedBy, recital, seriesHousehold, type SeriesHousehold } from "./series-fixture.ts";
+import { lesson as lessonId, linksOf, postedBy, recital, seriesHousehold, toolbarOf, withoutReturnAddress, type SeriesHousehold } from "./series-fixture.ts";
 
 /** Adds a single event to the household's calendar from the wall display. */
 async function addEvent(household: SeriesHousehold, fields: Record<string, string>) {
@@ -142,7 +142,7 @@ test("three all-day events sharing a date are in three lanes; with five on one d
 
   const page = await weekPage(household, "2027-03-10");
 
-  assert.match(page, /<div class="week-view" data-lanes="3">/);
+  assert.match(page, /<div class="week-view" data-lanes="3" role="group" aria-label="Week, March 7 – 13, 2027" tabindex="0">/);
   assert.deepEqual(allDayOf(page, "2027-03-08").map(({ text, hooks }) => [text.split(" All")[0], hooks[wallHooks.lane]]), [["Long holiday", "0"]]);
   assert.deepEqual(allDayOf(page, "2027-03-09").map(({ text, hooks }) => [text.split(" All")[0], hooks[wallHooks.lane]]),
     [["Bin day", "1"], ["Library books due", "2"]]);
@@ -211,8 +211,11 @@ test("the markup reads in order: for each date its heading, its all-day entries,
   assert.deepEqual(order, ["2027-01-03", "2027-01-04", "Club", "2027-01-05", "Bin day", "Morning swim", "Afternoon walk", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]);
   assert.match(calendarOf(page), /<h2 aria-label="Monday, January 4"><a href="\/wall\/calendar\?view=day&amp;date=2027-01-04" aria-label="Monday, January 4, 2027"><time datetime="2027-01-04" aria-current="date"><span class="full-date">Monday, January 4<\/span><span class="short-date">Mon 4<\/span><\/time><\/a><\/h2>/);
   assert.equal(calendarOf(page).match(/aria-current/g)?.length, 1);
-  assert.equal(await weekPage(household, "2027-01-06"), page.replace("/wall/calendar?view=week&amp;date=2027-01-04", "/wall/calendar?view=week&amp;date=2027-01-06")
-    .replaceAll("view=week&amp;date=2027-01-04", "view=week&amp;date=2027-01-06").replace('data-paired-calendar="week:2027-01-04"', 'data-paired-calendar="week:2027-01-06"'));
+  // Another date of the week differs in its anchor date, where the page names it, and in the address the calendar-only
+  // switch returns to; the page's revision, which covers the regions and their links to the view, differs with them.
+  const comparable = (shown: string) => withoutReturnAddress(shown).replace(/data-calendar-revision="[^"]*"/, "");
+  assert.equal(comparable(await weekPage(household, "2027-01-06")), comparable(page.replace("/wall/calendar?view=week&amp;date=2027-01-04", "/wall/calendar?view=week&amp;date=2027-01-06")
+    .replaceAll("view=week&amp;date=2027-01-04", "view=week&amp;date=2027-01-06").replace('data-paired-calendar="week:2027-01-04"', 'data-paired-calendar="week:2027-01-06"')));
 });
 
 test("a week with no occurrence says so, the week view carries no style attribute, and the declaration holds every lane, date and span an entry can carry, each with its rule", async (t) => {
@@ -221,7 +224,9 @@ test("a week with no occurrence says so, the week view carries no style attribut
   const page = await weekPage(household, "2027-02-10");
 
   assert.match(calendarOf(page), /<p class="empty">No events this week\.<\/p>/);
-  assert.match(calendarOf(page), /<div class="week-view" data-lanes="0">/);
+  // The week's grid scrolls, and with the regions beside it on the disconnected calendar page it holds nothing else the
+  // keyboard can reach, so it is a keyboard stop of its own: a group named once, by the week it shows.
+  assert.match(calendarOf(page), /<div class="week-view" data-lanes="0" role="group" aria-label="Week, February 7 – 13, 2027" tabindex="0">\s*<ol class="week">/);
   const withoutScript = page.replace(/<script>[\s\S]*?<\/script>|<noscript>[\s\S]*?<\/noscript>/g, "");
   assert.doesNotMatch(withoutScript, /\sstyle=|<style/);
   const range = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
@@ -269,7 +274,7 @@ function selectorOf(page: string) {
 
 test("Previous week and Next week lead across a month and a year boundary, Today leads to the week view with no date, and neither leads to a week wholly outside the dates a wall display can show", async (t) => {
   const household = await seriesHousehold(t);
-  const steps = async (date: string) => linksOf(await weekPage(household, date)).filter(({ name }) => /Previous|Today|Next/.test(name));
+  const steps = async (date: string) => linksOf(toolbarOf(await weekPage(household, date))).filter(({ name }) => /Previous|Today|Next/.test(name));
 
   assert.deepEqual(await steps("2027-12-29"), [
     { name: "Previous week", href: "/wall/calendar?view=week&date=2027-12-19" },
@@ -368,7 +373,7 @@ test("a snapshot request for a week is answered with its calendar without links,
 
   const reply = await (await household.send("/wall/snapshot?view=week&date=2027-06-16", household.wall)).json();
 
-  assert.deepEqual(Object.keys(reply), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
+  assert.deepEqual(Object.keys(reply), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
   assert.deepEqual([reply.version, reply.title, reply.view, reply.date], [1, "June 13 – 19, 2027", "week", "2027-06-16"]);
   assert.equal(reply.revision, page.match(/data-calendar-revision="([^"]+)"/)?.[1]);
   assert.match(reply.calendarHtml, /Piano lesson/);

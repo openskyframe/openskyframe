@@ -7,19 +7,21 @@ import { calendarViewPage } from "../src/calendar-view.ts";
 import { monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
-import { registeredWidgetTypes, widgetSizes, type Orientation, type WidgetSize, type WidgetType } from "../src/wall-widgets.ts";
+import { registeredWidgetTypes, widgetSizes, type Orientation, type WidgetExample, type WidgetSize, type WidgetType } from "../src/wall-widgets.ts";
 
 const timezone = "America/Chicago";
 const now = Date.UTC(2027, 5, 10, 17);
 const regionFor: Record<Orientation, RegionName> = { column: "right", row: "top" };
 
 /** The calendar page of an empty month with one region on, holding one widget of the type at the size given. */
-function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, options: Readonly<Record<string, string>>) {
+function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, options: Readonly<Record<string, string>>, calendar?: WidgetExample["calendar"]) {
   const region = regionFor[orientation];
   const regions: Record<RegionName, RegionLayout> = { ...defaultLayout.regions, right: { on: false, size: "medium", placements: [] } };
   regions[region] = { on: true, size: orientation === "column" ? "wide" : "tall", placements: [{ type: type.type, size, options }] };
   const layout = { ...defaultLayout, regions };
-  const rendered = wallRegions(layout, [type], { householdTimezone: timezone, now, canEdit: false, returnTo: "/wall/calendar?month=2027-06" });
+  const rendered = wallRegions(layout, [type], { householdTimezone: timezone, now, canEdit: false, returnTo: "/wall/calendar?month=2027-06",
+    calendarOf: () => calendar?.(now) ?? { canEdit: false, events: [] },
+  });
   const page = calendarViewPage({ kind: "month", date: "2027-06-01" }, monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, now, undefined, {
     layout, regions: rendered, navigation: navigationBar([], calendarDestination.name, layout.navigation),
   });
@@ -28,8 +30,13 @@ function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, 
 
 const textOf = (markup: string) => markup.replace(/<[^>]*\shidden[^>]*><\/[a-z]+>/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
-/** The accessible names of the page's landmarks and of its links and buttons, by kind. */
-function accessibleNames(page: string) {
+/**
+ * The accessible names of the page's landmarks and of its links and buttons, by kind. An entry marked not shown is
+ * hidden, and so has none: the agenda keeps tomorrow's occurrence of a daily series, named as today's is, for the
+ * clock to show once today's has ended.
+ */
+function accessibleNames(markup: string) {
+  const page = markup.replace(/<li [^>]*\shidden[^>]*>[\s\S]*?<\/li>/g, "");
   const headings = new Map(Array.from(page.matchAll(/<(?:h\d|p class="widget-title") id="([^"]+)">([\s\S]*?)<\/(?:h\d|p)>/g), ([, id, text]) => [id, textOf(text)]));
   const landmarks = Array.from(page.matchAll(/<(aside|nav|section)\b([^>]*)>/g), ([, , attributes]) =>
     attributes.match(/aria-label="([^"]*)"/)?.[1] ?? headings.get(attributes.match(/aria-labelledby="([^"]*)"/)?.[1] ?? "") ?? "").filter(Boolean);
@@ -47,11 +54,12 @@ for (const type of registeredWidgetTypes) {
         const thrown: WidgetType = { ...type, render: () => { throw new Error("rendering failed"); } };
         for (const [example, subject] of [...type.examples.map((example) => [example, type] as const), [{ state: "error" as const }, thrown] as const]) {
           const about = `${orientation} ${size} ${example.state} ${JSON.stringify(example.options ?? {})}`;
-          const { page, region } = pageWith(subject, orientation, size, example.options ?? {});
+          const { page, region } = pageWith(subject, orientation, size, example.options ?? {}, "calendar" in example ? example.calendar : undefined);
           const widget = region.match(/<section class="widget"[^>]*>([\s\S]*)<\/section>/);
           assert.ok(widget, about);
           assert.match(widget[0], new RegExp(`data-widget-state="${example.state}"`), about);
-          assert.match(widget[1], new RegExp(`^<p class="widget-title" id="[^"]+">${type.title}`), about);
+          // The heading is the type's title, or a link whose text is the title.
+          assert.match(widget[1], new RegExp(`^<p class="widget-title" id="[^"]+">(<a href="/wall/[^"]*"[^>]*>)?${type.title}`), about);
           assert.notEqual(textOf(widget[1].replace(/^<p class="widget-title"[\s\S]*?<\/p>/, "")), "", `${about}: no visible text beside the title`);
           assert.doesNotMatch(widget[0], /\sstyle=/, about);
           const { landmarks, controls } = accessibleNames(page);

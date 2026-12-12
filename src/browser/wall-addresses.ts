@@ -20,6 +20,13 @@ export const newWallEventPath = wallEventsPath + "/new";
 export const wallEventDetailsPath = wallEventsPath + "/view";
 export const wallEventEditPath = wallEventsPath + "/edit";
 export const wallEventDeletePath = wallEventsPath + "/delete";
+/** Where the navigation bar's button turns calendar-only mode on or off, and returns to the calendar it was pressed on. */
+export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
+/**
+ * The layout editor at the wall display, which the navigation bar offers while a wall PIN is set: read it for the
+ * editor, post to it for a draft step or a Save that carries the PIN.
+ */
+export const wallLayoutEditorPath = wallRootPath + "/layout";
 
 /**
  * A calendar view as the wall display and the server name it: its kind and its anchor date (YYYY-MM-DD), from which
@@ -140,6 +147,23 @@ export function newWallEventUrl(view: CalendarViewAddress) {
 /** The disconnected calendar page that a calendar view drops to. */
 export function disconnectedCalendarViewUrl(view: CalendarViewAddress) {
   return wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value + "&" + calendarViewQuery(view);
+}
+
+/**
+ * The address a post that names the calendar address it came from is answered with: that address when it is one of
+ * the wall calendar's, on this server, whatever it asks of the calendar; otherwise the calendar's default address.
+ */
+export function wallCalendarReturnAddress(named: string | null) {
+  const base = "https://return.invalid";
+  if (!named || !named.startsWith("/") || named.startsWith("//")) return wallCalendarPath;
+  let address: URL;
+  try {
+    address = new URL(named, base);
+  } catch {
+    return wallCalendarPath;
+  }
+  if (address.origin !== base || address.pathname !== wallCalendarPath || address.hash) return wallCalendarPath;
+  return address.pathname + address.search;
 }
 
 /** How the calendar's address says that the disconnected calendar page is wanted, whether or not the server answers. */

@@ -163,8 +163,8 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
   });
   const heading = dateRangeText(period.firstDate, period.lastDate);
   const calendarHtml = `
-      <div class="week-view" ${wallHooks.lanes}="${lanes}">
-        <ol class="week" aria-label="Week, ${heading}">
+      <div class="week-view" ${wallHooks.lanes}="${lanes}" role="group" aria-label="Week, ${heading}" tabindex="0">
+        <ol class="week">
           ${dates.join("\n          ")}
         </ol>
         <ol class="hours" ${wallHooks.firstHour}="${hours.first}" aria-hidden="true">${labels.join("")}</ol>

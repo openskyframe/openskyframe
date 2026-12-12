@@ -1,6 +1,6 @@
 # Appearance belongs to a wall display and travels in the snapshot reply
 
-Each paired **Wall display** has its own **Appearance**, its **Theme** and its **Effects: Full/Reduced**, and only the **Administrator** sets it, in Household administration. It is stored on that display's pairing row (`wall_display`, by the migration "wall display appearance"), so revoking a display deletes its appearance with it, and a newly paired display starts light with full effects. Every page the server sends to a paired display states the appearance on its root element (`data-theme`, `data-effects`), and the snapshot reply carries it as one key, `appearance`, so an open page takes a change at its next check with the server and the **Disconnected calendar snapshot** keeps it while the server is unreachable.
+Each paired **Wall display** has its own **Appearance**, its **Theme** and its **Effects: Full/Reduced**, and only the **Administrator** sets it, in Household administration. It is stored on that display's pairing row (`wall_display`, by the wall display appearance migration), so revoking a display deletes its appearance with it, and a newly paired display starts light with full effects. Every page the server sends to a paired display states the appearance on its root element (`data-theme`, `data-effects`), and the snapshot reply carries it as one key, `appearance`, so an open page takes a change at its next check with the server and the **Disconnected calendar snapshot** keeps it while the server is unreachable.
 
 A kiosk browser offers the household no way to set its own preferences, which is why the choice is the administrator's and per display: two wall displays in different rooms may want different appearances, and a household member at the wall cannot change one by accident.
 
@@ -23,6 +23,6 @@ This was built by spec #80 (#123, #124).
 
 ## Consequences
 
-- The migration "wall display appearance" is one-way (ADR-0015): a server without it refuses a household database it has opened. Its number follows the order in which specs land on main: 7 on spec #80's branch, 9 on spec #81's, after household profiles (7) and integration secrets (8) and before the wall layout (10) and its regions (11), and higher again once spec #79's later migrations have landed.
+- The wall display appearance migration is one-way (ADR-0015): a server without it refuses a household database it has opened. Its number follows the order in which specs land on main, so a spec that lands earlier takes a lower number.
 - A colour added without a dark value leaves a display set to dark in the light colour, so the profile palette of household profiles must be declared through the theme declarations when it arrives.
 - A later spec that builds or keeps snapshot replies keeps the `appearance` key, and a page that replaces the month view carries its stated appearance into what it keeps.

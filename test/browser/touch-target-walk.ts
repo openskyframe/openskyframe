@@ -20,13 +20,13 @@ const minimumTarget = 48;
 // The 1920 x 1080 landscape reference screen of DESIGN.md.
 export const referenceScreen = { width: 1920, height: 1080 };
 
-async function target(control: Locator) {
+export async function target(control: Locator) {
   const box = await control.boundingBox();
   assert.ok(box, "Expected a rendered control");
   return box;
 }
 
-function assertTouchSized(...boxes: Awaited<ReturnType<typeof target>>[]) {
+export function assertTouchSized(...boxes: Awaited<ReturnType<typeof target>>[]) {
   for (const box of boxes) {
     assert.ok(box.height >= minimumTarget, `Expected a target at least ${minimumTarget}px high, got ${box.height}px`);
     assert.ok(box.width >= minimumTarget, `Expected a target at least ${minimumTarget}px wide, got ${box.width}px`);
@@ -115,7 +115,8 @@ async function reflowFindings(page: Page) {
 // display, and that administration pages must still reflow (docs/accessibility/wcag-2.2-record.md, 1.4.10 and F4).
 // Each entry must still be needed.
 const wallOnlyReflowExemptions = new Set([
-  "six-week month view", "month view", "month view with an event's details open", "month view with a series",
+  "six-week month view", "month view", "month view in calendar-only mode", "month view with an event's details open",
+  "month view with a series",
   "disconnected calendar page with its snapshot cleared",
   // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
   // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
@@ -386,6 +387,17 @@ async function reconnect(wall: Page, display: Walk["display"], heading: string) 
   await wall.getByRole("link", { name: "Add event" }).waitFor({ timeout: 25_000 });
   await wall.getByRole("heading", { name: heading }).waitFor();
 }
+// The wall PIN the walk sets, and one that is not it.
+const wallPin = "2468";
+const wrongWallPin = "1357";
+/** Presses Save on the wall layout editor with a wrong wall PIN, and waits for the editor's answer. */
+async function saveWithWrongPin(wall: Page, error: RegExp) {
+  await wall.getByLabel("Wall PIN", { exact: true }).fill(wrongWallPin);
+  await wall.getByRole("button", { name: "Save wall layout" }).click();
+  await wall.getByRole("alert").filter({ hasText: error }).waitFor();
+}
+const editorSizes = { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 };
+
 // The status line a form shows while its change is unconfirmed, revealed to be measured, then hidden again.
 const revealStatus = (wall: Page, reveal: boolean) => wall.evaluate((reveal) => {
   for (const element of document.querySelectorAll<HTMLElement>("[role=status], [role=status] a")) element.hidden = !reveal;
@@ -436,6 +448,32 @@ const entries: Entry[] = [
     await admin.getByLabel("Pairing code").fill("NOT-A-CODE");
     await admin.getByRole("button", { name: "Approve display" }).click();
     await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  // The layout editor, as opened, and with a draft whose every region is on and offers a widget to add. Nothing is
+  // stored until Save, so the wall pages after it keep the default layout.
+  { screen: "layout editor", sizes: { h1: 24, legend: 14, label: 14, select: 16, button: 16, ".schematic-widget": 14 }, async arrive({ admin, origin }) {
+    await admin.goto(origin + "/admin/layout");
+    await admin.getByRole("heading", { name: "Wall layout", exact: true, level: 1 }).waitFor();
+    return admin;
+  } },
+  { screen: "layout editor with every region on", async arrive({ admin }) {
+    for (const [button, then] of [
+      ["Turn on the top region", "Turn off the top region"], ["Turn on the bottom region", "Turn off the bottom region"],
+      ["Turn on the left region", "Turn off the left region"], ["Remove Up next from the right region", "Add widget to the left region"],
+    ]) {
+      await admin.getByRole("button", { name: button }).click();
+      await admin.getByRole("button", { name: then }).waitFor();
+    }
+    return admin;
+  } },
+  // A wall PIN set, so that the wall display's navigation bar offers Edit layout from here on, until it is removed.
+  { screen: "household administration with a wall PIN set", async arrive({ admin, origin }) {
+    await admin.goto(origin + "/admin");
+    await admin.getByLabel("Wall PIN", { exact: true }).fill(wallPin);
+    await admin.getByRole("button", { name: "Set wall PIN" }).click();
+    await admin.getByRole("status").filter({ hasText: "Wall PIN saved." }).waitFor();
+    await admin.getByRole("button", { name: "Remove wall PIN" }).waitFor();
     return admin;
   } },
 
@@ -564,13 +602,61 @@ const entries: Entry[] = [
     assertTouchSized(dayNumberBox);
     assert.ok(linkBox.y >= dayNumberBox.y + dayNumberBox.height, "Expected the day number and the event link not to overlap");
     assert.equal(await notes(wall).isVisible(), false);
-    // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it.
-    const barControls = await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link").all();
-    assert.ok(barControls.length > 0, "Expected the navigation bar's controls on the month view");
+    // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it: its
+    // links and the calendar-only switch.
+    const bar = wall.getByRole("navigation", { name: "Navigation bar" });
+    const barControls = [...await bar.getByRole("link").all(), bar.getByRole("button", { name: "Hide widgets" })];
+    assert.ok(barControls.length > 1, "Expected the navigation bar's controls on the month view");
     for (const control of barControls) assertTouchSized(await target(control));
     return wall;
   } },
-  { screen: "month view with an event's details open", sizes: monthSizes, async arrive({ wall }) {
+  // Calendar-only mode, switched on from the navigation bar: no region is left, and the switch says what it will do now.
+  { screen: "month view in calendar-only mode", sizes: monthSizes, async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Hide widgets" }).click();
+    const show = wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("button", { name: "Show widgets" });
+    await show.waitFor();
+    await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    assert.equal(await wall.getByRole("complementary").count(), 0);
+    assertTouchSized(await target(show));
+    return wall;
+  } },
+  // The layout editor at the wall display, from the navigation bar's Edit layout: as opened, after a wrong wall PIN,
+  // in the refusal period the fifth wrong PIN starts, and once the administrator has removed the wall PIN.
+  { screen: "wall layout editor", sizes: editorSizes, async arrive({ wall }) {
+    const editLayout = wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Edit layout" });
+    assertTouchSized(await target(editLayout));
+    await editLayout.click();
+    await wall.getByRole("heading", { name: "Wall layout", exact: true, level: 1 }).waitFor();
+    await wall.getByLabel("Wall PIN", { exact: true }).waitFor();
+    return wall;
+  } },
+  { screen: "wall layout editor after a wrong wall PIN", fieldInError: "pin", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Remove Up next from the right region" }).click();
+    await wall.getByRole("button", { name: "Add widget to the right region" }).waitFor();
+    await saveWithWrongPin(wall, /The wall PIN is incorrect/);
+    return wall;
+  } },
+  { screen: "wall layout editor in a refusal period", fieldInError: "pin", async arrive({ wall }) {
+    for (let failure = 2; failure <= 5; failure++) await saveWithWrongPin(wall, /The wall PIN is incorrect/);
+    await saveWithWrongPin(wall, /Too many wrong wall PINs/);
+    return wall;
+  } },
+  { screen: "wall layout editor without a wall PIN", async arrive(walk) {
+    await walk.admin.goto(walk.origin + "/admin");
+    await walk.admin.getByRole("button", { name: "Remove wall PIN" }).click();
+    await walk.admin.getByRole("status").filter({ hasText: "Wall PIN removed." }).waitFor();
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/layout");
+    await walk.wall.getByText("The wall layout is changed in household administration.").waitFor();
+    return walk.wall;
+  } },
+  { screen: "month view with an event's details open", sizes: monthSizes, async arrive(walk) {
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
+    const { wall } = walk;
+    await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    assert.equal(await wall.getByRole("link", { name: "Edit layout" }).count(), 0);
+    await wall.getByRole("button", { name: "Show widgets" }).click();
+    await wall.getByRole("button", { name: "Hide widgets" }).waitFor();
+    await wall.getByRole("complementary", { name: "Right region" }).waitFor();
     const monthUrl = wall.url();
     await disclosure(wall).press("Enter");
     await notes(wall).waitFor();

@@ -2,7 +2,7 @@
 // headings for the 28 household dates from its anchor date.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lesson as lessonId, lessonDates, linksOf, recital, seriesHousehold } from "./series-fixture.ts";
+import { lesson as lessonId, lessonDates, linksOf, recital, seriesHousehold, toolbarOf, withoutReturnAddress } from "./series-fixture.ts";
 
 /** The dates of an agenda's sections, in the order of the page. */
 function sectionDates(page: string) {
@@ -68,7 +68,7 @@ test("an agenda with no date, or an impossible one, starts on the household's cu
   const { send, wall, pass } = await seriesHousehold(t);
   // 2:00 AM on January 5 in UTC is 8:00 PM on January 4 in America/Chicago.
   pass(14 * 60 * 60 * 1000);
-  const page = async (address: string) => (await send(address, wall)).text();
+  const page = async (address: string) => withoutReturnAddress(await (await send(address, wall)).text());
 
   const current = await page("/wall/calendar?view=agenda");
   assert.match(current, /<h1>January 4 – 31, 2027<\/h1>/);
@@ -179,7 +179,7 @@ test("Previous and Next lead to the agendas 28 dates earlier and later, are name
   const { send, wall } = await seriesHousehold(t);
   const steps = async (date: string) => {
     const page = await (await send(`/wall/calendar?view=agenda&date=${date}`, wall)).text();
-    return { heading: page.match(/<h1>([^<]+)<\/h1>/)?.[1], links: linksOf(page).filter(({ name }) => /Previous|Today|Next/.test(name)) };
+    return { heading: page.match(/<h1>([^<]+)<\/h1>/)?.[1], links: linksOf(toolbarOf(page)).filter(({ name }) => /Previous|Today|Next/.test(name)) };
   };
 
   assert.deepEqual(await steps("2028-01-10"), { heading: "January 10 – February 6, 2028", links: [
@@ -288,13 +288,13 @@ test("a snapshot reply for an agenda carries its view and date and contains no l
   assert.match(page, /href="\/wall\/events\/view\?/);
 
   const agenda = await ask("view=agenda&date=2027-06-01");
-  assert.deepEqual(Object.keys(agenda), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
+  assert.deepEqual(Object.keys(agenda), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
   assert.deepEqual([agenda.version, agenda.view, agenda.date], [1, "agenda", "2027-06-01"]);
   assert.deepEqual(sectionDates(agenda.calendarHtml), lessonDates.filter((date) => date <= "2027-06-28"));
   assert.doesNotMatch(agenda.calendarHtml, /<a\b|href=/);
 
   const month = await ask("month=2027-06");
-  assert.deepEqual(Object.keys(month), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
+  assert.deepEqual(Object.keys(month), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
   assert.deepEqual([month.version, month.month], [1, "2027-06"]);
 });
 
