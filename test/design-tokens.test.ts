@@ -43,10 +43,19 @@ test("the profile palette has the eight stable keys, each with its name in words
   assert.deepEqual(Object.values(profilePalette).map(({ name }) => name), ["Sky", "Teal", "Violet", "Rose", "Indigo", "Moss", "Clay", "Slate"]);
   for (const key of Object.keys(profilePalette)) {
     const surfaces = pairings.filter((pairing) => pairing.colour === `profile.${key}`).map(({ on, atLeast }) => [on, atLeast]);
-    assert.deepEqual(surfaces, [["color.surface.calendar", 4.5], ["color.background", 4.5], ["fill.accent", 4.5], ["fill.weekend", 4.5], ["fill.warning", 4.5]], key);
+    assert.deepEqual(surfaces, [
+      ["color.surface.calendar", 4.5], ["color.background", 4.5], ["fill.accent", 4.5], ["fill.accent.pressed", 4.5], ["fill.weekend", 4.5], ["fill.warning", 4.5],
+    ], key);
   }
   const signals = [colourRoles["color.success"], colourRoles["color.warning"], colourRoles["color.error"]];
   for (const { value } of Object.values(profilePalette)) assert.ok(!signals.includes(value as never), value);
+});
+
+test("a pressed filter button's text, its word hidden, and a delete link on a solid surface each have a declared text pairing", () => {
+  const declared = (colour: string, on: string) => pairings.some((pairing) => pairing.colour === colour && pairing.on === on && pairing.atLeast === 4.5);
+  assert.ok(declared("color.text.primary", "fill.accent.pressed"));
+  assert.ok(declared("color.text.secondary", "fill.accent.pressed"));
+  assert.ok(declared("color.error", "color.surface.calendar"));
 });
 
 test("the border role is used for dividers only: it cannot bound a control on any surface", () => {

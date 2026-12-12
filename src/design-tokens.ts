@@ -123,6 +123,11 @@ const text = 4.5;
 // Large text, control boundaries, focus indicators and meaningful graphics.
 const graphic = 3;
 
+/** Every surface a profile label sits on. */
+const profileLabelSurfaces = [
+  "color.surface.calendar", "color.background", "fill.accent", "fill.accent.pressed", "fill.weekend", "fill.warning",
+] as const;
+
 /**
  * Every pairing the stylesheet uses: what is drawn, on what, and the WCAG contrast it must reach. A fast test
  * computes each one; a translucent material is checked over its lightest and darkest backdrops.
@@ -147,10 +152,13 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the label of a pressed destructive control", colour: "color.surface.calendar", on: "error.pressed", atLeast: text },
   { what: "the label of a hovered outlined control", colour: "color.accent", on: "fill.accent", atLeast: text },
   { what: "the label of a pressed outlined control", colour: "color.accent", on: "fill.accent.pressed", atLeast: text },
+  { what: "the label of a pressed filter button", colour: "color.text.primary", on: "fill.accent.pressed", atLeast: text },
+  { what: "the word hidden on a pressed filter button", colour: "color.text.secondary", on: "fill.accent.pressed", atLeast: text },
   { what: "the title of a timed event", colour: "color.text.primary", on: "fill.accent", atLeast: text },
   { what: "the time of a timed event", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
   { what: "the bar that marks a timed event", colour: "color.accent", on: "fill.accent", atLeast: graphic },
   { what: "the label of a disabled control", colour: "color.text.secondary", on: "color.border", atLeast: text },
+  { what: "a delete link on a solid surface", colour: "color.error", on: "color.surface.calendar", atLeast: text },
   { what: "an error message", colour: "color.error", on: "fill.error", atLeast: text },
   { what: "the bar that marks an error message", colour: "color.error", on: "fill.error", atLeast: graphic },
   { what: "a receipt or a status message", colour: "color.success", on: "fill.success", atLeast: text },
@@ -160,8 +168,8 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
   // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page, on a timed event
-  // or on a changed occurrence the series review lists.
-  ...paletteKeys.flatMap((key) => (["color.surface.calendar", "color.background", "fill.accent", "fill.weekend", "fill.warning"] as const).map((on) =>
+  // or a hovered filter button, on a pressed filter button, or on a changed occurrence the series review lists.
+  ...paletteKeys.flatMap((key) => profileLabelSurfaces.map((on) =>
     ({ what: `a profile label in ${profilePalette[key].name}`, colour: `profile.${key}` as const, on, atLeast: text }))),
 ];
 
