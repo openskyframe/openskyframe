@@ -173,18 +173,18 @@ export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks:
     },
     deletionRefusals,
     /**
-     * Deletes a profile unless a check handed to this module refuses, asking every check in the same transaction.
-     * What it was assigned to, and every wall display's filter, lose it by their foreign keys and keep the rest.
+     * Deletes a profile unless a check handed to this module refuses. The caller holds the transaction, so that every
+     * check is asked in the one that deletes, beside whatever else the deletion changes. What the profile was
+     * assigned to, and every wall display's filter, lose it by their foreign keys and keep the rest.
      */
     delete(id: string) {
-      return transaction(() => {
-        const profile = profiles().find((stored) => stored.id === id);
-        if (!profile) return { status: "missing" } as const;
-        const refusals = deletionRefusals(profile);
-        if (refusals.length) return { status: "refused", profile, refusals } as const;
-        remove.run(id);
-        return { status: "deleted", profile } as const;
-      });
+      if (!database.isTransaction) throw new Error("A profile is deleted inside a transaction.");
+      const profile = profiles().find((stored) => stored.id === id);
+      if (!profile) return { status: "missing" } as const;
+      const refusals = deletionRefusals(profile);
+      if (refusals.length) return { status: "refused", profile, refusals } as const;
+      remove.run(id);
+      return { status: "deleted", profile } as const;
     },
   };
 }

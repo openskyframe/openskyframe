@@ -136,11 +136,13 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       </table>
       ${occurrences.length ? "" : inPeriod.length ? '<p class="empty">No events shown this month.</p>' : '<p class="empty">No events this month.</p>'}`;
   // The profiles are covered whole, so that a rename, a new colour or another order brings an open month view up to
-  // date, and so is what the filter hides, when it hides anything.
+  // date, and so is what the filter hides, when it hides anything, with whether the month has any event at all,
+  // which decides which empty message a month the filter empties shows.
   const calendarRevision = createHash("sha256").update(JSON.stringify({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
     ...(profiles.length ? { profiles } : {}),
-    ...(hidesAnything(filter) ? { hidden: { profiles: filter.hiddenProfiles, noProfile: filter.hidesNoProfile } } : {}),
+    ...(hidesAnything(filter)
+      ? { hidden: { profiles: filter.hiddenProfiles, noProfile: filter.hidesNoProfile, anyInPeriod: inPeriod.length > 0 } } : {}),
   })).digest("hex");
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }

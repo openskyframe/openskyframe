@@ -1178,8 +1178,9 @@ export function openAdministration({
 
   /**
    * One change to a paired wall display's profile filter, posted by a button of the filter bar, answered with the
-   * month it was pressed in. A post that names no change, or a profile the household does not have, stores nothing
-   * and is answered the same way. Neither wall editing permission nor a password is asked for.
+   * month it was pressed in. A post that names no change, or a profile the household does not have, or any post while
+   * the household has no profiles, stores nothing and is answered the same way. Neither wall editing permission nor a
+   * password is asked for.
    */
   async function changeProfileFilter(request: Request, display: string, timezone: string) {
     const form = new URLSearchParams(await request.text());
@@ -1189,7 +1190,7 @@ export function openAdministration({
       const paused = refusedWhilePaused({ wall: true, page: (error) => adminPage("Profile filter unchanged", `${errorMessage(error)}
     <p><a href="${wallCalendarUrl(month)}">Return to calendar</a></p>`) });
       if (paused) return paused;
-      if (store.changeWallProfileFilter(display, change) === "unpaired") return redirect(wallPairingPath);
+      if (store.changeWallProfileFilter(display, change).status === "unpaired") return redirect(wallPairingPath);
     }
     return redirect(wallCalendarUrl(month));
   }
@@ -1376,7 +1377,7 @@ export function openAdministration({
       if (paused) return paused;
       // The checks are asked again in the transaction that deletes: a reason that arose since the confirmation was
       // shown refuses the deletion too.
-      const deleted = store.profiles.delete(id);
+      const deleted = store.deleteProfile(id);
       if (deleted.status === "missing") return missing();
       if (deleted.status === "refused") {
         const refused = store.readProfileDeletion(id) ?? shown;

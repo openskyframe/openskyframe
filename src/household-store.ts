@@ -232,18 +232,22 @@ export function openHouseholdStore(
         });
       },
       /**
-       * Changes a paired wall display's profile filter. A change that names a profile the household does not have
-       * stores nothing. Neither wall editing permission nor the calendar's visibility is asked: the filter is what one
+       * Changes a paired wall display's profile filter. A change that names a profile the household does not have, or
+       * any change while the household has no profiles, stores nothing. Neither wall editing permission nor the calendar's visibility is asked: the filter is what one
        * display shows, not the calendar.
        */
       changeWallProfileFilter(display: string, change: ProfileFilterChange) {
         return transaction("IMMEDIATE", () => {
           const id = displays.pairedId(display);
-          if (id === undefined) return "unpaired";
+          if (id === undefined) return { status: "unpaired" } as const;
+          // A household with no profiles has no filter bar, so nothing it could store would be seen or undone.
+          const stored = profiles.list();
           const named = "hide" in change ? change.hide : change.show;
-          if (typeof named === "object" && !profiles.find(named.profile)) return "unknown profile";
+          if (!stored.length || (typeof named === "object" && !stored.some(({ id: profile }) => profile === named.profile))) {
+            return { status: "refused" } as const;
+          }
           profileFilters.change(id, change);
-          return "changed";
+          return { status: "changed" } as const;
         });
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
@@ -280,6 +284,18 @@ export function openHouseholdStore(
        */
       editWallSeries(display: string, event: NativeEvent, revision: string, unmatchedDates: readonly string[]) {
         return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates), event.profiles);
+      },
+      /**
+       * Deletes a profile unless a check refuses, in one transaction. When it was the last profile, every wall
+       * display's hidden "No profile" goes with it: with no profiles there is no filter bar to show those events
+       * again, and a profile added later would bring the bar back with them still hidden.
+       */
+      deleteProfile(id: string) {
+        return transaction("IMMEDIATE", () => {
+          const deleted = profiles.delete(id);
+          if (deleted.status === "deleted" && !profiles.list().length) profileFilters.showNoProfileEverywhere();
+          return deleted;
+        });
       },
       /**
        * A profile as its deletion confirmation shows it: how many single events, series and changed occurrences it

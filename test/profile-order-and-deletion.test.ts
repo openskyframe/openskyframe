@@ -311,6 +311,27 @@ test("a wall display hiding the deleted profile no longer names it in the status
   assert.deepEqual(filterNames(unfiltered), ["Parent"]);
 });
 
+test("deleting the last profile forgets every wall display's hidden No profile, so a profile added afterwards hides nothing", async (t) => {
+  const home = await householdWith(t, "Parent");
+  const second = await home.pairWall();
+  await saved(home.add({ title: "Bins out" }));
+  for (const display of [home.wall, second]) {
+    assert.equal((await home.post(filterPath, { month: "2027-06", hide: "none" }, display)).status, 303);
+    assert.equal(hiddenLine(await home.monthView("2027-06", display)), "Hidden: events with no profile.");
+  }
+
+  await saved(confirmDeletion(home, home.id("Parent")));
+  assert.equal((await home.post(profilesPath, { name: "Teen", colour: "rose" }, home.admin)).status, 303);
+
+  for (const display of [home.wall, second]) {
+    const month = await home.monthView("2027-06", display);
+    assert.equal(hiddenLine(month), undefined);
+    assert.ok(!hasShowEveryone(month));
+    cardOf(month, "Bins out");
+    assert.match(month, /aria-label="Hide events with no profile">No profile<\/button>/);
+  }
+});
+
 test("a month view rendered before a deletion or a move gets another revision from its next snapshot request, on a display that hides the profile and on one that hides nothing", async (t) => {
   const home = await householdWith(t, "Parent", "Teen", "Grandparent");
   const second = await home.pairWall();

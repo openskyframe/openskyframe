@@ -93,6 +93,7 @@ export function prepareProfileFilters(database: DatabaseSync) {
   const showProfile = database.prepare("DELETE FROM wall_display_hidden_profiles WHERE display_id = ? AND profile_id = ?");
   const showNoProfile = database.prepare("DELETE FROM wall_display_hidden_profiles WHERE display_id = ? AND profile_id IS NULL");
   const showEveryone = database.prepare("DELETE FROM wall_display_hidden_profiles WHERE display_id = ?");
+  const showNoProfileEverywhere = database.prepare("DELETE FROM wall_display_hidden_profiles WHERE profile_id IS NULL");
 
   return {
     /** The filter of a paired wall display, by the display's identity. */
@@ -102,6 +103,10 @@ export function prepareProfileFilters(database: DatabaseSync) {
         hiddenProfiles: rows.filter((profile): profile is string => typeof profile === "string"),
         hidesNoProfile: rows.includes(null),
       };
+    },
+    /** Shows events with no profile again on every wall display, for a household left with no profiles. */
+    showNoProfileEverywhere() {
+      showNoProfileEverywhere.run();
     },
     /**
      * Applies one change to a paired wall display's filter. The caller has found the display paired and any profile
