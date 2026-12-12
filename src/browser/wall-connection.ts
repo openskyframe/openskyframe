@@ -282,6 +282,8 @@ export type MealPlanView = {
   week: string | null;
   /** The revision of the week the page shows, which the meal plan reply is compared with. */
   revision: string;
+  /** The calendar view the page's address carries, as a lists page's has it: its snapshot is asked for and it drops to its disconnected page. */
+  returnView?: CarriedCalendarView;
 };
 
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */

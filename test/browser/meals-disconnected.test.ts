@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext } from "playwright-core";
 import { startAdministrationServer } from "../../src/server.ts";
-import { claimAndPairWall, launchTrustedFirefox, testCertificates, unclaimedHousehold } from "./support.ts";
+import { claimAndPairWall, launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates, unclaimedHousehold } from "./support.ts";
 
 test("when the server stops with text typed into a meal slot's form, the text stays in the visible field, Save meal is disabled and the form says saving is paused, while a plan page and a slot's form with nothing typed leave for the disconnected calendar (#178)", { timeout: 90_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-meals-browser-"));
@@ -90,3 +90,48 @@ test("when the server stops, a meal slot's form rendered with its saved meal ent
   assert.equal(await typed.entry.inputValue(), "Pancakes and syrup");
   assert.equal(await typed.page.getByRole("button", { name: "Save meal" }).isDisabled(), true);
 });
+
+// The meals pages carry the calendar view the wall last showed, as the lists pages do (owner's ruling on the spec #86
+// flow-down): from a week view, with its date or following today.
+for (const [calendar, carried] of [
+  ["/wall/calendar?view=week&date=2027-06-23", "view=week&date=2027-06-23"], ["/wall/calendar?view=week", "view=week"],
+] as const) {
+  test(`from ${calendar}, the meals pages keep the view in their address through a slot's form: Calendar leads back to it, the snapshot they keep is the week's, and when the server stops the plan leaves for that week's disconnected page`, { timeout: 90_000 }, async (t) => {
+    const household = await pairedEditingWall(t);
+    const wall = await replaceWithNewPage(household.wall, household.origin + calendar);
+    await wall.locator(".week-view").first().waitFor();
+    const shownWeek = await wall.getByRole("heading", { level: 1 }).textContent();
+    const navigationBar = wall.getByRole("navigation", { name: "Navigation bar" });
+    const carriesTheView = (url: URL) => url.search.endsWith(carried) && (carried.includes("date=") || !url.searchParams.has("date")) && !url.searchParams.has("month");
+
+    await navigationBar.getByRole("link", { name: "Meals" }).click();
+    await wall.waitForURL((url) => url.pathname === "/wall/meals" && carriesTheView(url));
+    assert.equal(await navigationBar.getByRole("link", { name: "Calendar" }).getAttribute("href"), calendar);
+
+    // A slot's form carries it, and its save returns to the plan with it.
+    await wall.locator(".meal-slots a").first().click();
+    await wall.waitForURL((url) => url.pathname === "/wall/meals/slot" && carriesTheView(url) && url.searchParams.has("meal-date"));
+    await wall.getByLabel("Meal entry").fill("Tacos");
+    const snapshotAsked = wall.waitForRequest((request) => new URL(request.url()).pathname === "/wall/snapshot");
+    await wall.getByRole("button", { name: "Save meal" }).click();
+    await wall.waitForURL((url) => url.pathname === "/wall/meals" && url.searchParams.has("week") && carriesTheView(url));
+    await wall.getByText("Tacos", { exact: true }).waitFor();
+    assert.ok(carriesTheView(new URL((await snapshotAsked).url())), (await snapshotAsked).url());
+    await wall.waitForFunction(() => JSON.parse(localStorage.getItem("openskyframe.disconnectedCalendar") ?? "{}").view === "week");
+
+    // Calendar leads back to the week, and Meals from there carries it again.
+    await navigationBar.getByRole("link", { name: "Calendar" }).click();
+    await wall.waitForURL((url) => url.pathname === "/wall/calendar" && carriesTheView(url));
+    assert.equal(await wall.getByRole("heading", { level: 1 }).textContent(), shownWeek);
+    await navigationBar.getByRole("link", { name: "Meals" }).click();
+    await wall.waitForURL((url) => url.pathname === "/wall/meals" && carriesTheView(url));
+    await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+
+    await household.stopServer();
+    // The plan asks the server again within 15 seconds, finds it gone, and leaves for the week it came from.
+    await wall.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected") && carriesTheView(url), { timeout: 25_000 });
+    await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+    assert.equal(await wall.getByRole("heading", { level: 1 }).textContent(), shownWeek);
+    assert.equal(await wall.getByText("Tacos").count(), 0);
+  });
+}

@@ -35,7 +35,7 @@ async function snapshotReplyWithMeals(t: TestContext) {
   const code = (await (await send("/wall", wall)).text()).match(/<code>([A-F0-9-]+)<\/code>/)?.[1];
   assert.equal((await post("/admin/displays", { code: code ?? "" }, admin)).status, 303);
   for (const [slot, entry] of [["dinner", "Tacos"], ["breakfast", "Pancakes"]]) {
-    assert.equal((await post(`/wall/meals/slot?date=2027-06-10&slot=${slot}`, { revision: "initial", entry }, wall)).status, 303);
+    assert.equal((await post(`/wall/meals/slot?meal-date=2027-06-10&slot=${slot}`, { revision: "initial", entry }, wall)).status, 303);
   }
   assert.equal((await post("/wall/meals/overlay", { overlay: "shown", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
   const page = await (await send("/wall/calendar?month=2027-06", wall)).text();

@@ -18,7 +18,7 @@ import {
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
-  mealDateParameter, mealSlotParameter, returnToParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealPlanUrl, wallMealSlotPath,
+  mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
   wallMealsPath, weekParameter,
   carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
@@ -85,10 +85,10 @@ import {
   listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
   renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft,
 } from "./lists-view.ts";
-import { isMealOverlayState, isMealSlot, weekOf, weekRevision, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
+import { isMealOverlayState, isMealSlot, weekRevision, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
 import {
   changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination,
-  missingMealSlotPage,
+  mealSlotReturnUrl, missingMealSlotPage,
 } from "./meals-view.ts";
 import type { SharedList } from "./shared-lists.ts";
 import type { WallFrame } from "./wall-frame.ts";
@@ -1450,6 +1450,10 @@ export function openAdministration({
    */
   async function manageMeals(request: Request, url: URL, display: string, timezone: string) {
     if (url.pathname === wallMealOverlayPath) return showMealOverlay(new URLSearchParams(await request.text()), display);
+    // The calendar view the address carries, as a lists address does: every meals address on the page carries it on,
+    // Calendar, Cancel and every save lead back to it, and a lost connection drops to its disconnected page. The meal
+    // plan reply carries none, as it holds no address.
+    const carried = carriedCalendarView(url.search);
     const replying = url.pathname === wallMealPlanReplyPath;
     if (url.pathname === wallMealsPath || replying) {
       const today = calendarDateFormat(timezone).format(now());
@@ -1461,24 +1465,25 @@ export function openAdministration({
       // The meal plan's main screen offers "Edit layout" while a wall PIN is set, as every main screen does. The
       // calendar-only switch stays on the calendar page alone.
       const navigation = navigationBar(navigationDestinations, mealsDestination.name, view.layout.navigation, undefined, {
-        editLayout: store.wallPin.read() !== undefined,
+        editLayout: store.wallPin.read() !== undefined, view: carried,
       });
-      return wallHtml(mealPlanPage(view.week, today, navigation));
+      return wallHtml(mealPlanPage(view.week, today, navigation, carried));
     }
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const sentByScript = request.headers.get("accept") === "application/json";
     const date = url.searchParams.get(mealDateParameter) ?? "";
     const slot = url.searchParams.get(mealSlotParameter) ?? "";
-    // A form opened from a calendar view returns to the calendar address it names, and only to one of the calendar's.
-    const named = url.searchParams.get(returnToParameter);
-    const returnTo = named === null ? undefined : wallCalendarReturnAddress(named);
-    const missing = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingMealSlotPage(), 404);
+    // A form opened from a calendar view's meal overlay returns to the view it carries, which is only ever one of the
+    // calendar's; any other returns to the slot's week, carrying the view.
+    const fromCalendar = mealSlotOpenedFromCalendar(url.search);
+    const shape = { view: carried, fromCalendar };
+    const missing = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingMealSlotPage(carried), 404);
     const notPermitted = () => sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
     // The slot as it is now beside the draft, with its revision, so that the same form posted again saves.
     const stale = (name: MealSlotName, typed: string, current: MealSlotState) => {
       const message = current.entry === undefined ? clearedSlotMessage : changedSlotMessage;
       if (sentByScript) return changeReply({ outcome: "stale", message, currentEventHtml: currentMealContent(current).trim(), revision: current.revision });
-      return wallHtml(mealSlotPage(date, name, { typed, revision: current.revision }, { error: message, current, returnTo }), 409);
+      return wallHtml(mealSlotPage(date, name, { typed, revision: current.revision }, { error: message, current, ...shape }), 409);
     };
     if (!form) {
       const current = isMealSlot(date, slot) ? store.readWallMealSlot(display, date, slot as MealSlotName) : undefined;
@@ -1487,12 +1492,12 @@ export function openAdministration({
         return sentByScript ? changeReply({ outcome: "not-permitted" }) : redirect(wallPairingPath);
       }
       if (sentByScript) return stale(slot as MealSlotName, "", current);
-      return wallHtml(mealSlotPage(date, slot as MealSlotName, { typed: current.entry ?? "", revision: current.revision }, { returnTo }));
+      return wallHtml(mealSlotPage(date, slot as MealSlotName, { typed: current.entry ?? "", revision: current.revision }, shape));
     }
     if (!isMealSlot(date, slot)) return store.displays.paired(display) ? missing() : notPermitted();
     const name = slot as MealSlotName;
     const draft = { typed: form.get(mealFormFields.entry) ?? "", revision: form.get(wallFormFields.revision) ?? "" };
-    const paused = refusedWhilePaused({ wall: true, sentByScript, page: (error) => mealSlotPage(date, name, draft, { error, returnTo }) });
+    const paused = refusedWhilePaused({ wall: true, sentByScript, page: (error) => mealSlotPage(date, name, draft, { error, ...shape }) });
     if (paused) return paused;
     const result = store.saveWallMealSlot(display, date, name, draft.revision, draft.typed);
     switch (result.status) {
@@ -1501,11 +1506,11 @@ export function openAdministration({
       case "refused": {
         const message = entryRefusalMessage(result.refusal);
         if (sentByScript) return changeReply({ outcome: "invalid", message });
-        return wallHtml(mealSlotPage(date, name, draft, { error: message, returnTo, refused: true }), 400);
+        return wallHtml(mealSlotPage(date, name, draft, { error: message, ...shape, refused: true }), 400);
       }
       case "saved":
       case "unchanged": {
-        const location = returnTo ?? wallMealPlanUrl(weekOf(date)[0]);
+        const location = mealSlotReturnUrl(date, carried, fromCalendar);
         return sentByScript ? changeReply({ outcome: "applied", location }) : redirect(location);
       }
     }

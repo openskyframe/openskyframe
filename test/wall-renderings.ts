@@ -223,10 +223,10 @@ export async function wallRenderings() {
     await page("layout-editor-after-refused-save", post("/admin/layout", pressed(opened, "Save wall layout", { "top.on": "on", "bottom.on": "on" }), admin), 400);
     // Meals: a slot's form, then the week with entries and empty slots, then the form after a stale save against an
     // entry changed since it was opened and against a slot cleared since then.
-    const dinner = "/wall/meals/slot?date=2027-06-10&slot=dinner";
-    const lunch = "/wall/meals/slot?date=2027-06-10&slot=lunch";
+    const dinner = "/wall/meals/slot?meal-date=2027-06-10&slot=dinner";
+    const lunch = "/wall/meals/slot?meal-date=2027-06-10&slot=lunch";
     await page("meal-slot-form", send(dinner, wall));
-    for (const [address, entry] of [[dinner, "Tacos & \"rice\""], [lunch, "Soup <tomato>"], ["/wall/meals/slot?date=2027-06-06&slot=breakfast", "Pancakes"]]) {
+    for (const [address, entry] of [[dinner, "Tacos & \"rice\""], [lunch, "Soup <tomato>"], ["/wall/meals/slot?meal-date=2027-06-06&slot=breakfast", "Pancakes"]]) {
       assert.equal((await post(address, { revision: "initial", entry }, wall)).status, 303, entry);
     }
     await page("meal-plan", send("/wall/meals", wall));
@@ -239,14 +239,14 @@ export async function wallRenderings() {
     await change("meal-slot-form-stale", dinner, { revision: "initial", entry: "Pizza" }, 409);
     await askForCurrentEvent("meal-slot-form-current-entry", dinner);
     await change("meal-slot-form-invalid", dinner, { revision: await dinnerRevisionNow(), entry: "Pizza\nand salad" }, 400);
-    await change("meal-slot-form-missing", "/wall/meals/slot?date=2027-02-30&slot=dinner", { revision: "initial", entry: "Pizza" }, 404);
+    await change("meal-slot-form-missing", "/wall/meals/slot?meal-date=2027-02-30&slot=dinner", { revision: "initial", entry: "Pizza" }, 404);
     const lunchRevision = (await (await send(lunch, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
     assert.equal((await post(lunch, { revision: lunchRevision, entry: "" }, wall)).status, 303);
     await page("meal-slot-form-after-stale-save-against-a-cleared-slot", post(lunch, { revision: lunchRevision, entry: "Salad" }, wall), 409);
     // The meal overlay shown: the month view with each date's filled meal slots after its events, and the snapshot
     // reply whose calendar content carries them without links; then hidden again, so that no other page shows them.
     // June 10 has an event, the dinner and a snack, which follow it in slot order.
-    assert.equal((await post("/wall/meals/slot?date=2027-06-10&slot=snack", { revision: "initial", entry: "Apples" }, wall)).status, 303);
+    assert.equal((await post("/wall/meals/slot?meal-date=2027-06-10&slot=snack", { revision: "initial", entry: "Apples" }, wall)).status, 303);
     assert.equal((await post("/wall/meals/overlay", { overlay: "shown", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
     await page("month-view-with-meals", send("/wall/calendar?month=2027-06", wall));
     await reply("meals-shown", "month=2027-06");

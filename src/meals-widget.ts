@@ -2,7 +2,7 @@
 // each its slot name and its meal entry, whether the meal overlay is shown or hidden. The whole widget is pressed to
 // open the meal plan at the current week. It keeps no content while disconnected: the frame shows its title and
 // "Unavailable while disconnected", with nothing of the plan.
-import { wallMealsPath } from "./browser/wall-addresses.ts";
+import { carriedCalendarView, wallMealPlanUrl } from "./browser/wall-addresses.ts";
 import { householdDateAt } from "./browser/widget-entries.ts";
 import type { ShownMeal } from "./meal-plan.ts";
 import { slotLabels } from "./meals-view.ts";
@@ -28,15 +28,17 @@ export function mealsWidget(source: MealsWidgetSource, examples: readonly Widget
     available: () => true,
     keptWhileDisconnected: false,
     examples,
-    render({ now, householdTimezone }) {
+    render({ now, householdTimezone, returnTo }) {
       const today = householdDateAt(now, householdTimezone);
       const meals = source.filledSlots(today, today);
-      // The plan's address with no week in it is the current week at the moment it is pressed.
-      const heading = { href: wallMealsPath, name: `${title}, open the meal plan` };
+      // The plan's address with no week in it is the current week at the moment it is pressed. It carries the view
+      // the calendar shows, as the navigation bar's Meals does.
+      const plan = wallMealPlanUrl(undefined, carriedCalendarView(new URL(returnTo, "https://return.invalid").search));
+      const heading = { href: plan, name: `${title}, open the meal plan` };
       if (meals.length === 0) {
         return {
           state: "empty", heading,
-          content: `<p class="widget-empty">Nothing planned today.</p><a class="widget-plan-meal" href="${wallMealsPath}">Plan a meal</a>`,
+          content: `<p class="widget-empty">Nothing planned today.</p><a class="widget-plan-meal" href="${escapeHtml(plan)}">Plan a meal</a>`,
         };
       }
       const lines = meals.map(({ name, entry }) =>

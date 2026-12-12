@@ -240,6 +240,7 @@ function mealPlanView(browser: BrowserWindow, plan: PageElement): MealPlanView {
     kind: "meal plan",
     week: new URLSearchParams(browser.location.search).get(weekParameter),
     revision: plan.dataset[hookDataKey(wallHooks.mealPlanRevision)] ?? "",
+    returnView: carriedCalendarView(browser.location.search),
   };
 }
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import { disconnectedPageReturnView } from "../src/browser/wall-addresses.ts";
 import { updateHoldFile } from "../src/updates.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
@@ -16,7 +17,7 @@ const thursdayNoon = Date.UTC(2027, 5, 10, 17);
 const sundayMidnight = Date.UTC(2027, 5, 13, 5);
 
 function slotAddress(date: string, slot: string) {
-  return `/wall/meals/slot?date=${date}&slot=${slot}`;
+  return `/wall/meals/slot?meal-date=${date}&slot=${slot}`;
 }
 
 /** A claimed household in America/Chicago with one paired wall display and an empty meal plan, on a clock the test moves. */
@@ -641,11 +642,11 @@ test("a slot's form sent by the wall display's script is answered with a change 
   assert.deepEqual(applied, { status: 200, body: { outcome: "applied", location: "/wall/meals?week=2027-06-06" } });
   assert.equal(entryShown(await home.page(), "2027-06-10", "dinner"), "Tacos");
 
-  // A form opened from a calendar view returns there.
-  const fromCalendar = "/wall/meals/slot?date=2027-06-10&slot=lunch&returnTo=%2Fwall%2Fcalendar%3Fmonth%3D2027-06";
+  // A form opened from the meal overlay of a calendar view returns there.
+  const fromCalendar = "/wall/meals/slot?meal-date=2027-06-10&slot=lunch&from=calendar&month=2027-06";
   assert.deepEqual(await home.script(fromCalendar, { revision: "initial", entry: "Soup" }),
     { status: 200, body: { outcome: "applied", location: "/wall/calendar?month=2027-06" } });
-  for (const address of ["/wall/meals/slot?date=2027-02-30&slot=dinner", "/wall/meals/slot?date=2027-06-10&slot=brunch"]) {
+  for (const address of ["/wall/meals/slot?meal-date=2027-02-30&slot=dinner", "/wall/meals/slot?meal-date=2027-06-10&slot=brunch"]) {
     assert.deepEqual(await home.script(address, { revision: "initial", entry: "Tacos" }), { status: 404, body: { outcome: "missing" } }, address);
     assert.deepEqual(await home.script(address), { status: 404, body: { outcome: "missing" } }, address);
   }
@@ -734,4 +735,128 @@ test("the meal plan reply answers a display that is not paired or was revoked wi
   assert.deepEqual(await refused(""), { status: 403, clears: true });
   assert.equal((await home.post("/admin/displays/revoke", { displayId: "1" }, home.admin)).status, 303);
   assert.deepEqual(await refused(home.wall), { status: 403, clears: true });
+});
+
+// --- The calendar view the meals pages carry, as the lists pages do (owner's ruling on the spec #86 flow-down) ---
+
+/** A page's addresses as the browser reads them: every link's and every form's. */
+function addressesOf(page: string) {
+  const unescape = (value: string) => value.replaceAll("&amp;", "&");
+  return [
+    ...Array.from(page.matchAll(/<a[^>]*\shref="([^"]+)"/g), ([, href]) => unescape(href)),
+    ...Array.from(page.matchAll(/<form method="post" action="([^"]+)"/g), ([, action]) => unescape(action)),
+  ];
+}
+
+/** The navigation bar's links, by what each says. */
+function navigationLinks(page: string) {
+  const bar = page.match(/<nav class="navigation-bar"[\s\S]*?<\/nav>/)?.[0] ?? "";
+  return Object.fromEntries(linksOf(bar).map(({ name, href }) => [name, href]));
+}
+
+const weekQuery = "view=week&date=2027-06-23";
+const weekAddress = "/wall/calendar?" + weekQuery;
+
+test("a meal slot's date is named by meal-date, so that it is never read as the date of the calendar view the address carries", async (t) => {
+  const home = await mealsHousehold(t);
+  assert.equal((await home.send("/wall/meals/slot?meal-date=2027-06-10&slot=dinner", home.wall)).status, 200);
+  assert.equal((await home.send("/wall/meals/slot?date=2027-06-10&slot=dinner", home.wall)).status, 404);
+  const { path } = await home.openSlot("2027-06-10", "dinner");
+  assert.equal(path, "/wall/meals/slot?meal-date=2027-06-10&slot=dinner");
+});
+
+test("the navigation bar of a week view leads to Meals with that week, and every address of the meal plan carries it, back to the week", async (t) => {
+  const home = await mealsHousehold(t);
+  assert.equal(navigationLinks(await home.page(weekAddress)).Meals, "/wall/meals?" + weekQuery);
+
+  for (const address of ["/wall/meals?" + weekQuery, "/wall/meals?week=2027-07-01&" + weekQuery]) {
+    const plan = await home.page(address);
+    assert.deepEqual(navigationLinks(plan), { Calendar: weekAddress, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery }, address);
+    const mealsAddresses = addressesOf(plan).filter((each) => each.startsWith("/wall/meals"));
+    // Previous week, This week, Next week, the navigation bar's Meals and the 28 slots.
+    assert.equal(mealsAddresses.length, 32, address);
+    for (const each of mealsAddresses) assert.ok(each.endsWith(weekQuery), `${address}: ${each}`);
+    assert.ok(!mealsAddresses.some((each) => each.includes("from=")), address);
+  }
+  assert.deepEqual(weekStepsOf(await home.page("/wall/meals?" + weekQuery)).map(({ href }) => href), [
+    "/wall/meals?week=2027-05-30&" + weekQuery, "/wall/meals?" + weekQuery, "/wall/meals?week=2027-06-13&" + weekQuery,
+  ]);
+});
+
+test("a week view carried through a slot's form keeps its date: the form posts it, Cancel and every save lead to the slot's week with it, and that week leads back to the week view", async (t) => {
+  const home = await mealsHousehold(t);
+  const plan = await home.page("/wall/meals?" + weekQuery);
+  const slot = planShown(plan).find(({ date }) => date === "2027-06-10")?.slots.find(({ name }) => name === "Dinner")?.href ?? "";
+  assert.equal(slot, "/wall/meals/slot?meal-date=2027-06-10&slot=dinner&" + weekQuery);
+  const back = "/wall/meals?week=2027-06-06&" + weekQuery;
+
+  const opened = await home.page(slot);
+  assert.equal(postedBy(opened).path, slot);
+  assert.deepEqual(linksOf(opened), [{ name: "Cancel", href: back }]);
+  const saved = await home.post(slot, withFields(postedBy(opened).fields, { entry: "Tacos" }), home.wall);
+  assert.equal(saved.status, 303);
+  assert.equal(saved.headers.get("location"), back);
+  assert.equal(navigationLinks(await home.page(back)).Calendar, weekAddress);
+
+  // A stale save and a refused one keep it, as does the reply the wall display's script is given.
+  const stale = await home.post(slot, withFields(postedBy(opened).fields, { entry: "Soup" }), home.wall);
+  assert.equal(stale.status, 409);
+  const review = await stale.text();
+  assert.equal(postedBy(review).path, slot);
+  assert.deepEqual(linksOf(review).at(-1), { name: "Cancel", href: back });
+  const refused = await home.post(slot, withFields(postedBy(review).fields, { entry: "x".repeat(201) }), home.wall);
+  assert.equal(refused.status, 400);
+  const refusedPage = await refused.text();
+  assert.equal(postedBy(refusedPage).path, slot);
+  assert.deepEqual(linksOf(refusedPage).at(-1), { name: "Cancel", href: back });
+  assert.deepEqual(await home.script(slot, withFields(postedBy(review).fields, { entry: "Curry" })),
+    { status: 200, body: { outcome: "applied", location: back } });
+  // An address that names no slot leads back to Meals with it.
+  const missing = await home.send("/wall/meals/slot?meal-date=2027-02-30&slot=dinner&" + weekQuery, home.wall);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(linksOf(await missing.text()), [{ name: "Return to Meals", href: "/wall/meals?" + weekQuery }]);
+});
+
+test("the meals pages carry the week view with no date, back to the week of today, and the month of today carries nothing (owner's ruling: follow today)", async (t) => {
+  const home = await mealsHousehold(t);
+  assert.equal(navigationLinks(await home.page("/wall/calendar?view=week")).Meals, "/wall/meals?view=week");
+  const plan = await home.page("/wall/meals?view=week");
+  assert.equal(navigationLinks(plan).Calendar, "/wall/calendar?view=week");
+  for (const address of addressesOf(plan).filter((each) => each.startsWith("/wall/meals"))) {
+    assert.ok(address.endsWith("view=week") && !/[?&](date|month)=/.test(address), address);
+  }
+  const saved = await home.post("/wall/meals/slot?meal-date=2027-06-10&slot=dinner&view=week", { revision: "initial", entry: "Tacos" }, home.wall);
+  assert.equal(saved.headers.get("location"), "/wall/meals?week=2027-06-06&view=week");
+
+  const ofToday = await home.page("/wall/meals");
+  assert.equal(navigationLinks(ofToday).Calendar, "/wall/calendar");
+  for (const address of addressesOf(ofToday)) assert.ok(!/[?&](view|date|month|from)=/.test(address), address);
+  const savedOfToday = await home.post("/wall/meals/slot?meal-date=2027-06-10&slot=lunch", { revision: "initial", entry: "Soup" }, home.wall);
+  assert.equal(savedOfToday.headers.get("location"), "/wall/meals?week=2027-06-06");
+});
+
+test("a meals address that names no calendar view a wall display can show carries none, and its pages lead to the wall calendar alone, on this server", async (t) => {
+  const home = await mealsHousehold(t);
+  for (const query of [
+    "view=week&date=//elsewhere.example", "view=week&date=2027-13-40", "view=../admin&date=2027-06-10", "month=//elsewhere.example",
+    "date=2027-06-10", "view=week%0D%0ALocation:%20https://elsewhere.example",
+  ]) {
+    const plan = await home.page("/wall/meals?" + query);
+    assert.equal(navigationLinks(plan).Calendar, "/wall/calendar", query);
+    for (const address of addressesOf(plan)) assert.ok(!/[?&](view|date|month)=/.test(address), `${query}: ${address}`);
+    const saved = await home.post("/wall/meals/slot?meal-date=2027-06-10&slot=dinner&" + query, { revision: (await home.openSlot("2027-06-10", "dinner")).fields.find(([name]) => name === "revision")?.[1] ?? "", entry: query }, home.wall);
+    assert.equal(saved.headers.get("location"), "/wall/meals?week=2027-06-06", query);
+  }
+});
+
+test("the disconnected calendar page reads the meals addresses as the lists addresses: one naming no view of its own is the month of today", () => {
+  for (const [path, query, read] of [
+    ["/wall/meals", "", { kind: "month" }],
+    ["/wall/meals", "?week=2027-06-10", { kind: "month" }],
+    ["/wall/meals/slot", "?meal-date=2027-06-10&slot=dinner", { kind: "month" }],
+    ["/wall/meals", "?week=2027-06-10&view=week&date=2027-06-23", { kind: "week", date: "2027-06-23" }],
+    ["/wall/meals/slot", "?meal-date=2027-06-10&slot=dinner&view=day", { kind: "day" }],
+  ] as const) {
+    assert.deepEqual(disconnectedPageReturnView(path, query), read, path + query);
+  }
 });

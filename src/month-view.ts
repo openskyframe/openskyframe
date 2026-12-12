@@ -81,7 +81,7 @@ export function wallMonth(
       const cards = drawn.map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo }));
       if (drawn.length < listed.length) cards.push(moreOnDate(isoDate, listed.length - drawn.length, linksBackTo));
       const dayNumber = `<time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>`;
-      const mealLines = meals ? mealOverlayLines(meals, isoDate, linksBackTo ? calendarViewUrl(linksBackTo) : undefined) : "";
+      const mealLines = meals ? mealOverlayLines(meals, isoDate, linksBackTo) : "";
       return `<td>${linksBackTo ? dayViewLink(isoDate, dayNumber) : dayNumber}
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}${mealLines}</td>`;
     });

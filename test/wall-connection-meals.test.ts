@@ -9,6 +9,7 @@ import { setImmediate as settled } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
+import type { CarriedCalendarView } from "../src/browser/wall-addresses.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
 import {
   inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage, type InMemoryRequest, type RenderedView,
@@ -17,7 +18,7 @@ import { origin, password } from "./series-fixture.ts";
 
 // Thursday, June 10, 2027, at noon in America/Chicago.
 const thursdayNoon = Date.UTC(2027, 5, 10, 17);
-const dinner = "/wall/meals/slot?date=2027-06-10&slot=dinner";
+const dinner = "/wall/meals/slot?meal-date=2027-06-10&slot=dinner";
 const paused = "Server connection lost. Saving is paused.";
 const disconnected = "go to /wall/calendar?disconnected=1";
 /** The words of the household's meal entries and of the draft, none of which may be kept outside the kept calendar content. */
@@ -52,7 +53,7 @@ async function mealsHousehold(t: TestContext) {
   }
   /** Saves an entry into a slot, as another wall display does. */
   async function plan(date: string, slot: string, entry: string) {
-    const address = `/wall/meals/slot?date=${date}&slot=${slot}`;
+    const address = `/wall/meals/slot?meal-date=${date}&slot=${slot}`;
     assert.equal((await post(address, { revision: await revisionOf(address), entry }, wall)).status, 303, entry);
   }
   await plan("2027-06-10", "dinner", "Tacos");
@@ -128,12 +129,12 @@ async function slotForm(home: Household, display: Display, typed: Record<string,
   return opened;
 }
 
-/** The plan of the current week, as the server rendered it. */
-async function planPage(home: Household, display: Display, week: string | null = null) {
+/** The plan of the current week, as the server rendered it, carrying the calendar view given, if any. */
+async function planPage(home: Household, display: Display, week: string | null = null, returnView?: CarriedCalendarView) {
   const page = await home.page(week === null ? "/wall/meals" : `/wall/meals?week=${week}`);
   const revision = page.match(/data-meal-plan-revision="([^"]+)"/)?.[1];
   assert.ok(revision);
-  return open(home, display, { kind: "meal plan", week, revision });
+  return open(home, display, { kind: "meal plan", week, revision, ...(returnView === undefined ? {} : { returnView }) });
 }
 
 /** Every string the display keeps, by the key it is kept under in its JSON, or under the storage key itself. */
@@ -384,3 +385,37 @@ test("a slot's form with a draft open when the server was lost goes to pairing w
   assert.equal(display.snapshots.lastKept(), undefined);
   assert.deepEqual(keptStrings(display).filter(({ text }) => mealWords.some((word) => text.includes(word))), []);
 });
+
+// --- The calendar view the meals pages carry (owner's ruling on the spec #86 flow-down) ---
+
+for (const [carried, query] of [
+  [{ kind: "week", date: "2027-06-23" }, "view=week&date=2027-06-23"], [{ kind: "week" }, "view=week"], [{ kind: "day", date: "2027-06-10" }, "view=day&date=2027-06-10"],
+] as const) {
+  test(`the plan page, its address carrying ${query}, asks for that view's snapshot and keeps it, and leaves for that view's disconnected page when the server is lost`, async (t) => {
+    const home = await mealsHousehold(t);
+    const display = wallDisplay();
+    const plan = await planPage(home, display, null, carried);
+    await plan.answer();
+    assert.deepEqual(plan.network.requests.map(({ url }) => url), [`/wall/snapshot?${query}`, "/wall/meals/reply"]);
+    const kept = display.snapshots.lastKept();
+    assert.equal(kept?.view, carried.kind);
+
+    await plan.loseServer();
+    assert.deepEqual(plan.told.slice(-2), ["hide", `go to /wall/calendar?disconnected=1&${query}`]);
+    assertNoMealKeptOutsideCalendar(display);
+  });
+
+  test(`a slot's form with no draft, its address carrying ${query}, asks for that view's snapshot and leaves for that view's disconnected page when the server is lost`, async (t) => {
+    const home = await mealsHousehold(t);
+    const display = wallDisplay();
+    const address = `${dinner}&${query}`;
+    const opened = open(home, display, { kind: "form", action: "Saving", subject: { about: "stored", name: "Meal slot", staysOnlyWithDraft: true, returnView: carried }, address });
+    opened.form.revision = await home.revisionOf(address);
+    await opened.answer();
+    assert.equal(opened.network.requests[0].url, `/wall/snapshot?${query}`);
+
+    await opened.loseServer();
+    assert.deepEqual(opened.told.slice(-2), ["hide", `go to /wall/calendar?disconnected=1&${query}`]);
+    assertNoMealKeptOutsideCalendar(display);
+  });
+}

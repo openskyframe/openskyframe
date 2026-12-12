@@ -15,7 +15,7 @@ const overlay = "/wall/meals/overlay";
 const thursdayNoon = Date.UTC(2027, 5, 10, 17);
 
 function slotAddress(date: string, slot: string) {
-  return `/wall/meals/slot?date=${date}&slot=${slot}`;
+  return `/wall/meals/slot?meal-date=${date}&slot=${slot}`;
 }
 
 /** A claimed household in America/Chicago with one paired wall display, no events and an empty meal plan. */
@@ -305,7 +305,8 @@ test("each meal in the live month view links to its slot form, named by its slot
 
   const [meal] = mealsByDate(await home.page(july))["2027-07-02"];
 
-  assert.equal(meal.href, `${slotAddress("2027-07-02", "dinner")}&returnTo=${encodeURIComponent(july)}`);
+  // The form's address carries the month as the meals pages carry a calendar view, and says it was opened from it.
+  assert.equal(meal.href, `${slotAddress("2027-07-02", "dinner")}&from=calendar&month=2027-07`);
   assert.equal(meal.label, "Dinner, Tacos, Friday, July 2");
   const form = await home.page(meal.href);
   assert.match(form, new RegExp(`<a class="cancel" href="${july.replace(/[?]/g, "\\?")}">Cancel</a>`));
@@ -313,11 +314,14 @@ test("each meal in the live month view links to its slot form, named by its slot
   assert.equal(saved.status, 303);
   assert.equal(saved.headers.get("location"), july);
   assert.equal(mealsByDate(await home.page(july))["2027-07-02"][0].entry, "Pizza");
-  // An unchanged save returns there too, and so does a form whose address names an address that is not the calendar's.
+  // An unchanged save returns there too, and a form whose address carries no view a wall display can show returns to
+  // the calendar's own address.
   const unchanged = await home.plan("2027-07-02", "dinner", "Pizza", meal.href);
   assert.equal(unchanged.headers.get("location"), july);
-  const elsewhere = await home.plan("2027-07-02", "dinner", "Soup", `${slotAddress("2027-07-02", "dinner")}&returnTo=${encodeURIComponent("https://elsewhere.example/")}`);
-  assert.equal(elsewhere.headers.get("location"), "/wall/calendar");
+  for (const carried of ["month=//elsewhere.example", "view=week&date=https://elsewhere.example/", "returnTo=https%3A%2F%2Felsewhere.example%2F"]) {
+    const elsewhere = await home.plan("2027-07-02", "dinner", "Soup", `${slotAddress("2027-07-02", "dinner")}&from=calendar&${carried}`);
+    assert.equal(elsewhere.headers.get("location"), "/wall/calendar", carried);
+  }
   // A form opened from the plan returns to the plan's week, as before.
   const fromPlan = await home.plan("2027-07-02", "dinner", "Tacos");
   assert.equal(fromPlan.headers.get("location"), "/wall/meals?week=2027-06-27");

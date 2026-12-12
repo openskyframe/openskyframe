@@ -57,7 +57,7 @@ async function mealsHousehold(t: TestContext) {
     at(instant: number) { clock = instant; },
     /** Opens a slot's form, fills it with an entry and saves it. */
     async plan(date: string, slot: string, entry: string) {
-      const { path, fields } = postedBy(await page(`/wall/meals/slot?date=${date}&slot=${slot}`));
+      const { path, fields } = postedBy(await page(`/wall/meals/slot?meal-date=${date}&slot=${slot}`));
       assert.equal((await post(path, withFields(fields, { entry }), wall)).status, 303, `${date} ${slot}`);
     },
     async switchOverlay(overlay: "shown" | "hidden") {
@@ -118,7 +118,8 @@ test("the meals widget links to the meal plan for the current week, by a name th
   const page = await home.page();
   const { title, titleLink } = mealsWidget(page);
   assert.equal(title, "Meals today");
-  assert.deepEqual(titleLink, ["/wall/meals", "Meals today, open the meal plan"]);
+  // The month the calendar shows is carried to the plan, which is of the current week.
+  assert.deepEqual(titleLink, ["/wall/meals?month=2027-06", "Meals today, open the meal plan"]);
   const names = Array.from(page.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g), ([, attributes, content]) => attributes.match(/aria-label="([^"]*)"/)?.[1] ?? textOf(content));
   assert.deepEqual(names.filter((name) => name === "Meals today, open the meal plan").length, 1);
   assert.ok(names.includes("Meals"), "the navigation bar's link, which the widget's is told from");
@@ -132,7 +133,7 @@ test("with nothing planned today the meals widget says so and links to the meal 
   assert.equal(state, "empty");
   assert.deepEqual(meals, []);
   assert.deepEqual(words, ["Nothing planned today."]);
-  assert.deepEqual(links, ["/wall/meals", "/wall/meals"]);
+  assert.deepEqual(links, ["/wall/meals?month=2027-06", "/wall/meals?month=2027-06"]);
 
   // A slot that was filled and cleared again is empty.
   await home.plan("2027-06-10", "dinner", "Tacos");
@@ -187,4 +188,16 @@ test("the snapshot reply holds the meals widget as its title and “Unavailable 
   const withOverlay = await home.snapshot();
   assert.match(withOverlay.calendarHtml, /Tacos/);
   assert.doesNotMatch(withOverlay.perimeterHtml, /Tacos/);
+});
+
+test("the meals widget on a week view leads to the meal plan carrying that week, and on the view of today carrying the kind alone, as the navigation bar's Meals does (owner's ruling on the spec #86 flow-down)", async (t) => {
+  const home = await mealsHousehold(t);
+  for (const [calendar, plan] of [
+    ["/wall/calendar?view=week&date=2027-06-23", "/wall/meals?view=week&date=2027-06-23"], ["/wall/calendar?view=week", "/wall/meals?view=week"],
+    [june, "/wall/meals?month=2027-06"], ["/wall/calendar", "/wall/meals"],
+  ]) {
+    const { titleLink, links } = mealsWidget(await home.page(calendar));
+    assert.equal(titleLink?.[0].replaceAll("&amp;", "&"), plan, calendar);
+    assert.deepEqual(links.map((href) => href.replaceAll("&amp;", "&")), [plan, plan], calendar);
+  }
 });

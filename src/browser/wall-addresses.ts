@@ -79,17 +79,24 @@ export const wallMealsPath = wallRootPath + "/meals";
 export const wallMealSlotPath = wallMealsPath + "/slot";
 export const wallMealOverlayPath = wallMealsPath + "/overlay";
 /**
- * The query parameters of the meals pages: any date of the week a plan shows, a meal slot's date and slot name, and,
- * for a slot form opened from a calendar view, the calendar address its Save and its Cancel return to.
+ * The query parameters of the meals pages: any date of the week a plan shows, and a meal slot's date and slot name.
+ * The slot's date is named `meal-date`, never `date`, which names the date of the calendar view the address carries.
+ * Every meals address carries that view as a lists address does (carryingCalendarView), so that Calendar, Cancel and
+ * every save lead back to it and a lost connection drops to its disconnected page. A slot's form opened from the meal
+ * overlay of a calendar view carries the mark `from=calendar` too, and its Save and its Cancel lead to that view in
+ * place of the slot's week.
  */
 export const weekParameter = "week";
-export const mealDateParameter = "date";
+export const mealDateParameter = "meal-date";
 export const mealSlotParameter = "slot";
-export const returnToParameter = "returnTo";
+export const fromCalendarMark = { parameter: "from", value: "calendar" } as const;
 
-/** The meal plan for the week that contains a date. */
-export function wallMealPlanUrl(date: string) {
-  return wallMealsPath + "?" + new URLSearchParams({ [weekParameter]: date });
+/**
+ * The meal plan for the week that contains a date, or with no date the current week, as This week names it, carrying
+ * the calendar view given.
+ */
+export function wallMealPlanUrl(date: string | undefined, view?: CarriedCalendarView) {
+  return carryingCalendarView(date === undefined ? wallMealsPath : wallMealsPath + "?" + new URLSearchParams({ [weekParameter]: date }), view);
 }
 
 /**
@@ -104,11 +111,19 @@ export function wallMealPlanReplyUrl(week: string | null) {
   return week === null ? wallMealPlanReplyPath : wallMealPlanReplyPath + "?" + new URLSearchParams({ [weekParameter]: week });
 }
 
-/** The form of one meal slot, and with a calendar address, the form opened from that calendar view, which returns to it. */
-export function wallMealSlotUrl(date: string, slot: string, returnTo?: string) {
-  return wallMealSlotPath + "?" + new URLSearchParams({
-    [mealDateParameter]: date, [mealSlotParameter]: slot, ...(returnTo === undefined ? {} : { [returnToParameter]: returnTo }),
-  });
+/**
+ * The form of one meal slot, carrying the calendar view given; opened from the meal overlay of that view, it carries the
+ * mark that it was, and leads back to the view.
+ */
+export function wallMealSlotUrl(date: string, slot: string, view?: CarriedCalendarView, fromCalendar = false) {
+  return carryingCalendarView(wallMealSlotPath + "?" + new URLSearchParams({
+    [mealDateParameter]: date, [mealSlotParameter]: slot, ...(fromCalendar ? { [fromCalendarMark.parameter]: fromCalendarMark.value } : {}),
+  }), view);
+}
+
+/** Whether a meal slot's address says its form was opened from the meal overlay of a calendar view: the first `from` is read. */
+export function mealSlotOpenedFromCalendar(query: string) {
+  return new URLSearchParams(query).get(fromCalendarMark.parameter) === fromCalendarMark.value;
 }
 
 /**
@@ -130,7 +145,8 @@ function calendarViewFollowingToday({ month, view, date }: NamingParameters): Ca
 export function disconnectedPageReturnView(path: string, query: string): CarriedCalendarView | undefined {
   const parameters = namingParameters(query);
   const followsToday = calendarViewFollowingToday(parameters);
-  const namesNothingOfItsOwn = followsToday?.kind === "month" && path !== wallCalendarPath && !path.startsWith(wallListsPath);
+  const namesNothingOfItsOwn = followsToday?.kind === "month" && path !== wallCalendarPath
+    && !path.startsWith(wallListsPath) && !path.startsWith(wallMealsPath);
   return calendarViewNamed(parameters) ?? (namesNothingOfItsOwn ? undefined : followsToday);
 }
 
