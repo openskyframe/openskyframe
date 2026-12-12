@@ -118,8 +118,9 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
     const shownDate = dateWithWeekday(date);
     const link = { date, returnView: linksBackTo };
     const dayView = escapeHtml(calendarViewUrl({ kind: "day", date }));
+    // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes.
     const moreEntry = (hooks: string, count: number, name: string) => linksBackTo
-      ? `<li class="more"${hooks}><a href="${dayView}" aria-label="${count} more ${name}, ${shownDate}">${count} more</a></li>`
+      ? `<li class="more"${hooks}><a href="${dayView}" aria-label="${count} more ${name}, ${shownDate}"><span>${count} more</span></a></li>`
       : `<li class="more"${hooks}><span>${count} more</span></li>`;
 
     const spanning = drawn.filter(({ first }) => first === dayOfWeek).map(({ occurrence, first, last, lane }) => eventCard(occurrence, link, {

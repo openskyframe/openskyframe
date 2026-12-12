@@ -335,7 +335,7 @@ test("six occurrences overlapping are each drawn, and eight give five blocks and
     hooks: { [wallHooks.startStep]: "36", [wallHooks.endStep]: "72", [wallHooks.column]: "5", [wallHooks.columns]: "6" },
     href: "/wall/calendar?view=agenda&date=2027-03-11",
   });
-  assert.match(page, /<a href="\/wall\/calendar\?view=agenda&amp;date=2027-03-11" aria-label="3 more from 9:00 AM, Thursday, March 11">3 more<\/a>/);
+  assert.match(page, /<a href="\/wall\/calendar\?view=agenda&amp;date=2027-03-11" aria-label="3 more from 9:00 AM, Thursday, March 11"><span>3 more<\/span><\/a>/);
 });
 
 test("two groups that each need \"N more\" on one date are named from each group's drawn start, so that their names differ", async (t) => {

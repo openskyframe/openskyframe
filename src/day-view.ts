@@ -43,8 +43,9 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
     if ("more" in entry) {
       const text = `${entry.more} more`;
       const name = `${text} from ${stepTime(entry.start)}, ${shownDate}`;
+      // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes.
       return linksBackTo
-        ? `<li class="more"${hooks}><a href="${escapeHtml(calendarViewUrl({ kind: "agenda", date }))}" aria-label="${name}">${text}</a></li>`
+        ? `<li class="more"${hooks}><a href="${escapeHtml(calendarViewUrl({ kind: "agenda", date }))}" aria-label="${name}"><span>${text}</span></a></li>`
         : `<li class="more"${hooks}><span>${text}</span></li>`;
     }
     const occurrence = timed[entry.part];

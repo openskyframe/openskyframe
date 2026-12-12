@@ -863,7 +863,7 @@ test("posting the add form with each Repeats value stores one event with the id 
   const [juneView, septemberView, nextJune] = await Promise.all(["2027-06", "2027-09", "2028-06"].map(async (month) =>
     (await send(`/wall/calendar?month=${month}`, wall)).text()));
   // June 10 holds all five, more than a day's cell draws: its cell shows two and "+3 more", and its day view all five.
-  assert.match(juneView, /datetime="2027-06-10">10<\/time><\/a>\s*<ul class="events">(?:(?!<\/ul>)[\s\S])*>\+3 more<\/a><\/li><\/ul>/);
+  assert.match(juneView, /datetime="2027-06-10">10<\/time><\/a>\s*<ul class="events">(?:(?!<\/ul>)[\s\S])*>\+3 more<\/span><\/a><\/li><\/ul>/);
   const tenth = await (await send("/wall/calendar?view=day&date=2027-06-10", wall)).text();
   for (const row of rows) {
     const onTenth = tenth.includes(`<span class="event-title">Repeats ${row.repeats}</span>`) ? ["2027-06-10"] : [];

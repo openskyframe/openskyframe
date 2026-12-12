@@ -20,10 +20,11 @@ const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "l
  * the name differs from the date's own link's. It says nothing about the occurrences it counts.
  */
 function moreOnDate(date: string, count: number, linksBackTo?: CalendarViewAddress) {
-  const text = `+${count} more`;
+  // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes.
+  const words = `<span>+${count} more</span>`;
   return linksBackTo
-    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateWithWeekday(date)}">${text}</a></li>`
-    : `<li ${wallHooks.moreOnDate}><span>${text}</span></li>`;
+    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateWithWeekday(date)}">${words}</a></li>`
+    : `<li ${wallHooks.moreOnDate}>${words}</li>`;
 }
 
 /**
