@@ -26,7 +26,8 @@ const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
 const frame = sizes.frame;
 
 // The timed region's grid: the hour axis, then as many tracks as every column count divides, and a row for each step.
-// Each value a hook can carry has its rule (timedRegionHookValues), so that no place is written as a style.
+// Each value a hook can carry has its rule (timedRegionHookValues), so that no place is written as a style: markup
+// carries no style attribute, and a script sets only a sizing custom property through the CSSOM (ADR-0020).
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 const columnCounts = timedRegionHookValues[wallHooks.columns];
 const tracks = columnCounts.reduce((lcm, count) => { let [a, b] = [lcm, count]; while (b) [a, b] = [b, a % b]; return lcm / a * count; }, 1);
