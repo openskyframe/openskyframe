@@ -14,7 +14,9 @@ The client's address is not used, and no forwarded-address header is read. The r
 
 ## The trade-off accepted
 
-Anyone who can reach the sign-in page can keep the shared count in a refusal period, and so keep out every browser the **Administrator** has not signed in from. Their wrong passwords cannot refuse a recognized browser or a wall display. An administrator with no recognized browser restarts the server, which clears the counts, and signs in. That needs access to the server, which a stranger does not have.
+Anyone who can reach the sign-in page can keep the shared count in a refusal period, and so keep out every browser the **Administrator** has not signed in from. Their wrong passwords cannot refuse a recognized browser or a wall display: an administrator with a recognized browser signs in from it as usual.
+
+An administrator with no recognized browser cannot simply wait or restart. A restart clears the counts, but while the attack goes on the attacker fills the shared count again within seconds, because an empty password counts without a check. The way back in is to block outside access to the sign-in page first, for example at the tunnel provider, then restart the server and sign in. That needs control of the server or of the route to it, which a stranger does not have. Where the administrator reaches the server only through that route, as on a hosted preview behind a tunnel, stopping the tunnel cuts the administrator off too, so the block has to let the administrator through, such as an access rule at the tunnel provider that admits only them.
 
 Recognition makes a sign-in write to the household database. If that write fails, the sign-in still succeeds: the browser is sent no new token and keeps the one it has, and the operational log gets one line, `step=recognized-browser outcome=not-recognized`, that holds no token or hash. A correct password is never refused for the sake of recognition. During an update's **Write pause** nothing is written: a sign-in still succeeds, but does not make the browser recognized, and a browser that already was keeps the token it has.
 
