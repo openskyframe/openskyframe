@@ -3,13 +3,17 @@ import { escapeHtml } from "./admin-view.ts";
 import {
   newWallEventPath, wallCalendarPath, wallCalendarUrl, wallEventDetailsPath, wallEventUrl,
 } from "./browser/wall-addresses.ts";
-import { wallHooks } from "./browser/wall-markup.ts";
+import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
-import { profileLabels } from "./profiles-view.ts";
+import {
+  hiddenProfilesOf, hidesAnything, profileFilterFields, profileFilterValues, shownUnderFilter, showsEveryone, wallProfileFilterPath,
+  type ProfileFilter,
+} from "./profile-filter.ts";
+import { profileLabel, profileLabels } from "./profiles-view.ts";
 import { wallScript } from "./wall-view.ts";
 
 // What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
@@ -22,6 +26,15 @@ const receipts = {
   "series deleted": "Series deleted.",
 };
 export type EventReceiptKind = keyof typeof receipts;
+
+/** What the receipt of a save adds when the wall display's profile filter hides what was saved. */
+const hiddenByFilter = "It is hidden by this wall display&#39;s profile filter.";
+
+/** A receipt shown on the month view: what was done, and whether the display's filter hides what was saved. */
+export interface ShownReceipt {
+  kind: EventReceiptKind;
+  hiddenByFilter: boolean;
+}
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
@@ -89,6 +102,7 @@ export function monthPeriod(month: string, householdTimezone: string) {
 export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
   const timezone = period.householdTimezone;
   const profiles = calendar.profiles ?? [];
+  const filter = calendar.filter ?? showsEveryone;
   const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
   const firstDay = new Date(`${shownMonth}-01T00:00:00Z`);
@@ -96,7 +110,9 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
   const month = firstDay.getUTCMonth();
   const offset = firstDay.getUTCDay();
   const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const occurrences = occurrencesIn(calendar.events, period);
+  const inPeriod = occurrencesIn(calendar.events, period);
+  // The display's profile filter, applied after recurrence expansion and before anything is rendered.
+  const occurrences = inPeriod.filter((occurrence) => shownUnderFilter(occurrence, filter));
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
       const date = new Date(Date.UTC(year, month, week * 7 + weekday - offset + 1));
@@ -111,18 +127,59 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
     return `<tr>${days.join("")}</tr>`;
   });
   const title = monthLabel.format(firstDay);
-  const calendarHtml = `
+  const hidden = hiddenWords(profiles, filter);
+  const calendarHtml = `${hidden ? `
+      <p class="profile-filter-status">${hidden}</p>` : ""}
       <table aria-label="${title} calendar">
         <thead><tr>${weekdays.map((day) => `<th scope="col" abbr="${day}">${day.slice(0, 3)}</th>`).join("")}</tr></thead>
         <tbody>${weeks.join("")}</tbody>
       </table>
-      ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
-  // The profiles are covered whole, so that a rename, a new colour or another order brings an open month view up to date.
+      ${occurrences.length ? "" : inPeriod.length ? '<p class="empty">No events shown this month.</p>' : '<p class="empty">No events this month.</p>'}`;
+  // The profiles are covered whole, so that a rename, a new colour or another order brings an open month view up to
+  // date, and so is what the filter hides, when it hides anything.
   const calendarRevision = createHash("sha256").update(JSON.stringify({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
     ...(profiles.length ? { profiles } : {}),
+    ...(hidesAnything(filter) ? { hidden: { profiles: filter.hiddenProfiles, noProfile: filter.hidesNoProfile } } : {}),
   })).digest("hex");
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
+}
+
+/**
+ * The words that say what the display's profile filter hides, in the household's order with the events with no
+ * profile last, or nothing when it hides nothing. They are part of the calendar, so the snapshot carries them.
+ */
+function hiddenWords(profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
+  const hidden = [
+    ...hiddenProfilesOf(profiles, filter).map(({ name }) => `events for ${escapeHtml(name)}`),
+    ...(filter.hidesNoProfile ? ["events with no profile"] : []),
+  ];
+  return hidden.length ? `Hidden: ${hidden.join("; ")}.` : "";
+}
+
+/**
+ * The filter bar: one button for each profile in the household's order, one for events with no profile and, while
+ * anything is hidden, Show everyone. Each button posts one change with the month it was pressed in. Its pressed state
+ * says whether those events are shown, its name what pressing it does and for whom, and its text the profile's name
+ * and, when hidden, the word hidden, so that nothing is told by colour alone. Nothing without profiles.
+ */
+function filterBar(month: string, profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
+  if (!profiles.length) return "";
+  const button = (shown: boolean, value: string, whom: string, text: string) => {
+    const action = shown ? profileFilterFields.hide : profileFilterFields.show;
+    return `
+      <button type="submit" name="${action}" value="${escapeHtml(value)}" aria-pressed="${shown}" aria-label="${shown ? "Hide" : "Show"} events ${whom}">${text}${shown ? "" : ' <span class="profile-filter-hidden">hidden</span>'}</button>`;
+  };
+  const buttons = [
+    ...profiles.map((profile) => button(!filter.hiddenProfiles.includes(profile.id), profile.id, `for ${escapeHtml(profile.name)}`, profileLabel(profile))),
+    button(!filter.hidesNoProfile, profileFilterValues.noProfile, "with no profile", "No profile"),
+  ];
+  const showEveryone = hidesAnything(filter) ? `
+      <button type="submit" name="${profileFilterFields.show}" value="${profileFilterValues.everyone}">Show everyone</button>` : "";
+  return `
+    <form class="profile-filter" method="post" action="${wallProfileFilterPath}" aria-label="Profile filter">
+      <input type="hidden" name="${wallFormFields.month}" value="${month}">${buttons.join("")}${showEveryone}
+    </form>`;
 }
 
 function calendarDocument(title: string, content: string, script: string, { guardLiveView = false, styles }: { guardLiveView?: boolean; styles?: string } = {}) {
@@ -137,7 +194,7 @@ function calendarDocument(title: string, content: string, script: string, { guar
 }
 
 export function monthPage(
-  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
+  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt?: ShownReceipt,
 ) {
   const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
   return calendarDocument(title, `
@@ -145,7 +202,7 @@ export function monthPage(
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
-        ${receipt ? `<p class="receipt" role="status">${receipts[receipt]}</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}${receipt.hiddenByFilter ? ` ${hiddenByFilter}` : ""}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         <span class="month-steps">
@@ -155,7 +212,7 @@ export function monthPage(
         </span>
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${shownMonth}">Add event</a>` : ""}
       </nav>
-    </header>
+    </header>${filterBar(shownMonth, calendar.profiles ?? [], calendar.filter ?? showsEveryone)}
     <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
     `<script>${wallScript}</script>`, { guardLiveView: true });
 }

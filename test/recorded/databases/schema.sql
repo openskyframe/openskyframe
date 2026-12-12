@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -169,5 +169,14 @@ CREATE TABLE native_calendar_exception_profiles (
     ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX native_calendar_exceptions_of_profile ON native_calendar_exception_profiles (profile_id);
+
+CREATE TABLE wall_display_hidden_profiles (
+      display_id INTEGER NOT NULL REFERENCES wall_display (id) ON DELETE CASCADE,
+      profile_id TEXT REFERENCES household_profiles (id) ON DELETE CASCADE
+    ) STRICT;
+
+CREATE UNIQUE INDEX wall_display_hidden_profiles_once ON wall_display_hidden_profiles (display_id, IFNULL(profile_id, ''));
+
+CREATE INDEX wall_display_hidden_profiles_of_profile ON wall_display_hidden_profiles (profile_id);
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

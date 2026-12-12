@@ -36,6 +36,9 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
     ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+  // A display whose profile filter hides something is answered with the same keys and the same version.
+  assert.deepEqual(Object.keys(JSON.parse(replies["filtered-display"])), Object.keys(JSON.parse(replies["no-event"])));
+  assert.equal(JSON.parse(replies["filtered-display"]).version, JSON.parse(replies["no-event"]).version);
   for (const state of ["current", "changed", "missing", "restricted"]) {
     assert.ok(replies[`event-${state}`].endsWith(`,"eventState":"${state}"}`), state);
   }
@@ -204,6 +207,8 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "event-details-with-profiles": wallScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
+    "month-view-with-profile-filter": ["<script>"],
+    "month-view-with-profile-hidden": ["<script>"],
     "month-view-with-profiles": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],

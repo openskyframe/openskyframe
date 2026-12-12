@@ -10,6 +10,7 @@ import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
 import { householdProfileTables, prepareHouseholdProfiles } from "./household-profiles.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
+import { prepareProfileFilters, profileFilterTables, type ProfileFilterChange } from "./profile-filter.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
 import {
@@ -60,6 +61,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...backupDestinationTables,
   ...restoredHouseholdTables,
   ...householdProfileTables,
+  ...profileFilterTables,
 ];
 
 /**
@@ -128,6 +130,7 @@ export function openHouseholdStore(
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
     const profiles = prepareHouseholdProfiles(database);
+    const profileFilters = prepareProfileFilters(database);
     restored.putSettingsBack(credentials, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
@@ -204,16 +207,37 @@ export function openHouseholdStore(
       copyDatabase(to: string) {
         return sqlite.backup(database, to);
       },
+      /**
+       * The calendar of a period as a paired wall display sees it, and the event asked about. Only a calendar that
+       * shows full details is handed the household's profiles, and with them the display's profile filter, which a
+       * household without profiles has no bar to change: no other calendar shows any profile or obeys the filter.
+       */
       readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => {
-          if (!displays.paired(display)) return undefined;
+          const id = displays.pairedId(display);
+          if (id === undefined) return undefined;
           const calendar = nativeCalendar.wallView(period);
-          // Only a calendar that shows full details is handed the household's profiles: no other shows any of them.
           const showsDetails = nativeCalendar.settings().visibility === "public";
+          const listed = showsDetails ? profiles.list() : [];
           return {
-            calendar: showsDetails ? { ...calendar, profiles: profiles.list() } : calendar,
+            calendar: listed.length ? { ...calendar, profiles: listed, filter: profileFilters.read(id) } : calendar,
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
+        });
+      },
+      /**
+       * Changes a paired wall display's profile filter. A change that names a profile the household does not have
+       * stores nothing. Neither wall editing permission nor the calendar's visibility is asked: the filter is what one
+       * display shows, not the calendar.
+       */
+      changeWallProfileFilter(display: string, change: ProfileFilterChange) {
+        return transaction("IMMEDIATE", () => {
+          const id = displays.pairedId(display);
+          if (id === undefined) return "unpaired";
+          const named = "hide" in change ? change.hide : change.show;
+          if (typeof named === "object" && !profiles.find(named.profile)) return "unknown profile";
+          profileFilters.change(id, change);
+          return "changed";
         });
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {

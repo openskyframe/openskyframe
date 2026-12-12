@@ -24,6 +24,13 @@
         <a class="add-event" href="/wall/events/new?month=2027-08">Add event</a>
       </nav>
     </header>
+    <form class="profile-filter" method="post" action="/wall/profile-filter" aria-label="Profile filter">
+      <input type="hidden" name="month" value="2027-08">
+      <button type="submit" name="hide" value="3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57" aria-pressed="true" aria-label="Hide events for Parent"><span class="profile-label profile-teal">Parent</span></button>
+      <button type="submit" name="hide" value="c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71" aria-pressed="true" aria-label="Hide events for Teen &amp; &quot;co&quot;"><span class="profile-label profile-rose">Teen &amp; &quot;co&quot;</span></button>
+      <button type="submit" name="hide" value="9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e" aria-pressed="true" aria-label="Hide events for Grandparent"><span class="profile-label profile-slate">Grandparent</span></button>
+      <button type="submit" name="hide" value="none" aria-pressed="true" aria-label="Hide events with no profile">No profile</button>
+    </form>
     <div class="calendar" data-paired-calendar="2027-08" data-refreshed-at="1812646800000" data-calendar-revision="6d66f70bb5d7ac49d733193d15154d535c4b2d98dc0b1e1c63bfb3adc1dad67c">
       <table aria-label="August 2027 calendar">
         <thead><tr><th scope="col" abbr="Sunday">Sun</th><th scope="col" abbr="Monday">Mon</th><th scope="col" abbr="Tuesday">Tue</th><th scope="col" abbr="Wednesday">Wed</th><th scope="col" abbr="Thursday">Thu</th><th scope="col" abbr="Friday">Fri</th><th scope="col" abbr="Saturday">Sat</th></tr></thead>

@@ -316,6 +316,25 @@ function occurrenceProfiles(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 10: each paired wall display's profile filter, as what it hides. A row hides the events of one
+ * profile, or with no profile in it the events with no profile, on one wall display, and goes when either the display
+ * or the profile does: a revoked display forgets its filter, and a deleted profile leaves no row to repair. A display
+ * from before hides nothing.
+ */
+function profileFilters(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_display_hidden_profiles (
+      display_id INTEGER NOT NULL REFERENCES wall_display (id) ON DELETE CASCADE,
+      profile_id TEXT REFERENCES household_profiles (id) ON DELETE CASCADE
+    ) STRICT;
+    -- Each display hides a profile, and the events with no profile, once.
+    CREATE UNIQUE INDEX wall_display_hidden_profiles_once ON wall_display_hidden_profiles (display_id, IFNULL(profile_id, ''));
+    -- The displays that hide one profile, which the deletion of a profile looks for.
+    CREATE INDEX wall_display_hidden_profiles_of_profile ON wall_display_hidden_profiles (profile_id);
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -330,6 +349,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 7, name: "household profiles", change: householdProfiles },
   { number: 8, name: "event profiles", change: eventProfiles },
   { number: 9, name: "occurrence profiles", change: occurrenceProfiles },
+  { number: 10, name: "profile filters", change: profileFilters },
 ];
 
 /**

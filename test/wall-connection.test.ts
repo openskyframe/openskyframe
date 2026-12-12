@@ -229,6 +229,22 @@ test("a snapshot reply with the calendar already shown is kept and the month vie
   assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
 });
 
+// A profile filter set from another page of the same wall display, or a profile renamed, recoloured, added, moved or
+// deleted in administration, changes the calendar revision the server answers with. This is the path by which the
+// change reaches a month view that is already open: no other branch of the connection module is involved.
+test("a month view whose snapshot reply carries another calendar revision, as after its display's profile filter or a profile changed elsewhere, reloads and keeps the filtered calendar", async () => {
+  const { display, network, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+  const filteredJune = '<p class="profile-filter-status">Hidden: events for Teen.</p><table><tr><td>Dentist</td></tr></table>';
+
+  network.requests[1].reply(200, snapshotReply(filteredJune, noon + 15_000, "revision-filtered"));
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, filteredJune);
+});
+
 test("a snapshot reply with a different calendar is kept and the month view is hidden and told to reload", async () => {
   const { display, network, moments } = await refreshedMonthView();
   display.clock.advance(15_000);
