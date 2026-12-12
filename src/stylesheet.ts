@@ -2,7 +2,7 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekRegion, weekRegionHookValues } from "./browser/wall-markup.ts";
+import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
@@ -42,18 +42,18 @@ const timedRegionPlaces = [
 
 // The week view's grid: the hour axis, then a column for each date; a row for the dates' headings, one for each lane
 // its all-day region draws, then one for the dates' timed regions. The headings and the lanes stay in place while the
-// timed regions scroll under them. Each value a hook can carry has its rule (weekRegionHookValues).
-const weekDates = weekRegion.daysInAWeek;
+// timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
+const weekDates = weekLimits.daysInAWeek;
 const weekPlaces = [
-  ...weekRegionHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: var(--week-date-heading) ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}auto; }
+  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: var(--week-date-heading) ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}auto; }
 .week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(var(--week-date-heading) + ${lanes} * var(--week-lane)); }
 .week-view${hook(wallHooks.lanes, lanes)}::before { height: calc(var(--week-date-heading) + ${lanes} * var(--week-lane)); }`),
-  ...weekRegionHookValues[wallHooks.dayOfWeek].map((day) => {
+  ...weekViewHookValues[wallHooks.dayOfWeek].map((day) => {
     const date = hook(wallHooks.dayOfWeek, day);
     return `${date} > h2, ${date} > .blocks, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
   }),
-  ...weekRegionHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(var(--week-date-heading) + ${lane} * var(--week-lane)); }`),
-  ...weekRegionHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
+  ...weekViewHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(var(--week-date-heading) + ${lane} * var(--week-lane)); }`),
+  ...weekViewHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
 ].join("\n");
 const weekend = [0, weekDates - 1].map((day) => hook(wallHooks.dayOfWeek, day));
 

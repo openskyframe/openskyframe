@@ -54,10 +54,10 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   const long = (occurrence: (typeof occurrences)[number]) =>
     occurrence.event.kind === "all-day" || Date.parse(occurrence.endsAt) - Date.parse(occurrence.startsAt) >= longestBlock;
   const shown = { date, returnView: linksBackTo };
-  const allDay = inDayOrder(occurrences.filter(long)).map((occurrence) => eventCard(occurrence, shown, { allDayDates: true }));
+  const allDayRegion = inDayOrder(occurrences.filter(long)).map((occurrence) => eventCard(occurrence, shown, { allDayDates: true }));
   const timed = inDayOrder(occurrences.filter((occurrence) => !long(occurrence)));
   const parts = timed.map((occurrence) => clockParts(occurrence, timezone)[0]);
-  const entries = arrangedBlocks(parts, timedRegion.mostColumns).map((entry) => {
+  const timedRegionEntries = arrangedBlocks(parts, timedRegion.mostColumns).map((entry) => {
     const hooks = placed(entry, entry.column, entry.columns);
     if ("more" in entry) {
       const text = `${entry.more} more`;
@@ -78,9 +78,9 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   const calendarHtml = `
       <div class="day-view">
         <h2><time datetime="${date}"${current}>${shownDate}</time></h2>
-        <div class="all-day-region"><h3>All day</h3>${allDay.length ? `<ul class="events">${allDay.join("")}</ul>` : ""}</div>
+        <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}</div>
         <div class="timed-region" ${wallHooks.firstHour}="${hours.first}">
-          ${entries.length ? `<ol class="blocks" aria-label="Timed events, ${shownDate}">${entries.join("")}</ol>` : ""}
+          ${timedRegionEntries.length ? `<ol class="blocks" aria-label="Timed events, ${shownDate}">${timedRegionEntries.join("")}</ol>` : ""}
           <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
         </div>
         ${occurrences.length ? "" : '<p class="empty">No events on this day.</p>'}

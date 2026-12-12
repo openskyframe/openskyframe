@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
-import { timedRegion, wallHooks, weekRegion } from "./browser/wall-markup.ts";
+import { timedRegion, wallHooks, weekLimits } from "./browser/wall-markup.ts";
 import { dateRangeText } from "./calendar-date.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { continuesText, dayViewLink, placed } from "./day-view.ts";
@@ -17,7 +17,7 @@ import { firstDateOfWeek } from "./month-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown } from "./timed-region.ts";
 
-const { mostColumns, mostLanes, daysInAWeek } = weekRegion;
+const { mostColumns, mostLanes, daysInAWeek } = weekLimits;
 const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 // A date's heading shows its weekday short and its day of the month, "Tue 8", which fits a narrow column at any text
 // size; the heading is named with the date in full, "Tuesday, June 8".
