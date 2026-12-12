@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings,
-  shadowColour, sizes, themes, tokenDeclarations, type Theme,
+  drawnTypeSize, rootFontSize, shadowColour, sizes, themes, tokenDeclarations, type Theme, type TypeToken,
 } from "../src/design-tokens.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
@@ -136,14 +136,44 @@ test("the border role is used for dividers only: it cannot bound a control on an
 test("sizes are within what DESIGN.md §6 gives", () => {
   assert.deepEqual(sizes.space, [4, 8, 12, 16, 24, 32]);
   assert.deepEqual(sizes.radius, { compact: 8, card: 16, panel: 24, pill: 999 });
-  assert.ok(sizes.type.event >= 16 && sizes.type.event <= 18 && sizes.type.body >= 16 && sizes.type.body <= 18);
-  assert.ok(sizes.type.secondary >= 14 && sizes.type.label <= 16);
-  assert.ok(sizes.type.heading >= 24 && sizes.type.title <= 32 && sizes.type.numeral >= 24 && sizes.type.numeral <= 32);
-  assert.ok(sizes.type.display >= 36 && sizes.type.display <= 48);
+  // Type as drawn against the 18 px root, in CSS px.
+  const drawn = (name: TypeToken) => drawnTypeSize(name);
+  assert.ok(rootFontSize === 18);
+  assert.ok(drawn("event") >= 18 && drawn("event") <= 20.25 && drawn("body") >= 18 && drawn("body") <= 20.25);
+  assert.ok(drawn("secondary") >= 16.875 && drawn("label") <= 18);
+  assert.ok(drawn("heading") >= 27 && drawn("title") <= 36 && drawn("numeral") >= 27 && drawn("numeral") <= 36);
+  assert.equal(drawn("display"), 49.5);
   assert.ok(sizes.touch >= 48 && sizes.control >= sizes.touch);
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
   assert.deepEqual(sizes.frame, { margin: 24, gap: 16 });
   for (const { blur } of Object.values(materials)) assert.ok(blur >= 12 && blur <= 24);
+});
+
+test("the root element is drawn at 18 px: the stylesheet sets its font to the body token, 1.125 rem of the browser's 16 px default", () => {
+  const rootRule = /^html \{([^}]*)\}/m.exec(stylesheet)?.[1] ?? "";
+  assert.match(rootRule, /\bfont: 400 var\(--type-body\)\//);
+  // No other rule sizes the root element's text.
+  assert.equal([...stylesheet.matchAll(/^(?:html|:root)\b[^{]*\{[^}]*font(?:-size)?:/gm)].length, 1);
+  const body = /--type-body: ([0-9.]+)rem;/.exec(tokenDeclarations())?.[1];
+  assert.equal(Number(body) * 16, 18);
+  assert.equal(rootFontSize, 18);
+});
+
+test("every type token is declared in rem and drawn at its rem value times the 18 px root", () => {
+  const declared = Object.fromEntries([...tokenDeclarations().matchAll(/--type-([a-z]+): ([0-9.]+)rem;/g)].map(([, name, rem]) => [name, Number(rem)]));
+  assert.deepEqual(declared, sizes.type);
+  assert.deepEqual(Object.fromEntries(Object.keys(sizes.type).map((name) => [name, drawnTypeSize(name as TypeToken)])), {
+    secondary: 16.875, label: 18, event: 19.125, body: 20.25, heading: 27, numeral: 31.5, title: 36, display: 49.5,
+  });
+});
+
+test("DESIGN.md §6 states each type token's rem value and the size it is drawn at against the 18 px root", () => {
+  const design = readFileSync(new URL("../docs/product/DESIGN.md", import.meta.url), "utf8");
+  assert.match(design, /root is 18 px/);
+  for (const [name, rem] of Object.entries(sizes.type)) {
+    const row = new RegExp(`^\\| type\\.${name} \\| ${rem} rem \\| ${drawnTypeSize(name as TypeToken)} px\\b`, "m");
+    assert.match(design, row, `DESIGN.md states type.${name} as ${rem} rem, drawn at ${drawnTypeSize(name as TypeToken)} px`);
+  }
 });
 
 // The custom properties a block of the declaration sets, by name.

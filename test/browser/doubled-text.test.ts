@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { sizes } from "../../src/design-tokens.ts";
+import { rootFontSize } from "../../src/design-tokens.ts";
 import { assertKeyboardReachesEveryControl } from "./page-semantics.ts";
 import { allowWallEditing, claimAndPairWall, replaceWithNewPage, unclaimedHousehold } from "./support.ts";
 
@@ -111,7 +111,7 @@ test("at doubled text size in Firefox, nothing on the month view or an event for
   await allowWallEditing(admin);
   const month = origin + "/wall/calendar?month=2027-06";
   const wall = await replaceWithNewPage(household.wall, month);
-  assert.equal(await wall.evaluate(() => getComputedStyle(document.documentElement).fontSize), `${2 * sizes.type.body}px`, "Expected text at twice its size");
+  assert.equal(await wall.evaluate(() => getComputedStyle(document.documentElement).fontSize), `${2 * rootFontSize}px`, "Expected text at twice its size");
 
   // A day with a long timed event that has details and an all-day event, and a series over the next three days.
   const add = async (fill: () => Promise<void>) => {
