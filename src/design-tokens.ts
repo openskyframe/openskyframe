@@ -255,6 +255,11 @@ export const sizes = {
   // A narrow window, at most this wide in px at the default text size, as at 400% zoom of a 1280 px window: the wall
   // pages' display headings step down to the title size there, at which a whole word of a heading fits the line.
   narrow: { width: 480, display: 32 },
+  // The meal plan's week steps are three pills apart in a window at most this wide in px at the default text size
+  // (37.5em): their joined row is 502 px wide with DejaVu Sans, as on the CI runners, and 446 px with a narrower font,
+  // and the glass toolbar's padding and the frame's margins add 96 px, so a narrower window would scroll sideways to
+  // show it.
+  weekSteps: { width: 600 },
   touch: 48,
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,

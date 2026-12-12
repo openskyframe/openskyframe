@@ -5,12 +5,13 @@ import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
-// Every width from 320 to 1920 px: 1 px at a time from 440 to 560, where the week steps change from three pills to one
-// row at the default text size, and coarser elsewhere.
+// Every width from 320 to 1920 px: 1 px at a time from 440 to 620, where the joined row of the week steps comes to need
+// more than the window at the default text size, whichever the font, and the week steps change from three pills to one
+// row, and coarser elsewhere.
 const widths = [
   ...Array.from({ length: 12 }, (_, at) => 320 + 10 * at),
-  ...Array.from({ length: 121 }, (_, at) => 440 + at),
-  ...Array.from({ length: 34 }, (_, at) => 600 + 40 * at),
+  ...Array.from({ length: 181 }, (_, at) => 440 + at),
+  ...Array.from({ length: 32 }, (_, at) => 640 + 40 * at),
 ];
 widths.push(1920);
 

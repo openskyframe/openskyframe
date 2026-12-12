@@ -251,11 +251,12 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 /* Meals (meals-view.ts): under the toolbar, the week's seven dates side by side as the month view's row runs, each a
    column of its four meal slots. Today's date is headed in the accent with the word Today and a bar above it, so it is
    told by more than its colour. Each slot fills its row and is pressable whether or not it holds a meal entry. */
-.wall-calendar main > .meal-plan { align-self: start; display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-12); }
+.wall-calendar main > .meal-plan { align-self: start; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: var(--space-12); }
 .meal-day { display: grid; align-content: start; gap: var(--space-8); padding: var(--space-12); border-radius: var(--radius-card);
   background: var(--color-surface-calendar); box-shadow: var(--shadow-low); }
 .meal-day.today { box-shadow: inset 0 4px 0 var(--color-accent), var(--shadow-low); }
-.meal-day h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
+/* A day's heading wraps within a word only when the word is wider than the day, as at doubled text in a narrow window. */
+.meal-day h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
 .today-label { color: var(--color-accent); }
 .meal-slots { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
 .meal-slots a { display: flex; flex-direction: column; justify-content: center; min-height: var(--touch); padding: var(--space-8) var(--space-12);
@@ -280,11 +281,14 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
 :is(.month-steps, .week-steps) a:hover { background: var(--fill-accent); }
 :is(.month-steps, .week-steps) a:active { background: var(--fill-accent-pressed); }
 :is(.month-steps, .week-steps) a:focus-visible { position: relative; z-index: 1; }
-/* The meal plan's week steps, which no narrow window holds in one row, are three pills apart there and wrap, as the
-   navigation bar's destinations do. The month steps keep their row: the month view is shown only on the wall display. */
-@media (max-width: ${sizes.narrow.width / 16}em) {
+/* The meal plan's week steps, in a window too narrow for their joined row, are three pills apart and wrap, as the
+   navigation bar's destinations do, and a pill wraps between its words, and within a word that is wider than the line,
+   when a line is too narrow for it, as at doubled text in a narrow window. The breakpoint is their own, taken from the joined row's width, and grows with the text size as the
+   row does. The month steps keep their row: the month view is shown only on the wall display. */
+@media (max-width: ${sizes.weekSteps.width / 16}em) {
   .week-steps { flex-wrap: wrap; gap: var(--space-8); background: none; }
-  .week-steps a, .week-steps a:first-child, .week-steps a:last-child { margin-left: 0; border-radius: var(--radius-pill); }
+  .week-steps a, .week-steps a:first-child, .week-steps a:last-child { flex: 0 1 auto; margin-left: 0; border-radius: var(--radius-pill);
+    white-space: normal; text-align: center; overflow-wrap: anywhere; }
 }
 /* A header's links outside the month steps sit on the calendar's surface as the month steps do, so that their text
    keeps its contrast over the glass toolbar. */
