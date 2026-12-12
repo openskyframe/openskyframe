@@ -1,7 +1,7 @@
 -- A household database at schema version 9: the recorded database at schema version 8, brought forward by migration
--- 9 (integration secrets), with a live credential and a setting to keep of a test integration, made-up values each
--- stored under a key that is not recorded, so neither opens. Recorded once, and never recorded again: every later
--- migration is tried on it. It holds the household of the recording at schema version 8.
+-- 9 (wall display appearance), with its paired wall display at the light theme and full effects, as the migration
+-- leaves every wall display paired before it. Recorded once, and never recorded again: every later migration is tried
+-- on it. It holds the household of the recording at schema version 8.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 9;
 
