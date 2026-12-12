@@ -9,10 +9,11 @@ import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } fro
 export const stylesheetPath = "/styles.css";
 
 /**
- * The class the root element of a page carries in reduced-effects mode: every surface opaque, nothing blurred and
- * nothing moving, as for a browser that asks for reduced motion or reduced transparency.
+ * What selects the root element of a page in reduced-effects mode, the appearance of a paired wall display that
+ * states reduced effects: every surface opaque, nothing blurred and nothing moving, as for a browser that asks for
+ * reduced motion or reduced transparency. It is as specific as :root, and comes after the theme a page states.
  */
-export const reducedEffectsClass = "reduced-effects";
+export const reducedEffectsRoot = `[${wallHooks.appearanceEffects}="reduced"]`;
 
 const reviewed = `[${wallHooks.reviewedEvent}]`;
 const mutationStatus = `[${wallHooks.mutationStatus}]`;
@@ -196,8 +197,7 @@ nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; 
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
 nav .add-event:active, .retry:active { background: var(--accent-pressed); }
-.retry[aria-disabled="true"] { border-style: dashed; border-color: var(--color-text-secondary);
-  background: var(--fill-disabled); color: var(--color-text-secondary); cursor: default; }
+.retry[aria-disabled="true"] { background: var(--fill-disabled); color: var(--color-text-secondary); }
 
 /* The calendar cuts off what lies outside its rounded corners. It clips without becoming a scroll container, so it is
    never shorter than what it holds: in a frame with regions, whose centre has a fixed height, a month or an agenda
@@ -384,7 +384,7 @@ ${weekPlaces}
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
 .sheet { display: grid; justify-items: center; align-content: center; }
-.sheet main { width: min(100%, 760px); }
+.sheet main { width: min(100%, 760px); min-width: 0; }
 .brand { width: fit-content; margin-bottom: var(--space-16); padding: var(--space-8) var(--space-24);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-pill);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low);
@@ -428,7 +428,7 @@ form > button, form > .cancel { grid-column: auto; margin-top: var(--space-8); }
 .event-fields > p, .event-fields > .unmatched { margin-bottom: 0; }
 label { display: grid; gap: var(--space-8); font-size: var(--type-label); font-weight: 600; }
 form .help { margin-top: calc(-1 * var(--space-16)); }
-input, select, textarea { width: 100%; min-height: var(--control); padding: 0 var(--space-16);
+input, select, textarea { width: 100%; min-width: 0; min-height: var(--control); padding: 0 var(--space-16);
   border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-compact);
   background-color: var(--color-surface-calendar); color: var(--color-text-primary);
   font-family: inherit; font-size: var(--type-body); font-weight: 400; }
@@ -436,8 +436,7 @@ input:hover, select:hover, textarea:hover { border-color: var(--color-accent); }
 /* A field that cannot be changed answers no pointer. A disabled one is dashed, on the page's colour, with lighter text;
    a read-only one keeps its text, dotted, on a quiet tint. A select cannot be read-only in HTML, so it says so with ARIA. */
 input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover, textarea:disabled:hover {
-  border-style: dashed; border-color: var(--color-text-secondary); background-color: var(--color-background);
-  color: var(--color-text-secondary); cursor: default; }
+  background-color: var(--color-background); color: var(--color-text-secondary); }
 input[readonly], textarea[readonly], select[aria-readonly="true"], input[readonly]:hover, textarea[readonly]:hover, select[aria-readonly="true"]:hover {
   border-style: dotted; border-color: var(--color-text-secondary); background-color: var(--fill-weekend); cursor: default; }
 textarea { min-height: 112px; padding: var(--space-12) var(--space-16); line-height: 1.45; resize: vertical; }
@@ -463,8 +462,7 @@ input[type="checkbox"]:checked:hover { border-color: var(--accent-hover); backgr
 input[type="checkbox"]:checked:active { border-color: var(--accent-pressed); background-color: var(--accent-pressed); }
 /* A checkbox that cannot be changed, such as the start date's weekday of a weekly series, is a dashed box on the page's
    colour with a lighter tick, beside a lighter label: not the filled box of a choice that can be undone. */
-input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover {
-  border-style: dashed; border-color: var(--color-text-secondary); background-color: var(--color-background); cursor: default; }
+input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover { background-color: var(--color-background); }
 input[type="checkbox"]:checked:disabled::before { border-color: var(--color-text-secondary); }
 label.checkbox:has(> input:disabled) { color: var(--color-text-secondary); cursor: default; }
 /* The weekdays of a weekly series, laid out as the week is in the calendar. */
@@ -490,8 +488,13 @@ button.cancel:active, a.cancel:active, .event-actions a:active, section > a:acti
 .event-actions a.delete-event { color: var(--color-error); }
 .event-actions a.delete-event:hover { background: var(--fill-error); }
 .event-actions a.delete-event:active { background: var(--fill-error-pressed); }
-button:disabled, button:disabled:hover { border-style: dashed; border-color: var(--color-text-secondary);
-  background: var(--fill-disabled); color: var(--color-text-secondary); cursor: default; }
+button:disabled, button:disabled:hover { background: var(--fill-disabled); color: var(--color-text-secondary); }
+/* Whatever cannot be used now, a button, Retry, a field or a checkbox, has a dashed boundary in the secondary text
+   colour and answers no pointer, so that it differs from a ready control by more than colour. This comes after every
+   rule above that draws those controls' boundaries. */
+.retry[aria-disabled="true"], input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover,
+textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover, button:disabled, button:disabled:hover {
+  border-style: dashed; border-color: var(--color-text-secondary); cursor: default; }
 .event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
 .sheet p.event-actions { margin-bottom: 0; }
 .event-actions + .event-actions { margin-top: var(--space-16); }
@@ -507,15 +510,21 @@ output { display: block; margin-bottom: var(--space-24); padding: var(--space-32
   background: var(--fill-weekend); text-align: center; }
 output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
+/* A code, key or fingerprint has no spaces to wrap at: on a narrow window it wraps anywhere rather than run off the sheet. */
+.sheet code { overflow-wrap: anywhere; }
 /* A recovery key is read once, to be copied whole: it wraps anywhere rather than run off the sheet. */
 output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overflow-wrap: anywhere; }
 .archives { display: grid; gap: var(--space-12); margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .archives li { display: grid; gap: var(--space-4); padding-top: var(--space-12); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .archive-name { font-weight: 600; }
 .displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
-.displays li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
-  padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
+/* Each paired wall display: its name, its appearance with the control that saves it, and the control that revokes it. */
+.displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
+.displays .display-name { font-weight: 600; }
 .displays form { display: block; }
+.displays form.appearance { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
+.displays form.appearance > label { flex: 1 1 8em; }
+.displays form.appearance > button { flex: none; max-width: 100%; margin-top: 0; }
 
 /* A profile label: the profile's name in its colour, beside a swatch of it. The name is always there, so the colour
    tells nothing the text does not. A palette option shows the same swatch beside the colour's name. */
@@ -535,7 +544,7 @@ label.palette-option { display: flex; align-items: center; gap: var(--space-12);
 input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
 
 /* A surface for widgets and popovers: frosted, thicker than glass, so that text on it reads whatever lies under it. */
-.frosted { border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-card);
+.frosted { border: 1px solid var(--glass-edge); border-radius: var(--radius-card);
   background: var(--frosted); backdrop-filter: var(--frosted-backdrop); box-shadow: var(--shadow-low); }
 
 /* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
@@ -543,7 +552,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
   :root { ${reducedEffectsDeclarations()} }
 }
-:root.${reducedEffectsClass} { ${reducedEffectsDeclarations()} }
+${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
 
 /* Forced colours draw no fills and no shadows: what a fill or a bar told apart keeps a boundary, and so does every
    control that a fill, an underline or its entry alone set apart. */

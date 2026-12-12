@@ -6,12 +6,13 @@ import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { themes, type Theme } from "../../src/design-tokens.ts";
-import { reducedEffectsClass } from "../../src/stylesheet.ts";
+import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
+import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import {
-  allowWallEditing, pairWall, replaceWithNewPage, signInTestAdministrator, testAdministratorPassword, unclaimedHousehold,
-  type BrowserPreferences,
+  allowWallEditing, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
+  unclaimedHousehold, type BrowserPreferences,
 } from "./support.ts";
 
 // DESIGN.md §6 prefers 48 x 48 CSS px for frequent controls.
@@ -37,7 +38,7 @@ const smallerForAReason: { screen: string; control: string; reason: string }[] =
 const reasonsUsed = new Set<(typeof smallerForAReason)[number]>();
 
 // Every link, button, summary and form control showing on the page, measured where the layout put it.
-async function assertEveryControlIsTouchSized(page: Page, screen: string) {
+export async function assertEveryControlIsTouchSized(page: Page, screen: string) {
   const controls = await page.evaluate(() => {
     const pressable = "a[href], button, summary, select, textarea, input:not([type=hidden]), [role=button], [role=link]";
     return [...document.querySelectorAll<HTMLElement>(pressable)].filter((element) => element.checkVisibility()).map((element) => {
@@ -96,9 +97,41 @@ async function assertReadable(page: Page, screen: string, sizes: Record<string, 
   assert.deepEqual(measured.scrollsSideways, [], `${screen} scrolls sideways`);
 }
 
+// WCAG 2.2 1.4.10: content reflows at 320 CSS px wide, as at 400% zoom of a 1280 px window, without scrolling
+// sideways, except a data table, which needs its two dimensions. Each finding names what still lies outside the window.
+async function reflowFindings(page: Page) {
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 256 });
+  const outside = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("body *")]
+    .filter((element) => element.checkVisibility() && !element.closest("table") && !element.querySelector("table")
+      && element.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
+    .map((element) => `${element.localName}${[...element.classList].map((name) => "." + name).join("")} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 30)}" ends at ${Math.round(element.getBoundingClientRect().right)}px`));
+  if (before) await page.setViewportSize(before);
+  return outside;
+}
+
+// The wall-only screens exempt from reflow at 320 CSS px: their toolbar keeps one row, which the wall display's one fixed
+// 1920 x 1080 screen always has room for. The owner decided that 1.4.10 does not apply to a page shown only on the wall
+// display, and that administration pages must still reflow (docs/accessibility/wcag-2.2-record.md, 1.4.10 and F4).
+// Each entry must still be needed.
+const wallOnlyReflowExemptions = new Set([
+  "six-week month view", "month view", "month view with an event's details open", "month view with a series",
+  "disconnected calendar page with its snapshot cleared",
+]);
+const reflowExemptionsUsed = new Set<string>();
+
+async function assertReflows(page: Page, screen: string) {
+  const outside = await reflowFindings(page);
+  if (wallOnlyReflowExemptions.has(screen) && outside.length) {
+    reflowExemptionsUsed.add(screen);
+    return;
+  }
+  assert.deepEqual(outside.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected nothing but a data table to scroll sideways at 320 CSS px`);
+}
+
 // Every part of the page that moves (an element, or its ::before or ::after, with a transition or an animation longer
 // than zero), whether it belongs to a control, and how long each movement lasts in ms.
-function movingParts(page: Page) {
+export function movingParts(page: Page) {
   return page.evaluate(() => {
     const controls = "a[href], button, summary, input, select, textarea";
     const milliseconds = (list: string) => list.split(",").map((value) => parseFloat(value) * (value.trim().endsWith("ms") ? 1 : 1000));
@@ -117,7 +150,7 @@ function movingParts(page: Page) {
 }
 
 // What reduced effects remove: a backdrop filter, a translucent surface, and motion. Each finding names the element.
-function effectsShown(page: Page) {
+export function effectsShown(page: Page) {
   return page.evaluate(() => [...document.querySelectorAll<HTMLElement>("*")].flatMap((element) => {
     const style = getComputedStyle(element);
     const alpha = Number(/rgba\([^)]*,\s*([\d.]+)\)/.exec(style.backgroundColor)?.[1] ?? 1);
@@ -135,8 +168,8 @@ function effectsShown(page: Page) {
  * blurred and no surface lets the page show through. In reduced-effects mode controls are still touch sized, text is
  * still at its role's size and at its contrast, and nothing scrolls sideways.
  */
-async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {} }: Entry, preferences: BrowserPreferences) {
-  if (preferences.reducedMotion !== "reduce") {
+async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {}, reducedEffects }: Entry, preferences: BrowserPreferences) {
+  if (preferences.reducedMotion !== "reduce" && !reducedEffects) {
     const moving = await movingParts(page);
     assert.ok(moving.length > 0, `${screen}: expected controls to answer a press with a short transition`);
     assert.deepEqual(moving.filter(({ control }) => !control).map(({ part }) => part), [], `${screen}: expected motion on controls only`);
@@ -149,16 +182,21 @@ async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {} }:
       `${screen}: expected nothing to move ${how}`);
     assert.deepEqual(await effectsShown(page), [], `${screen}: expected opaque, unblurred surfaces ${how}`);
   };
+  if (reducedEffects) await still("as the page was opened, in reduced-effects mode");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await still("with reduced motion");
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
-  await page.evaluate((name) => document.documentElement.classList.add(name), reducedEffectsClass);
+  // Reduced-effects mode as a wall display's appearance states it on the root element, on any page.
+  const stated = await page.evaluate((hook) => document.documentElement.getAttribute(hook), wallHooks.appearanceEffects);
+  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "reduced"), wallHooks.appearanceEffects);
   await still("in reduced-effects mode");
-  // What the page is measured for with full effects holds in reduced-effects mode too.
-  await assertEveryControlIsTouchSized(page, screen);
+  // Text keeps its role's size, and nothing scrolls sideways, in reduced-effects mode too. Touch size and contrast
+  // are measured again there by assertInReducedEffectsMode.
   await assertReadable(page, `${screen} in reduced-effects mode`, sizes);
-  await assertRenderedContrast(page, `${screen} in reduced-effects mode`);
-  await page.evaluate((name) => document.documentElement.classList.remove(name), reducedEffectsClass);
+  await page.evaluate(({ hook, stated }) => {
+    if (stated === null) document.documentElement.removeAttribute(hook);
+    else document.documentElement.setAttribute(hook, stated);
+  }, { hook: wallHooks.appearanceEffects, stated });
 }
 
 // What a browser in forced-colours mode draws without fills or shadows, read with forced colours emulated: every
@@ -288,21 +326,27 @@ async function assertTheme(page: Page, screen: string, preferences: BrowserPrefe
     assert.ok(seen.fields.every((scheme) => scheme === "dark"), `${screen}: expected fields drawn dark, got ${seen.fields.join(", ")}`);
     return;
   }
-  assert.deepEqual(seen, { ...expected("light"), fields: seen.fields.length ? ["normal"] : [] }, `${screen}: expected the light theme`);
+  // A page that states the light theme of a wall display's appearance draws its fields in the light scheme; any
+  // other page leaves them to the browser, which draws them light when it prefers light or states nothing.
+  const light = seen.fields.length ? [await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme === "light" ? "light" : "normal")] : [];
+  assert.deepEqual(seen, { ...expected("light"), fields: light }, `${screen}: expected the light theme`);
   await page.emulateMedia({ colorScheme: "no-preference" });
   assert.deepEqual(await drawn(), seen, `${screen}: expected the light theme when the browser states no colour scheme`);
   await page.emulateMedia({ colorScheme: preferences.colorScheme ?? "light" });
 }
 
-/** The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes. */
-type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page };
+/** The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes; and the recovery key shown. */
+type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page; recoveryKey?: string };
 
 /**
  * One page or state the walk opens, in the order it opens them: `arrive` takes the walk there from the entry before
  * and returns the page that shows it, after asserting what is particular to it. `sizes` gives the smallest size of
- * text a role takes on that page beyond what every page gives it.
+ * text a role takes on that page beyond what every page gives it. `reducedEffects` marks a page that states
+ * reduced-effects mode itself.
  */
-type Entry = { screen: string; arrive: (walk: Walk) => Promise<Page>; sizes?: Record<string, number>; fieldInError?: string };
+type Entry = {
+  screen: string; arrive: (walk: Walk) => Promise<Page>; sizes?: Record<string, number>; fieldInError?: string; reducedEffects?: true;
+};
 
 // May 2027 begins on a Saturday: its 31 days span six weeks of a calendar that starts on Sunday.
 const sixWeekMonth = "/wall/calendar?month=2027-05";
@@ -386,6 +430,55 @@ const entries: Entry[] = [
     await admin.getByLabel("Pairing code").fill("NOT-A-CODE");
     await admin.getByRole("button", { name: "Approve display" }).click();
     await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+
+  // The wall display's appearance, saved in the theme the walk's browsers prefer: a wall display is drawn in its
+  // appearance, whatever its browser prefers, so the wall pages that follow are drawn in the theme the walk checks.
+  { screen: "household administration with a saved appearance", async arrive({ admin }) {
+    const dark = await admin.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+    await setWallAppearance(admin, 1, { theme: dark ? "dark" : "light", effects: "full" });
+    const controls = [
+      admin.getByRole("combobox", { name: "Theme of wall display 1", exact: true }),
+      admin.getByRole("combobox", { name: "Effects of wall display 1", exact: true }),
+      admin.getByRole("button", { name: "Save appearance of wall display 1", exact: true }),
+      admin.getByRole("button", { name: "Revoke wall display 1", exact: true }),
+    ];
+    assertTouchSized(...await Promise.all(controls.map(target)));
+    return admin;
+  } },
+
+  // Backups, set up from Household administration: the recovery key shown once, typed back wrong and then right, and
+  // checked against the archives held.
+  { screen: "save your recovery key", async arrive(walk) {
+    await walk.admin.getByRole("button", { name: "Set up backups" }).click();
+    await walk.admin.getByRole("heading", { name: "Save your recovery key" }).waitFor();
+    walk.recoveryKey = (await walk.admin.locator("code.recovery-key").innerText()).trim();
+    return walk.admin;
+  } },
+  { screen: "confirm your recovery key with an error", fieldInError: "recoveryKey", async arrive({ admin }) {
+    await admin.getByLabel("Type the recovery key").fill("AGE-SECRET-KEY-1NOTTHEKEYTHATWASSHOWN");
+    await admin.getByRole("button", { name: "Confirm recovery key" }).click();
+    await admin.getByRole("heading", { name: "Confirm your recovery key" }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with backups set up", async arrive({ admin, recoveryKey }) {
+    assert.ok(recoveryKey);
+    await admin.getByLabel("Type the recovery key").fill(recoveryKey);
+    await admin.getByRole("button", { name: "Confirm recovery key" }).click();
+    await admin.getByRole("status").filter({ hasText: "Backups are set up." }).waitFor();
+    return admin;
+  } },
+  { screen: "check your recovery key with an error", fieldInError: "recoveryKey", async arrive({ admin }) {
+    await admin.getByLabel("Check your recovery key").fill("not a recovery key");
+    await admin.getByRole("button", { name: "Check recovery key" }).click();
+    await admin.getByRole("heading", { name: "Check your recovery key" }).waitFor();
+    return admin;
+  } },
+  { screen: "diagnostics", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Return to administration" }).click();
+    await admin.getByRole("link", { name: "Diagnostics" }).click();
+    await admin.getByRole("heading", { name: "Diagnostics" }).waitFor();
     return admin;
   } },
 
@@ -701,11 +794,17 @@ const entries: Entry[] = [
     return wall;
   } },
 
+  // A page about an event that is not there, as when another wall display deleted it.
+  { screen: "event no longer available", async arrive(walk) {
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/events/view?event=no-such-event&month=2027-06");
+    await walk.wall.getByRole("heading", { name: "Event no longer available" }).waitFor();
+    return walk.wall;
+  } },
+
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
   { screen: "disconnected calendar page", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
     async arrive({ wall, display }) {
-      await cancelTo(wall, "Chess club");
-      await eventActions(wall)[2].press("Enter");
+      await wall.getByRole("link", { name: "Return to calendar" }).press("Enter");
       await wall.getByRole("heading", { name: "June 2027" }).waitFor();
       await display.setOffline(true);
       await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
@@ -763,6 +862,29 @@ const entries: Entry[] = [
       assert.equal(await wall.getByRole("link", { name: /more/ }).count(), 0);
       return wall;
     } },
+  // The disconnected month view for a wall display in reduced-effects mode, which its kept snapshot says: the display
+  // has been back with the server since the administrator chose it, and has gone from the week view to June again.
+  { screen: "disconnected calendar page in reduced-effects mode", reducedEffects: true, async arrive({ admin, wall, display, origin }) {
+    await admin.goto(origin + "/admin");
+    await setWallAppearance(admin, 1, { effects: "reduced" });
+    await reconnect(wall, display, "June 27 – July 3, 2027");
+    await wall.goto(origin + "/wall/calendar?month=2027-06");
+    await wall.getByRole("link", { name: "Picnic" }).waitFor();
+    await display.setOffline(true);
+    await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+    await wall.getByText("Picnic", { exact: true }).waitFor();
+    return wall;
+  } },
+  // With its snapshot cleared, as by another of the display's pages: it follows the browser's preference.
+  { screen: "disconnected calendar page with its snapshot cleared", async arrive({ wall, display }) {
+    const other = await display.newPage();
+    await other.goto(wall.url());
+    await other.getByText("Disconnected · Read-only").waitFor();
+    await other.evaluate(() => localStorage.clear());
+    await wall.getByRole("heading", { name: "Connection lost" }).waitFor();
+    await other.close();
+    return wall;
+  } },
 
   // A browser that is not a paired wall display: the administrator's.
   { screen: "display access required", async arrive(walk) {
@@ -786,12 +908,33 @@ const entries: Entry[] = [
 ];
 
 /**
+ * The same page in reduced-effects mode, where every surface is opaque and nothing moves: every control touch sized,
+ * text and boundary contrast, a name for every control, Tab reaching every control with its focus outline whole, and
+ * the automated audit. The rendering is asked for with the browser's reduced-motion preference, which gives the same
+ * declaration as a wall display's stated reduced-effects mode (assertMotionAndReducedEffects shows the two still and
+ * opaque on every entry) and which no page can undo, as a live wall page would its stated appearance on its next reply.
+ */
+async function assertInReducedEffectsMode(page: Page, entry: string, preferences: BrowserPreferences) {
+  const screen = `${entry} in reduced-effects mode`;
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.deepEqual(await effectsShown(page), [], `${screen}: expected opaque, unblurred surfaces`);
+  await assertEveryControlIsTouchSized(page, screen);
+  await assertRenderedContrast(page, screen);
+  await assertControlsAreNamed(page, screen);
+  await assertKeyboardReachesEveryControl(page, screen);
+  await assertNoWcagViolations(page, screen);
+  await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
+}
+
+/**
  * Opens every entry in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the browser
  * drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving under
  * reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for; and as a keyboard
  * and a screen reader meet it: an error leading to its field, the title, heading, landmarks, labels, legends and
  * messages, a name for every control that tells it apart, and Tab reaching every control in reading order with its
- * focus outline whole. Another colour-scheme preference is one more call, in a test file of its own.
+ * focus outline whole; by the automated audit of WCAG 2.2 A and AA; and at 320 CSS px wide, where nothing but a data
+ * table scrolls sideways. The touch, contrast, name, focus and audit
+ * checks run again in reduced-effects mode. Another colour-scheme preference is one more call, in a test file of its own.
  */
 export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences });
@@ -808,6 +951,10 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertPageStructure(page, entry.screen);
     await assertControlsAreNamed(page, entry.screen);
     await assertKeyboardReachesEveryControl(page, entry.screen);
+    await assertNoWcagViolations(page, entry.screen);
+    await assertReflows(page, entry.screen);
+    if (!entry.reducedEffects && preferences.reducedMotion !== "reduce") await assertInReducedEffectsMode(page, entry.screen, preferences);
   }
+  assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => !reflowExemptionsUsed.has(screen)), [], "Expected every wall-only screen exempt from reflow to still scroll sideways");
   assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
 }

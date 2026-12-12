@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { contrast, materialExtremes, materials, themes } from "../../src/design-tokens.ts";
 import { startAdministrationServer } from "../../src/server.ts";
-import { reducedEffectsClass } from "../../src/stylesheet.ts";
+import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { launchTrustedFirefox, testCertificates } from "./support.ts";
 import { referenceScreen, walkEveryEntry } from "./touch-target-walk.ts";
 
 // The same walk in a dark colour scheme is touch-targets-dark.test.ts, in another group of the Firefox suite.
-test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls and a whole focus outline on each control Tab reaches in reading order", { timeout: 180_000 }, async (t) => {
+test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls, a whole focus outline on each control Tab reaches in reading order and no WCAG 2.2 A or AA violation the automated audit finds, with full effects and in reduced-effects mode", { timeout: 300_000 }, async (t) => {
   await walkEveryEntry(t, {});
 });
 
@@ -88,7 +88,7 @@ test("the frosted surface, which no page draws yet, is drawn translucent and blu
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.deepEqual(await surface(), opaque);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.evaluate((name) => document.documentElement.classList.add(name), reducedEffectsClass);
+  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "reduced"), wallHooks.appearanceEffects);
   assert.deepEqual(await surface(), opaque);
   assert.deepEqual(describeShortContrast("frosted surface in reduced-effects mode", (await measureContrast(page)).short), []);
 });

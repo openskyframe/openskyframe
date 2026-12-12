@@ -362,7 +362,7 @@ test("a snapshot request for a day is answered with its calendar without links, 
 
   const reply = await (await household.send("/wall/snapshot?view=day&date=2027-06-14", household.wall)).json();
 
-  assert.deepEqual(Object.keys(reply), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+  assert.deepEqual(Object.keys(reply), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
   assert.deepEqual([reply.version, reply.title, reply.view, reply.date], [1, "Monday, June 14, 2027", "day", "2027-06-14"]);
   assert.equal(reply.revision, page.match(/data-calendar-revision="([^"]+)"/)?.[1]);
   assert.match(reply.calendarHtml, /Piano lesson/);

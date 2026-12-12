@@ -1,4 +1,5 @@
 import { applicationVersion } from "./application-version.ts";
+import type { Appearance, AppearanceEffects, AppearanceTheme } from "./browser/appearance.ts";
 import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
@@ -74,18 +75,62 @@ export function signInPage(error?: string, passwordRefused = false) {
     <p class="actions"><a href="${wallPairingPath}">Set up a wall display</a></p>`);
 }
 
+/** Where the administrator posts a paired wall display's appearance. */
+export const displayAppearancePath = "/admin/displays/appearance";
+
+/** The fields of a wall display's appearance form, beside its `displayId`. */
+export const appearanceFields = { theme: "theme", effects: "effects" } as const;
+
+/** The query parameter of Household administration that says whose appearance was just saved: the display's id. */
+export const appearanceSavedParameter = "appearance";
+
+const themeLabels: Record<AppearanceTheme, string> = { light: "Light", dark: "Dark" };
+const effectsLabels: Record<AppearanceEffects, string> = { full: "Full", reduced: "Reduced" };
+
+/** The field of Household administration that the page's error is about. */
+export type FieldInError = "visibility" | "code" | { display: number; field: keyof typeof appearanceFields };
+
+function options<Value extends string>(labels: Record<Value, string>, chosen: Value) {
+  return (Object.entries(labels) as [Value, string][]).map(([value, label]) =>
+    `<option value="${value}"${value === chosen ? " selected" : ""}>${label}</option>`).join("");
+}
+
+/**
+ * A paired wall display in Household administration: its appearance, which the administrator changes and saves, and
+ * the way to revoke it. Each control's name says which wall display it belongs to.
+ */
+function pairedDisplay({ id, appearance }: { id: number; appearance: Appearance }, inError?: FieldInError) {
+  const which = `wall display ${id}`;
+  const errorOn = (field: keyof typeof appearanceFields) =>
+    fieldErrorAttributes(typeof inError === "object" && inError.display === id && inError.field === field);
+  return `
+      <li><span class="display-name">Wall display ${id}</span>
+        <form class="appearance" method="post" action="${displayAppearancePath}">
+          <input type="hidden" name="displayId" value="${id}">
+          <label>Theme<span class="visually-hidden"> of ${which}</span><select name="${appearanceFields.theme}"${errorOn("theme")}>${options(themeLabels, appearance.theme)}</select></label>
+          <label>Effects<span class="visually-hidden"> of ${which}</span><select name="${appearanceFields.effects}"${errorOn("effects")}>${options(effectsLabels, appearance.effects)}</select></label>
+          <button type="submit" aria-label="Save appearance of ${which}">Save appearance</button>
+        </form>
+        <form method="post" action="/admin/displays/revoke">
+          <input type="hidden" name="displayId" value="${id}">
+          <button type="submit" aria-label="Revoke ${which}">Revoke</button>
+        </form>
+      </li>`;
+}
+
 export function householdPage(
   timezone: string,
-  displays: number[],
+  displays: { id: number; appearance: Appearance }[],
   calendar: CalendarSettings,
   {
-    error, inError, approved, calendarSaved, backups = "", backupFailure = "", updates = "", restored = "", wallLayout = "",
-    version = applicationVersion,
+    error, inError, approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
+    wallLayout = "", version = applicationVersion,
   }: {
-    error?: string; inError?: "visibility" | "code"; approved?: boolean; calendarSaved?: boolean; backups?: string; backupFailure?: string;
-    updates?: string; restored?: string; wallLayout?: string; version?: string;
+    error?: string; inError?: FieldInError; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backups?: string;
+    backupFailure?: string; updates?: string; restored?: string; wallLayout?: string; version?: string;
   } = {},
 ) {
+  const saved = displays.find(({ id }) => id === appearanceSaved);
   return adminPage("Household administration", `
     <p>Household timezone: <strong>${escapeHtml(timezone)}</strong></p>
     ${errorMessage(error)}
@@ -106,17 +151,12 @@ export function householdPage(
     <h2>Wall displays</h2>
     <p>Open <a href="${wallPairingPath}">the wall display page</a> on the display browser, then enter its pairing code here.</p>
     ${approved ? '<p role="status">Wall display approved.</p>' : ""}
+    ${saved ? `<p role="status">Appearance of wall display ${saved.id} saved: ${themeLabels[saved.appearance.theme].toLowerCase()} theme, ${effectsLabels[saved.appearance.effects].toLowerCase()} effects.</p>` : ""}
     <form method="post" action="/admin/displays">
       <label>Pairing code<input name="code" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false"${fieldErrorAttributes(inError === "code")}></label>
       <button type="submit">Approve display</button>
     </form>
-    ${displays.length ? `<ul class="displays">${displays.map((id) => `
-      <li>Wall display ${id}
-        <form method="post" action="/admin/displays/revoke">
-          <input type="hidden" name="displayId" value="${id}">
-          <button type="submit" aria-label="Revoke wall display ${id}">Revoke</button>
-        </form>
-      </li>`).join("")}</ul>` : ""}
+    ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, inError)).join("")}</ul>` : ""}
     ${wallLayout}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>

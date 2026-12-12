@@ -1235,7 +1235,7 @@ test("a snapshot request from an open series page is answered changed, not missi
 test("a snapshot request from an open occurrence page is answered changed after a series edit, and missing when the edit removed that occurrence's exception as unmatched or the series was deleted, with the keys and version the reply had", async (t) => {
   const household = await lessonWithExceptions(t);
   const { send, post, wall, addresses, open } = household;
-  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "eventState"];
+  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "eventState"];
   const revisionNow = async () => (await household.openSeriesForm("2027-06-24")).fields.find(([name]) => name === "revision")?.[1] ?? "";
   const ask = async (date: string, revision: string) =>
     JSON.parse(await (await send(`/wall/snapshot?event=${lesson}&month=2027-06&occurrence=${date}&revision=${revision}`, wall)).text());

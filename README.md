@@ -106,7 +106,7 @@ After verifying the backup, start the new application with the same tunnel token
 
 Use a separate browser profile or device on the same trusted HTTPS server. On the wall browser, open the server's `/wall` page. Enter the server's HTTPS URL and choose **Connect display**. In the signed-in administrator browser, enter the displayed pairing code under **Wall displays** and choose **Approve display**. The code expires after five minutes and can be used once.
 
-Use a regular browser profile that keeps cookies and site data. When that profile reopens the server address, it goes directly to the current month and retains the server address for future pairing. For automatic launch, set that address as the wall browser's startup page. To remove a display's access, choose **Revoke** beside it in Household administration.
+Use a regular browser profile that keeps cookies and site data. When that profile reopens the server address, it goes directly to the current month and retains the server address for future pairing. For automatic launch, set that address as the wall browser's startup page. Each display's **Theme** (light or dark) and **Effects** (full or reduced) are set beside it in Household administration and apply to the next page the display opens. To remove a display's access, choose **Revoke** beside it in Household administration.
 
 Turn off password saving in the wall browser's profile. In Firefox, open **Settings → Privacy & Security → Passwords** and clear **Ask to save passwords**. Editing or deleting an entire series at the wall display asks for the administrator password, and a browser that saved it would fill it in for anyone standing at the wall display.
 
@@ -127,7 +127,7 @@ npm run record
 
 The comparison never writes. `npm run record` stops itself with `timeout` as the other commands do.
 
-For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles. The suite needs Playwright's Firefox, which the first command installs, and takes about 7 minutes to run on an idle machine. Its files are in groups, each run by a command of its own that stops itself after 10 minutes: `npm run test:browser:pages` (the walk of every page in a light colour scheme, and the keyboard, focus, text size and administration pages), `npm run test:browser:connection-and-dark` (the walk in a dark colour scheme, the dark theme, pairing, the disconnected calendar, reconnecting and an event another wall display changed) and `npm run test:browser:events` (adding and changing events and series). `npm run test:browser` runs every group, one after the other. CI runs each group as a job of its own. A new file of the suite joins the group it fits, keeping each group well under its limit; the application tests fail when a file is in no group.
+For the real-browser tests, use a host where local TCP listeners and Firefox can run. The tests use OpenSSL and the NSS `certutil` command to generate a temporary CA and trust it in isolated Firefox profiles. The suite needs Playwright's Firefox, which the first command installs, and takes about 7 minutes to run on an idle machine. Its files are in groups, each run by a command of its own that stops itself after 10 minutes: `npm run test:browser:pages` (the walk of every page in a light colour scheme, and the keyboard, focus, text size and administration pages), `npm run test:browser:connection-and-dark` (the dark theme, appearance, pairing, the disconnected calendar, reconnecting and an event another wall display changed), `npm run test:browser:events` (adding and changing events and series) and `npm run test:browser:dark-walk` (the walk of every page in a dark colour scheme). `npm run test:browser` runs every group, one after the other. CI runs each group as a job of its own. A new file of the suite joins the group it fits, keeping each group well under its limit; the application tests fail when a file is in no group.
 
 ```bash
 npx playwright-core install firefox
@@ -141,3 +141,12 @@ For the native calendar checkpoint sign-off, use a separate wall device on the p
 ## License
 
 OpenSkyframe is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+
+The server runs on Node's built-ins and installs no packages. The packages in `package.json` are development tools: they typecheck and test the code and never ship. They are recorded here for the licence audit (PRD A-02); the application tests fail when this table and the installed packages disagree.
+
+| Package | Version | Licence | Used for |
+| --- | --- | --- | --- |
+| `@types/node` | 22.20.7 | MIT | Node's types for the typecheck |
+| `axe-core` | 4.14.1 | MPL-2.0 | The accessibility rule engine of the Firefox suite's audit ([record](docs/accessibility/wcag-2.2-record.md)) |
+| `playwright-core` | 1.62.1 | Apache-2.0 | Driving Firefox in the browser tests |
+| `typescript` | 5.9.3 | Apache-2.0 | The typecheck |

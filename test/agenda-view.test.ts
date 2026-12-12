@@ -288,13 +288,13 @@ test("a snapshot reply for an agenda carries its view and date and contains no l
   assert.match(page, /href="\/wall\/events\/view\?/);
 
   const agenda = await ask("view=agenda&date=2027-06-01");
-  assert.deepEqual(Object.keys(agenda), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+  assert.deepEqual(Object.keys(agenda), ["version", "title", "view", "date", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
   assert.deepEqual([agenda.version, agenda.view, agenda.date], [1, "agenda", "2027-06-01"]);
   assert.deepEqual(sectionDates(agenda.calendarHtml), lessonDates.filter((date) => date <= "2027-06-28"));
   assert.doesNotMatch(agenda.calendarHtml, /<a\b|href=/);
 
   const month = await ask("month=2027-06");
-  assert.deepEqual(Object.keys(month), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+  assert.deepEqual(Object.keys(month), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
   assert.deepEqual([month.version, month.month], [1, "2027-06"]);
 });
 

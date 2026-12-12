@@ -140,6 +140,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
         return undefined;
       }
       if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
+      if (snapshot.appearance) page.applyAppearance(snapshot.appearance);
       const outcome = live.afterReply(snapshot);
       // A reload or a move of the page's own would replace the navigation the household started; the next reply is
       // followed. An event whose details may no longer be shown leaves the screen at once all the same.
