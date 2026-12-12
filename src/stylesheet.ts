@@ -3,7 +3,7 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
-import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } from "./design-tokens.ts";
+import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
@@ -227,7 +227,7 @@ a.entry:active { background: var(--fill-accent-pressed); }
   border: ${sizes.toolbar.edge}px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
 .wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-24); max-width: 100%; }
-.wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${sizes.toolbar.headingLine}; letter-spacing: -0.02em;
+.wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${toolbarHeadingLineHeight}; letter-spacing: -0.02em;
   white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
 .access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .connection time { font-variant-numeric: tabular-nums; }

@@ -237,7 +237,7 @@ test("a length given in px at the default text size is declared in rem of the 18
     "--week-date-heading: 4.8889rem;", "--week-lane: 3.1111rem;", "--week-date-column: 7.5556rem;",
     "--side-region-narrow: 13.3333rem;", "--side-region-medium: 15.5556rem;", "--side-region-wide: 17.7778rem;",
     "--end-region-short: 5.5556rem;", "--end-region-medium: 6.6667rem;", "--end-region-tall: 8rem;",
-    "--region-unit: 5.3333rem;", "--toolbar: calc(3.025rem + 90px);", "--toolbar-height: var(--toolbar);",
+    "--region-unit: 5.3333rem;", "--toolbar: calc(3.0556rem + 90px);", "--toolbar-height: var(--toolbar);",
   ]) assert.ok(declarations.includes(`\n  ${line}\n`), `Expected ${line}`);
   assert.equal(rootRem(rootFontSize), "1rem");
 });

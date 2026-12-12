@@ -334,10 +334,12 @@ export const sizes = {
   // declared in rem, so that a widget keeps its proportions when the text is larger: a larger text size fits fewer
   // widgets in a side region of a short screen.
   // A calendar view's toolbar: two rows, the view's heading on one line over its controls, one control tall, inside
-  // the toolbar's padding and its 1 px edge, with a gap between the rows. The heading's line is 1.1 of the display
-  // size and grows with the text; nothing else, not the heading's length, its font or the controls it holds, changes
-  // the toolbar's height (toolbarHeight).
-  toolbar: { padding: 12, rowGap: 8, edge: 1, headingLine: 1.1 },
+  // the toolbar's padding and its 1 px edge, with a gap between the rows. The heading's line is 55 px at the default
+  // text size, 10/9 of the display size, and grows with the text; nothing else, not the heading's length, its font or
+  // the controls it holds, changes the toolbar's height (toolbarHeight). The height is a whole number of px, 145, so
+  // that the calendar below it starts on a whole pixel and a control 48 px tall in it is drawn 48 px tall, not a
+  // sixtieth of a pixel short.
+  toolbar: { padding: 12, rowGap: 8, edge: 1, headingLine: 55 },
   frame: {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
     calendar: { width: 1120, height: 620 },
@@ -368,8 +370,11 @@ const toolbarFixedPart = 2 * sizes.toolbar.edge + 2 * sizes.toolbar.padding + si
 
 /** A calendar view's toolbar's height in CSS px, with text `textScale` times its default size. */
 export function toolbarHeight(textScale = 1) {
-  return toolbarFixedPart + sizes.type.display * rootFontSize * sizes.toolbar.headingLine * textScale;
+  return toolbarFixedPart + sizes.toolbar.headingLine * textScale;
 }
+
+/** The heading's line height in a calendar view's toolbar, as a multiple of its display size. */
+export const toolbarHeadingLineHeight = sizes.toolbar.headingLine / (sizes.type.display * rootFontSize);
 
 function customProperty(name: string) {
   return "--" + name.replaceAll(".", "-");
