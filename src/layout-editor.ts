@@ -358,9 +358,9 @@ function regionFieldset(layout: LayoutArrangement, region: RegionName, registry:
     const where = `${name} in the ${label}`;
     const movesTo = type ? regionNames.filter((to) => to !== region && movedSize(placement, to, [type]) !== undefined) : [];
     const order = [
-      index > 0 ? button({ kind: "move-earlier", region, index }, "Move earlier", `Move ${name} earlier in the ${label}`) : "",
-      index < placements.length - 1 ? button({ kind: "move-later", region, index }, "Move later", `Move ${name} later in the ${label}`) : "",
-      ...movesTo.map((to) => button({ kind: "move", region, index, to }, `Move to ${to}`, `Move ${name} from the ${label} to the ${regionLabel(to)}`)),
+      index > 0 ? button({ kind: "move-earlier", region, index }, "Move earlier", `Move earlier: ${name} in the ${label}`) : "",
+      index < placements.length - 1 ? button({ kind: "move-later", region, index }, "Move later", `Move later: ${name} in the ${label}`) : "",
+      ...movesTo.map((to) => button({ kind: "move", region, index, to }, `Move to ${to}`, `Move to ${to}: ${name} from the ${label}`)),
     ].join("");
     return `<li ${wallHooks.layoutWidget}="${escapeHtml(name)}" ${wallHooks.layoutMovesTo}="${movesTo.join(" ")}"><span class="layout-widget-name">${escapeHtml(type ? `${name}, ${sizeText}` : capitalised(name))}</span>`
       + hidden(placementField(region, index, "type"), placement.type)
@@ -455,7 +455,7 @@ export function layoutEditorPage(
         <legend>Layout presets</legend>
         <p class="help">A preset replaces the regions and widgets of the draft, and leaves the navigation bar where it is. Restore default also puts the navigation bar at the bottom.</p>
         ${layoutPresets.map((preset) => button({ kind: "preset", preset }, preset.label, `Apply the ${preset.label} preset`)).join("")}
-        ${button({ kind: "restore-default" }, "Restore default", "Restore the default layout")}
+        ${button({ kind: "restore-default" }, "Restore default", "Restore default layout")}
       </fieldset>${regionNames.map((region) => regionFieldset(layout, region, registry)).join("")}${wall ? `
       <p class="layout-connection" role="status" ${wallHooks.layoutEditorStatus} hidden></p>
       ${wallPinEditorField(wall.pinRefused ?? false)}` : ""}

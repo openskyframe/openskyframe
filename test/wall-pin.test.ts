@@ -169,7 +169,7 @@ test("draft steps at the wall display need no wall PIN and store nothing, and an
   const home = await pinHousehold(t);
   const page = await home.editor();
 
-  for (const button of ["Turn on the top region", "Remove Clock from the right region", "Apply the Top strip preset", "Restore the default layout"]) {
+  for (const button of ["Turn on the top region", "Remove Clock from the right region", "Apply the Top strip preset", "Restore default layout"]) {
     const response = await home.press(page, button);
     assert.equal(response.status, 200, button);
   }
