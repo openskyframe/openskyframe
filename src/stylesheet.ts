@@ -436,6 +436,8 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
    applies it, and a schematic of the frame drawn from the draft, with every length a share of the reference frame. */
 .sheet main:has(.layout-editor) { width: min(100%, 1120px); }
 .layout-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* One region a row in a narrow window, as at 400% zoom, where two columns leave a region no room for its controls. */
+@media (max-width: 40rem) { .layout-editor { grid-template-columns: minmax(0, 1fr); } }
 .layout-editor > fieldset { grid-column: auto; grid-template-columns: minmax(0, 1fr) auto; align-items: end; align-content: start; }
 .layout-editor > fieldset:is(.layout-navigation, .layout-presets) { grid-column: 1 / -1; }
 .layout-editor > fieldset.layout-presets { display: flex; flex-wrap: wrap; gap: var(--space-12); }
