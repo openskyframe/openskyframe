@@ -35,7 +35,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
-    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance"]);
   for (const state of ["current", "changed", "missing", "restricted"]) {
     assert.ok(replies[`event-${state}`].endsWith(`,"eventState":"${state}"}`), state);
   }
@@ -95,7 +95,7 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     // line, the current event is the content of the page's panel, and the revision is the one the page's form holds.
     const stale = JSON.parse(changeReplies[`${form}-stale`]);
     const page = pages[stalePage];
-    assert.equal(stale.message, unescaped(page.match(/<p class="error" role="alert" data-mutation-error>([^<]+)<\/p>/)?.[1] ?? ""), form);
+    assert.equal(stale.message, unescaped(page.match(/<p class="error" role="alert" id="page-error" data-mutation-error>([^<]+)<\/p>/)?.[1] ?? ""), form);
     assert.equal(stale.currentEventHtml, page.match(/<div data-reviewed-event>([\s\S]*?)<\/div>/)?.[1].trim(), form);
     assert.equal(stale.revision, page.match(/name="revision" value="([^"]+)"/)?.[1], form);
     assert.match(JSON.parse(changeReplies[`${form}-applied`]).location, /^\/wall\/calendar\?month=2027-0[67]&saved=random$/, form);

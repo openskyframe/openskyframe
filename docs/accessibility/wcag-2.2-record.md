@@ -1,0 +1,160 @@
+# Accessibility record: WCAG 2.2 A and AA
+
+The evidence the release gate reads for N-05 (WCAG 2.2 AA): each success criterion at levels A and AA, whether it applies and why, how it is checked, and the result. Spec #80 asked for it (ticket #126). `release-validation` (#91) reads it for the v1.0 accessibility gate.
+
+A change that adds a page or state adds it to the walk's list (CODING_STANDARDS.md, "Touch targets"), which also puts it in the audit's list. A change that affects a criterion that no tool can judge updates that criterion's line here.
+
+## What is checked, and how
+
+**Pages.** Every page and state in the `entries` list of `test/browser/touch-target-walk.ts`. These are the administration pages (claim, sign-in, Household administration in each of its states, backups set-up and the recovery-key pages, diagnostics), the wall display's pages (the month view, the add, edit, occurrence and series forms, the details, deletion and review pages, a missing event), the disconnected calendar page in each of its states, and the pages of an unpaired browser (display access required, connect, pairing code). A refusal page, "Page unavailable", is checked in `test/browser/accessibility-audit.test.ts` for the refusals the walk does not open. The edit form showing the current event beside the draft is checked in `test/browser/review-changed-event.test.ts`.
+
+**Appearances.** Each entry is checked in the light theme (`touch-targets.test.ts`, group `pages`) and in the dark theme (`touch-targets-dark.test.ts`, group `dark-walk`), each with full effects and again in reduced-effects mode.
+
+**The automated audit.** The audit uses [axe-core](https://github.com/dequelabs/axe-core) 4.14.1 (MPL-2.0), a development tool only, recorded with its licence in the README. `test/browser/accessibility-audit.ts` evaluates the engine in each page from `node_modules`, so the server never serves it. The audit runs every rule tagged `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22a` and `wcag22aa`, and fails on any violation. Sometimes the engine cannot decide and leaves a result for review. Each such rule must be named in `reviewedElsewhere` with the check that decides it, or the audit fails. Today the only one is `color-contrast`, over the glass toolbar, select fields drawn with an arrow image, and the "Repeats" mark. `measureContrast` (`test/browser/rendered-contrast.ts`) decides it on every entry, in every appearance. It measures each text and boundary as Firefox drew it, over the lightest and the darkest backdrop each translucent material declares.
+
+**The hand-written checks** run on every entry beside the audit:
+
+- touch size of 48 px;
+- text sizes as drawn: at least 24 px for headings, 16 px for body text and what a control says, and 14 px for any text, floors under the sizes DESIGN.md §6 states against the 18 px root (secondary text 16.875 px, body text 18 px, a control 20.25 px, headings 27-36 px);
+- no sideways scrolling at 1920 x 1080, and reflow at 320 CSS px;
+- rendered contrast of text and boundaries;
+- boundaries and focus outlines with forced colours;
+- motion only on controls, and none in reduced-effects mode;
+- the error leading to its field;
+- title, heading, landmarks, labels, legends, messages and password fields (`assertPageStructure`);
+- a distinct name for each control (`assertControlsAreNamed`);
+- Tab reaching every control in reading order with a whole 3 px focus outline that nothing covers (`assertKeyboardReachesEveryControl`).
+
+Other tests check doubled text size (`doubled-text.test.ts`), a keyboard-only journey (`keyboard-only.test.ts`) and cues besides colour in the dark theme (`dark-theme.test.ts`). The fast test of the design tokens computes the contrast of every declared pairing in both themes.
+
+**Results in this record.** *Passes (automated)* means a test asserts the criterion on every page in the list, in every appearance. *Passes (reasoned)* means the criterion was judged from the code and pages, and a person may confirm it. *Open: person* means a person must check it; the steps are under "Manual checks". *Open: owner* means a finding waits for a decision, listed under "Findings". *Filed* means the owner decided a finding is to be fixed, and names the issue that fixes it. No line here says a person checked something until a person has done so and written the date and result here.
+
+## Criteria
+
+| Criterion | Level | Applies | How it is checked | Result |
+| --- | --- | --- | --- | --- |
+| 1.1.1 Non-text content | A | Yes: the "Repeats" mark is the only non-text content. | Audit (`image-alt`, `role-img-alt`, `svg-img-alt`); the mark is `role="img"` with a name. | Passes (automated) |
+| 1.2.1 Audio-only and video-only (prerecorded) | A | No: no audio or video. | None | Not applicable |
+| 1.2.2 Captions (prerecorded) | A | No: no media. | None | Not applicable |
+| 1.2.3 Audio description or media alternative | A | No: no media. | None | Not applicable |
+| 1.2.4 Captions (live) | AA | No: no media. | None | Not applicable |
+| 1.2.5 Audio description (prerecorded) | AA | No: no media. | None | Not applicable |
+| 1.3.1 Info and relationships | A | Yes | Audit (lists, tables, headers, labels, ARIA); `assertPageStructure` (labels, legends, landmarks, message roles); screen reader pass (manual check M1) | Passes (automated); Open: person (M1) |
+| 1.3.2 Meaningful sequence | A | Yes | `assertKeyboardReachesEveryControl` (focus order matches reading order); screen reader pass (M1) | Passes (automated); Open: person (M1) |
+| 1.3.3 Sensory characteristics | A | Yes: instructions. | The copy in `src/` names no shape, colour or position alone. "Type it back below" has a labelled field beside it. | Passes (reasoned) |
+| 1.3.4 Orientation | AA | Yes | No page locks orientation (no `screen.orientation.lock`, no orientation media query). The wall display is installed in landscape, which is a choice of the installation, not of the content. | Passes (reasoned) |
+| 1.3.5 Identify input purpose | AA | Yes: password and server address. | `assertPageStructure` asserts `autocomplete="current-password"` or `new-password`; the server address has `autocomplete="url"`. No page asks for the user's personal data. | Passes (automated) |
+| 1.4.1 Use of colour | A | Yes | `dark-theme.test.ts` (today, outside dates, weekends, messages told apart by more than colour); M2 | Passes (automated) for the cues tested; Open: person (M2) |
+| 1.4.2 Audio control | A | No: no audio. | None | Not applicable |
+| 1.4.3 Contrast (minimum) | AA | Yes | Audit `color-contrast`; `measureContrast` over translucent materials; the token pairing test | Passes (automated) |
+| 1.4.4 Resize text | AA | Yes | `doubled-text.test.ts` (month view and event form at 200% text, nothing clipped) | Passes (automated) on those pages; Open: person (M7) for the others |
+| 1.4.5 Images of text | AA | No: no images of text. | Audit; no image elements | Not applicable |
+| 1.4.10 Reflow | AA | Yes for administration pages, which must reflow. No for pages shown only on the wall display, which is designed for one fixed 1920 x 1080 screen: the owner's decision on F4. | Walk at 320 x 256 CSS px: nothing but a data table may scroll sideways, except on the wall-only screens in `wallOnlyReflowExemptions`. | Passes (automated) on administration, form and pairing pages; Not applicable to the month view toolbar and the "Connection lost" header (F4, decided) |
+| 1.4.11 Non-text contrast | AA | Yes: field and control boundaries, focus outlines, today. | `measureContrast` (boundaries); forced-colours boundaries and outlines; token pairing test (focus colour) | Passes (automated) |
+| 1.4.12 Text spacing | AA | Yes | Manual (M7) | Open: person |
+| 1.4.13 Content on hover or focus | AA | No: no tooltip, popover or `title` appears on hover or focus. Disclosures open on a press. | Source search | Not applicable |
+| 2.1.1 Keyboard | A | Yes | `assertKeyboardReachesEveryControl`; `keyboard-only.test.ts` (claim, sign in, pair, add, edit, delete a series without a pointer) | Passes (automated) |
+| 2.1.2 No keyboard trap | A | Yes | `assertKeyboardReachesEveryControl` reaches every control in turn; native controls only | Passes (automated) |
+| 2.1.4 Character key shortcuts | A | No: no key shortcuts. There is no key handler in `src/`. | Source search | Not applicable |
+| 2.2.1 Timing adjustable | A | Yes: the pairing code (5 minutes), the refusal period after wrong passwords and the 8-hour administrator session. | Manual (M5) | Filed: #310 (F5), #311 (F6) |
+| 2.2.2 Pause, stop, hide | A | Yes: the month view updates itself from the server. | Nothing moves or blinks; motion only answers a press, for 120 to 220 ms. A change is shown only when the calendar changes, and it is the page's main content, not content beside it. | Passes (reasoned); Open: person (M5) to confirm |
+| 2.3.1 Three flashes or below | A | Yes | Nothing flashes; only transitions under 220 ms on a press (walk, motion check) | Passes (automated) |
+| 2.4.1 Bypass blocks | A | Yes | Each page has one main landmark (`assertPageStructure`, ARIA11); the repeated content before it is the brand or the month toolbar. | Passes (automated) |
+| 2.4.2 Page titled | A | Yes | `assertPageStructure` (a title naming the page); audit `document-title` | Passes (automated) |
+| 2.4.3 Focus order | A | Yes | `assertKeyboardReachesEveryControl` (Tab order matches reading order); M3 | Passes (automated); Open: person (M3) |
+| 2.4.4 Link purpose (in context) | A | Yes | Audit `link-name`; `assertControlsAreNamed` (each link named apart) | Passes (automated) |
+| 2.4.5 Multiple ways | AA | Yes, for the few pages that are not steps of a process. | Household administration links every administration page; the month view links each event and month. | Passes (reasoned) |
+| 2.4.6 Headings and labels | AA | Yes | `assertPageStructure` (one main heading, labels); M6 for whether they describe | Passes (automated); Open: person (M6) |
+| 2.4.7 Focus visible | AA | Yes | `assertKeyboardReachesEveryControl` (a whole outline of 3 px or more), in each appearance and with forced colours | Passes (automated) |
+| 2.4.11 Focus not obscured (minimum) | AA | Yes: the sticky glass toolbar. | `assertKeyboardReachesEveryControl` fails a focused control that anything covers | Passes (automated) |
+| 2.5.1 Pointer gestures | A | No: no path-based or multipoint gesture. | Source search | Not applicable |
+| 2.5.2 Pointer cancellation | A | Yes | Native links, buttons and disclosures act on release; no `pointerdown` or `mousedown` handler. | Passes (reasoned) |
+| 2.5.3 Label in name | A | Yes | `assertControlsAreNamed`. An event's name starts with its visible title; a disclosure's name ends with its visible "Details". | Passes (reasoned); M1 confirms what is heard |
+| 2.5.4 Motion actuation | A | No: nothing responds to device motion. | Source search | Not applicable |
+| 2.5.7 Dragging movements | AA | No: nothing is dragged. | Source search | Not applicable |
+| 2.5.8 Target size (minimum) | AA | Yes | Walk: every control 48 x 48 px or more; audit `target-size` | Passes (automated) |
+| 3.1.1 Language of page | A | Yes | Audit `html-has-lang`, `html-lang-valid` | Passes (automated) |
+| 3.1.2 Language of parts | AA | No: all copy is in English; household text is the household's own. | None | Not applicable |
+| 3.2.1 On focus | A | Yes | No focus handler changes context; Tab through every control on every entry stays on the page. | Passes (automated) |
+| 3.2.2 On input | A | Yes | Event type, Repeats and Ends show or hide fields on the same form and change no context; nothing submits on change. | Passes (reasoned) |
+| 3.2.3 Consistent navigation | AA | Yes | One page shell for every page; M6 | Passes (reasoned); Open: person (M6) |
+| 3.2.4 Consistent identification | AA | Yes | M6 (consistent names) | Open: person (M6) |
+| 3.2.6 Consistent help | A | No: no page offers a help mechanism. | None | Not applicable |
+| 3.3.1 Error identification | A | Yes | `assertErrorLeadsToItsField` (the error is an alert and describes the field in error, which has focus) on every entry with an error | Passes (automated) |
+| 3.3.2 Labels or instructions | A | Yes | `assertPageStructure`; audit `label` | Passes (automated) |
+| 3.3.3 Error suggestion | AA | Yes | Each error says what to do (for example "Type it again from where you saved it"); M6 reads them | Passes (reasoned); Open: person (M6) |
+| 3.3.4 Error prevention (legal, financial, data) | AA | Yes, for deleting household data. | Deleting an event, an occurrence or a series asks on a confirmation page; a series edit that removes occurrences is reviewed first. | Passes (automated: the walk opens each confirmation) |
+| 3.3.7 Redundant entry | A | Yes: the series form and its review. | Cancel on the review keeps the draft (walk entry "series form after the review's Cancel"); the password is asked again, which the criterion allows for security. | Passes (automated) |
+| 3.3.8 Accessible authentication (minimum) | AA | Yes: the administrator password, the setup code and the pairing code. | `assertPageStructure` (password fields open to a password manager and to paste); M4 | Passes (automated) for the password; Filed: #312 (F7) for the pairing code |
+| 4.1.2 Name, role, value | A | Yes | Audit (ARIA rules, `button-name`, `link-name`, `label`); `assertControlsAreNamed` | Passes (automated) |
+| 4.1.3 Status messages | AA | Yes | `assertPageStructure` (each message has the alert or status role); M1 hears them | Passes (automated); Open: person (M1) |
+
+4.1.1 Parsing is obsolete in WCAG 2.2 and is not listed.
+
+## Manual checks
+
+No manual check has been done yet. A person writes the date, the browser, the assistive technology and the result under each check when it is done.
+
+**M1. Reading order and announcements with a screen reader.** Use Orca with Firefox on Linux, or NVDA with Firefox. Check the month view of a month with a timed event, an all-day event and a series, at 1920 x 1080. Then check the add form, and the edit form of an event with an error (end before start).
+
+- On the month view, read from the top. The order should be: title, month heading, access line, navigation, the days in order. Each event should be heard by its title, its day and its start, and a series should say it repeats. Each "Details" disclosure should say which event it is for and whether it is expanded.
+- After Save event, the status "Event saved." should be announced without moving focus.
+- On the form, each field should be heard with its label and its help. The error should be announced when the page opens, and focus should be on the field in error.
+- Unplug the server and wait for "Disconnected · Read-only". The status should be announced.
+
+Result: open.
+
+**M2. Use of colour.** View the month view and Household administration in light, in dark and in reduced-effects mode, in greyscale (for example with GNOME's colour filters, or a screenshot desaturated). Check that today, a date outside the month, a weekend, a timed and an all-day event, the receipt, warning and error messages, and a disabled or read-only field can each be told apart. Result: open.
+
+**M3. Focus order.** With the keyboard alone, Tab through Household administration, the add form with Repeats set to Weekly and Ends set to "On a date", and the series form. Check that the order follows the meaning, not only the layout, and that focus never jumps to a hidden field. Result: open.
+
+**M4. Authentication without a memory test.** Check each of these:
+
+- Sign in with a password manager (Firefox's own) filling the password, then again by pasting it.
+- Claim an installation by pasting the setup code from the server's output.
+- Pair a wall display: note whether the code on the wall can be entered without transcribing it by hand. See finding F7.
+
+Result: open.
+
+**M5. Timing.** On a wall display, open the pairing code page and wait past 5 minutes without approving. Note:
+
+- what the page says before and after the code expires;
+- whether a new code can be had with one action;
+- how much time is left to act.
+
+Then on a wall display, enter a wrong administrator password five times on the series form. Check that the refusal says how many minutes to wait, and that the draft is kept. Then sign in to Household administration, and note what happens to an open form when the 8-hour session ends. See findings F5 and F6. Also confirm that the month view changing on its own when another display saves is not distracting at the wall (2.2.2). Result: open.
+
+**M6. Consistent names, headings and errors.** Read every page in the walk's list once. Check that each action keeps one name through a flow (Add event, Save event, Edit entire series, Delete this occurrence, and the rest), that headings and labels describe their purpose, that the same control has the same name on every page, and that each error says what happened and what to do. Result: open.
+
+**M7. Text spacing and larger text.** In Firefox, apply the WCAG text-spacing styles with a bookmarklet or a user stylesheet:
+
+- line height 1.5;
+- spacing after a paragraph 2 em;
+- letter spacing 0.12 em;
+- word spacing 0.16 em.
+
+On every page in the walk's list, check that no text is cut off or overlaps. Then set the text size to 200% (Settings, Zoom text only) on the administration pages, which `doubled-text.test.ts` does not cover. Result: open.
+
+**M8. Reference hardware (O-24).** On the wall display's touchscreen at its installed height, check:
+
+- the reach of each control;
+- the contrast of each theme in daylight and at night;
+- glanceability from across the room;
+- the effects' performance with full effects.
+
+The kiosk browser cannot set accessibility preferences, so check that reduced-effects mode chosen in Household administration takes effect. This belongs to `packaging` (#90) and the owner's sign-off. Result: open.
+
+## Findings
+
+| Finding | Criterion | State |
+| --- | --- | --- |
+| F1. The recovery-key confirmation and check pages showed an error about the key typed without marking the field: it was not invalid, not described by the error and had no focus. | 3.3.1, 4.1.2 | Fixed in #126: the field is marked as other forms do (`fieldErrorAttributes`). |
+| F2. The date and time fields of the event forms kept their own width and ran off a 320 px window. | 1.4.10 | Fixed in #126: fields may shrink (`min-width: 0`). |
+| F3. Recovery-key fingerprints on the backup pages had no place to wrap, and with wider fonts (DejaVu) the sheet kept the width of its widest action link, so both ran off a 320 px window. | 1.4.10 | Fixed in #126: a code wraps anywhere on a sheet, and the sheet may be narrower than its widest action (`min-width: 0`). |
+| F4. At 320 CSS px the month view's toolbar (month heading, Previous month, Today, Next month, Add event) keeps one row, and the "Connection lost" heading does not fit, so those pages scroll sideways. The calendar table itself is exempt as a data table. | 1.4.10 | Decided by the owner: pages shown only on the wall display are exempt from reflow at 320 px, because they are designed for one fixed 1920 x 1080 screen. Administration pages must still reflow. The walk lists the wall-only screens it exempts in `wallOnlyReflowExemptions`, and fails when one of them no longer needs it. |
+| F5. A pairing code lasts 5 minutes. The page says so, but does not warn before it ends and offers no way to extend it. | 2.2.1 | Filed: #310. The owner decided that the page warns before the code expires and offers "Show a new code". |
+| F6. An administrator session ends 8 hours after sign-in, whatever the activity, without a warning. | 2.2.1 | Filed: #311. The session is extended on activity, or the page warns before it ends; the issue recommends extending on activity within a hard cap. A form cut off by the end of a session is lost. |
+| F7. Pairing asks the administrator to type a 12-character code read from the wall display, which cannot be pasted between devices. | 3.3.8 | Filed: #312. An administrator approves a waiting display without retyping its code, for example by choosing it from a list of displays waiting to pair, without weakening pairing security. |
+| F8. The walk does not open every refusal page. "Page unavailable" and "Event no longer available" are checked. "Administrator access required", "Installation already claimed", "Calendar is read-only", "Administrator setup required", "Invalid wall display", "Request denied", "Form unavailable", "Event details are unavailable", the write-pause refusal and the disconnected calendar page's "Reconnecting" state are not. | All | Filed: #313. The walk opens the refusal pages a browser can reach and the "Reconnecting" state. |
+
+Each finding is listed here until it is fixed or decided. F4 is decided; F5 to F8 are filed as #310 to #313.

@@ -3,10 +3,17 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import { wallHooks } from "./browser/wall-markup.ts";
-import { tokenDeclarations } from "./design-tokens.ts";
+import { reducedEffectsDeclarations, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
+
+/**
+ * What selects the root element of a page in reduced-effects mode, the appearance of a paired wall display that
+ * states reduced effects: every surface opaque, nothing blurred and nothing moving, as for a browser that asks for
+ * reduced motion or reduced transparency. It is as specific as :root, and comes after the theme a page states.
+ */
+export const reducedEffectsRoot = `[${wallHooks.appearanceEffects}="reduced"]`;
 
 const reviewed = `[${wallHooks.reviewedEvent}]`;
 const mutationStatus = `[${wallHooks.mutationStatus}]`;
@@ -27,15 +34,20 @@ a { color: var(--color-accent); text-underline-offset: 0.2em; }
 a, button, summary, input, select, textarea {
   transition: background-color var(--motion), border-color var(--motion), color var(--motion), box-shadow var(--motion); }
 :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 3px; }
+/* A control that Tab scrolls to stops clear of the window's edge, so its outline shows whole. */
+a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
+/* Said by a screen reader and not shown, such as the day an event's entry is on, which its place in the month shows. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* The month view and the disconnected calendar page: a toolbar of glass over a calendar that fills the frame. */
 .wall-calendar main { display: grid; grid-template-rows: auto 1fr; gap: var(--frame-gap);
   min-height: calc(100dvh - 2 * var(--frame-margin)); }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
-  display: flex; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
-  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-panel);
-  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low); }
+  border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
+  background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
 .wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); }
 .wall-calendar h1 { font-size: var(--type-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
 .access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
@@ -59,7 +71,7 @@ nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; 
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
 nav .add-event:active, .retry:active { background: var(--accent-pressed); }
-.retry[aria-disabled="true"] { background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
+.retry[aria-disabled="true"] { background: var(--fill-disabled); color: var(--color-text-secondary); }
 
 .calendar { display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface-calendar); }
@@ -80,30 +92,39 @@ td:has(> .day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-acce
 td .day-number[aria-current] { border: 2px solid transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 
 /* An event's entry: its time above its title. A timed event is a tinted entry with a bar. An all-day event, whose
-   entry gives no clock time, is filled. */
+   entry gives no clock time, is filled. The time is the entry's first row and the title its second; the title, and
+   its link, span both rows, so the whole entry is pressed as one, and the time takes as many lines as its text
+   needs, at any text size, pushing the title down rather than running under it. */
 .events { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: 0; list-style: none;
   font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
-.events li { position: relative; border-radius: var(--radius-compact); background: var(--fill-accent);
-  box-shadow: inset 4px 0 0 var(--color-accent); }
+.events li { position: relative; display: grid; grid-template-rows: auto auto; border-radius: var(--radius-compact);
+  background: var(--fill-accent); box-shadow: inset 4px 0 0 var(--color-accent); }
 .events li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
-.event-timing { position: absolute; top: 7px; left: var(--space-16); right: var(--space-8); overflow: hidden;
+.event-timing { grid-area: 1 / 1; padding: 7px var(--space-8) 0 var(--space-16);
   color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums;
-  white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+  pointer-events: none; }
 .events li:not(:has(time)) .event-timing { color: inherit; }
-.events li > strong, .events li > details:first-child > summary { display: block; min-height: var(--touch);
-  padding: 28px var(--space-8) 6px var(--space-16); font-weight: 600; }
-.events li > strong > a { display: block; min-height: 100%; margin: -28px calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16));
-  padding: inherit; border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
-.events li > strong > a:hover { text-decoration: underline; }
+.events li > strong { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: subgrid; min-height: var(--touch);
+  padding: 0 var(--space-8) 6px var(--space-16); font-weight: 600; }
+.events li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
+  margin: 0 calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16)); padding: inherit;
+  border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.event-title { grid-row: 2; padding-top: 3.5px; }
+.events li > details { grid-row: 3; }
+.events li > strong > a:hover, .events summary:hover { text-decoration: underline; }
+/* A pressed title or disclosure darkens its part of the entry; a timed event keeps its bar. */
+.events li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
+.events li > strong > a:active { box-shadow: inset 4px 0 0 var(--color-accent); }
+.events li:not(:has(time)) > strong > a:active, .events li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
 .events summary { position: relative; cursor: pointer; list-style: none; }
 .events summary::-webkit-details-marker { display: none; }
 .events summary::after { content: ""; position: absolute; right: var(--space-16); top: 50%; width: 9px; height: 9px; margin-top: -7px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion); }
 .events details[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
-.events li > details:first-child > summary { padding-right: var(--space-32); }
 .events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
-.events li:not(:has(time)) summary { color: inherit; }
+/* On a filled entry the disclosure takes the entry's own text colour, over the accent the rule above gives it. */
+.events li:not(:has(time)) details summary { color: inherit; }
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
@@ -111,10 +132,10 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
 .sheet { display: grid; justify-items: center; align-content: center; }
-.sheet main { width: min(100%, 760px); }
+.sheet main { width: min(100%, 760px); min-width: 0; }
 .brand { width: fit-content; margin-bottom: var(--space-16); padding: var(--space-8) var(--space-24);
-  border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-pill);
-  background: var(--glass); backdrop-filter: blur(var(--glass-blur)) saturate(140%); box-shadow: var(--shadow-low);
+  border: 1px solid var(--glass-edge); border-radius: var(--radius-pill);
+  background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low);
   font-size: var(--type-label); font-weight: 700; }
 section { padding: var(--space-32); border: 1px solid var(--color-border); border-radius: var(--radius-panel);
   background: var(--color-surface-calendar); box-shadow: var(--shadow-raised); }
@@ -155,11 +176,17 @@ form > button, form > .cancel { grid-column: auto; margin-top: var(--space-8); }
 .event-fields > p, .event-fields > .unmatched { margin-bottom: 0; }
 label { display: grid; gap: var(--space-8); font-size: var(--type-label); font-weight: 600; }
 form .help { margin-top: calc(-1 * var(--space-16)); }
-input, select, textarea { width: 100%; min-height: var(--control); padding: 0 var(--space-16);
+input, select, textarea { width: 100%; min-width: 0; min-height: var(--control); padding: 0 var(--space-16);
   border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-compact);
   background-color: var(--color-surface-calendar); color: var(--color-text-primary);
   font-family: inherit; font-size: var(--type-body); font-weight: 400; }
 input:hover, select:hover, textarea:hover { border-color: var(--color-accent); }
+/* A field that cannot be changed answers no pointer. A disabled one is dashed, on the page's colour, with lighter text;
+   a read-only one keeps its text, dotted, on a quiet tint. A select cannot be read-only in HTML, so it says so with ARIA. */
+input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover, textarea:disabled:hover {
+  background-color: var(--color-background); color: var(--color-text-secondary); }
+input[readonly], textarea[readonly], select[aria-readonly="true"], input[readonly]:hover, textarea[readonly]:hover, select[aria-readonly="true"]:hover {
+  border-style: dotted; border-color: var(--color-text-secondary); background-color: var(--fill-weekend); cursor: default; }
 textarea { min-height: 112px; padding: var(--space-12) var(--space-16); line-height: 1.45; resize: vertical; }
 select { appearance: none; padding-right: 48px; cursor: pointer;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
@@ -168,7 +195,8 @@ fieldset { display: grid; gap: var(--space-16); min-width: 0; margin: 0; padding
   border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 legend { padding: 0 var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 fieldset .help { margin-top: calc(-1 * var(--space-8)); }
-.event-time { grid-template-columns: 1fr 1fr; }
+/* Start and end side by side, or one above the other when larger text leaves no room for both. */
+.event-time { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr)); }
 .event-time > label:nth-of-type(n+3), .event-time > .help { grid-column: 1 / -1; }
 label.checkbox { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="checkbox"] { appearance: none; display: grid; place-content: center; flex: none; width: var(--touch); height: var(--touch); min-height: var(--touch);
@@ -177,8 +205,16 @@ input[type="checkbox"]::before { content: ""; width: 24px; height: 13px; margin-
   border: solid transparent; border-width: 0 0 4px 4px; transform: rotate(-45deg); }
 input[type="checkbox"]:checked { border-color: var(--color-accent); background-color: var(--color-accent); }
 input[type="checkbox"]:checked::before { border-color: var(--color-surface-calendar); }
+input[type="checkbox"]:active { background-color: var(--fill-accent-pressed); }
+input[type="checkbox"]:checked:hover { border-color: var(--accent-hover); background-color: var(--accent-hover); }
+input[type="checkbox"]:checked:active { border-color: var(--accent-pressed); background-color: var(--accent-pressed); }
+/* A checkbox that cannot be changed, such as the start date's weekday of a weekly series, is a dashed box on the page's
+   colour with a lighter tick, beside a lighter label: not the filled box of a choice that can be undone. */
+input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover { background-color: var(--color-background); }
+input[type="checkbox"]:checked:disabled::before { border-color: var(--color-text-secondary); }
+label.checkbox:has(> input:disabled) { color: var(--color-text-secondary); cursor: default; }
 /* The weekdays of a weekly series, laid out as the week is in the calendar. */
-fieldset${weekdays} { grid-template-columns: repeat(7, 1fr); gap: var(--space-16) var(--space-4); }
+fieldset${weekdays} { grid-template-columns: repeat(auto-fit, minmax(5em, 1fr)); gap: var(--space-16) var(--space-4); }
 ${weekdays} label.checkbox { flex-direction: column; gap: var(--space-4); font-size: var(--type-secondary); }
 ${weekdays} .help { grid-column: 1 / -1; margin-top: 0; }
 
@@ -198,14 +234,23 @@ button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions but
 button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover { background: var(--fill-accent); }
 button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active { background: var(--fill-accent-pressed); }
 .event-actions a.delete-event { color: var(--color-error); }
-.event-actions a.delete-event:hover, .event-actions a.delete-event:active { background: var(--fill-error); }
-button:disabled, button:disabled:hover { border-color: transparent; background: var(--color-border); color: var(--color-text-secondary); cursor: default; }
+.event-actions a.delete-event:hover { background: var(--fill-error); }
+.event-actions a.delete-event:active { background: var(--fill-error-pressed); }
+button:disabled, button:disabled:hover { background: var(--fill-disabled); color: var(--color-text-secondary); }
+/* Whatever cannot be used now, a button, Retry, a field or a checkbox, has a dashed boundary in the secondary text
+   colour and answers no pointer, so that it differs from a ready control by more than colour. This comes after every
+   rule above that draws those controls' boundaries. */
+.retry[aria-disabled="true"], input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover,
+textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover, button:disabled, button:disabled:hover {
+  border-style: dashed; border-color: var(--color-text-secondary); cursor: default; }
 .event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
 .sheet p.event-actions { margin-bottom: 0; }
 .event-actions + .event-actions { margin-top: var(--space-16); }
 .sheet p.actions, form.actions { margin: var(--space-32) 0 0; padding-top: var(--space-24); border-top: 1px solid var(--color-border); }
 /* A link in a sentence is still pressed with a finger. */
-.sheet p a:not(.cancel) { display: inline-flex; align-items: center; min-height: var(--touch); font-weight: 600; }
+.sheet p a:not(.cancel) { display: inline-flex; align-items: center; min-height: var(--touch); border-radius: var(--radius-compact); font-weight: 600; }
+.sheet p:not(.event-actions, .actions) a:not(.cancel):hover { color: var(--accent-hover); text-decoration-thickness: 3px; }
+.sheet p:not(.event-actions, .actions) a:not(.cancel):active { color: var(--accent-pressed); background: var(--fill-accent-pressed); }
 .sheet p.event-actions a, .sheet p.actions a { min-height: var(--control); }
 
 /* The pairing code is what its page is read for, from the wall, by someone typing it elsewhere. */
@@ -213,25 +258,39 @@ output { display: block; margin-bottom: var(--space-24); padding: var(--space-32
   background: var(--fill-weekend); text-align: center; }
 output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
+/* A code, key or fingerprint has no spaces to wrap at: on a narrow window it wraps anywhere rather than run off the sheet. */
+.sheet code { overflow-wrap: anywhere; }
 /* A recovery key is read once, to be copied whole: it wraps anywhere rather than run off the sheet. */
 output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overflow-wrap: anywhere; }
 .archives { display: grid; gap: var(--space-12); margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .archives li { display: grid; gap: var(--space-4); padding-top: var(--space-12); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .archive-name { font-weight: 600; }
 .displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
-.displays li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
-  padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
+/* Each paired wall display: its name, its appearance with the control that saves it, and the control that revokes it. */
+.displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
+.displays .display-name { font-weight: 600; }
 .displays form { display: block; }
+.displays form.appearance { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
+.displays form.appearance > label { flex: 1 1 8em; }
+.displays form.appearance > button { flex: none; max-width: 100%; margin-top: 0; }
 
-/* What a browser asks for is honoured: no motion, opaque surfaces, and boundaries that survive forced colours. */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+/* A surface for widgets and popovers: frosted, thicker than glass, so that text on it reads whatever lies under it. */
+.frosted { border: 1px solid var(--glass-edge); border-radius: var(--radius-card);
+  background: var(--frosted); backdrop-filter: var(--frosted-backdrop); box-shadow: var(--shadow-low); }
+
+/* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
+   browser that asks for reduced motion or reduced transparency as for reduced-effects mode. */
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+  :root { ${reducedEffectsDeclarations()} }
 }
-@media (prefers-reduced-transparency: reduce) {
-  .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
-}
+${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
+
+/* Forced colours draw no fills and no shadows: what a fill or a bar told apart keeps a boundary, and so does every
+   control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, ${reviewed}, output,
+  td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */
