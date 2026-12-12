@@ -160,9 +160,9 @@ test("the disconnected calendar page draws each block and bar of a week view's s
 });
 
 // F10 of the accessibility record: a week view's date headings show the weekday and date in full, as their links'
-// names hold them, and must still fit their columns at the reference screen, wrapping onto a second line. At the
-// calendar's least size "Wednesday," is wider than its column: that limit is the owner's to weigh in #134.
-test("a week view's date headings show their weekday and date whole at 1920 by 1080, in a crowded week with six columns in a day", { timeout: 60_000 }, async (t) => {
+// names hold them, where their column has room, at the reference screen on two lines; in a narrower column, at the
+// calendar's least size, they show the short form. Either way each heading, and its link's focus outline, is whole.
+test("a week view's date headings show their full date at 1920 by 1080 and their short form at the calendar's least size, whole, in a crowded week with six columns in a day", { timeout: 60_000 }, async (t) => {
   const household = await pairedEditingWall(t);
   // On Wednesday June 23, 2027 two events overlap in the morning and six in the afternoon (America/Chicago, UTC-5).
   storeTimedEvents(household.dataDirectory, [
@@ -171,28 +171,33 @@ test("a week view's date headings show their weekday and date whole at 1920 by 1
   ]);
   const wall = await replaceWithNewPage(household.wall);
   const headings = () => wall.locator(".week h2").evaluateAll((items) => items.map((heading) => {
-    const shown = heading.querySelector("time");
+    const shown = [...heading.querySelectorAll<HTMLElement>("time > span")].find((form) => form.checkVisibility());
+    const link = heading.querySelector("a");
     const box = heading.getBoundingClientRect();
-    const text = shown?.getBoundingClientRect();
     const range = document.createRange();
     if (shown) range.selectNodeContents(shown);
-    const lines = new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size;
+    const text = range.getBoundingClientRect();
+    // The focus outline: 3 px wide, 3 px outside the link.
+    const ring = link?.getBoundingClientRect();
+    const inside = (inner: { left: number; right: number; top: number; bottom: number }, grow: number) => inner.left - grow >= box.left - 0.5
+      && inner.right + grow <= box.right + 0.5 && inner.top - grow >= box.top - 0.5 && inner.bottom + grow <= box.bottom + 0.5;
     return {
-      says: shown?.textContent ?? "", width: Math.round(box.width), textWidth: Math.round(range.getBoundingClientRect().width), lines,
-      whole: !!text && heading.scrollWidth <= heading.clientWidth && heading.scrollHeight <= heading.clientHeight
-        && text.left >= box.left - 0.5 && text.right <= box.right + 0.5 && text.top >= box.top - 0.5 && text.bottom <= box.bottom + 0.5,
+      says: shown?.textContent ?? "", width: Math.round(box.width), height: Math.round(box.height), linkHeight: Math.round(ring?.height ?? 0),
+      lines: new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size,
+      whole: !!shown && inside(text, 0) && !!ring && inside(ring, 6),
     };
   }));
 
-  for (const [screen, viewport] of [["1920 by 1080", { width: 1920, height: 1080 }]] as const) {
+  for (const [screen, viewport, expected] of [
+    ["1920 by 1080", { width: 1920, height: 1080 }, ["Sunday, June 20", "Monday, June 21", "Tuesday, June 22", "Wednesday, June 23", "Thursday, June 24", "Friday, June 25", "Saturday, June 26"]],
+    ["the calendar's least size", { width: 1120 + 2 * 24, height: 620 + 2 * 24 + 74 + 16 }, ["Sun 20", "Mon 21", "Tue 22", "Wed 23", "Thu 24", "Fri 25", "Sat 26"]],
+  ] as const) {
     await wall.setViewportSize(viewport);
     await wall.goto(household.origin + "/wall/calendar?view=week&date=2027-06-23");
     await wall.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
     const shown = await headings();
-    t.diagnostic(`${screen}: ${shown.map(({ says, width, textWidth, lines }) => `${says} ${width}px (text ${textWidth}px, ${lines} line${lines === 1 ? "" : "s"})`).join("; ")}`);
-    assert.deepEqual(shown.map(({ says }) => says), [
-      "Sunday, June 20", "Monday, June 21", "Tuesday, June 22", "Wednesday, June 23", "Thursday, June 24", "Friday, June 25", "Saturday, June 26",
-    ]);
-    assert.deepEqual(shown.filter(({ whole }) => !whole).map(({ says }) => says), [], `${screen}: expected every date heading whole`);
+    t.diagnostic(`${screen}: ${shown.map(({ says, width, height, linkHeight, lines }) => `${says} ${width} x ${height} px, link ${linkHeight} px, ${lines} line${lines === 1 ? "" : "s"}`).join("; ")}`);
+    assert.deepEqual(shown.map(({ says }) => says), expected, screen);
+    assert.deepEqual(shown.filter(({ whole }) => !whole).map(({ says }) => says), [], `${screen}: expected every date heading and its focus outline whole`);
   }
 });

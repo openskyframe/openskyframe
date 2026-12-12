@@ -348,8 +348,17 @@ ${timedRegionPlaces}
   height: var(--week-date-heading); min-width: 0; padding: 0 var(--space-8); overflow: hidden; background: var(--color-surface-calendar);
   font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
 .week h2:has(time[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
-/* A date's heading, its weekday and date, wraps onto a second line where its column is narrower than it. */
+/* A date's heading shows its weekday and date in full, on two lines, where its column has room for its longest weekday
+   ("Wednesday," in heavier type with today's mark): the heading is the container its width is queried on, in its own
+   type size, so that larger text asks for a wider column. In a narrower column it shows the short form, "Wed 9", which
+   wraps its weekday above its day where even that does not fit. */
+.week h2 { container-type: inline-size; }
 .week h2 time { padding: var(--space-4) 0; }
+.week h2 .short-date { display: none; }
+@container (max-width: 6.9em) {
+  .week h2 .full-date { display: none; }
+  .week h2 .short-date { display: inline; }
+}
 /* Today's date in the agenda, the day view and the week view: filled, in heavier type, narrower in a week's column. */
 .agenda h2 time[aria-current], .day-view h2 time[aria-current], .week h2 time[aria-current] { padding: var(--space-4) var(--space-16);
   border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }

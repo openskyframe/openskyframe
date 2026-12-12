@@ -197,7 +197,7 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   });
   // The calendar views' layout, as it was proposed for the owner's review: an hour and a lane are each touch sized.
   assert.deepEqual(sizes.timedRegion, { hour: 64, hourAxis: 88 });
-  assert.deepEqual(sizes.weekView, { dateHeading: 80, lane: 56, dateColumn: 136 });
+  assert.deepEqual(sizes.weekView, { dateHeading: 88, lane: 56, dateColumn: 136 });
   const declared = properties(tokenDeclarations());
   for (const [name, px] of Object.entries({ "--hour-height": 64, "--hour-axis": 88, "--week-lane": 56, "--week-date-column": 136 })) {
     // In rem of the root's text, 18 px at the default text size.

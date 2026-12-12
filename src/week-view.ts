@@ -18,8 +18,9 @@ import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
 const { mostColumns, mostLanes, daysInAWeek } = weekLimits;
-// A date's heading shows its weekday short and its day of the month, "Tue 8", which fits a narrow column at any text
+// A date's short heading, its weekday short and its day of the month, "Tue 8", which fits a narrow column at any text
 // size; the heading is named with the date in full, "Tuesday, June 8".
+const shortWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
 /** The first and last day counts of the week that contains a date, of which only those a wall display can show. */
@@ -143,9 +144,11 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
     });
 
     const current = date === today ? ' aria-current="date"' : "";
-    // The heading shows the date's weekday and date in full, which the link's name (its date with the year) contains,
-    // so that the name holds what the heading shows (WCAG 2.5.3).
-    const shown = `<time datetime="${date}"${current}>${shownDate}</time>`;
+    // The heading shows the date's weekday and date in full, which the link's name (its date with the year) holds
+    // (WCAG 2.5.3), where its column has room for it, and its short form, "Wed 9", where the column is narrower: at the
+    // calendar's least size and at large text. The stylesheet shows one of the two by the heading's width.
+    const shortDate = `${shortWeekday.format(new Date(date))} ${Number(date.slice(8))}`;
+    const shown = `<time datetime="${date}"${current}><span class="full-date">${shownDate}</span><span class="short-date">${shortDate}</span></time>`;
     return `<li ${wallHooks.dayOfWeek}="${dayOfWeek}"><h2 aria-label="${shownDate}">${linksBackTo ? dayViewLink(date, shown) : shown}</h2>
           ${spanning.length ? `<ul class="lanes" aria-label="All day, ${shownDate}">${spanning.join("")}</ul>` : ""}
           <ol class="blocks" ${wallHooks.firstHour}="${hours.first}" aria-label="Timed events, ${shownDate}">${blocks.join("")}</ol></li>`;
