@@ -160,19 +160,25 @@ function hiddenWords(profiles: readonly HouseholdProfile[], filter: ProfileFilte
 /**
  * The filter bar: one button for each profile in the household's order, one for events with no profile and, while
  * anything is hidden, Show everyone. Each button posts one change with the month it was pressed in. Its pressed state
- * says whether those events are shown, its name what pressing it does and for whom, and its text the profile's name
- * and, when hidden, the word hidden, so that nothing is told by colour alone. Nothing without profiles.
+ * says whether those events are shown, and its name holds the words it shows and says what pressing it does and for
+ * whom. Its text is the profile's name and, when hidden, the word hidden, so that nothing is told by colour alone.
+ * Nothing without profiles.
  */
 function filterBar(month: string, profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
   if (!profiles.length) return "";
-  const button = (shown: boolean, value: string, whom: string, text: string) => {
+  // A hidden button's name begins with the words it shows, "Teen hidden", so that it can be spoken as it is read.
+  const button = (shown: boolean, value: string, whom: string, shownName: string, text: string) => {
     const action = shown ? profileFilterFields.hide : profileFilterFields.show;
+    const label = shown ? `Hide events ${whom}` : `${shownName} hidden, show events ${whom}`;
     return `
-      <button type="submit" name="${action}" value="${escapeHtml(value)}" aria-pressed="${shown}" aria-label="${shown ? "Hide" : "Show"} events ${whom}">${text}${shown ? "" : ' <span class="profile-filter-hidden">hidden</span>'}</button>`;
+      <button type="submit" name="${action}" value="${escapeHtml(value)}" aria-pressed="${shown}" aria-label="${label}">${text}${shown ? "" : ' <span class="profile-filter-hidden">hidden</span>'}</button>`;
   };
   const buttons = [
-    ...profiles.map((profile) => button(!filter.hiddenProfiles.includes(profile.id), profile.id, `for ${escapeHtml(profile.name)}`, profileLabel(profile))),
-    button(!filter.hidesNoProfile, profileFilterValues.noProfile, "with no profile", "No profile"),
+    ...profiles.map((profile) => {
+      const name = escapeHtml(profile.name);
+      return button(!filter.hiddenProfiles.includes(profile.id), profile.id, `for ${name}`, name, profileLabel(profile));
+    }),
+    button(!filter.hidesNoProfile, profileFilterValues.noProfile, "with no profile", "No profile", "No profile"),
   ];
   const showEveryone = hidesAnything(filter) ? `
       <button type="submit" name="${profileFilterFields.show}" value="${profileFilterValues.everyone}">Show everyone</button>` : "";

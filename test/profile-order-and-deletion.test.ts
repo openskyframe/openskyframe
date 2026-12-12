@@ -32,11 +32,17 @@ function listControls(page: string) {
   return Array.from(list.matchAll(/<(?:a|button)\b[^>]* aria-label="([^"]+)"/g), ([, name]) => name);
 }
 
+/** Every control of the profiles page's list: its accessible name and the words it shows. */
+function listControlTexts(page: string) {
+  const list = page.match(/<ul class="profiles">([\s\S]*?)<\/ul>/)?.[1] ?? "";
+  return Array.from(list.matchAll(/<(a|button)\b[^>]* aria-label="([^"]+)"[^>]*>([^<]*)<\/\1>/g), ([, , name, text]) => ({ name, text }));
+}
+
 /** The names on the filter bar's profile buttons, in order. */
 function filterNames(page: string) {
   const bar = page.match(/<form class="profile-filter"[\s\S]*?<\/form>/)?.[0] ?? "";
   return Array.from(bar.matchAll(/<button type="submit" name="(?:hide|show)" value="([^"]+)"[^>]* aria-label="([^"]+)"/g), ([, value, name]) => ({ value, name }))
-    .filter(({ value }) => value !== "none" && value !== "all").map(({ name }) => name.replace(/^(Hide|Show) events for /, ""));
+    .filter(({ value }) => value !== "none" && value !== "all").map(({ name }) => name.replace(/^(?:.* hidden, )?(?:Hide|show) events for /, ""));
 }
 
 function hiddenLine(markup: string) {
@@ -147,14 +153,17 @@ test("the order is the same after the server restarts", async (t) => {
   assert.deepEqual(filterNames(await home.monthView()), ["Grandparent", "Parent", "Teen"]);
 });
 
-test("each Move and Delete control has an accessible name that includes its profile's name, and the first has no Move earlier and the last no Move later", async (t) => {
+test("each Edit, Move and Delete control has an accessible name that begins with the words it shows and includes its profile's name, and the first has no Move earlier and the last no Move later", async (t) => {
   const home = await householdWith(t, "Parent", "Teen", "Grandparent");
+  const page = await profilesPage(home);
 
-  assert.deepEqual(listControls(await profilesPage(home)), [
-    "Edit Parent", "Move Parent later", "Delete Parent",
-    "Edit Teen", "Move Teen earlier", "Move Teen later", "Delete Teen",
-    "Edit Grandparent", "Move Grandparent earlier", "Delete Grandparent",
+  assert.deepEqual(listControls(page), [
+    "Edit Parent", "Move later: Parent", "Delete Parent",
+    "Edit Teen", "Move earlier: Teen", "Move later: Teen", "Delete Teen",
+    "Edit Grandparent", "Move earlier: Grandparent", "Delete Grandparent",
   ]);
+  assert.equal(listControlTexts(page).length, 10);
+  for (const { name, text } of listControlTexts(page)) assert.ok(name.startsWith(text), `${name} begins with ${text}`);
 });
 
 test("a move, a deletion confirmation and a deletion without an administrator session are refused as calendar settings are, and change nothing", async (t) => {

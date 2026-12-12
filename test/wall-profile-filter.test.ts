@@ -108,11 +108,23 @@ test("each filter button's accessible name says whether it hides or shows and fo
 
   assert.deepEqual(filterButtons(await home.monthView()), [
     { action: "hide", value: home.id("Parent"), pressed: true, name: "Hide events for Parent", text: "Parent" },
-    { action: "show", value: home.id("Teen"), pressed: false, name: "Show events for Teen", text: "Teen hidden" },
+    { action: "show", value: home.id("Teen"), pressed: false, name: "Teen hidden, show events for Teen", text: "Teen hidden" },
     { action: "hide", value: home.id("Grandparent"), pressed: true, name: "Hide events for Grandparent", text: "Grandparent" },
-    { action: "show", value: "none", pressed: false, name: "Show events with no profile", text: "No profile hidden" },
+    { action: "show", value: "none", pressed: false, name: "No profile hidden, show events with no profile", text: "No profile hidden" },
     { action: "show", value: "all", pressed: undefined, name: "Show everyone", text: "Show everyone" },
   ]);
+});
+
+test("each filter button's accessible name contains the words it shows, whether its events are shown or hidden", async (t) => {
+  const home = await filteredHousehold(t);
+  const unfiltered = filterButtons(await home.monthView());
+  await filtered(home, { hide: home.id("Teen") });
+  await filtered(home, { hide: "none" });
+  const hiding = filterButtons(await home.monthView());
+
+  for (const { name, text } of [...unfiltered, ...hiding]) {
+    assert.ok(name.toLowerCase().includes(text.toLowerCase()), `${name} contains ${text}`);
+  }
 });
 
 test("hiding events with no profile leaves out their cards and says so; showing everyone brings back every card and removes the line", async (t) => {
