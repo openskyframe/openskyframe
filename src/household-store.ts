@@ -268,9 +268,16 @@ export function openHouseholdStore(
       recognizesBrowser(tokenHash: string) {
         return recognizedBrowsers.recognizes(tokenHash);
       },
-      /** Makes a browser recognized by the hash of a token issued now, in place of the one it presented, if any. */
-      recognizeBrowser(tokenHash: string, presented: string | undefined) {
-        transaction("IMMEDIATE", () => recognizedBrowsers.replace(tokenHash, presented));
+      /**
+       * Makes a browser recognized by the hash of a token issued now. A token it was issued in place of stays valid
+       * until this one is presented.
+       */
+      recognizeBrowser(tokenHash: string) {
+        transaction("IMMEDIATE", () => recognizedBrowsers.store(tokenHash));
+      },
+      /** Withdraws a recognized browser's token, once the token issued in its place has been presented. */
+      withdrawReplacedBrowserToken(tokenHash: string) {
+        recognizedBrowsers.remove(tokenHash);
       },
       claim({ administrator, timezone }: Household) {
         return claim.run(administrator.passwordHash, administrator.salt, timezone).changes === 1;

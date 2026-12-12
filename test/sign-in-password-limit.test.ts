@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { request } from "node:https";
 import { test, type TestContext } from "node:test";
+import { operationalLog, type OperationalLog } from "../src/operational-log.ts";
 import { startAdministrationServer } from "../src/server.ts";
 import { privateDataDirectory, withDatabase } from "./recorded-household.ts";
 import { lesson, minute, origin, password, seriesHousehold, storedEvents, withFields, wrongPassword } from "./series-fixture.ts";
@@ -24,8 +25,8 @@ function cookieSet(reply: Response, name: string) {
 }
 
 /** A household with a paired wall display that may edit its native calendar, and a sign-in page to post to. */
-async function signInHousehold(t: TestContext) {
-  const household = await seriesHousehold(t);
+async function signInHousehold(t: TestContext, log?: OperationalLog) {
+  const household = await seriesHousehold(t, { log });
   /** Posts a sign-in with a password, or with no password field at all (null), and with any headers given. */
   const signIn = (typed: string | null, headers: Record<string, string> = {}) => household.app.handle(new Request(`${origin}/sign-in`, {
     method: "POST", headers: { Origin: origin, ...headers }, body: new URLSearchParams(typed === null ? {} : { password: typed }),
@@ -74,6 +75,8 @@ async function signInHousehold(t: TestContext) {
   }
   return { ...household, signIn, fail, assertRefused, assertSignsIn, recognizedBrowser, title, seriesEdit };
 }
+
+type SignInHousehold = Awaited<ReturnType<typeof signInHousehold>>;
 
 test("four consecutive wrong passwords at sign-in are each answered as incorrect with no wait, and the correct password posted next signs in", async (t) => {
   const { fail, signIn, assertSignsIn } = await signInHousehold(t);
@@ -228,16 +231,32 @@ test("after the server restarts during a refusal period at sign-in, the correct 
   await household.assertSignsIn(await household.signIn(password), "after the restart");
 });
 
-test("sign-ins that carry a forwarded-address header, each naming a different address, are counted with all the others: the fifth wrong one starts the refusal period", async (t) => {
+test("a refusal period at sign-in is never told or kept longer than its own length, even after the clock steps back", async (t) => {
+  const { fail, signIn, pass, assertRefused, assertSignsIn } = await signInHousehold(t);
+  await fail(5);
+
+  pass(-60 * minute);
+
+  await assertRefused(await signIn(password), "60", "1", "after the clock stepped back an hour");
+  pass(minute);
+  await assertSignsIn(await signIn(password), "a minute after the step");
+});
+
+test("sign-ins that carry a forwarded-address header, Cloudflare's CF-Connecting-IP included, each naming a different address, are counted with all the others: the fifth wrong one starts the refusal period", async (t) => {
   const { signIn, assertRefused } = await signInHousehold(t);
 
   for (let count = 1; count <= 5; count++) {
     const address = `203.0.113.${count}`;
-    const refused = await signIn(wrongPassword, { "X-Forwarded-For": address, Forwarded: `for=${address}`, "X-Real-IP": address });
+    const refused = await signIn(wrongPassword, {
+      "X-Forwarded-For": address, Forwarded: `for=${address}`, "X-Real-IP": address, "CF-Connecting-IP": address,
+    });
     assert.equal(refused.status, 401, `wrong password ${count}`);
   }
 
-  await assertRefused(await signIn(password, { "X-Forwarded-For": "198.51.100.7", Forwarded: "for=198.51.100.7", "X-Real-IP": "198.51.100.7" }), "60", "1", "from yet another address");
+  const another = "198.51.100.7";
+  await assertRefused(await signIn(password, {
+    "X-Forwarded-For": another, Forwarded: `for=${another}`, "X-Real-IP": another, "CF-Connecting-IP": another,
+  }), "60", "1", "from yet another address");
   await assertRefused(await signIn(password), "60", "1", "with no forwarded address");
 });
 
@@ -263,7 +282,7 @@ test("a successful sign-in sets, next to the session cookie, a recognized-browse
   const tokens = replies.flatMap((reply) => {
     assert.equal(reply.headers.getSetCookie().length, 2);
     const recognized = cookieSet(reply, browserCookie) ?? "";
-    assert.match(recognized, /^__Host-openskyframe-browser=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=31536000$/);
+    assert.match(recognized, /^__Host-openskyframe-browser=[A-Za-z0-9_.-]{66,131}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=31536000$/);
     const session = cookieSet(reply, "__Host-openskyframe-admin") ?? "";
     return [recognized, session].map((cookie) => cookie.split(";")[0].split("=")[1]);
   });
@@ -379,7 +398,9 @@ test("after a server restart a recognized browser's count is cleared and it is s
 });
 
 for (const [what, token] of [
-  ["a made-up token of the right shape", "a".repeat(43)], ["a malformed token", "not-a-token"], ["an empty token", ""],
+  ["a made-up token of the right shape", `${"a".repeat(43)}.${"b".repeat(22)}`],
+  ["a made-up token of the right shape that names an earlier token it replaces", `${"a".repeat(43)}.${"b".repeat(22)}.${"c".repeat(64)}`],
+  ["a malformed token", "not-a-token"], ["an empty token", ""],
 ] as const) {
   test(`sign-ins that present ${what} are counted in the shared count`, async (t) => {
     const { fail, signIn, recognizedBrowser, assertRefused } = await signInHousehold(t);
@@ -397,9 +418,10 @@ for (const [what, token] of [
 test("made-up tokens, a different one with each wrong password, gain no further attempts", async (t) => {
   const { fail, signIn, assertRefused } = await signInHousehold(t);
 
-  for (const character of ["a", "b", "c", "d", "e"]) await fail(1, wrongPassword, { Cookie: `${browserCookie}=${character.repeat(43)}` });
+  const madeUp = (character: string) => ({ Cookie: `${browserCookie}=${character.repeat(43)}.${character.repeat(22)}` });
+  for (const character of ["a", "b", "c", "d", "e"]) await fail(1, wrongPassword, madeUp(character));
 
-  await assertRefused(await signIn(password, { Cookie: `${browserCookie}=${"f".repeat(43)}` }), "60", "1", "with yet another token");
+  await assertRefused(await signIn(password, madeUp("f")), "60", "1", "with yet another token");
 });
 
 test("a session's token and a wall display's, presented as a recognized browser's, are counted in the shared count", async (t) => {
@@ -428,23 +450,98 @@ test("a token is a recognized browser's until 365 days after it was issued, and 
   await assertRefused(await signIn(password), "120", "2", "without a token, after the expired one's wrong password");
 });
 
-test("a successful sign-in from a recognized browser replaces its token: the one it presented is no longer valid and the one it was given is, for a year from then", async (t) => {
+test("after a successful sign-in from a recognized browser the token it presented is still the browser's, in the same count, until the token it was given is first presented", async (t) => {
+  const { fail, signIn, recognizedBrowser, assertRefused, assertSignsIn } = await signInHousehold(t);
+  const presented = await recognizedBrowser();
+  // The reply that gave the new token never reached the browser, or a second sign-in it sent at once presented
+  // the same token.
+  await recognizedBrowser(presented);
+  await fail(5);
+
+  await assertRefused(await signIn(password), "60", "1", "without a token");
+  await assertSignsIn(await signIn(password, presented), "with the token presented before");
+});
+
+for (const [where, present] of [
+  ["the administration page the sign-in leads to", (household: SignInHousehold, given: Record<string, string>, session: string) => household.send("/admin", `${session}; ${given.Cookie}`)],
+  ["a sign-in", (household: SignInHousehold, given: Record<string, string>) => household.signIn(wrongPassword, given)],
+] as const) {
+  test(`once the token a sign-in gave is presented at ${where}, the token it replaced is counted in the shared count`, async (t) => {
+    const household = await signInHousehold(t);
+    const presented = await household.recognizedBrowser();
+    const reply = await household.signIn(password, presented);
+    const given = { Cookie: cookieSet(reply, browserCookie)?.split(";")[0] ?? "" };
+    const session = cookieSet(reply, "__Host-openskyframe-admin")?.split(";")[0] ?? "";
+
+    await present(household, given, session);
+    await household.fail(5);
+
+    await household.assertRefused(await household.signIn(password, presented), "60", "1", "with the token replaced");
+    await household.assertSignsIn(await household.signIn(password, given), "with the token given");
+  });
+}
+
+test("wrong passwords through a recognized browser's replaced token and through the token that replaced it add to one count", async (t) => {
+  const { fail, signIn, recognizedBrowser, assertRefused, assertSignsIn } = await signInHousehold(t);
+  const presented = await recognizedBrowser();
+  const given = await recognizedBrowser(presented);
+
+  // Before the token given is presented, and then through it.
+  await fail(3, wrongPassword, presented);
+  await fail(2, wrongPassword, given);
+
+  await assertRefused(await signIn(password, given), "60", "1", "with the token given", refusedHere);
+  await assertSignsIn(await signIn(password), "without a token");
+});
+
+test("a recognized browser that signs in twice from the token it presented, the first reply lost, keeps one count across all three tokens, and the token it lost stays in that count", async (t) => {
+  const { fail, signIn, assertRefused, recognizedBrowser } = await signInHousehold(t);
+  const presented = await recognizedBrowser();
+  const lost = await recognizedBrowser(presented);
+  const kept = await recognizedBrowser(presented);
+
+  await fail(2, wrongPassword, presented);
+  // Presenting either token given withdraws the one presented before; the other token given stays valid, in the
+  // same count.
+  await fail(2, wrongPassword, lost);
+  await fail(1, wrongPassword, kept);
+
+  for (const [label, browser] of [["the token lost", lost], ["the token kept", kept]] as const) {
+    await assertRefused(await signIn(password, browser), "60", "1", label, refusedHere);
+  }
+});
+
+test("a token another token replaced is a recognized browser's until 365 days after it was issued, however much later its successor was", async (t) => {
   const { fail, signIn, pass, recognizedBrowser, assertRefused, assertSignsIn } = await signInHousehold(t);
   const presented = await recognizedBrowser();
   pass(364 * day);
   const given = await recognizedBrowser(presented);
-  assert.notEqual(given.Cookie, presented.Cookie);
-  pass(364 * day);
+  pass(day - 1);
   await fail(5);
+  await assertSignsIn(await signIn(password, presented), "a millisecond before 365 days");
+  pass(1);
 
-  await assertRefused(await signIn(password, presented), "60", "1", "with the token presented before");
+  await assertRefused(await signIn(password, presented), "60", "1", "at 365 days");
   await assertSignsIn(await signIn(password, given), "with the token given");
 });
 
-test("a copied token that is replayed after the recognized browser signed in again is counted in the shared count, and its wrong passwords do not refuse that browser", async (t) => {
+test("a made-up token that names a recognized browser's own lineage is counted in the shared count", async (t) => {
+  const { fail, signIn, recognizedBrowser, assertRefused, assertSignsIn } = await signInHousehold(t);
+  const browser = await recognizedBrowser();
+  const [, lineage] = browser.Cookie.split("=")[1].split(".");
+  const forged = { Cookie: `${browserCookie}=${"a".repeat(43)}.${lineage}` };
+
+  await fail(5, wrongPassword, forged);
+
+  await assertRefused(await signIn(password), "60", "1", "without a token");
+  await assertSignsIn(await signIn(password, browser), "from the recognized browser");
+});
+
+test("a copied token that is replayed after the recognized browser presented the one its next sign-in gave is counted in the shared count, and its wrong passwords do not refuse that browser", async (t) => {
   const { fail, signIn, recognizedBrowser, assertRefused, assertSignsIn } = await signInHousehold(t);
   const copied = await recognizedBrowser();
   const given = await recognizedBrowser(copied);
+  assert.equal((await signIn(wrongPassword, given)).status, 401);
 
   await fail(5, wrongPassword, copied);
 
@@ -482,7 +579,8 @@ test("the household's data holds no recognized browser's token, only a hash of e
 
   const held = stored();
 
-  assert.equal(held.length, 2);
+  // The fixture's browser, and both tokens of the second: the one replaced is kept until the other is presented.
+  assert.equal(held.length, 3);
   for (const row of held) {
     assert.deepEqual(Object.keys(row).sort(), ["issued_at", "token_hash"]);
     assert.match(String(row.token_hash), /^[0-9a-f]{64}$/);
@@ -491,6 +589,49 @@ test("the household's data holds no recognized browser's token, only a hash of e
   pass(365 * day);
   await recognizedBrowser();
   assert.equal(stored().length, 1);
+});
+
+/** A sign-in household whose operational log is kept, and a way to make the household database refuse one kind of write to recognized browsers. */
+async function loggedSignInHousehold(t: TestContext) {
+  const lines: string[] = [];
+  const household = await signInHousehold(t, operationalLog((line) => lines.push(line)));
+  /** Makes every insert or every delete of a recognized browser's token fail, as a full disk or a damaged database would. */
+  const refuse = (change: "INSERT" | "DELETE") => withDatabase(household.directory, (database) => database.exec(
+    `CREATE TRIGGER refused_${change.toLowerCase()} BEFORE ${change} ON recognized_browser BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+  ));
+  return { ...household, lines, refuse };
+}
+
+test("when the household database cannot store a new recognized browser's token, the sign-in still succeeds, sets no recognized-browser cookie, leaves the token presented valid, and writes one log line that holds no secret", async (t) => {
+  const { fail, signIn, recognizedBrowser, assertSignsIn, assertRefused, lines, refuse } = await loggedSignInHousehold(t);
+  const browser = await recognizedBrowser();
+  refuse("INSERT");
+  const before = lines.length;
+
+  const reply = await signIn(password, browser);
+
+  assert.deepEqual(reply.headers.getSetCookie().map((cookie) => cookie.split("=")[0]), ["__Host-openskyframe-admin"]);
+  await assertSignsIn(reply, "while the token cannot be stored");
+  const written = lines.slice(before);
+  assert.deepEqual(written.map((line) => line.replace(/^\S+ /, "")), ["step=recognized-browser outcome=not-recognized"]);
+  await fail(5);
+  await assertRefused(await signIn(password), "60", "1", "without a token");
+  assert.equal((await signIn(password, browser)).status, 303, "the token presented is still valid");
+});
+
+test("when the household database cannot withdraw a replaced token, the administration page still opens, and one log line that holds no secret says so", async (t) => {
+  const { signIn, send, recognizedBrowser, lines, refuse } = await loggedSignInHousehold(t);
+  const presented = await recognizedBrowser();
+  const reply = await signIn(password, presented);
+  const given = cookieSet(reply, browserCookie)?.split(";")[0] ?? "";
+  const session = cookieSet(reply, "__Host-openskyframe-admin")?.split(";")[0] ?? "";
+  refuse("DELETE");
+  const before = lines.length;
+
+  const page = await send("/admin", `${session}; ${given}`);
+
+  assert.equal(page.status, 200);
+  assert.deepEqual(lines.slice(before).map((line) => line.replace(/^\S+ /, "")), ["step=recognized-browser outcome=replaced-token-not-withdrawn"]);
 });
 
 test("the server sends both cookies of a successful sign-in, each in a header of its own", async (t) => {
