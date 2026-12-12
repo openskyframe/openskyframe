@@ -110,7 +110,8 @@ async function reflowFindings(page: Page) {
 // display, and that administration pages must still reflow (docs/accessibility/wcag-2.2-record.md, 1.4.10 and F4).
 // Each entry must still be needed.
 const wallOnlyReflowExemptions = new Set([
-  "six-week month view", "month view", "month view with an event's details open", "month view with a series",
+  "six-week month view", "month view", "month view in calendar-only mode", "month view with an event's details open",
+  "month view with a series",
   "disconnected calendar page with its snapshot cleared",
 ]);
 const reflowExemptionsUsed = new Set<string>();
