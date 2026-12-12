@@ -90,6 +90,13 @@ async function assertReadableAndStill(page: Page, screen: string, sizes: Record<
 
 test("opening, expanding, editing and deleting an event are separate touch targets, and every control on each kind of wall page is touch sized", { timeout: 120_000 }, async (t) => {
   const { admin, wall: paired, origin, display } = await pairedEditingWall(t);
+  // Two household profiles, so that the add form and the edit form offer them and the month view shows their labels.
+  await admin.goto(origin + "/admin/profiles");
+  for (const name of ["Parent", "Teen"]) {
+    await admin.getByLabel("Name", { exact: true }).fill(name);
+    await admin.getByRole("button", { name: "Add profile" }).click();
+    await admin.getByRole("link", { name: `Edit ${name}` }).waitFor();
+  }
   const june = origin + "/wall/calendar?month=2027-06";
   // The paired page is a live month view, so June opens in a new page (see replaceWithNewPage).
   const wall = await replaceWithNewPage(paired);
@@ -97,7 +104,27 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.goto(june);
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").waitFor();
+  const profiles = wall.getByRole("group", { name: "For", exact: true });
+  const parent = profiles.getByRole("checkbox", { name: "Parent", exact: true });
+  const teen = profiles.getByRole("checkbox", { name: "Teen", exact: true });
+  assertTouchSized(await target(parent), await target(teen));
+  await assertKeyboardFocusIsVisible(parent);
   await assertEveryControlIsTouchSized(wall, "add form");
+  // The form as it is refused over a profile the household does not have: the group is described by the error line.
+  await parent.evaluate((checkbox: HTMLInputElement) => { checkbox.value = "00000000-0000-4000-8000-000000000000"; });
+  await parent.check();
+  await teen.check();
+  await wall.getByLabel("Title").fill("Refused");
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByRole("alert").filter({ hasText: "was removed from the household" }).waitFor();
+  assert.deepEqual([await parent.isChecked(), await teen.isChecked()], [false, true]);
+  const describedBy = await profiles.getAttribute("aria-describedby");
+  assert.equal(await wall.locator(`[id="${describedBy}"]`).getAttribute("role"), "alert");
+  await assertEveryControlIsTouchSized(wall, "add form refused over a removed profile");
+  await wall.getByRole("link", { name: "Cancel" }).click();
+  await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+  await wall.getByRole("link", { name: "Add event" }).click();
+  await wall.getByLabel("Title").waitFor();
   await assertReadableAndStill(wall, "add form", { h1: 24, label: 14, input: 16, button: 16 });
   // The status line a form shows while its change is unconfirmed, revealed here to be measured, then hidden again.
   const revealStatus = (reveal: boolean) => wall.evaluate((reveal) => {
@@ -129,6 +156,8 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await assertEveryControlIsTouchSized(wall, "add form for an all-day event");
   await firstDay.fill("2027-06-19");
   await lastDay.fill("2027-06-19");
+  await parent.check();
+  await teen.check();
   await wall.getByLabel("Location").fill("Riverside park");
   await wall.getByLabel("Notes").fill("Bring a blanket");
   await wall.getByRole("button", { name: "Save event" }).click();
@@ -138,6 +167,9 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   const disclosure = wall.locator(".events summary");
   const notes = wall.getByText("Bring a blanket", { exact: true });
   await eventLink.waitFor();
+  // The card's profile labels, under its link and over its disclosure, are text and no control.
+  const labels = wall.getByRole("list", { name: "For", exact: true });
+  assert.deepEqual(await labels.getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
   const monthUrl = wall.url();
   assert.equal(await wall.locator("summary a").count(), 0);
   assert.equal(await disclosure.count(), 1);
@@ -150,7 +182,7 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   assert.equal(await notes.isVisible(), false);
   await assertEveryControlIsTouchSized(wall, "month view");
   // The month's name takes the 36-48 px size; event text is at least 16 px and weekday headings at least 14 px.
-  await assertReadableAndStill(wall, "month view", { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 });
+  await assertReadableAndStill(wall, "month view", { h1: 36, ".events a": 16, ".event-timing": 14, ".profile-label": 14, th: 14, ".day-number": 24, "nav a": 16 });
   await assertKeyboardFocusIsVisible(eventLink);
   await assertKeyboardFocusIsVisible(disclosure);
   await disclosure.press("Enter");
@@ -179,7 +211,10 @@ test("opening, expanding, editing and deleting an event are separate touch targe
     await link.click();
     await wall.getByRole("heading", { name: heading }).waitFor();
     // The edit form of an all-day event shows its first day and its last day.
-    if (screen === "edit form") assertTouchSized(await target(firstDay), await target(lastDay));
+    if (screen === "edit form") {
+      assertTouchSized(await target(firstDay), await target(lastDay), await target(parent), await target(teen));
+      assert.deepEqual([await parent.isChecked(), await teen.isChecked()], [true, true]);
+    }
     await assertEveryControlIsTouchSized(wall, screen);
     await wall.getByRole("link", { name: "Cancel" }).click();
     await wall.getByRole("heading", { name: "Picnic" }).waitFor();
@@ -265,6 +300,7 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
   await wall.getByText("Picnic", { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
+  assert.deepEqual(await labels.first().getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
   await assertEveryControlIsTouchSized(wall, "disconnected calendar page");
   // The disconnected calendar page carries the stylesheet itself, and its policy lets the browser apply it: it is drawn as the live month view is.
   await assertReadableAndStill(wall, "disconnected calendar page", { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 });

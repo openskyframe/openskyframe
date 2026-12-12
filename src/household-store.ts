@@ -155,7 +155,7 @@ export function openHouseholdStore(
       if (!stored) return { status: "missing", canEdit } as const;
       const exception = stored.recurrence && occurrenceDate ? nativeCalendar.findException(id, occurrenceDate) : undefined;
       const event: SavedNativeEvent = exception ? { ...stored, exceptions: [exception] } : stored;
-      return { status: "visible", event, canEdit } as const;
+      return { status: "visible", event, canEdit, profiles: profiles.list() } as const;
     }
 
     function readWallEvent(display: string, id: string, occurrenceDate?: string | null) {
@@ -207,8 +207,11 @@ export function openHouseholdStore(
       readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
+          const calendar = nativeCalendar.wallView(period);
+          // Only a calendar that shows full details is handed the household's profiles: no other shows any of them.
+          const showsDetails = nativeCalendar.settings().visibility === "public";
           return {
-            calendar: nativeCalendar.wallView(period),
+            calendar: showsDetails ? { ...calendar, profiles: profiles.list() } : calendar,
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });

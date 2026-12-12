@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { holdsTable } from "./diagnostics-fields.ts";
+import type { HouseholdProfile } from "./household-profiles.ts";
 import {
   largestCount, occurrenceDatesIn, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames,
   type EventTiming, type OccurrenceTiming, type Period, type RecurrenceException, type RecurrenceRule, type Weekday,
@@ -35,18 +36,26 @@ export type OccurrenceReplacement = OccurrenceTiming & EventDetails;
 /** A recurrence exception as the native calendar stores it. A changed occurrence is replaced completely. */
 export type NativeRecurrenceException = RecurrenceException & { replacement?: OccurrenceReplacement };
 
-export type NativeEvent = EventTiming & EventDetails & { id: string; timezone: string | null };
+/** What says who an event is for: the identities of its household profiles. Not there when it is for none. */
+export interface EventProfiles {
+  profiles?: readonly string[];
+}
+
+/** A single event or a series as the native calendar stores it. A series' profiles are for every occurrence that was not changed. */
+export type NativeEvent = EventTiming & EventDetails & EventProfiles & { id: string; timezone: string | null };
 /** A stored event at its revision. A series may be read with the recurrence exception of one of its occurrences. */
 export type SavedNativeEvent = NativeEvent & { revision: string; exceptions?: readonly NativeRecurrenceException[] };
 
 export type WallCalendarEvent = EventTiming & (
   | { visibility: "busy-only" }
-  | ({ visibility: "public"; id: string; exceptions?: readonly NativeRecurrenceException[] } & EventDetails)
+  | ({ visibility: "public"; id: string; exceptions?: readonly NativeRecurrenceException[] } & EventDetails & EventProfiles)
 );
 
 export interface WallCalendar {
   canEdit: boolean;
   events: WallCalendarEvent[];
+  /** Every household profile, in the household's order. Not there when the calendar does not show full details. */
+  profiles?: readonly HouseholdProfile[];
 }
 
 function validEndpoint(value: unknown, kind: EventTiming["kind"]): value is string {
@@ -95,14 +104,19 @@ function recurrenceColumns(recurrence: RecurrenceRule | undefined) {
 }
 
 /**
- * Whether storing an event would leave what is stored for it as it is: the same timing, details, event timezone
- * and recurrence rule under the same id. The recurrence exceptions either was read with are not looked at.
+ * Whether storing an event would leave what is stored for it as it is: the same timing, details, event timezone,
+ * recurrence rule and profiles under the same id. The recurrence exceptions either was read with are not looked at.
  */
 export function storesTheSame(event: NativeEvent, stored: NativeEvent) {
   const columns = ({ id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence }: NativeEvent) =>
     [id, kind, startsAt, endsAt, title, notes, location, timezone, ...recurrenceColumns(recurrence)];
   const held = columns(stored);
-  return columns(event).every((value, column) => value === held[column]);
+  return columns(event).every((value, column) => value === held[column]) && sameProfiles(event.profiles, stored.profiles);
+}
+
+/** Whether two events are for the same profiles, whatever order each names them in. */
+function sameProfiles(one: readonly string[] = [], other: readonly string[] = []) {
+  return one.length === other.length && one.every((id) => other.includes(id));
 }
 
 function rowDetails({ title, notes, location }: EventRow): EventDetails | undefined {
@@ -123,12 +137,13 @@ function rowException(row: EventRow, kind: EventTiming["kind"]): NativeRecurrenc
   return { occurrenceDate, replacement: { startsAt, endsAt, ...details } };
 }
 
-/** The native calendar's settings, events, deleted events and recurrence exceptions hold no secret. */
+/** The native calendar's settings, events, the profiles they are for, deleted events and recurrence exceptions hold no secret. */
 export const nativeCalendarTables: readonly TableDeclaration[] = [
   { table: "native_calendar", holds: "no-secret", onRestore: "kept" },
   { table: "native_calendar_events", holds: "no-secret", onRestore: "kept" },
   { table: "native_calendar_deleted_events", holds: "no-secret", onRestore: "kept" },
   { table: "native_calendar_recurrence_exceptions", holds: "no-secret", onRestore: "kept" },
+  { table: "native_calendar_event_profiles", holds: "no-secret", onRestore: "kept" },
 ];
 
 /** How many single events and series the native calendar holds, for diagnostics: none before it has its table. */
@@ -225,6 +240,22 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       AND recurrence_frequency IS ? AND recurrence_weekdays IS ? AND recurrence_end_date IS ? AND recurrence_count IS ?
   `);
 
+  const readProfiles = database.prepare("SELECT profile_id FROM native_calendar_event_profiles WHERE event_id = ? ORDER BY profile_id");
+  const clearProfiles = database.prepare("DELETE FROM native_calendar_event_profiles WHERE event_id = ?");
+  const assignProfile = database.prepare("INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES (?, ?)");
+
+  /** Who an event is for, as part of the event: nothing when it is for no profile. */
+  function eventProfiles(id: string): EventProfiles {
+    const profiles = readProfiles.all(id).map(({ profile_id: profile }) => String(profile));
+    return profiles.length ? { profiles } : {};
+  }
+
+  /** Makes an event be for the profiles given and no other. The caller's transaction holds it together with the event's own write. */
+  function saveProfiles(id: string, profiles: readonly string[] = []) {
+    clearProfiles.run(id);
+    for (const profile of profiles) assignProfile.run(id, profile);
+  }
+
   function settings(): CalendarSettings {
     const row = readSettings.get();
     if (typeof row?.visibility !== "string" || !isCalendarVisibility(row.visibility)) {
@@ -268,14 +299,31 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       if (!timing || !details || (timezone !== null && typeof timezone !== "string") || typeof revision !== "string") {
         return undefined;
       }
-      return { id, ...timing, ...details, timezone, revision };
+      return { id, ...timing, ...details, timezone, revision, ...eventProfiles(id) };
     },
-    createEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence }: NativeEvent) {
+    /**
+     * Stores a new event with its profiles, and says whether it is stored: a repeated request for the same event
+     * finds it there. An event with profiles is several writes, so the caller's transaction holds them, and a call
+     * for one outside a transaction is refused before it writes.
+     */
+    createEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence, profiles = [] }: NativeEvent) {
+      if (profiles.length && !database.isTransaction) throw new Error("An event with profiles is stored inside a transaction.");
       const values = [id, kind, startsAt, endsAt, title, notes, location, timezone, ...recurrenceColumns(recurrence)];
-      return insertEvent.run(...values, randomUUID(), id).changes === 1 || matchingEvent.get(...values) !== undefined;
+      if (insertEvent.run(...values, randomUUID(), id).changes !== 1) {
+        return matchingEvent.get(...values) !== undefined && sameProfiles(profiles, eventProfiles(id).profiles);
+      }
+      saveProfiles(id, profiles);
+      return true;
     },
-    updateEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone }: NativeEvent, revision: string) {
-      return updateEvent.run(kind, startsAt, endsAt, title, notes, location, timezone, randomUUID(), id, revision).changes === 1;
+    /**
+     * Stores an edit of a single event that is at the revision given, with the profiles it is for. Both are stored
+     * together or not at all, so the caller's transaction holds them, and a call outside one is refused before it writes.
+     */
+    updateEvent({ id, kind, startsAt, endsAt, title, notes, location, timezone, profiles }: NativeEvent, revision: string) {
+      if (!database.isTransaction) throw new Error("An event is edited inside a transaction.");
+      if (updateEvent.run(kind, startsAt, endsAt, title, notes, location, timezone, randomUUID(), id, revision).changes !== 1) return false;
+      saveProfiles(id, profiles);
+      return true;
     },
     /** The recurrence exception a series has on a date, or nothing: the occurrence there follows the series. */
     findException(seriesId: string, occurrenceDate: string): NativeRecurrenceException | undefined {
@@ -307,8 +355,8 @@ export function prepareNativeCalendar(database: DatabaseSync) {
         .sort((earlier, later) => Date.parse(earlier.occurrenceDate) - Date.parse(later.occurrenceDate));
     },
     /**
-     * Stores a series edit of an event that is at the revision given: its timing, its details and its recurrence
-     * rule, or none for an event that does not repeat, which is how a single event becomes a series and a series a
+     * Stores a series edit of an event that is at the revision given: its timing, its details, its profiles and its
+     * recurrence rule, or none for an event that does not repeat, which is how a single event becomes a series and a series a
      * single event again. The event keeps its id. The recurrence exceptions on the dates given, which the edit left
      * unmatched, are removed with it; an event that no longer repeats keeps none. Every other exception stays.
      *
@@ -316,18 +364,19 @@ export function prepareNativeCalendar(database: DatabaseSync) {
      * call outside a transaction is refused before it writes.
      */
     saveSeriesEdit(
-      { id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence }: NativeEvent, revision: string,
+      { id, kind, startsAt, endsAt, title, notes, location, timezone, recurrence, profiles }: NativeEvent, revision: string,
       unmatchedDates: readonly string[],
     ) {
       if (!database.isTransaction) throw new Error("A series edit is saved inside a transaction.");
       const values = [kind, startsAt, endsAt, title, notes, location, timezone, ...recurrenceColumns(recurrence)];
       if (updateSeries.run(...values, randomUUID(), id, revision).changes !== 1) return false;
+      saveProfiles(id, profiles);
       if (!recurrence) deleteExceptions.run(id);
       else for (const date of unmatchedDates) deleteException.run(id, date);
       return true;
     },
     /**
-     * Deletes an event that is at the revision given, a series with its recurrence exceptions, and remembers the
+     * Deletes an event that is at the revision given with what says who it is for, a series with its recurrence exceptions, and remembers the
      * deletion. The deletion and its record are two writes that are stored together or not at all, so the caller's
      * transaction holds them, and a call outside a transaction is refused before it writes.
      */
@@ -390,7 +439,7 @@ export function prepareNativeCalendar(database: DatabaseSync) {
         }
         const details = rowDetails(row);
         if (typeof row.id === "string" && details) {
-          events.push({ visibility, ...timing, id: row.id, ...details, ...(exceptions?.length ? { exceptions } : {}) });
+          events.push({ visibility, ...timing, id: row.id, ...details, ...eventProfiles(row.id), ...(exceptions?.length ? { exceptions } : {}) });
         }
       }
       return { canEdit: wallCanEdit(policy), events };

@@ -280,6 +280,22 @@ function householdProfiles(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 8: the household profiles that events are for. Each row pairs a single event or a series with one
+ * profile, and goes when either does. An event from before is for none.
+ */
+function eventProfiles(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE native_calendar_event_profiles (
+      event_id TEXT NOT NULL REFERENCES native_calendar_events (id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (event_id, profile_id)
+    ) STRICT, WITHOUT ROWID;
+    -- The events of one profile, which the deletion of a profile looks for.
+    CREATE INDEX native_calendar_events_of_profile ON native_calendar_event_profiles (profile_id);
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -292,6 +308,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 5, name: "backup destination confirmations", change: backupDestinationConfirmations },
   { number: 6, name: "restored household", change: restoredHousehold },
   { number: 7, name: "household profiles", change: householdProfiles },
+  { number: 8, name: "event profiles", change: eventProfiles },
 ];
 
 /**

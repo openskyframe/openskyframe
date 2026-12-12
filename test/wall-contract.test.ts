@@ -179,6 +179,10 @@ test("each page shown to a wall display without access carries the hook that cle
   assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
 });
 
+test("no wall page has a style attribute", async () => {
+  for (const [name, page] of Object.entries((await rendered()).pages)) assert.doesNotMatch(page, /\sstyle=/i, name);
+});
+
 test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, and the disconnected calendar page's own", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
@@ -187,6 +191,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
     "add-form-after-refused-series": wallScriptAtItsAddress,
+    "add-form-with-profiles": wallScriptAtItsAddress,
     "changed-occurrence-details": wallScriptAtItsAddress,
     "connect": wallScriptAtItsAddress,
     "delete-confirmation": wallScriptAtItsAddress,
@@ -196,8 +201,10 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
+    "event-details-with-profiles": wallScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
+    "month-view-with-profiles": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
     "occurrence-cancellation": wallScriptAtItsAddress,

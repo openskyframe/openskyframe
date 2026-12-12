@@ -24,8 +24,9 @@ export function adminPage(title: string, content: string, scriptPath?: string) {
   });
 }
 
-export function errorMessage(error?: string) {
-  return error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : "";
+/** An error line. The id is given when a control the error is about is described by it. */
+export function errorMessage(error?: string, id?: string) {
+  return error ? `<p class="error" role="alert"${id ? ` id="${id}"` : ""}>${escapeHtml(error)}</p>` : "";
 }
 
 export function setupPage(error?: string) {
