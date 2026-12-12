@@ -139,6 +139,17 @@ test("the timed region is a named keyboard stop, so that it can be scrolled from
   assert.match(page, /<div class="timed-region" data-first-hour="7" role="group" aria-label="Timed region, Wednesday, March 10" tabindex="0">/);
 });
 
+// The owner's decision on the day view's doubled name: the timed region is the one named stop, so the list of timed
+// events inside it carries no name of its own, and a screen reader announces the region once.
+test("the list of timed events in the day view's timed region carries no name of its own, and the region keeps its name and its keyboard stop", async (t) => {
+  const household = await seriesHousehold(t);
+  await addEvent(household, { title: "Morning swim", kind: "timed", startsAt: "2027-03-10T09:00", endsAt: "2027-03-10T10:00" });
+  const page = await dayPage(household, "2027-03-10");
+  assert.match(page, /<div class="timed-region" data-first-hour="7" role="group" aria-label="Timed region, Wednesday, March 10" tabindex="0">\s*<ol class="blocks">/);
+  assert.match(page, /Morning swim/);
+  assert.doesNotMatch(page, /aria-label="Timed events, Wednesday, March 10"/);
+});
+
 test("an occurrence continuing from the day before, or into the next, says so in words and writes its full start and end", async (t) => {
   const household = await seriesHousehold(t);
   await addEvent(household, { title: "Night shift", kind: "timed", startsAt: "2027-03-05T22:00", endsAt: "2027-03-06T01:00" });
