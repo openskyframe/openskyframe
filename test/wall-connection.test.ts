@@ -2383,3 +2383,22 @@ test("when a snapshot with regions expires, or is cleared as the wall display's 
     assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Right region/, ending);
   }
 });
+
+// The owner's ruling, follow today: a live view whose address names no date drops to the disconnected page of its kind
+// with no date, which returns to that kind's view of whatever date it is then.
+
+test("a live week view whose address names no date goes to the disconnected week with no date when the connection is lost, and a month view whose address names nothing to the disconnected calendar with no month", async () => {
+  const weekShown = { kind: "week", date: "2027-06-16" } as const;
+  for (const [rendered, dropsTo] of [
+    [{ shows: weekShown, title: "June 13 – 19, 2027", followsToday: true }, "go to /wall/calendar?disconnected=1&view=week"],
+    [{ followsToday: true }, "go to /wall/calendar?disconnected=1"],
+    [{ shows: weekShown, title: "June 13 – 19, 2027", followsToday: false }, "go to /wall/calendar?disconnected=1&view=week&date=2027-06-16"],
+  ] as const) {
+    const live = wallDisplay();
+    const { moments, network } = live.openMonthView(rendered);
+    await settled();
+    network.requests[0].fail();
+    await settled();
+    assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", dropsTo]);
+  }
+});

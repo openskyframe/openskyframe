@@ -109,10 +109,13 @@ export function toolbarOf(page: string) {
 
 /**
  * A wall page without its calendar-only switch's return address, which is the address the page was asked for
- * (spec #82), so that two addresses of the one calendar view can be compared.
+ * (spec #82), and without the calendar view its navigation bar carries to the other destinations, which is the view
+ * that address names, with or without its date (the owner's ruling: follow today), so that two addresses of the one
+ * calendar view can be compared.
  */
 export function withoutReturnAddress(page: string) {
-  return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/, "");
+  return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/, "")
+    .replace(/<nav class="navigation-bar"[\s\S]*?<\/nav>/, (bar) => bar.replace(/href="([^"?]+)\?[^"]*"/g, 'href="$1"'));
 }
 
 function rows(directory: string, query: string) {

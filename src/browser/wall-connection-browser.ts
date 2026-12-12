@@ -2,7 +2,9 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
-import { calendarViewInQuery, calendarViewMarked, calendarViewNamed, carriedCalendarView, wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import {
+  calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath,
+} from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { focusOutlineRoom, hookDataKey, hookSelector, listFormFields, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
 import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
@@ -65,6 +67,7 @@ export type BrowserWindow = {
   location: {
     replace(url: string): void;
     reload(): void;
+    pathname: string;
     search: string;
   };
   navigator: {
@@ -172,6 +175,8 @@ function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarVi
   return {
     kind: "calendar",
     shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
+    // An address that names no date is the calendar's default view of today of its kind, which the wall follows.
+    followsToday: carriedCalendarView(browser.location.search).date === undefined,
     title: browser.document.querySelector("h1")?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
     perimeterHtml: keptRegions(browser),
@@ -442,7 +447,7 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   let drawings = 0;
   return {
     kind: "disconnected",
-    shows: calendarViewInQuery(browser.location.search),
+    shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
     show(screen) {
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;

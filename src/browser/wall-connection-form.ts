@@ -9,11 +9,11 @@ import { readChangeReply } from "./change-reply.ts";
 // content is not kept shows them on the disconnected calendar page.
 import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
-  calendarViewParameters, calendarViewUrl, changeScopes, disconnectedCalendarViewUrl, occurrenceParameter, returnViewOf,
+  calendarViewParameters, calendarViewUrl, carriedSnapshotParameters, changeScopes, disconnectedCalendarViewUrl, occurrenceParameter, returnViewOf,
   scopeParameter, wallListsReplyUrl,
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
-import { carriedViewQuery, keepLivePageCurrent } from "./wall-connection-live-page.ts";
+import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsState } from "./wall-connection-live-page.ts";
@@ -164,7 +164,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   const live = keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery(): Record<string, string> {
       // A form about anything else the server stores asks only whether the server answers, about the view the wall left.
-      if (event === undefined || returnView === undefined) return carriedViewQuery(carried);
+      if (event === undefined || returnView === undefined) return carriedSnapshotParameters(carried);
       if (event.event === undefined) return calendarViewParameters(returnView);
       // The form holds a newer revision once the household has reviewed a stale change. A form about one
       // occurrence of a series asks about that occurrence: the series' one revision changes with any of them.

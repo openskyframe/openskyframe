@@ -400,3 +400,20 @@ test("a check-off from the widget on a week view of a list another display delet
   assert.match(page, /List no longer available/);
   assert.equal(linkSaying(page, "Return to Lists"), "/wall/lists?" + weekQuery);
 });
+
+test("on the calendar's default view of today the widget carries only the kind of view, with no date: its link to its list, its check-off's address, and the calendar address a check-off returns to (owner's ruling: follow today)", async (t) => {
+  const home = await listsHousehold(t, { [groceries]: { name: "Groceries", items: ["Milk", "Bread"] } });
+  await home.place(groceries);
+  for (const [calendar, query] of [["/wall/calendar?view=week", "view=week"], ["/wall/calendar?view=agenda", "view=agenda"], ["/wall/calendar", ""]]) {
+    const page = await home.page(calendar);
+    const [widget] = listsWidgets(page);
+    const carried = query === "" ? "" : "&" + query;
+    assert.equal(unescaped(widget.titleLink ?? ""), `/wall/lists/view?list=${groceries}${carried}`, calendar);
+    const form = widget.body.match(/<form method="post" action="([^"]*)">([\s\S]*?)<\/form>/);
+    assert.equal(unescaped(form?.[1] ?? ""), "/wall/lists/items/check" + (query === "" ? "" : "?" + query), calendar);
+    assert.equal(unescaped(form?.[2].match(/name="returnTo" value="([^"]*)"/)?.[1] ?? ""), calendar, calendar);
+  }
+  const checked = await home.press(await home.page("/wall/calendar?view=week"), "Check off Bread in Groceries");
+  assert.equal(checked.status, 303);
+  assert.equal(checked.headers.get("location"), "/wall/calendar?view=week");
+});

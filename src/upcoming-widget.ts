@@ -88,7 +88,7 @@ export const upcomingWidget: WidgetType = {
       return true;
     });
     const anyShown = candidates.some(({ choice }) => choice.shown);
-    const entries = candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, day: true }));
+    const entries = candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, today: householdDateAt(now, householdTimezone), day: true }));
     const list = entries.length === 0 ? ""
       : `<ol class="entries" ${wallHooks.entries}="${escapeHtml(householdTimezone)}" ${wallHooks.entriesLookAhead}="${days}" `
         + `${wallHooks.entriesShown}="${count}">${entries.join("")}</ol>`;

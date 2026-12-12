@@ -231,14 +231,16 @@ test("a list's page with an empty add field leaves for the disconnected calendar
 
   // The disconnected calendar page the browser opens there: the server answers its next look.
   const network = inMemoryNetwork(display.clock);
-  const disconnected = inMemoryPage({ kind: "disconnected", shows: undefined });
+  // Its address names no view: the month view of today, which the browser reads as the month with no date.
+  const disconnected = inMemoryPage({ kind: "disconnected", shows: { kind: "month" } });
   connectWallDisplay({ storage: display.storage, clock: display.clock, network, page: disconnected });
   await settled();
   assert.match(disconnected.screen()?.calendar?.html ?? "", /Dentist/);
   assertNoListShown({ fields: {}, ...disconnected.screen() } as never);
   network.requests[0].reply(200);
   await settled();
-  assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?month=2027-06");
+  // The calendar's own address, the month of whatever date it is then: the wall follows today (owner's ruling).
+  assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar");
   assertNoListKept(display);
 });
 
@@ -817,4 +819,130 @@ test("a confirmation about a list, its address carrying a day view, asks for tha
   await settled();
   assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1&view=day&date=2027-06-10"]);
   assertNoListKept(display);
+});
+
+// --- A calendar view with no date, which follows today (owner's ruling: follow today) ---
+
+const weekWithNoDate = { kind: "week" } as const;
+
+for (const name of Object.keys(forms) as FormName[]) {
+  test(`the ${name} form, its address carrying the week view with no date, asks for the snapshot of the week with no date, and with no draft leaves for the disconnected week with no date`, async () => {
+    const display = wallDisplay();
+    const shape = forms[name];
+    const network = inMemoryNetwork(display.clock);
+    const page = inMemoryPage({
+      kind: "form", action: "Saving", subject: { ...shape.subject, returnView: weekWithNoDate }, address: shape.address,
+      ...(shape.pageContent === undefined ? {} : { pageContent: shape.pageContent }),
+    });
+    connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+    await settled();
+    const latest = () => network.requests.at(-1) as InMemoryRequest;
+
+    // The server answers about the week of its current date, which the display keeps as it names it.
+    assert.equal(latest().url, "/wall/snapshot?view=week");
+    latest().reply(200, viewSnapshotReply(weekOfJune10));
+    await settled();
+    if (shape.listsReply !== undefined) {
+      latest().reply(200, listsReply({ revision: (shape.subject as { page: { revision: string } }).page.revision }));
+      await settled();
+    }
+    assert.deepEqual(keptView(display), { month: undefined, view: "week", date: "2027-06-10" });
+
+    display.clock.advance(15_000);
+    await settled();
+    assert.equal(latest().url, "/wall/snapshot?view=week");
+    latest().fail();
+    await settled();
+    assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1&view=week"]);
+    assertNoListKept(display);
+  });
+}
+
+test("a list's page carrying the week view with no date asks the lists reply for its content with the week and no date", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({
+    kind: "form", action: "Saving", address: "/wall/lists/items?view=week", pageContent: groceries,
+    subject: { ...forms["add item"].subject, returnView: weekWithNoDate },
+  });
+  Object.assign(page.form.fields, { text: "Oat milk" });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  const latest = () => network.requests.at(-1) as InMemoryRequest;
+  latest().reply(200, viewSnapshotReply(weekOfJune10));
+  await settled();
+  latest().reply(200, listsReply({ revision: "list-1" }));
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  latest().fail();
+  await settled();
+  display.clock.advance(3_000);
+  await settled();
+  latest().reply(200, viewSnapshotReply(weekOfJune10));
+  await settled();
+  latest().reply(200, listsReply({ revision: "list-1" }));
+  await settled();
+
+  assert.equal(latest().url, "/wall/lists/reply?list=groceries&content=1&view=week");
+});
+
+test("a confirmation about a list carrying the day view with no date asks for the snapshot of the day with no date, and leaves for the disconnected day with no date", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({ kind: "lists confirmation", returnView: { kind: "day" } });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  const latest = () => network.requests.at(-1) as InMemoryRequest;
+
+  assert.equal(latest().url, "/wall/snapshot?view=day");
+  latest().reply(200, viewSnapshotReply(dayOfJune10));
+  await settled();
+  assert.deepEqual(keptView(display), { month: undefined, view: "day", date: "2027-06-10" });
+
+  network.goOffline();
+  await settled();
+  assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1&view=day"]);
+});
+
+test("the disconnected page of the week with no date shows the week the display kept, from a request the day before, and when the server answers again goes to the week with no date, not to the week it kept", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const confirmation = inMemoryPage({ kind: "lists confirmation", returnView: weekWithNoDate });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page: confirmation });
+  await settled();
+  network.requests.at(-1)?.reply(200, { ...viewSnapshotReply(weekOfJune10), title: "June 6 – 12, 2027" });
+  await settled();
+  network.goOffline();
+  await settled();
+  assert.equal(confirmation.instructions.at(-1), "go to /wall/calendar?disconnected=1&view=week");
+
+  // Into the next day, and the next week, within the snapshot's 24 hours.
+  display.clock.advance(20 * 60 * 60 * 1000);
+  const disconnectedNetwork = inMemoryNetwork(display.clock);
+  const disconnected = inMemoryPage({ kind: "disconnected", shows: weekWithNoDate });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network: disconnectedNetwork, page: disconnected });
+  await settled();
+  assert.equal(disconnected.screen()?.title, "June 6 – 12, 2027");
+  disconnectedNetwork.requests[0].reply(200);
+  await settled();
+  assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?view=week");
+});
+
+test("the disconnected page of a week with its date still goes back to the week the display kept", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const confirmation = inMemoryPage({ kind: "lists confirmation", returnView: weekOfJune10 });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page: confirmation });
+  await settled();
+  network.requests.at(-1)?.reply(200, viewSnapshotReply(weekOfJune10));
+  await settled();
+
+  const disconnectedNetwork = inMemoryNetwork(display.clock);
+  const disconnected = inMemoryPage({ kind: "disconnected", shows: weekOfJune10 });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network: disconnectedNetwork, page: disconnected });
+  await settled();
+  disconnectedNetwork.requests[0].reply(200);
+  await settled();
+  assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?view=week&date=2027-06-10");
 });

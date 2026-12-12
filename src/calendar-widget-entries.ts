@@ -22,11 +22,12 @@ export function entryOf(occurrence: Occurrence<WallCalendarEvent>, period: Perio
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /**
- * The calendar view a calendar address shows, which an event's details return to; the month view of the entry's own
- * month when it names none.
+ * The calendar view a calendar address shows, which an event's details return to: a view at the date the address
+ * names, or, when it names a kind of view and no date or nothing at all, that kind's view of `today`, the household's
+ * date, as the calendar answers that address.
  */
-function returnView(returnTo: string, date: string): CalendarViewAddress {
-  return calendarViewInQuery(returnTo.split("?")[1] ?? "") ?? { kind: "month", date: date.slice(0, 7) + "-01" };
+function returnView(returnTo: string, today: string): CalendarViewAddress {
+  return calendarViewInQuery(returnTo.split("?")[1] ?? "", today) ?? { kind: "month", date: today };
 }
 
 /**
@@ -34,8 +35,10 @@ function returnView(returnTo: string, date: string): CalendarViewAddress {
  * widget labels days, "Now" while a timed entry is in progress, its time and its title. On a public calendar the
  * whole entry links to its occurrence's details; a busy-only calendar's says "Busy" with its time, and nothing more.
  */
-export function entryItem(occurrence: Occurrence<WallCalendarEvent>, entry: WidgetEntry, choice: EntryChoice, { returnTo, day }: {
+export function entryItem(occurrence: Occurrence<WallCalendarEvent>, entry: WidgetEntry, choice: EntryChoice, { returnTo, today, day }: {
   returnTo: string;
+  /** The household's date when the page is rendered. */
+  today: string;
   day: boolean;
 }) {
   const { event, clock, occurrenceDate, replacement } = occurrence;
@@ -53,7 +56,7 @@ export function entryItem(occurrence: Occurrence<WallCalendarEvent>, entry: Widg
   } else {
     // A changed occurrence is a complete replacement: its own title, not its series'.
     const title = escapeHtml(replacement && "title" in replacement ? replacement.title : event.title);
-    const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, returnView(returnTo, entry.date), occurrenceDate));
+    const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, returnView(returnTo, today), occurrenceDate));
     body = `<a class="entry" href="${href}">${when} <span class="entry-title">${title}${occurrenceDate === undefined ? "" : ` ${repeatMarker}`}</span></a>`;
   }
   return `<li ${wallHooks.entry} ${wallHooks.entryStartsAt}="${entry.startsAt}" ${wallHooks.entryEndsAt}="${entry.endsAt}" `

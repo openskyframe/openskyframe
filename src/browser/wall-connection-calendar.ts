@@ -10,6 +10,9 @@ import type { CalendarView, WallDisplayAdapters } from "./wall-connection.ts";
 export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: CalendarView) {
   const { page } = adapters;
   const parameters = calendarViewParameters(view.shows);
+  // The disconnected page it drops to: of its kind with no date when its address names none, so that the wall goes on
+  // following today when the server answers again; otherwise of the view it shows.
+  const dropsTo = view.followsToday ? { kind: view.shows.kind } : view.shows;
 
   keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery: () => ({ ...parameters }),
@@ -27,13 +30,13 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
       }, view.requestedAt, true);
       // A page older than the disconnection is not the display's current authorization.
       if (!retained && snapshots.wasDisconnected()) {
-        page.goTo(disconnectedCalendarViewUrl(view.shows));
+        page.goTo(disconnectedCalendarViewUrl(dropsTo));
         return false;
       }
       page.reveal();
       return true;
     },
     afterReply: (reply) => reply.revision === view.revision ? "stay" : "reload",
-    afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl(view.shows) }),
+    afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl(dropsTo) }),
   });
 }

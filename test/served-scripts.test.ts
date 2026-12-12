@@ -176,7 +176,7 @@ function openDisconnectedPage(
       querySelector: (selector: string) => absent.some((start) => selector.startsWith(start)) ? null : element(selector),
       addEventListener() {},
     },
-    location: { search, origin },
+    location: { pathname: "/wall/calendar", search, origin },
     navigator: {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -222,7 +222,7 @@ function openLiveWallPage(script: string, page: {
     Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
     document: { documentElement: { dataset: page.root ?? {} }, querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
-    location: { search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
+    location: { pathname: "/wall/calendar", search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
     navigator: page.navigator ?? {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -433,7 +433,8 @@ test("the script served with the month view keeps the calendar that page shows, 
   // A page whose body has no region keeps no region.
   const kept = { ...juneSnapshot, perimeterHtml: "", appearance: { theme: "dark", effects: "reduced" }, requestedAt: noon + 1_500 };
   assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 1_500 });
-  assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1&month=2027-06"]);
+  // The page's address, the calendar's own, names no month: it is the month of today, which the wall follows.
+  assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1"]);
 
   clock.now = noon + 2_000;
   const { element, root } = openDisconnectedPage(disconnectedPageScript, clock, monthView.stored, new URL(monthView.opened[0], origin).search);

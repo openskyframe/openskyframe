@@ -170,3 +170,42 @@ test("from a week view, the lists pages keep that week in their address: Calenda
   await wall.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
   assert.equal(await wall.getByText("Groceries").count(), 0);
 });
+
+test("from the week view of today, the lists pages carry only the kind of view, with no date: Lists and Calendar lead back to the week of today, the snapshot they ask for names no date, and when the server stops a list's page leaves for the disconnected week with no date (owner's ruling: follow today)", { timeout: 90_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(household.wall, household.origin + "/wall/calendar?view=week");
+  const weekHeading = wall.getByRole("heading", { level: 1 });
+  await wall.locator(".week-view").first().waitFor();
+  const shownWeek = await weekHeading.textContent();
+  const navigationBar = wall.getByRole("navigation", { name: "Navigation bar" });
+  const carriesTheWeekWithNoDate = (url: URL) => url.searchParams.get("view") === "week" && !url.searchParams.has("date") && !url.searchParams.has("month");
+
+  assert.equal(await navigationBar.getByRole("link", { name: "Lists" }).getAttribute("href"), "/wall/lists?view=week");
+  await navigationBar.getByRole("link", { name: "Lists" }).click();
+  await wall.waitForURL((url) => url.pathname === "/wall/lists" && carriesTheWeekWithNoDate(url));
+  assert.equal(await navigationBar.getByRole("link", { name: "Calendar" }).getAttribute("href"), "/wall/calendar?view=week");
+  await wall.getByLabel("List name").fill("Groceries");
+  const snapshotAsked = wall.waitForRequest((request) => new URL(request.url()).pathname === "/wall/snapshot");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+  assert.ok(carriesTheWeekWithNoDate(new URL(wall.url())), wall.url());
+  assert.ok(carriesTheWeekWithNoDate(new URL((await snapshotAsked).url())), (await snapshotAsked).url());
+
+  // Calendar leads back to the week of today, by an address with no date.
+  await navigationBar.getByRole("link", { name: "Calendar" }).click();
+  await wall.waitForURL((url) => url.pathname === "/wall/calendar" && carriesTheWeekWithNoDate(url));
+  await wall.locator(".week-view").first().waitFor();
+  assert.equal(await weekHeading.textContent(), shownWeek);
+  assert.equal(new URL(wall.url()).search, "?view=week");
+
+  await navigationBar.getByRole("link", { name: "Lists" }).click();
+  await wall.getByRole("link", { name: /^Groceries/ }).click();
+  await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+  assert.ok(carriesTheWeekWithNoDate(new URL(wall.url())), wall.url());
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+
+  await household.stopServer();
+  await wall.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected") && carriesTheWeekWithNoDate(url), { timeout: 25_000 });
+  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  assert.equal(await weekHeading.textContent(), shownWeek);
+});

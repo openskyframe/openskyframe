@@ -4,7 +4,7 @@
 // shows, which also tells its widgets apart. It keeps no content while disconnected: the frame shows its title and
 // "Unavailable while disconnected", with nothing of the list.
 import {
-  carriedCalendarView, carryingCalendarView, wallLayoutEditorPath, wallListItemCheckPath, wallListUrl, type CalendarViewAddress,
+  carriedCalendarView, carryingCalendarView, wallLayoutEditorPath, wallListItemCheckPath, wallListUrl, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { itemNames, uncheckedCount } from "./lists-view.ts";
@@ -36,7 +36,7 @@ export const everyItemCheckedWords = "Every item of this list is checked.";
  * It names the item as the list page's controls do (`itemNames`), and the list. Its address carries the calendar view
  * the widget is on, as every lists address does, so that a page answering it with an error leads back to that view.
  */
-function checkOff(list: SharedList, item: { id: string; text: string }, name: string, returnTo: string, view: CalendarViewAddress | undefined) {
+function checkOff(list: SharedList, item: { id: string; text: string }, name: string, returnTo: string, view: CarriedCalendarView) {
   return `<li><form method="post" action="${escapeHtml(carryingCalendarView(wallListItemCheckPath, view))}">`
     + `<input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">`
     + `<input type="hidden" name="${listFormFields.item}" value="${escapeHtml(item.id)}">`

@@ -4,12 +4,11 @@
 // wall-connection-event-details.ts, wall-connection-form.ts).
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readListsReply } from "./lists-reply.ts";
-import { calendarViewParameters, wallListsReplyUrl, wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
+import { wallListsReplyUrl, wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsReply } from "./lists-reply.ts";
 import type { SnapshotReply } from "./snapshot-reply.ts";
-import type { CalendarViewAddress } from "./wall-addresses.ts";
 import type { WallDisplayAdapters } from "./wall-connection.ts";
 
 /** What becomes of a live wall page: it stays, is replaced by the server's current answer, or by another page. */
@@ -17,16 +16,6 @@ export type PageOutcome = "stay" | "reload" | { goTo: string };
 
 /** What the lists reply says of what the index or a list's page shows: its revision now, or that the list is gone. */
 export type ListsState = ListsReply | "missing";
-
-/**
- * What the snapshot request of a page about something other than the calendar, such as a lists page, names: the
- * calendar view its address carries, the view the wall last showed, so that the snapshot it keeps stays of that view,
- * never the month in place of a week, a day or an agenda. Carrying none, it names nothing, and is answered about the
- * household's current month.
- */
-export function carriedViewQuery(carried: CalendarViewAddress | undefined): Record<string, string> {
-  return carried === undefined ? {} : calendarViewParameters(carried);
-}
 
 /** What one kind of live wall page does at the points where the kinds differ. */
 export type LivePage = {

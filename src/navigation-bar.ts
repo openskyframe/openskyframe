@@ -3,7 +3,7 @@
 // in the calendar's header, and it holds no link to administration (ADR-0005).
 import { escapeHtml } from "./admin-view.ts";
 import {
-  carriedCalendarUrl, carryingCalendarView, wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath, type CalendarViewAddress,
+  carriedCalendarUrl, carryingCalendarView, wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { wallFormFields } from "./browser/wall-markup.ts";
 import type { WallFrame } from "./wall-frame.ts";
@@ -58,14 +58,15 @@ export const editLayoutLink = "Edit layout";
  * wall PIN is set (`editLayout`), "Edit layout" comes after the destinations, beside the switch: it is no destination,
  * and is never marked current.
  *
- * `view` is the calendar view the wall last showed: on the calendar's screen the view it shows, and on another screen
- * the view its address carries. Every destination's link but the calendar's carries it, and on another screen the
+ * `view` is the calendar view the wall last showed, as the address of the screen names it: on the calendar's screen
+ * the view its address names, and on another screen the view its address carries. A view at its date carries its
+ * date; the calendar's default view of today carries only its kind, so that the wall goes back to today's. Every destination's link but the calendar's carries it, and on another screen the
  * calendar's link leads back to it, so that the wall returns to the view it left.
  */
 export function navigationBar(
   registered: readonly NavigationDestination[], current: string, position: NavigationPosition,
   calendar?: { calendarOnly: boolean; returnTo: string },
-  { editLayout = false, view }: { editLayout?: boolean; view?: CalendarViewAddress } = {},
+  { editLayout = false, view }: { editLayout?: boolean; view?: CarriedCalendarView } = {},
 ): NonNullable<WallFrame["navigation"]> {
   const destinations = [
     calendarDestination,

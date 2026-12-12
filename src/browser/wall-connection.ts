@@ -16,7 +16,7 @@ import { connectCalendarView } from "./wall-connection-calendar.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
 import type { Appearance } from "./appearance.ts";
-import type { CalendarViewAddress } from "./wall-addresses.ts";
+import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -69,6 +69,12 @@ export type CalendarView = {
   kind: "calendar";
   /** The view's kind and anchor date. */
   shows: CalendarViewAddress;
+  /**
+   * Whether the page's address names no date, so that it is the calendar's default view of today of its kind: it
+   * drops to the disconnected page of its kind with no date, which returns to the view of today, so that the wall
+   * follows today. Left out, the page drops to the view it shows, at its date.
+   */
+  followsToday?: boolean;
   title: string;
   /** The view's calendar without its event links: a snapshot is read-only. */
   calendarHtml: string;
@@ -143,10 +149,11 @@ export type StoredFormSubject = {
   /** What its messages call it at the start of a sentence: "List", "Item". */
   name: string;
   /**
-   * The calendar view the page's address carries: the view the wall last showed. The page asks for that view's
-   * snapshot and drops to its disconnected page. Undefined when the address carries none.
+   * The calendar view the page's address carries: the view the wall last showed, with or without its date. The page
+   * asks for that view's snapshot and drops to its disconnected page. Undefined carries the month of today, as the
+   * address that names nothing does.
    */
-  returnView?: CalendarViewAddress;
+  returnView?: CarriedCalendarView;
   /**
    * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as the rename
    * and item forms: without one it leaves for the disconnected calendar, as the index and a list's page do. Left out,
@@ -266,8 +273,12 @@ export type LayoutEditorState = {
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
-  /** The calendar view the page's address names. Undefined when it names none that a wall display can show. */
-  shows: CalendarViewAddress | undefined;
+  /**
+   * The calendar view the page's address names, which it returns to when the server answers again
+   * (`disconnectedPageReturnView`): a view at its date, or a kind of view with no date, which returns to that kind's
+   * view of the household's date then. Undefined when it names neither, and the page returns to the view it kept.
+   */
+  shows: CarriedCalendarView | undefined;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -296,8 +307,8 @@ export type DisconnectedScreen = {
  */
 export type ListsConfirmationView = {
   kind: "lists confirmation";
-  /** The calendar view the page's address carries, as a lists form's subject has it. Undefined when it carries none. */
-  returnView?: CalendarViewAddress;
+  /** The calendar view the page's address carries, as a lists form's subject has it. */
+  returnView?: CarriedCalendarView;
 };
 
 /**

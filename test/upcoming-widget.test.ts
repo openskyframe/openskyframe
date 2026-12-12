@@ -147,3 +147,21 @@ test("with nothing coming up the widget is empty and says so", () => {
   assert.equal(state, "empty");
   assert.equal(textOf(content), "Nothing coming up.");
 });
+
+test("on a calendar address that names no date, an entry's details lead back to that kind of view of the household's current date (owner's ruling: follow today)", () => {
+  const dentist = timed("Dentist", "2027-06-14T14:00:00.000Z", "2027-06-14T15:00:00.000Z");
+  const id = "id" in dentist ? dentist.id : "";
+  const linkOn = (returnTo: string) => {
+    const { content } = upcomingWidget.render({
+      now: noon, householdTimezone: chicago, options: { lookAhead: "7-days" }, region: "right", orientation: "column", size: "medium",
+      canEdit: false, returnTo, calendar: { canEdit: false, events: [dentist] },
+    });
+    return content.match(/<a class="entry" href="([^"]*)"/)?.[1]?.replaceAll("&amp;", "&");
+  };
+
+  assert.equal(linkOn("/wall/calendar?view=week"), `/wall/events/view?event=${id}&month=2027-06&view=week&date=2027-06-10`);
+  assert.equal(linkOn("/wall/calendar?view=agenda"), `/wall/events/view?event=${id}&month=2027-06&view=agenda&date=2027-06-10`);
+  assert.equal(linkOn("/wall/calendar"), `/wall/events/view?event=${id}&month=2027-06`);
+  // A view with its date leads back to that view, as before.
+  assert.equal(linkOn("/wall/calendar?view=day&date=2027-06-14"), `/wall/events/view?event=${id}&month=2027-06&view=day&date=2027-06-14`);
+});

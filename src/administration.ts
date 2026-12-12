@@ -18,7 +18,7 @@ import {
   listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
-  carriedCalendarView, carryingCalendarView, type CalendarViewAddress,
+  carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
 import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
@@ -1431,7 +1431,7 @@ export function openAdministration({
    * such: with a change reply when the wall display's script sent the change.
    */
   function listReadAgain(
-    display: string, listId: string, shown: (current: SharedList) => Response, sentByScript = false, carried?: CalendarViewAddress,
+    display: string, listId: string, shown: (current: SharedList) => Response, sentByScript = false, carried?: CarriedCalendarView,
   ) {
     const current = store.readWallLists(display, listId);
     if (!current) return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
@@ -1459,7 +1459,7 @@ export function openAdministration({
    */
   function editListOrItem(
     form: URLSearchParams | undefined, url: URL, display: string, list: SharedList, renaming: boolean, sentByScript: boolean,
-    carried: CalendarViewAddress | undefined,
+    carried: CarriedCalendarView,
   ) {
     const itemId = (form ? form.get(listFormFields.item) : url.searchParams.get(itemParameter)) ?? "";
     const itemOf = (shown: SharedList) => [...shown.unchecked, ...shown.checked].find(({ id }) => id === itemId);
@@ -1516,7 +1516,7 @@ export function openAdministration({
    */
   function moveOrRemove(
     form: URLSearchParams | undefined, path: string, display: string, list: SharedList, navigation: WallFrame["navigation"],
-    carried: CalendarViewAddress | undefined,
+    carried: CarriedCalendarView,
   ) {
     const removingChecked = path === wallListRemoveCheckedPath;
     if (!form) return removingChecked && list.checked.length ? wallHtml(removeCheckedPage(list, carried)) : redirect(wallListUrl(list.id, carried));
@@ -1548,7 +1548,7 @@ export function openAdministration({
    * counted only on a post that would delete. A refused post is answered with the confirmation, the password field
    * empty; one refused because the list changed shows the list as it is now.
    */
-  async function deleteList(form: URLSearchParams | undefined, display: string, list: SharedList, carried: CalendarViewAddress | undefined) {
+  async function deleteList(form: URLSearchParams | undefined, display: string, list: SharedList, carried: CarriedCalendarView) {
     if (!form) return wallHtml(deleteListPage(list, { view: carried }));
     const revision = form.get(listFormFields.revision) ?? "";
     const stale = (current: SharedList) => wallHtml(deleteListPage(current, { error: staleListDeletionMessage, view: carried }), 409);
@@ -1610,9 +1610,12 @@ export function openAdministration({
       return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
     }
     const { calendar, layout, widgetCalendars } = view;
+    // The view this page's address names, which its navigation bar and widgets carry: at its date when the address
+    // names one, and otherwise only its kind, the calendar's default view of today, so that the wall follows today.
+    const addressed = carriedCalendarView(url.search);
     // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
     const widgetPage: WidgetPage = {
-      ...clockReading, canEdit: calendar.canEdit, returnTo: calendarViewUrl(calendarView),
+      ...clockReading, canEdit: calendar.canEdit, returnTo: carriedCalendarUrl(addressed),
       calendarOf: (asked) => widgetCalendars.find(({ period: read }) => periodKey(read) === periodKey(asked))?.calendar,
     };
     const regions = wallRegions(layout, widgetTypes, widgetPage, log);
@@ -1651,8 +1654,8 @@ export function openAdministration({
     return wallHtml(calendarViewPage(calendarView, period, today, calendar, refreshedAt, shownReceipt, {
       layout, regions, offersEditLayout, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
         calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
-      // The other destinations carry the view this page shows, as its event links and widgets do: the wall returns to it.
-      }, { editLayout: offersEditLayout, view: calendarView }),
+      // The other destinations carry the view this page's address names, as its widgets do: the wall returns to it.
+      }, { editLayout: offersEditLayout, view: addressed }),
     }));
   }
 

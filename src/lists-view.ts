@@ -11,7 +11,7 @@ import {
   wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
   wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl, wallListDeletePath,
   wallListDeleteUrl,
-  wallListsPath, wallListUrl, wallScriptPath, carryingCalendarView, type CalendarViewAddress,
+  wallListsPath, wallListUrl, wallScriptPath, carryingCalendarView, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listFormFields, wallHooks } from "./browser/wall-markup.ts";
 import type { ListsContent } from "./browser/lists-reply.ts";
@@ -70,7 +70,7 @@ type Navigation = WallFrame["navigation"];
  * line with what the server said when it refused the draft, and the status line with what the connection allows. On
  * a list's page the status line holds the link back to Lists, hidden, which it offers once the list is gone.
  */
-function draftLines(error?: string, { offersLists = false, view }: { offersLists?: boolean; view?: CalendarViewAddress } = {}) {
+function draftLines(error?: string, { offersLists = false, view }: { offersLists?: boolean; view?: CarriedCalendarView } = {}) {
   const lists = offersLists ? `
         <a href="${escapeHtml(carryingCalendarView(wallListsPath, view))}" ${wallHooks.returnToCalendar} hidden>Return to Lists</a>
       ` : "";
@@ -97,7 +97,7 @@ export function listsIndexRevision(lists: readonly SharedListSummary[]) {
  * how many of its items are unchecked. Each link carries the calendar view the index carries, as every address of the
  * lists pages does.
  */
-function indexParts(lists: readonly SharedListSummary[], view?: CalendarViewAddress) {
+function indexParts(lists: readonly SharedListSummary[], view?: CarriedCalendarView) {
   return {
     lists: lists.length
       ? `<ul class="shared-lists">${lists.map(({ id, name, uncheckedCount: count }) => `
@@ -108,7 +108,7 @@ function indexParts(lists: readonly SharedListSummary[], view?: CalendarViewAddr
 }
 
 /** What the lists reply carries of the index: its tab's title and its parts. */
-export function listsIndexContent(lists: readonly SharedListSummary[], view?: CalendarViewAddress): ListsContent {
+export function listsIndexContent(lists: readonly SharedListSummary[], view?: CarriedCalendarView): ListsContent {
   return { title: "Lists \u00b7 OpenSkyframe", parts: indexParts(lists, view) };
 }
 
@@ -119,7 +119,7 @@ export function listsIndexContent(lists: readonly SharedListSummary[], view?: Ca
  */
 export function listsIndexPage(
   lists: readonly SharedListSummary[], navigation: Navigation,
-  { draft, error, view }: { draft: ListDraft; error?: string; view?: CalendarViewAddress },
+  { draft, error, view }: { draft: ListDraft; error?: string; view?: CarriedCalendarView },
 ) {
   return wallFramePage({ title: "Lists", navigation, centre: `
     <header>
@@ -188,7 +188,7 @@ export function itemNames(list: SharedList) {
 
 /** A one-press control of an item, which posts the list, the item and, when given, the revision the page held. */
 function itemControl(
-  action: string, listId: string, itemId: string, label: string, name: string, revision?: string, view?: CalendarViewAddress,
+  action: string, listId: string, itemId: string, label: string, name: string, revision?: string, view?: CarriedCalendarView,
 ) {
   return `<form method="post" action="${escapeHtml(carryingCalendarView(action, view))}">
           <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(listId)}">
@@ -213,7 +213,7 @@ interface Neighbours {
  * are in.
  */
 function itemRow(
-  list: SharedList, names: ReturnType<typeof itemNames>, { id, text }: ListItem, neighbours?: Neighbours, view?: CalendarViewAddress,
+  list: SharedList, names: ReturnType<typeof itemNames>, { id, text }: ListItem, neighbours?: Neighbours, view?: CarriedCalendarView,
 ) {
   const shown = escapeHtml(text);
   const named = names.get(id) ?? { name: text };
@@ -234,7 +234,7 @@ function itemRow(
  * unchecked items in the manual order, and its checked items, latest checked first, with the way to remove them all.
  * Every link and control carries the calendar view given.
  */
-function listParts(list: SharedList, view?: CalendarViewAddress) {
+function listParts(list: SharedList, view?: CarriedCalendarView) {
   const last = list.unchecked.length - 1;
   const names = itemNames(list);
   const items = list.unchecked.length
@@ -257,7 +257,7 @@ function listParts(list: SharedList, view?: CalendarViewAddress) {
 }
 
 /** What the lists reply carries of a list's page: its tab's title and its parts. */
-export function listContent(list: SharedList, view?: CalendarViewAddress): ListsContent {
+export function listContent(list: SharedList, view?: CarriedCalendarView): ListsContent {
   return { title: list.name + " \u00b7 OpenSkyframe", parts: listParts(list, view) };
 }
 
@@ -269,7 +269,7 @@ export function listContent(list: SharedList, view?: CalendarViewAddress): Lists
  */
 export function listPage(
   list: SharedList, navigation: Navigation,
-  { draft, error, changed = false, view }: { draft: ListDraft; error?: string; changed?: boolean; view?: CalendarViewAddress },
+  { draft, error, changed = false, view }: { draft: ListDraft; error?: string; changed?: boolean; view?: CarriedCalendarView },
 ) {
   const parts = listParts(list, view);
   // The heading's text is a part of its own, so that the page keeps one main heading when the words "Unavailable
@@ -331,7 +331,7 @@ export function currentItemContent(item: ListItem) {
  * because the list changed, the list's current name is shown beside the draft for review.
  */
 export function renameListPage(
-  list: SharedList, { draft, error, stale = false, view }: { draft: ListEditDraft; error?: string; stale?: boolean; view?: CalendarViewAddress },
+  list: SharedList, { draft, error, stale = false, view }: { draft: ListEditDraft; error?: string; stale?: boolean; view?: CarriedCalendarView },
 ) {
   return adminPage("Rename list", `
     ${draftLines(error)}${reviewedPanel(stale ? currentNameContent(list) : undefined)}
@@ -351,7 +351,7 @@ export function renameListPage(
  */
 export function editItemPage(
   listId: string, item: ListItem,
-  { draft, error, stale = false, view }: { draft: ListEditDraft; error?: string; stale?: boolean; view?: CalendarViewAddress },
+  { draft, error, stale = false, view }: { draft: ListEditDraft; error?: string; stale?: boolean; view?: CarriedCalendarView },
 ) {
   return adminPage("Edit item", `
     ${draftLines(error)}${reviewedPanel(stale ? currentItemContent(item) : undefined)}
@@ -375,7 +375,7 @@ function checkedCount(count: number) {
  * revision, so that confirming removes exactly the items checked when it was drawn. Cancel returns to the list. It
  * leaves for the disconnected calendar page when the server is lost.
  */
-export function removeCheckedPage(list: SharedList, view?: CalendarViewAddress) {
+export function removeCheckedPage(list: SharedList, view?: CarriedCalendarView) {
   const count = checkedCount(list.checked.length);
   return adminPage("Remove checked items", `
     <p>Remove the ${count} from ${escapeHtml(list.name)}? They cannot be restored.</p>
@@ -412,7 +412,7 @@ export function listDeletionRefusalMessage(refusal: ListDeletionRefusal) {
  * disconnected calendar page when the server is lost, with whatever password was typed: that is no draft to keep.
  */
 export function deleteListPage(
-  list: SharedList, { error, passwordRefused, view }: { error?: string; passwordRefused?: boolean; view?: CalendarViewAddress } = {},
+  list: SharedList, { error, passwordRefused, view }: { error?: string; passwordRefused?: boolean; view?: CarriedCalendarView } = {},
 ) {
   const count = list.unchecked.length + list.checked.length;
   const name = escapeHtml(list.name);
@@ -432,14 +432,14 @@ export function deleteListPage(
 }
 
 /** The answer about a list the household does not have: it was never there, or it is gone. */
-export function missingListPage(view?: CalendarViewAddress) {
+export function missingListPage(view?: CarriedCalendarView) {
   return adminPage("List no longer available", `
     <p>That list is no longer one of the household's lists.</p>
     <p class="actions"><a href="${escapeHtml(carryingCalendarView(wallListsPath, view))}">Return to Lists</a></p>`, wallScriptPath);
 }
 
 /** The answer about an item a list does not have: it was never there, or it was removed. */
-export function missingItemPage(listId: string, view?: CalendarViewAddress) {
+export function missingItemPage(listId: string, view?: CarriedCalendarView) {
   return adminPage("Item no longer available", `
     <p>That item is no longer on the list.</p>
     <p class="actions"><a href="${escapeHtml(wallListUrl(listId, view))}">Return to the list</a></p>`, wallScriptPath);
