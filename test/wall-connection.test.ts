@@ -1719,6 +1719,77 @@ for (const { view } of livePages) {
   });
 }
 
+// The lists pages take part in the appearance too (#173, #172): a form on a list's page, a stored form with the page's
+// revision, which asks for the lists reply after each snapshot reply, and a confirmation about a list.
+const listsReplyAddress = "/wall/lists/reply?list=groceries";
+const listPageForm = {
+  kind: "form", action: "Saving", address: "/wall/lists/items",
+  subject: { about: "stored", name: "Item", page: { list: "groceries", revision: "list-1" } },
+  pageContent: { title: "Groceries · OpenSkyframe", parts: { heading: "<h1>Groceries</h1>", items: "<li>Milk</li>", checked: "" } },
+} as const;
+const listsPages = [
+  { name: "a form on a list's page", view: listPageForm, listsReply: listsReplyAddress },
+  { name: "a confirmation about a list", view: { kind: "lists confirmation" }, listsReply: undefined },
+] as const;
+
+/** Opens a lists page on a new wall display, drawn light with full effects as the server stated it. */
+function openListsPage(view: (typeof listsPages)[number]["view"]) {
+  const storage = inMemoryStorage();
+  const clock = inMemoryClock(noon);
+  const network = inMemoryNetwork(clock);
+  const page = inMemoryPage(view, undefined, lightAndFull);
+  connectWallDisplay({ storage, clock, network, page });
+  return { clock, network, page, latest: () => network.requests.at(-1)! };
+}
+
+for (const { name, view, listsReply } of listsPages) {
+  test(`${name} is drawn in the appearance a snapshot reply carries, before it shows what the reply means, and in the one a later reply carries instead, and stays open`, async () => {
+    const { clock, page, latest } = openListsPage(view);
+    await settled();
+    const seen: (Appearance | undefined)[] = [page.appearance()];
+    for (const appearance of [darkAndReduced, { theme: "light", effects: "reduced" }] as const) {
+      latest().reply(200, { ...snapshotReply(june, noon), appearance });
+      await settled();
+      // The lists reply has yet to arrive, so the page has yet to show what the snapshot reply means for it.
+      if (listsReply !== undefined) assert.equal(latest().url, listsReply);
+      seen.push(page.appearance());
+      if (listsReply !== undefined) {
+        latest().reply(200, { revision: "list-1" });
+        await settled();
+      }
+      clock.advance(15_000);
+      await settled();
+    }
+
+    assert.deepEqual(seen, [lightAndFull, darkAndReduced, { theme: "light", effects: "reduced" }]);
+    assert.equal(page.revealed(), true);
+    assert.deepEqual(page.instructions.filter((told) => told !== "show form"), ["reveal"]);
+  });
+}
+
+for (const [outcome, answerLists] of [
+  ["a server error", (request: { reply(status: number, body?: unknown): void }) => request.reply(500, "Internal Server Error")],
+  ["a dropped connection", (request: { fail(): void }) => request.fail()],
+] as const) {
+  test(`a form on a list's page whose lists request meets ${outcome} is still drawn in the appearance of the snapshot reply before it, applied before the page was told what the reply means`, async () => {
+    const { page, latest } = openListsPage(listPageForm);
+    await settled();
+    latest().reply(200, { ...snapshotReply(june, noon), appearance: darkAndReduced });
+    await settled();
+    const listsRequest = latest() as Parameters<typeof answerLists>[0] & { url: string };
+    assert.equal(listsRequest.url, listsReplyAddress);
+    assert.deepEqual(page.appearance(), darkAndReduced);
+    const toldBefore = page.instructions.length;
+
+    answerLists(listsRequest as never);
+    await settled();
+
+    assert.deepEqual(page.appearance(), darkAndReduced);
+    // What the snapshot reply means for the page was never shown: the lists reply it waits for did not come.
+    assert.ok(!page.instructions.slice(toldBefore).includes("put page"), page.instructions.join(", "));
+  });
+}
+
 test("a snapshot reply's appearance is kept with the snapshot, and the one a later reply carries replaces it", async () => {
   const display = wallDisplay();
   const { network } = display.openMonthView();
