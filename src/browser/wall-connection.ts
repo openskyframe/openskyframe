@@ -11,7 +11,10 @@ import { snapshotStore } from "./calendar-snapshot.ts";
 import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
-import { connectMonthView } from "./wall-connection-month.ts";
+import { connectCalendarView } from "./wall-connection-calendar.ts";
+import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
+import type { Appearance } from "./appearance.ts";
+import type { CalendarViewAddress } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -59,14 +62,19 @@ export type WallNetwork = {
   onConnectivity(listener: (online: boolean) => void): void;
 };
 
-/** The live month view as the server rendered it. */
-export type MonthView = {
-  kind: "month";
-  /** YYYY-MM. */
-  month: string;
+/** A live calendar view as the server rendered it, of whichever kind. */
+export type CalendarView = {
+  kind: "calendar";
+  /** The view's kind and anchor date. */
+  shows: CalendarViewAddress;
   title: string;
-  /** The month's calendar without its event links: a snapshot is read-only. */
+  /** The view's calendar without its event links: a snapshot is read-only. */
   calendarHtml: string;
+  /**
+   * The regions around the calendar as the disconnected calendar page shows them (kept-regions.ts): kept widgets
+   * without links or forms, every other widget's title and "Unavailable while disconnected". Empty with no region.
+   */
+  perimeterHtml: string;
   /** The server's clock when it rendered the page. */
   refreshedAt: number;
   /** What the server calls this state of the calendar. A snapshot reply that names another means the view is stale. */
@@ -80,6 +88,8 @@ export type EventDetailsView = {
   kind: "event details";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the page leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   event: string;
   /** The revision of the event the page shows. */
   revision: string;
@@ -102,6 +112,8 @@ export type FormView = {
   action: string;
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the form leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
   event: string | undefined;
   /** On a form about a series: the date that identifies the occurrence the form was reached from (YYYY-MM-DD). */
@@ -162,11 +174,33 @@ export type FormState = {
   error: string;
 };
 
+/**
+ * The layout editor at the wall display, as the server rendered it, and what only it can do. Its draft travels in its
+ * form, which the browser sends: this module never reads a field of it, the wall PIN least of all.
+ */
+export type LayoutEditorView = {
+  kind: "layout editor";
+  /** YYYY-MM: the household's current month, which the editor asks the server about and leaves for. */
+  month: string;
+  /** Whether the draft the editor holds differs from the stored layout, which is when a draft is open on it. */
+  draftChanged: boolean;
+  /** Shows the editor in this state. The draft's fields are never touched. */
+  show(state: LayoutEditorState): void;
+};
+
+/** What the layout editor shows about the connection, all of it decided by this module. */
+export type LayoutEditorState = {
+  /** The status line. Empty shows none. */
+  message: string;
+  /** Whether Save can be pressed. */
+  canSave: boolean;
+};
+
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
-  /** The month in the page's address, as written there. Null when the address names none. */
-  month: string | null;
+  /** The calendar view the page's address names. Undefined when it names none that a wall display can show. */
+  shows: CalendarViewAddress | undefined;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -177,8 +211,13 @@ export type DisconnectedScreen = {
   /** The browser tab's title. Undefined leaves it as it is. */
   tabTitle: string | undefined;
   message: string;
-  /** The snapshot's calendar and the server's clock at its last refresh. Undefined shows no calendar and no refresh time. */
-  calendar: { refreshedAt: number; html: string } | undefined;
+  /**
+   * The snapshot's calendar and the regions around it, which are empty for a snapshot kept without them, and the
+   * server's clock at its last refresh with the wall display's clock at that refresh: the clock and the calendar
+   * widgets' entries follow the server's clock by the difference last learned between the two. Undefined shows no
+   * calendar, no region and no refresh time.
+   */
+  calendar: { refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string } | undefined;
   /** Whether "Try again" can be pressed. */
   canRetry: boolean;
 };
@@ -190,12 +229,16 @@ export type DisconnectedScreen = {
 export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
-export type WallView = MonthView | EventDetailsView | FormView | DisconnectedView | WithoutAccessView;
+export type WallView = CalendarView | EventDetailsView | FormView | LayoutEditorView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
   /** What the page is, read once. Undefined on a page the module has no part in. */
   view: WallView | undefined;
+  /** The wall display's appearance as the page states it now. Undefined on a page that states none. */
+  appearance(): Appearance | undefined;
+  /** Draws the page in this appearance from now on. Undefined: in none, as the browser prefers. */
+  applyAppearance(appearance: Appearance | undefined): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
@@ -234,9 +277,10 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
     now: () => clock.now(),
   });
 
-  if (view.kind === "month") connectMonthView(adapters, snapshots, view);
+  if (view.kind === "calendar") connectCalendarView(adapters, snapshots, view);
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
+  else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

@@ -1,72 +1,39 @@
-import { createHash } from "node:crypto";
+// The month view: the calendar view whose view period is one calendar month, drawn as a grid of its weeks.
 import { escapeHtml } from "./admin-view.ts";
-import {
-  newWallEventPath, wallCalendarPath, wallCalendarUrl, wallEventDetailsPath, wallEventUrl,
-} from "./browser/wall-addresses.ts";
-import { wallHooks } from "./browser/wall-markup.ts";
-import { isCalendarMonth } from "./calendar-date.ts";
-import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
-import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
-import { wallScript } from "./wall-view.ts";
-
-// What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
-const receipts = {
-  saved: "Event saved.",
-  deleted: "Event deleted.",
-  "occurrence saved": "Occurrence saved.",
-  "occurrence cancelled": "Occurrence cancelled.",
-  "series saved": "Series saved.",
-  "series deleted": "Series deleted.",
-};
-export type EventReceiptKind = keyof typeof receipts;
+import { dateOf, dayOf } from "./browser/calendar-date.ts";
+import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
+import { monthCell, wallHooks } from "./browser/wall-markup.ts";
+import { dateWithWeekday } from "./calendar-date.ts";
+import { calendarRevisionOf } from "./calendar-revision.ts";
+import type { CalendarViewKind } from "./calendar-view.ts";
+import { dayViewLink } from "./day-view.ts";
+import { eventCard } from "./event-card.ts";
+import { householdPeriod, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
+import type { WallCalendar } from "./native-calendar.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
 
-function monthLink(date: Date, label: string) {
-  const month = date.toISOString().slice(0, 7);
-  return isCalendarMonth(month) ? `<a href="${wallCalendarUrl(month)}">${label}</a>` : "";
+/**
+ * The "+N more" entry of a date's cell, for `count` occurrences the cell does not draw. With `linksBackTo` it links to
+ * the date's day view, named by its count and its date without the year, "2 more events, Wednesday, June 16", so that
+ * the name differs from the date's own link's. It says nothing about the occurrences it counts.
+ */
+function moreOnDate(date: string, count: number, linksBackTo?: CalendarViewAddress) {
+  // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes.
+  const words = `<span>+${count} more</span>`;
+  return linksBackTo
+    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateWithWeekday(date)}">${words}</a></li>`
+    : `<li ${wallHooks.moreOnDate}>${words}</li>`;
 }
 
-const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
-
-// A card is rendered once for each day its occurrence is shown on, so a linked card takes the day to keep its ids unique.
-function eventCard(
-  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
-) {
-  const clockTimes = clock ? `
-    <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
-    <span aria-hidden="true">–</span>
-    <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : "All day";
-  if (event.visibility === "busy-only") {
-    // A busy-only calendar shows time and availability: not that the time is part of a series.
-    return `<li><strong>Busy</strong><div class="event-timing">${clockTimes}</div></li>`;
-  }
-  // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
-  const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
-  // A changed occurrence is a complete replacement: the card shows its own title, location and notes, not its series'.
-  const shown = replacement && "title" in replacement ? replacement : event;
-  const title = escapeHtml(shown.title);
-  const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  if (!link) {
-    return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
-    <div class="event-timing">${timing}</div></li>`;
-  }
-  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month, occurrenceDate));
-  if (!details) {
-    return `<li><strong><a href="${href}">${title}</a></strong>
-    <div class="event-timing">${timing}</div></li>`;
-  }
-  // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
-  // The disclosure is named after its event by reference, so the title is written once.
-  // Two occurrences of one series can be shown on the same day, so an occurrence's ids take its own date too.
-  const card = occurrenceDate === undefined ? `${event.id}-${link.date}` : `${event.id}-${occurrenceDate}-${link.date}`;
-  const titleId = escapeHtml(`event-title-${card}`);
-  const disclosureId = escapeHtml(`event-disclosure-${card}`);
-  return `<li><strong><a id="${titleId}" href="${href}">${title}</a></strong>
-    <div class="event-timing">${timing}</div>
-    <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;
+/**
+ * The first date of the week that contains a date: its Sunday. The one place a calendar view says which day a week
+ * starts on, so that the rows of the month view and the week view start on the same day. The date returned can lie
+ * before the year 1000.
+ */
+export function firstDateOfWeek(date: string) {
+  return dateOf(dayOf(date) - new Date(date).getUTCDay());
 }
 
 /** The period a wall display's month view shows: every date of one calendar month in the household timezone. */
@@ -79,16 +46,19 @@ export function monthPeriod(month: string, householdTimezone: string) {
 /**
  * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
  * household date the request read when it chose the month, so that the month, the date marked as today and the
- * revision all come from one reading of the clock.
+ * revision all come from one reading of the clock. With `linksBackTo` each date's number and "+N more" link to its
+ * day view, and the full-detail occurrences to their details. A date's cell lists its occurrences as the agenda
+ * lists a date and draws at most `monthCell.mostEntries` entries: a date with more occurrences than that draws as
+ * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest.
  */
-export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
+export function wallMonth(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const timezone = period.householdTimezone;
   const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
   const firstDay = new Date(`${shownMonth}-01T00:00:00Z`);
   const year = firstDay.getUTCFullYear();
   const month = firstDay.getUTCMonth();
-  const offset = firstDay.getUTCDay();
+  const offset = dayOf(`${shownMonth}-01`) - dayOf(firstDateOfWeek(`${shownMonth}-01`));
   const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const occurrences = occurrencesIn(calendar.events, period);
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
@@ -97,9 +67,12 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       if (date.getUTCMonth() !== month) return '<td class="outside"></td>';
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
-      const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
-        .map((occurrence) => eventCard(occurrence, linkEvents ? { month: shownMonth, date: isoDate } : undefined));
-      return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
+      const listed = inDayOrder(occurrences.filter(({ dates }) => dates.includes(isoDate)));
+      const drawn = listed.length > monthCell.mostEntries ? listed.slice(0, monthCell.mostEntries - 1) : listed;
+      const cards = drawn.map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo }));
+      if (drawn.length < listed.length) cards.push(moreOnDate(isoDate, listed.length - drawn.length, linksBackTo));
+      const dayNumber = `<time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>`;
+      return `<td>${linksBackTo ? dayViewLink(isoDate, dayNumber) : dayNumber}
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
     });
     return `<tr>${days.join("")}</tr>`;
@@ -111,58 +84,26 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
         <tbody>${weeks.join("")}</tbody>
       </table>
       ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
-  const calendarRevision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = calendarRevisionOf({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
-  })).digest("hex");
-  return { title, shownMonth, year, month, calendarHtml, calendarRevision };
-}
-
-function calendarDocument(title: string, content: string, script: string, { guardLiveView = false, styles }: { guardLiveView?: boolean; styles?: string } = {}) {
-  return pageDocument({
-    title, layout: "wall-calendar", styles,
-    head: guardLiveView ? revealedWithoutScripts("page") : "",
-    body: `
-  <main${guardLiveView ? " hidden" : ""}>${content}</main>
-  ${script}
-`,
   });
+  return { heading: title, calendarHtml, calendarRevision };
 }
 
-export function monthPage(
-  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
-) {
-  const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
-  return calendarDocument(title, `
-    <header>
-      <div>
-        <h1>${title}</h1>
-        <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
-        ${receipt ? `<p class="receipt" role="status">${receipts[receipt]}</p>` : ""}
-      </div>
-      <nav aria-label="Calendar navigation">
-        <span class="month-steps">
-        ${monthLink(new Date(Date.UTC(year, month - 1, 1)), "Previous month")}
-        <a href="${wallCalendarPath}">Today</a>
-        ${monthLink(new Date(Date.UTC(year, month + 1, 1)), "Next month")}
-        </span>
-        ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${shownMonth}">Add event</a>` : ""}
-      </nav>
-    </header>
-    <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
-    `<script>${wallScript}</script>`, { guardLiveView: true });
+/** The month that is `months` months from the anchor date's, as a month view anchored on its first date. */
+function monthsFrom({ date }: CalendarViewAddress, months: number): CalendarViewAddress {
+  const first = new Date(`${date.slice(0, 7)}-01T00:00:00Z`);
+  first.setUTCMonth(first.getUTCMonth() + months);
+  return { kind: "month", date: first.toISOString().slice(0, 10) };
 }
 
-/** The disconnected calendar page: it carries its script and the stylesheet whole, since it is shown when the server cannot be asked for either. */
-export function disconnectedMonthPage(script: string, styles: string) {
-  return calendarDocument("Connection lost", `
-    <header>
-      <div>
-        <h1>Connection lost</h1>
-        <p class="connection" ${wallHooks.connectionMessage} role="status">The local server is unreachable.</p>
-        <p class="connection" ${wallHooks.refresh} hidden>Last refreshed <time></time></p>
-      </div>
-      <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
-    </header>
-    <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>`,
-    `<script>${script}</script>`, { styles });
-}
+export const monthView: CalendarViewKind = {
+  period: ({ date }, householdTimezone) => monthPeriod(date.slice(0, 7), householdTimezone),
+  calendar: wallMonth,
+  previous: (view) => ({ view: monthsFrom(view, -1), name: "Previous month" }),
+  next: (view) => ({ view: monthsFrom(view, 1), name: "Next month" }),
+  showing: (date) => ({ kind: "month", date: date.slice(0, 7) + "-01" }),
+  // Today when the month contains it, and otherwise the first of the month.
+  addFormDate: ({ date }, today) => today.slice(0, 7) === date.slice(0, 7) ? today : date,
+};
+

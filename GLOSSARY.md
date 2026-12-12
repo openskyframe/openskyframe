@@ -23,6 +23,18 @@ The one-time code that lets the first **Administrator** claim the **Household**.
 **Display pairing**
 An **Administrator**'s grant of revocable access to a specific **Wall display**.
 
+**Theme**
+The light or the dark rendering of OpenSkyframe's pages: Light or Dark.
+_Avoid_: Skin, mode (for a theme), colour scheme (for a theme; it is the browser's own preference)
+
+**Effects: Full/Reduced**
+Whether a page's surfaces may be translucent, blurred and moving (Full), or every surface is opaque and nothing is blurred or animated (Reduced, the reduced-effects mode).
+_Avoid_: Low-power mode, performance mode, accessibility mode
+
+**Appearance**
+A **Wall display**'s **Theme** together with its **Effects: Full/Reduced**, set by the **Administrator** for that display alone.
+_Avoid_: Display settings, look (for an appearance), style (for an appearance)
+
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
 
@@ -75,8 +87,64 @@ The level of detail a calendar exposes to an authorized **Wall display**. Public
 **Wall editing permission**
 An **Administrator**'s explicit opt-in to editing a calendar from the **Wall display**. Editing also requires public **Calendar visibility** and a writable calendar.
 
+**Calendar view**
+One of the four ways a **Wall display** shows the calendar: the month view, the week view, the day view or the agenda view.
+_Avoid_: Mode (for a calendar view), tab (for a calendar view), screen (for a calendar view)
+
+**View period**
+The run of whole dates in the **Household timezone** that a **Calendar view** shows at once.
+_Avoid_: Range (for a view period), window (for a view period), page (for a view period)
+
+**Agenda view**
+The **Calendar view** that lists **Occurrences** in order under date headings.
+_Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
+
+**All-day region**
+The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+_Avoid_: Region on its own, which belongs to the **Layout**; all-day row, all-day strip
+
+**Timed region**
+The part of the week view and the day view in which each **Timed event** occurrence shorter than 24 hours is a block placed against the hours of the day in the **Household timezone**. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+_Avoid_: Region on its own, which belongs to the **Layout**; hour grid, time grid
+
+**Return view**
+The **Calendar view** and date a person opened an event page from, to which that page leads back.
+_Avoid_: Back link (for a return view), referrer (for a return view), origin (for a return view)
+
 **Disconnected calendar snapshot**
 The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
+
+**Layout**
+The **Household**'s arrangement of the **Wall display**: its regions, their widgets, the **Navigation bar**'s position and calendar-only mode. Every paired **Wall display** shows the one layout, and a **Household** that has stored none is shown the default.
+_Avoid_: Dashboard, theme (the design system's), view, which is what the calendar shows
+
+**Calendar-only mode**
+The state of the **Layout** in which every **Region** is hidden on every **Wall display** and the arrangement is kept, so that turning it off shows the regions again as they were. Anyone at a paired **Wall display** turns it on or off from the **Navigation bar**, which stays; an **Administrator** can too, from household administration.
+_Avoid_: Full screen, focus mode, presentation mode
+
+**Navigation bar**
+The one bar, at the top or the bottom of a main screen of the **Wall display**, that leads to the calendar and the other turned-on parts of OpenSkyframe. It holds no way into administration.
+_Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
+
+**Region**
+One of the four areas of the **Layout** around the calendar (top, right, bottom, left) that can hold widgets. A region is on or off, has one of three sizes, and is one track of equal units that its widgets are packed into in order. The **All-day region** and the **Timed region** of a **Calendar view** are not regions.
+_Avoid_: Rail (but for the name of the "Right rail" layout preset), strip (but for the name of the "Top strip" layout preset), sidebar, panel (which is what a widget or the review of a change is drawn on), zone
+
+**Widget**
+A built-in panel in a **Region** that shows one kind of **Household** information, drawn by a widget type registered against the widget contract.
+_Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin
+
+**Widget placement**
+One widget in one **Region** of the **Layout**, with its type, its size and its type's options. A placement whose type is not registered is kept and shown as nothing.
+_Avoid_: Instance, slot
+
+**Layout preset**
+One of three ready-made arrangements of regions and widgets ("Right rail", "Top strip", "Left agenda") that the layout editor can apply to the draft as a starting point. It leaves the **Navigation bar** where it is, and the **Layout** does not remember which preset it came from.
+_Avoid_: Template (the stylesheet's grid templates), theme (the design system's), profile (a household member's)
+
+**Wall PIN**
+The optional number of 4 to 8 digits an **Administrator** sets in household administration that lets a person at a paired **Wall display** save a change to the **Layout** there. It authorizes that one save and opens nothing else; while none is set, the **Layout** is changed only in household administration.
+_Avoid_: Passcode, password (which is the **Administrator**'s), lock (nothing is locked: one save is authorized)
 
 **Pending calendar edit**
 A change to a **Google calendar** accepted by OpenSkyframe and awaiting synchronization with Google.

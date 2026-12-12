@@ -14,7 +14,7 @@ const storedLesson = {
   notes: "Bring the blue book", location: "", timezone: "America/Chicago",
   recurrence_frequency: "weekly", recurrence_weekdays: "monday,thursday", recurrence_end_date: "2027-06-30", recurrence_count: null,
 };
-const wrongPasswordMessage = /<p class="error" role="alert" data-mutation-error>The administrator password is incorrect\. Nothing was changed\.<\/p>/;
+const wrongPasswordMessage = /<p class="error" role="alert" id="page-error" data-mutation-error>The administrator password is incorrect\. Nothing was changed\.<\/p>/;
 
 function lessonRow(directory: string) {
   return storedEvents(directory).find(({ id }) => id === lesson);
@@ -339,7 +339,7 @@ test("a series edit that would make the series overlap itself is refused with th
     const refused = await post(path, withFields(draft, { password: typed }), wall);
     assert.equal(refused.status, 400);
     const page = await refused.text();
-    assert.match(page, /<p class="error" role="alert" data-mutation-error>An occurrence of this series would still be going when the next one starts\. Shorten the event or repeat it less often\.<\/p>/);
+    assert.match(page, /<p class="error" role="alert" id="page-error" data-mutation-error>An occurrence of this series would still be going when the next one starts\. Shorten the event or repeat it less often\.<\/p>/);
     assert.doesNotMatch(page, /password is incorrect|Too many wrong passwords/);
     assert.deepEqual(draftOf(postedBy(page).fields), draftOf(draft));
     assertPasswordFieldIsEmpty(page);
@@ -586,7 +586,7 @@ test("Cancel on the series review returns to the series form with the draft kept
   const page = await returned.text();
   assert.match(page, /<h1>Edit entire series<\/h1>/);
   // No refusal is shown: nothing was refused.
-  assert.match(page, /<p class="error" role="alert" data-mutation-error hidden><\/p>/);
+  assert.match(page, /<p class="error" role="alert" id="page-error" data-mutation-error hidden><\/p>/);
   const shown = postedBy(page);
   assert.equal(shown.path, path);
   // Every drafted value, as the series form posts it: the end date it was opened with is still in its field.
@@ -701,7 +701,7 @@ test("a series edit that needs a review and is first posted with a wrong passwor
     const page = await answered.text();
     assert.match(page, /<h1>Review occurrences this edit removes<\/h1>/);
     assert.doesNotMatch(page, /password is incorrect|Too many wrong passwords/);
-    assert.match(page, /<p class="error" role="alert" data-mutation-error hidden><\/p>/);
+    assert.match(page, /<p class="error" role="alert" id="page-error" data-mutation-error hidden><\/p>/);
     if (typed) assert.ok(!page.includes(typed), `typed ${JSON.stringify(typed)}`);
     assertPasswordFieldIsEmpty(page);
     review = postedBy(page);
@@ -949,7 +949,7 @@ test("a series form opened before another wall display changed one occurrence is
   assert.equal(refused.status, 409);
   const page = await refused.text();
   assert.match(page, /<h1>Edit entire series<\/h1>/);
-  assert.match(page, /<p class="error" role="alert" data-mutation-error>Another wall display changed this series\. Review the current series before saving your changes\.<\/p>/);
+  assert.match(page, /<p class="error" role="alert" id="page-error" data-mutation-error>Another wall display changed this series\. Review the current series before saving your changes\.<\/p>/);
   // The draft as typed, with an empty password field.
   const shown = postedBy(page);
   assert.deepEqual(draftOf(shown.fields).filter(([name]) => name !== "revision"), draftOf(draft).filter(([name]) => name !== "revision"));
@@ -964,7 +964,7 @@ test("a series form opened before another wall display changed one occurrence is
   const staleDeletion = await post(deletion.path, withFields(deletion.fields, { password }), wall);
   assert.equal(staleDeletion.status, 409);
   const reviewed = await staleDeletion.text();
-  assert.match(reviewed, /<p class="error" role="alert" data-mutation-error>Another wall display changed this series\. Review the current series before confirming deletion\.<\/p>/);
+  assert.match(reviewed, /<p class="error" role="alert" id="page-error" data-mutation-error>Another wall display changed this series\. Review the current series before confirming deletion\.<\/p>/);
   assert.deepEqual(fieldValues(postedBy(reviewed).fields, "revision"), fieldValues(shown.fields, "revision"));
   assert.deepEqual({ events: storedEvents(directory), exceptions: storedExceptions(directory) }, stored);
 
@@ -995,7 +995,7 @@ test("a series form, the review of its edit and a series deletion confirmation, 
   await household.cancelOccurrence("2027-06-14", otherWall);
   assert.equal((await send(addresses(lesson, "2027-06-14").details, wall)).status, 404);
   const stored = { events: storedEvents(directory), exceptions: storedExceptions(directory) };
-  const staleMessage = /<p class="error" role="alert" data-mutation-error>Another wall display changed this series\. Review the current series before saving your changes\.<\/p>/;
+  const staleMessage = /<p class="error" role="alert" id="page-error" data-mutation-error>Another wall display changed this series\. Review the current series before saving your changes\.<\/p>/;
   const currentSeries = /<div data-reviewed-event>\s*<h2>Current series<\/h2>\s*<p><strong>Piano lesson<\/strong><\/p>\s*<p>Native calendar<\/p>\s*<p>First occurrence: Jun 10, 2027, 4:00\s[–-]\s5:00\sPM \(America\/Chicago\)<\/p>\s*<p>Every week on Monday and Thursday, until June 30, 2027<\/p>/;
 
   let shown: ReturnType<typeof postedBy> | undefined;
@@ -1021,7 +1021,7 @@ test("a series form, the review of its edit and a series deletion confirmation, 
   assert.equal(staleDeletion.status, 409);
   const confirmation = await staleDeletion.text();
   assert.match(confirmation, /<h1>Delete entire series<\/h1>/);
-  assert.match(confirmation, /<p class="error" role="alert" data-mutation-error>Another wall display changed this series\. Review the current series before confirming deletion\.<\/p>/);
+  assert.match(confirmation, /<p class="error" role="alert" id="page-error" data-mutation-error>Another wall display changed this series\. Review the current series before confirming deletion\.<\/p>/);
   assert.match(confirmation, /<h2>Piano lesson<\/h2>/);
   assert.equal(postedBy(confirmation).path, deletion.path);
   assert.deepEqual(fieldValues(postedBy(confirmation).fields, "revision"), fieldValues(shown.fields, "revision"));
@@ -1171,7 +1171,7 @@ test("a \"Make this repeat\" form opened before another wall display made the ev
   assert.equal(refused.status, 409);
   const page = await refused.text();
   assert.match(page, /<h1>Edit entire series<\/h1>/);
-  assert.match(page, /<p class="error" role="alert" data-mutation-error>Another wall display changed this series\. Review the current series before saving your changes\.<\/p>/);
+  assert.match(page, /<p class="error" role="alert" id="page-error" data-mutation-error>Another wall display changed this series\. Review the current series before saving your changes\.<\/p>/);
   assert.match(page, /<div data-reviewed-event>\s*<h2>Current series<\/h2>\s*<p><strong>Family picnic<\/strong><\/p>\s*<p>Native calendar<\/p>\s*<p>First occurrence: May 14, 2027 · All day<\/p>\s*<p>Every year on May 14<\/p>/);
   const shown = postedBy(page);
   const withoutAddress = (fields: Fields) => draftOf(fields).filter(([name]) => name !== "revision" && name !== "occurrence");
@@ -1235,7 +1235,7 @@ test("a snapshot request from an open series page is answered changed, not missi
 test("a snapshot request from an open occurrence page is answered changed after a series edit, and missing when the edit removed that occurrence's exception as unmatched or the series was deleted, with the keys and version the reply had", async (t) => {
   const household = await lessonWithExceptions(t);
   const { send, post, wall, addresses, open } = household;
-  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "eventState"];
+  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "eventState", "perimeterHtml"];
   const revisionNow = async () => (await household.openSeriesForm("2027-06-24")).fields.find(([name]) => name === "revision")?.[1] ?? "";
   const ask = async (date: string, revision: string) =>
     JSON.parse(await (await send(`/wall/snapshot?event=${lesson}&month=2027-06&occurrence=${date}&revision=${revision}`, wall)).text());
@@ -1418,11 +1418,11 @@ test("a start that the clocks skip is refused on the occurrence form in words th
 
   assert.equal(onOccurrenceForm.status, 400);
   const occurrencePage = await onOccurrenceForm.text();
-  assert.match(occurrencePage, /<p class="error" role="alert" data-mutation-error>Choose a valid start and end in the series' event timezone, America\/Chicago\.<\/p>/);
+  assert.match(occurrencePage, /<p class="error" role="alert" id="page-error" data-mutation-error>Choose a valid start and end in the series' event timezone, America\/Chicago\.<\/p>/);
   assert.doesNotMatch(occurrencePage, /selected timezone|name="timezone"/);
   assert.equal(onSeriesForm.status, 400);
   const seriesPage = await onSeriesForm.text();
-  assert.match(seriesPage, /<p class="error" role="alert" data-mutation-error>Choose a valid start and end in the selected timezone\.<\/p>/);
+  assert.match(seriesPage, /<p class="error" role="alert" id="page-error" data-mutation-error>Choose a valid start and end in the selected timezone\.<\/p>/);
   assert.match(seriesPage, /<select name="timezone"/);
   assert.deepEqual(storedExceptions(directory), []);
   assert.deepEqual({ ...lessonRow(directory) }, storedLesson);

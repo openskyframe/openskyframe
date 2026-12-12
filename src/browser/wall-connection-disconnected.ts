@@ -2,11 +2,11 @@
 // long as the snapshot may be shown, looks for the server, and clears the snapshot before the wall display goes
 // back to a live page.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
-import { calendarMonthPattern } from "./calendar-month.ts";
+import { defaultAppearance } from "./appearance.ts";
 import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
-import { wallCalendarPath, wallCalendarUrl, wallPairingPath, wallPairingStatusPath } from "./wall-addresses.ts";
+import { calendarViewNamed, calendarViewUrl, wallCalendarPath, wallPairingPath, wallPairingStatusPath } from "./wall-addresses.ts";
 import { retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
-import type { SnapshotStore } from "./calendar-snapshot.ts";
+import type { CalendarSnapshot, SnapshotStore } from "./calendar-snapshot.ts";
 import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
 
 const longestWaitBetweenExpiryChecks = 60_000;
@@ -38,6 +38,11 @@ export function connectDisconnectedView(
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
 
+  /** Draws the page as the live pages are drawn: a snapshot kept before it carried an appearance is light with full effects. */
+  function drawAs(snapshot: CalendarSnapshot) {
+    page.applyAppearance(snapshot.appearance ?? defaultAppearance);
+  }
+
   /** Whether a press of "Try again" starts an attempt. Every screen shows the link as this says. */
   const canRetry = () => !reconnecting && !putAway && !retryPressed;
 
@@ -56,6 +61,8 @@ export function connectDisconnectedView(
       message: "The local server is unreachable.",
       calendar: undefined,
     });
+    // With no snapshot the page follows the browser's preference.
+    page.applyAppearance(undefined);
   }
 
   /** Asks the server whether this wall display is still paired. Any answer to that means the server is back. */
@@ -70,7 +77,8 @@ export function connectDisconnectedView(
       // The page was put away while the request was in flight: its reply draws nothing, clears nothing and goes nowhere.
       if (putAway) return;
 
-      const month = snapshots.lastKept()?.month ?? view.month;
+      // The view the kept snapshot shows: a snapshot kept before it named one is the page's own.
+      const shown = calendarViewNamed(snapshots.lastKept() ?? {}) ?? view.shows;
       reconnecting = true;
       stopWaitingForExpiry();
       // Nothing of the calendar stays on screen or in storage while the display finds out what it may show now.
@@ -85,7 +93,7 @@ export function connectDisconnectedView(
       await snapshots.clearDisconnected(true);
       if (putAway) return;
       if (reply.status !== 200) page.goTo(wallPairingPath);
-      else if (month && calendarMonthPattern.test(month)) page.goTo(wallCalendarUrl(month));
+      else if (shown) page.goTo(calendarViewUrl(shown));
       else page.goTo(wallCalendarPath);
     } catch {
       // The last authorized snapshot stays on screen while the server is unreachable.
@@ -125,11 +133,18 @@ export function connectDisconnectedView(
       return;
     }
     if (shownRefresh !== snapshot.refreshedAt) {
+      drawAs(snapshot);
       show({
         title: snapshot.title,
         tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
         message: "Disconnected \u00b7 Read-only",
-        calendar: { refreshedAt: snapshot.refreshedAt, html: snapshot.calendarHtml },
+        calendar: {
+          refreshedAt: snapshot.refreshedAt,
+          // The wall display's clock at the start of the request the snapshot answered.
+          displayTimeAtRefresh: snapshot.requestedAt,
+          html: snapshot.calendarHtml,
+          perimeterHtml: snapshot.perimeterHtml ?? "",
+        },
       });
       shownRefresh = snapshot.refreshedAt;
     }
@@ -139,6 +154,9 @@ export function connectDisconnectedView(
   }
 
   snapshots.markDisconnected();
+  // Before the first look at the snapshot, which waits for its lock: a dark wall display does not turn bright meanwhile.
+  const keptAtOpening = snapshots.read();
+  if (keptAtOpening) drawAs(keptAtOpening);
   page.listen((happened) => {
     if (happened === "retry") {
       // A press while "Try again" cannot be pressed does nothing.
