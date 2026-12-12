@@ -57,11 +57,13 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   const labels = hourLabels(date, timezone).slice(hours.first, hours.last).map((label, index) =>
     `<li ${wallHooks.startStep}="${(hours.first + index) * stepsInAnHour}">${label ?? ""}</li>`);
   const current = date === today ? ' aria-current="date"' : "";
+  // The timed region scrolls on its own, so it is a keyboard stop with a name even when no block in it is a link
+  // (WCAG 2.1.1; the audit's scrollable-region-focusable).
   const calendarHtml = `
       <div class="day-view">
         <h2><time datetime="${date}"${current}>${shownDate}</time></h2>
         <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}</div>
-        <div class="timed-region" ${wallHooks.firstHour}="${hours.first}">
+        <div class="timed-region" ${wallHooks.firstHour}="${hours.first}" role="group" aria-label="Timed region, ${shownDate}" tabindex="0">
           ${timedRegionEntries.length ? `<ol class="blocks" aria-label="Timed events, ${shownDate}">${timedRegionEntries.join("")}</ol>` : ""}
           <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
         </div>

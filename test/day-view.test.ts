@@ -121,12 +121,19 @@ test("the hours shown run from 7:00 to 21:00 for a day with one occurrence at 9:
   });
 
   const usual = await dayPage(household, "2027-03-10");
-  assert.match(usual, /<div class="timed-region" data-first-hour="7">/);
+  assert.match(usual, /<div class="timed-region" data-first-hour="7"[ >]/);
   assert.deepEqual(hourLabelsOf(usual), hours(7, 21));
 
   const widened = await dayPage(household, "2027-03-11");
-  assert.match(widened, /<div class="timed-region" data-first-hour="5">/);
+  assert.match(widened, /<div class="timed-region" data-first-hour="5"[ >]/);
   assert.deepEqual(hourLabelsOf(widened), hours(5, 24));
+});
+
+// Found by the accessibility audit when spec #80 flowed down: the timed region scrolls on its own.
+test("the timed region is a named keyboard stop, so that it can be scrolled from the keyboard on a date without a timed event", async (t) => {
+  const household = await seriesHousehold(t);
+  const page = await dayPage(household, "2027-03-10");
+  assert.match(page, /<div class="timed-region" data-first-hour="7" role="group" aria-label="Timed region, Wednesday, March 10" tabindex="0">/);
 });
 
 test("an occurrence continuing from the day before, or into the next, says so in words and writes its full start and end", async (t) => {
@@ -139,7 +146,7 @@ test("an occurrence continuing from the day before, or into the next, says so in
   const [second] = blocksOf(await dayPage(household, "2027-03-06"));
   assert.equal(second.text, "Night shift Mar 5, 10:00 PM – Mar 6, 1:00 AM Continues from the day before");
   assert.deepEqual([second.hooks[wallHooks.startStep], second.hooks[wallHooks.endStep]], ["0", "4"]);
-  assert.match(await dayPage(household, "2027-03-06"), /<div class="timed-region" data-first-hour="0">/);
+  assert.match(await dayPage(household, "2027-03-06"), /<div class="timed-region" data-first-hour="0"[ >]/);
 });
 
 test("overlapping occurrences are side by side, a block shows its title, time, repeat marker and location, and links to its details from this day", async (t) => {
