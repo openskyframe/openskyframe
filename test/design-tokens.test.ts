@@ -230,14 +230,14 @@ test("every type token is declared in rem and drawn at its rem value times the 1
 
 test("a length given in px at the default text size is declared in rem of the 18 px root, not of a type token's rem value", () => {
   // These are the declarations as they were before the type tokens moved to rem: the day and week views' sizes, a
-  // region, the region unit and the toolbar's fallback height are each their px over 18.
+  // region, the region unit and the toolbar's heading line are each their px over 18.
   const declarations = tokenDeclarations();
   for (const line of [
     "--hour-height: 3.5556rem;", "--hour-axis: 4.8889rem;",
     "--week-date-heading: 4.8889rem;", "--week-lane: 3.1111rem;", "--week-date-column: 7.5556rem;",
     "--side-region-narrow: 13.3333rem;", "--side-region-medium: 15.5556rem;", "--side-region-wide: 17.7778rem;",
     "--end-region-short: 5.5556rem;", "--end-region-medium: 6.6667rem;", "--end-region-tall: 8rem;",
-    "--region-unit: 5.3333rem;", "--toolbar-height: 8.8889rem;",
+    "--region-unit: 5.3333rem;", "--toolbar: calc(3.025rem + 90px);", "--toolbar-height: var(--toolbar);",
   ]) assert.ok(declarations.includes(`\n  ${line}\n`), `Expected ${line}`);
   assert.equal(rootRem(rootFontSize), "1rem");
 });

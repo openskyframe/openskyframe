@@ -333,6 +333,11 @@ export const sizes = {
   // checked on the reference hardware. The regions' sizes and the unit are given here at the default text size and
   // declared in rem, so that a widget keeps its proportions when the text is larger: a larger text size fits fewer
   // widgets in a side region of a short screen.
+  // A calendar view's toolbar: two rows, the view's heading on one line over its controls, one control tall, inside
+  // the toolbar's padding and its 1 px edge, with a gap between the rows. The heading's line is 1.1 of the display
+  // size and grows with the text; nothing else, not the heading's length, its font or the controls it holds, changes
+  // the toolbar's height (toolbarHeight).
+  toolbar: { padding: 12, rowGap: 8, edge: 1, headingLine: 1.1 },
   frame: {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
     calendar: { width: 1120, height: 620 },
@@ -358,8 +363,13 @@ export function rootRem(px: number) {
   return `${Math.round(px / rootFontSize * 10000) / 10000}rem`;
 }
 
-// The fallback of toolbarHeightProperty, in px at the default text size.
-const toolbarHeightBeforeMeasured = 160;
+// The toolbar's height in px apart from its heading's line, which is in rem: its edges, padding, row gap and controls.
+const toolbarFixedPart = 2 * sizes.toolbar.edge + 2 * sizes.toolbar.padding + sizes.toolbar.rowGap + sizes.control;
+
+/** A calendar view's toolbar's height in CSS px, with text `textScale` times its default size. */
+export function toolbarHeight(textScale = 1) {
+  return toolbarFixedPart + sizes.type.display * rootFontSize * sizes.toolbar.headingLine * textScale;
+}
 
 function customProperty(name: string) {
   return "--" + name.replaceAll(".", "-");
@@ -412,9 +422,10 @@ export function tokenDeclarations() {
     ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${rootRem(value)};`),
     ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${rootRem(value)};`),
     `--region-unit: ${rootRem(sizes.frame.unit)};`,
-    // A calendar view's toolbar, about as tall as it is drawn at the default text size and scaled with the text: what
-    // a scrolling centre keeps clear of it until the wall page's script gives the centre its measured height.
-    `${toolbarHeightProperty}: ${rootRem(toolbarHeightBeforeMeasured)};`,
+    // A calendar view's toolbar, whose height is fixed (toolbarHeight), and what a scrolling centre keeps clear of it
+    // until the wall page's script gives the centre its measured height, which is the same unless the controls wrap.
+    `--toolbar: calc(${rootRem(toolbarHeight() - toolbarFixedPart)} + ${toolbarFixedPart}px);`,
+    `${toolbarHeightProperty}: var(--toolbar);`,
     // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
     // row of headings is its least height, --week-date-heading, until then.
     `${weekHeadingProperty}: 0px;`,

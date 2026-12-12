@@ -216,13 +216,18 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .widget-title > a:active, .entries-more:active { background: var(--fill-accent-pressed); }
 /* Reaching to the widget's edge, they draw their focus outline inside themselves, where the widget does not cut it off. */
 .widget-title > a:focus-visible, .entries-more:focus-visible { outline-offset: -3px; }
+/* A calendar view's toolbar, and the "Connection lost" header: two rows of a fixed height (--toolbar), the heading over
+   the controls, so that no heading, font or control moves the calendar. The heading keeps to one line; one too long
+   for its row ends in an ellipsis and is still read whole. Only controls that do not fit their row, as at a larger
+   text size, make it taller. */
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-16);
-  padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
-  border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-items: start; row-gap: var(--space-${sizes.toolbar.rowGap});
+  min-height: var(--toolbar); padding: var(--space-${sizes.toolbar.padding}) var(--space-16) var(--space-${sizes.toolbar.padding}) var(--space-32);
+  border: ${sizes.toolbar.edge}px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
-.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); }
-.wall-calendar h1 { font-size: var(--type-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); max-width: 100%; }
+.wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${sizes.toolbar.headingLine}; letter-spacing: -0.02em;
+  white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
 .access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .connection time { font-variant-numeric: tabular-nums; }
 .receipt, .connection${connectionMessage} { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill); font-size: var(--type-label); font-weight: 600; }

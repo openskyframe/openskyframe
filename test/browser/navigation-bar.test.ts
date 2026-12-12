@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
+import { toolbarHeight } from "../../src/design-tokens.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -56,16 +57,44 @@ function viewsOfMonth(month: number) {
   ];
 }
 
-/** The height of the calendar's toolbar and of the navigation bar, and what the bar says of wall editing. */
+/**
+ * The calendar's toolbar and the navigation bar as Firefox laid them out: their heights, what overlaps or is cut off
+ * in the toolbar, how many rows its heading and its controls take, and what the navigation bar says.
+ */
 function measureBars() {
+  type Box = { left: number; right: number; top: number; bottom: number };
+  const meets = (one: Box, other: Box) => one.left < other.right - 0.5 && other.left < one.right - 0.5 && one.top < other.bottom - 0.5 && other.top < one.bottom - 0.5;
+  const within = (inner: Box, outer: Box) => inner.left >= outer.left - 0.5 && inner.right <= outer.right + 0.5 && inner.top >= outer.top - 0.5 && inner.bottom <= outer.bottom + 0.5;
   const header = document.querySelector("[data-toolbar]")!;
-  const style = getComputedStyle(header);
+  const heading = header.querySelector("h1")!;
+  const nav = header.querySelector("nav")!;
   const bar = document.querySelector("nav.navigation-bar")!;
+  const box = header.getBoundingClientRect();
+  const headingBox = heading.getBoundingClientRect();
+  const controls = Array.from(nav.children, (control) => ({ name: control.className || control.tagName, box: control.getBoundingClientRect() }));
+  const problems: string[] = [];
+  for (const [index, { name, box: one }] of controls.entries()) {
+    if (meets(one, headingBox)) problems.push(`${name} meets the heading`);
+    if (!within(one, box)) problems.push(`${name} lies outside the toolbar`);
+    for (const { name: otherName, box: other } of controls.slice(index + 1)) if (meets(one, other)) problems.push(`${name} meets ${otherName}`);
+  }
+  if (!within(headingBox, box)) problems.push("the heading lies outside the toolbar");
+  if (headingBox.bottom > Math.min(...controls.map(({ box: control }) => control.top)) + 0.5) problems.push("the heading is not above the controls");
+  // The heading's whole text, as it is read, and whether its line shows it all.
+  if (heading.scrollWidth > heading.clientWidth + 0.5) problems.push(`the heading is cut off at ${heading.clientWidth} of ${heading.scrollWidth} px`);
+  if (!document.title.startsWith(heading.textContent! + " · ")) problems.push(`the heading reads ${JSON.stringify(heading.textContent)} and the page ${JSON.stringify(document.title)}`);
+  const headingLines = Math.round(headingBox.height / parseFloat(getComputedStyle(heading).lineHeight));
+  if (headingLines !== 1) problems.push(`the heading takes ${headingLines} lines`);
+  const controlRows = new Set(controls.map(({ box: control }) => Math.round((control.top + control.bottom) / 2))).size;
+  if (controlRows !== 1) problems.push(`the controls take ${controlRows} rows`);
+  const centre = header.closest("main")!;
+  const calendar = document.querySelector("[data-paired-calendar]")!.getBoundingClientRect();
   return {
-    toolbar: header.getBoundingClientRect().height, bar: bar.getBoundingClientRect().height, barText: (bar as HTMLElement).innerText,
-    inside: header.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-    heading: header.querySelector("h1")!.getBoundingClientRect().width, controls: header.querySelector("nav")!.scrollWidth,
-    parts: [".view-selector", ".month-steps", ".add-event"].map((selector) => Math.round(header.querySelector(selector)?.getBoundingClientRect().width ?? 0)).join("/"),
+    toolbar: box.height, bar: bar.getBoundingClientRect().height, barText: (bar as HTMLElement).innerText, problems,
+    clearance: parseFloat(getComputedStyle(centre).getPropertyValue("--toolbar-height")),
+    heading: Math.round(heading.scrollWidth), controls: Math.round(nav.scrollWidth),
+    inside: Math.round(header.clientWidth - parseFloat(getComputedStyle(header).paddingLeft) - parseFloat(getComputedStyle(header).paddingRight)),
+    calendarShown: Math.round(Math.min(calendar.bottom, centre.getBoundingClientRect().bottom) - calendar.top),
   };
 }
 
@@ -73,18 +102,25 @@ function measureBars() {
 // navigation puts 16 px between its controls: a placeholder of that width proves the room for it now.
 function addPlaceholderControl() {
   const placeholder = document.createElement("span");
-  placeholder.dataset.placeholder = "meals";
+  placeholder.className = "placeholder-meals";
   placeholder.style.cssText = "display: block; flex: none; width: 106px; height: 48px";
   document.querySelector(".view-selector")!.after(placeholder);
-  const nav = placeholder.parentElement!;
-  return parseFloat(getComputedStyle(nav).columnGap) + placeholder.getBoundingClientRect().width;
+  return parseFloat(getComputedStyle(placeholder.parentElement!).columnGap) + placeholder.getBoundingClientRect().width;
 }
 
-test("at 1920 by 1080 with the default regions, the calendar toolbar is one row of at most 90.5 px and the navigation bar one of at most 74.5 px holding the wall editing state, in every view of every month of 2027, editing permitted and read-only, and with a 122 px control after the month view's selector", { timeout: 540_000 }, async (t) => {
+test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows of the one fixed height, the heading whole on one line over the controls on one, nothing overlapping, and the navigation bar one row of at most 74.5 px holding the wall editing state, in every view of every month of 2027, editing permitted and read-only, and with a 122 px control after the month view's selector", { timeout: 540_000 }, async (t) => {
   const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
   let wall = paired;
-  const heights: string[] = [];
-  const tooTall: string[] = [];
+  const expected = toolbarHeight();
+  const rows: string[] = [];
+  const failures: string[] = [];
+  const check = (name: string, measured: Awaited<ReturnType<typeof measureBars>>) => {
+    if (Math.abs(measured.toolbar - expected) > 0.05) failures.push(`${name}: the toolbar is ${measured.toolbar} px, not ${expected}`);
+    if (Math.abs(measured.clearance - measured.toolbar) > 0.05) failures.push(`${name}: the centre keeps ${measured.clearance} px clear of the toolbar`);
+    if (measured.bar > 74.5) failures.push(`${name}: the navigation bar is ${measured.bar} px`);
+    failures.push(...measured.problems.map((problem) => `${name}: ${problem}`));
+    return `toolbar ${measured.toolbar} px (heading ${measured.heading}, controls ${measured.controls} of ${measured.inside}), calendar shown ${measured.calendarShown} px, navigation bar ${measured.bar} px`;
+  };
   for (const editing of ["Wall editing permitted", "Read-only"]) {
     if (editing === "Read-only") {
       await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
@@ -101,21 +137,16 @@ test("at 1920 by 1080 with the default regions, the calendar toolbar is one row 
         const measured = await wall.evaluate(measureBars);
         const name = `${editing}, ${kind} ${query}`;
         assert.ok(measured.barText.includes(editing), `${name}: the navigation bar says ${JSON.stringify(measured.barText)}`);
-        const widths = (each: typeof measured) => `heading ${Math.round(each.heading)}, controls ${Math.round(each.controls)} (${each.parts}) of ${Math.round(each.inside)} inside`;
-        let row = `${name}: toolbar ${measured.toolbar} px (${widths(measured)}), navigation bar ${measured.bar} px`;
-        if (measured.toolbar > 90.5 || measured.bar > 74.5) tooTall.push(row);
+        let row = `${name}: ${check(name, measured)}`;
         if (kind === "month") {
           const added = await wall.evaluate(addPlaceholderControl);
           assert.equal(added, 122, `${name}: the placeholder and its gap take ${added} px`);
-          const withPlaceholder = await wall.evaluate(measureBars);
-          const extra = `${name} with 122 px added: toolbar ${withPlaceholder.toolbar} px`;
-          if (withPlaceholder.toolbar > 90.5) tooTall.push(extra);
-          row += `; with 122 px added ${withPlaceholder.toolbar} px (${widths(withPlaceholder)})`;
+          row += `; with 122 px added ${check(`${name} with 122 px added`, await wall.evaluate(measureBars))}`;
         }
-        heights.push(row);
+        rows.push(row);
       }
     }
   }
-  t.diagnostic(heights.join("\n"));
-  assert.deepEqual(tooTall, [], "Expected the toolbar one row of at most 90.5 px and the navigation bar at most 74.5 px");
+  t.diagnostic(rows.join("\n"));
+  assert.deepEqual(failures, [], `Expected the toolbar ${expected} px everywhere, its heading whole over its controls, and the navigation bar one row`);
 });
