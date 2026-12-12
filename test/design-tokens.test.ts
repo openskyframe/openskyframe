@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   colour, composite, contrast, luminance, materialBackdrops, materialExtremes, materials, mixes, outlines, pairingContrast, pairings,
-  profilePalette, shadowColour, sizes, themes, tokenDeclarations, type Theme,
+  profilePalette, shadowColour, sizes, themes, tokenDeclarations, viewRoles, type Theme,
 } from "../src/design-tokens.ts";
 import { stylesheet } from "../src/stylesheet.ts";
 
@@ -43,6 +43,34 @@ for (const theme of everyTheme) {
     }
   });
 }
+
+test("each role the calendar views draw is declared with its pairings, which reach their contrast in each theme, and with what tells it apart besides its colour", () => {
+  // Spec #81, "What the views need from the design system".
+  assert.deepEqual(Object.keys(viewRoles), ["full-detail block", "busy-only block", "all-day entry", "N more entry", "continues-before mark",
+    "continues-after mark", "current date", "weekend", "selected view"]);
+  for (const [role, { toldBy, draws }] of Object.entries(viewRoles)) {
+    assert.ok(toldBy.length > 0, role);
+    assert.ok(draws.some(({ atLeast }) => atLeast === 4.5), `${role} has no text pairing`);
+    for (const drawn of draws) {
+      assert.ok(pairings.includes(drawn), `${role}: ${drawn.what} is not among the pairings`);
+      for (const theme of everyTheme) assert.ok(pairingContrast(drawn, theme) >= drawn.atLeast, `${theme}: ${role}: ${drawn.what}`);
+    }
+  }
+});
+
+test("every rule of the stylesheet that lays a text colour on a fill uses a pairing the declaration checks", () => {
+  const token = (value: string | undefined) => /^var\(--([a-z-]+)\)$/.exec(value ?? "")?.[1];
+  const declared = new Set(pairings.map(({ colour, on }) => `${colour} on ${on}`.replaceAll(".", "-")));
+  const used = [...stylesheet.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, selector, body]) => {
+    const value = (name: string) => token(new RegExp(`(?:^|[;\\s])${name}: ([^;]+)`).exec(body)?.[1]);
+    const [text, fill] = [value("color"), value("background")];
+    return text && fill ? [{ selector: selector.trim(), pairing: `${text} on ${fill}` }] : [];
+  });
+  for (const view of [".view-selector", ".week h2 time", ".day-view h2 time", ".agenda h2 time", ".lanes"]) {
+    assert.ok(used.some(({ selector }) => selector.includes(view)), `Expected a rule of ${view} among those read`);
+  }
+  assert.deepEqual(used.filter(({ pairing }) => !declared.has(pairing)), []);
+});
 
 test("a material is checked where it is weakest: over the darkest role it may lie over in the light theme, and over the lightest in the dark one", () => {
   const glassText = pairings.find(({ colour, on }) => colour === "color.text.secondary" && on === "glass");
@@ -145,6 +173,15 @@ test("sizes are within what DESIGN.md §6 gives", () => {
     endRegion: { short: 100, medium: 120, tall: 144 },
     unit: 96, rowUnits: 12,
   });
+  // The calendar views' layout, as it was proposed for the owner's review: an hour and a lane are each touch sized.
+  assert.deepEqual(sizes.timedRegion, { hour: 64, hourAxis: 88 });
+  assert.deepEqual(sizes.weekView, { dateHeading: 80, lane: 56, dateColumn: 136 });
+  const declared = properties(tokenDeclarations());
+  for (const [name, px] of Object.entries({ "--hour-height": 64, "--hour-axis": 88, "--week-lane": 56, "--week-date-column": 136 })) {
+    // In rem of the root's text, 18 px at the default text size.
+    assert.equal(Math.round(parseFloat(declared[name]) * 18), px, name);
+    assert.ok(stylesheet.includes(`var(${name})`), `${name} is not used`);
+  }
   for (const { blur } of Object.values(materials)) assert.ok(blur >= 12 && blur <= 24);
 });
 

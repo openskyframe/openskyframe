@@ -111,9 +111,17 @@ function readFocus(page: Page, attribute: string) {
       control: `${element.localName} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50)}"`,
       focusVisible: element.matches(":focus-visible"),
       outlineStyle: style.outlineStyle, outlineWidth: width, outlineAlpha: alpha ? Number(alpha[1]) : 1,
-      // Where it is on the page, which Tab scrolls: the window and each scrolling ancestor.
+      // Where it is on the page, which Tab scrolls: the window and each scrolling ancestor. What sticks in place in
+      // a scrolling ancestor, as a date's heading does in the week view, does not move with what is scrolled there.
       rect: (() => {
-        const [dx, dy] = scrollers.reduce(([x, y], scroller) => [x + scroller.scrollLeft, y + scroller.scrollTop], [scrollX, scrollY]);
+        const sticks = (scroller: Element) => {
+          for (let at: Element | null = element; at && at !== scroller; at = at.parentElement) {
+            if (getComputedStyle(at).position === "sticky") return true;
+          }
+          return false;
+        };
+        const [dx, dy] = scrollers.filter((scroller, at) => at > 0 || !sticks(scroller))
+          .reduce(([x, y], scroller) => [x + scroller.scrollLeft, y + scroller.scrollTop], [scrollX, scrollY]);
         return { left: box.left + dx, top: box.top + dy, right: box.right + dx, bottom: box.bottom + dy };
       })(),
       covered,

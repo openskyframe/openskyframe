@@ -173,11 +173,62 @@ const text = 4.5;
 // Large text, control boundaries, focus indicators and meaningful graphics.
 const graphic = 3;
 
+/** What is drawn, on what, and the WCAG contrast it must reach. */
+type Pairing = { what: string; colour: Opaque; on: Opaque | Material; atLeast: number };
+
+// What a block of the timed region draws, whether or not it gives the event's details.
+const block: Pairing[] = [
+  { what: "the title of a block", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+  { what: "the time and the location of a block", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  { what: "the bar and the focus outline of a block", colour: "color.accent", on: "fill.accent", atLeast: graphic },
+];
+// The words on a block or on a bar that its event continues past what the view shows.
+const continues: Pairing[] = [
+  { what: "a continues mark on a block", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  { what: "a continues mark on the bar of an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+  { what: "a continues mark on the bar of a long timed event", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+];
+
+/**
+ * The roles the week, day and agenda views and their selector are drawn in: the pairings of each, which are the same
+ * roles and mixes in every theme, and what tells it apart besides its colour.
+ */
+export const viewRoles = {
+  "full-detail block": { toldBy: "its event's title", draws: block },
+  "busy-only block": { toldBy: "the word Busy in place of a title", draws: block },
+  "all-day entry": { toldBy: "its place in the all-day region, and having no clock time", draws: [
+    { what: "the title, the dates and the focus outline of an all-day entry", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the title of a long timed entry", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+    { what: "the time of a long timed entry", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  ] },
+  "N more entry": { toldBy: "its words and its outline", draws: [
+    { what: "the link of an N more entry", colour: "color.accent", on: "color.surface.calendar", atLeast: text },
+    { what: "the link of a hovered N more entry", colour: "color.accent", on: "fill.accent", atLeast: text },
+    { what: "the words of an N more entry in a snapshot", colour: "color.text.primary", on: "color.surface.calendar", atLeast: text },
+    { what: "the outline of an N more entry", colour: "color.text.secondary", on: "color.surface.calendar", atLeast: graphic },
+  ] },
+  "continues-before mark": { toldBy: "its words", draws: continues },
+  "continues-after mark": { toldBy: "its words", draws: continues },
+  "current date": { toldBy: "a bar beside its date, and heavier type", draws: [
+    { what: "the date of the current date", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the bar of the current date", colour: "color.accent", on: "color.surface.calendar", atLeast: graphic },
+    { what: "the bar of the current date at a weekend", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
+  ] },
+  weekend: { toldBy: "its place in the week, and lighter type", draws: [
+    { what: "the heading of a weekend date", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
+  ] },
+  "selected view": { toldBy: "an underline, and heavier type", draws: [
+    { what: "the selected view", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the selected view, hovered", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
+    { what: "the selected view, pressed", colour: "color.surface.calendar", on: "accent.pressed", atLeast: text },
+  ] },
+} as const satisfies Record<string, { toldBy: string; draws: readonly Pairing[] }>;
+
 /**
  * Every pairing the stylesheet uses: what is drawn, on what, and the WCAG contrast it must reach. A fast test
  * computes each one; a translucent material is checked over its lightest and darkest backdrops.
  */
-export const pairings: { what: string; colour: Opaque; on: Opaque | Material; atLeast: number }[] = [
+export const pairings: Pairing[] = [
   { what: "text on the page", colour: "color.text.primary", on: "color.background", atLeast: text },
   { what: "secondary text on the page", colour: "color.text.secondary", on: "color.background", atLeast: text },
   { what: "a link on the page", colour: "color.accent", on: "color.background", atLeast: text },
@@ -227,6 +278,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "secondary text on glass", colour: "color.text.secondary", on: "glass", atLeast: text },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
+  ...new Set<Pairing>(Object.values(viewRoles).flatMap(({ draws }): readonly Pairing[] => draws)),
   // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page or on a timed event.
   ...paletteKeys.flatMap((key) => (["color.surface.calendar", "color.background", "fill.accent", "fill.weekend"] as const).map((on) =>
     ({ what: `a profile label in ${profilePalette[key].name}`, colour: `profile.${key}` as const, on, atLeast: text }))),

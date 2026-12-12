@@ -289,13 +289,14 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .nothing-scheduled { padding: var(--space-8) 0; color: var(--color-text-secondary); }
 
 /* The day view: its date, its all-day region, and its timed region, which scrolls under them when it is taller than
-   its space and opens at its first hour. Today's date is filled and heavier, as in the agenda. */
+   its space and opens at its first hour. Today's date is filled and heavier, with a bar down its side, as in the agenda. */
 .calendar:has(> .day-view) { min-height: 0; }
 .day-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .day-view h2 { padding: var(--space-16) var(--space-24) var(--space-8); font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
 .day-view h2 time { display: inline-block; padding: var(--space-4) 0; }
 .day-view h2 time[aria-current] { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill);
   background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+.day-view h2:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
 .all-day-region { display: grid; grid-template-columns: var(--hour-axis) minmax(0, 1fr); align-items: start; gap: var(--space-8);
   padding: var(--space-8) var(--space-24) var(--space-16) var(--space-24); border-bottom: 2px solid var(--color-border); }
 .all-day-region h3 { margin: 0; padding: var(--space-12) 0; color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
@@ -328,6 +329,7 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
   box-shadow: inset 0 0 0 1.5px var(--color-text-secondary); font-weight: 600; }
 .blocks > li.more > a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; text-decoration: none; }
 .blocks > li.more > a:hover { background: var(--fill-accent); }
+.blocks > li.more > a:focus-visible, .lanes > li.more > a:focus-visible { outline-offset: -3px; }
 ${timedRegionPlaces}
 
 /* The week view: its seven columns share the calendar's width, each as wide as the least a date's column is given or,
@@ -335,7 +337,8 @@ ${timedRegionPlaces}
    The dates' headings and the all-day region's lanes stay in place on a solid sheet while the dates' timed regions
    scroll under them, and it opens at its first hour. What is focused there is scrolled clear of them. Each date's
    timed region is the day view's grid of steps, and the hours are labelled once across the week. A weekend is told
-   by its tint and its lighter heading, and today by a filled date and heavier type, as in the agenda. */
+   by its tint and its lighter heading, and today by a filled date, heavier type and a bar across the top of its
+   heading, as in the month. */
 .calendar:has(> .week-view) { min-height: 0; }
 .week-view { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-bottom: var(--space-16); display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
   grid-template-columns: var(--hour-axis) repeat(${weekDates}, minmax(min(var(--week-date-column), calc((100% - var(--hour-axis)) / ${weekDates})), 1fr)); }
@@ -345,6 +348,7 @@ ${timedRegionPlaces}
 .week h2 { position: sticky; top: 0; z-index: 3; grid-row: 1 / -1; align-self: start; display: flex; align-items: center;
   height: var(--week-date-heading); min-width: 0; padding: 0 var(--space-8); overflow: hidden; background: var(--color-surface-calendar);
   font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.week h2:has(time[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
 /* A date's short heading wraps, its weekday above its day, where its column is narrower than it at a large text size. */
 .week h2 time { padding: var(--space-4) 0; }
 .week h2 time[aria-current] { padding: var(--space-4) var(--space-12); border-radius: var(--radius-pill);
@@ -548,7 +552,8 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
   .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, ${reviewed}, output,
   td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
-  td > a, .week h2 a, .agenda h2 a { border: 1px solid; }
+  td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
+  .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .skip-link, .widget > a.clock { border: 1px solid; }
 }

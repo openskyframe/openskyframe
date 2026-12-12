@@ -83,14 +83,17 @@ async function assertReadable(page: Page, screen: string, sizes: Record<string, 
         ...[...holders].filter((element) => element.checkVisibility() && size(element) < smallest)
           .map((element) => `${describe(element)} is ${size(element)}px, needs ${smallest}px`),
       ],
-      scrollsSideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      // The page, and every box in it that scrolls, such as the wall frame's centre or the week view's dates.
+      scrollsSideways: [document.documentElement, ...visible("body *:not(input, select, textarea)")
+        .filter((element) => /auto|scroll/.test(getComputedStyle(element).overflowX))]
+        .filter((element) => element.scrollWidth > element.clientWidth).map(describe),
     };
   }, { roles: { ...smallestTextSizes, ...sizes }, smallest: smallestText });
   for (const [selector, atLeast] of Object.entries(sizes)) {
     assert.ok(measured.first[selector] >= atLeast, `${screen}: expected ${selector} at least ${atLeast}px, got ${measured.first[selector]}px`);
   }
   assert.deepEqual(measured.small.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected text at the sizes DESIGN.md §6 gives`);
-  assert.equal(measured.scrollsSideways, false, `${screen} scrolls sideways`);
+  assert.deepEqual(measured.scrollsSideways, [], `${screen} scrolls sideways`);
 }
 
 // Every part of the page that moves (an element, or its ::before or ::after, with a transition or an animation longer
@@ -129,9 +132,10 @@ function effectsShown(page: Page) {
 /**
  * Motion only answers a press: it is on controls alone and lasts 120-220 ms (DESIGN.md §6). A browser that asks for
  * reduced motion, and a page in reduced-effects mode, get the same opaque, still rendering: nothing moves, nothing is
- * blurred and no surface lets the page show through.
+ * blurred and no surface lets the page show through. In reduced-effects mode controls are still touch sized, text is
+ * still at its role's size and at its contrast, and nothing scrolls sideways.
  */
-async function assertMotionAndReducedEffects(page: Page, screen: string, preferences: BrowserPreferences) {
+async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {} }: Entry, preferences: BrowserPreferences) {
   if (preferences.reducedMotion !== "reduce") {
     const moving = await movingParts(page);
     assert.ok(moving.length > 0, `${screen}: expected controls to answer a press with a short transition`);
@@ -150,6 +154,10 @@ async function assertMotionAndReducedEffects(page: Page, screen: string, prefere
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
   await page.evaluate((name) => document.documentElement.classList.add(name), reducedEffectsClass);
   await still("in reduced-effects mode");
+  // What the page is measured for with full effects holds in reduced-effects mode too.
+  await assertEveryControlIsTouchSized(page, screen);
+  await assertReadable(page, `${screen} in reduced-effects mode`, sizes);
+  await assertRenderedContrast(page, `${screen} in reduced-effects mode`);
   await page.evaluate((name) => document.documentElement.classList.remove(name), reducedEffectsClass);
 }
 
@@ -194,7 +202,7 @@ function forcedColoursFindings(page: Page, focused = false) {
         : [`${describe(control)} has the focus outline ${style.outlineStyle} ${width}px at ${reached.toFixed(2)}:1`];
     }
     const controls = "a[href], button, summary, select, textarea, input:not([type=hidden])";
-    const marked = ".events li, td:has(.day-number[aria-current]), [role=alert], [role=status]:not(.help)";
+    const marked = ".events li, .blocks > li, .lanes > li, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .week h2 time[aria-current], .day-view h2 time[aria-current], [role=alert], [role=status]:not(.help)";
     return [...document.querySelectorAll(`${controls}, ${marked}`)]
       .filter((element) => element.checkVisibility() && (element.matches(controls) || element.textContent?.trim()))
       .flatMap((element) => {
@@ -210,7 +218,7 @@ function forcedColoursFindings(page: Page, focused = false) {
 }
 
 // Each screen where focus is followed by keyboard through every control with forced colours emulated.
-const focusedInForcedColours = new Set(["household administration", "add form", "month view", "disconnected calendar page"]);
+const focusedInForcedColours = new Set(["household administration", "add form", "month view", "day view of a crowded date", "week view with a crowded date", "disconnected calendar page"]);
 
 /**
  * With forced colours, which draw no fills or shadows, every control keeps a visible boundary and an entry, today, an
@@ -564,8 +572,50 @@ const entries: Entry[] = [
     return wall;
   } },
 
+  // The other calendar views with much on them: Thursday July 1, 2027 has eight events at once, of which the day view
+  // draws five and "3 more" and the week view one and "7 more", and its week has five all-day events, of which the
+  // week view draws two and "N more". The month view of June, which the walk goes on from, shows none of July.
+  { screen: "day view of a crowded date", sizes: { h1: 36, h2: 24, ".blocks strong": 16, ".blocks .event-timing": 14, ".blocks .more": 16, "nav a": 16 }, async arrive(walk) {
+    const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
+    try {
+      const insert = database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES (?, ?, ?, ?, ?, '', '', ?)`);
+      for (let each = 1; each <= 8; each++) {
+        insert.run(`5e6f7a8b-000${each}-4f60-8a9b-1c2d3e4f5a6b`, "timed", `2027-07-01T14:0${each}:00.000Z`, "2027-07-01T17:00:00.000Z", `Lesson ${each}`, "America/Chicago");
+      }
+      // One from 10:00 PM to 1:00 AM, so that each of two dates has a part that says it continues.
+      insert.run("5e6f7a8b-0009-4f60-8a9b-1c2d3e4f5a6b", "timed", "2027-07-02T03:00:00.000Z", "2027-07-02T06:00:00.000Z", "Fireworks", "America/Chicago");
+      for (let each = 1; each <= 5; each++) {
+        insert.run(`6f7a8b9c-000${each}-4f60-8a9b-1c2d3e4f5a6b`, "all-day", "2027-07-01", each === 1 ? "2027-07-03" : "2027-07-02", `Visit ${each}`, null);
+      }
+    } finally {
+      database.close();
+    }
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?view=day&date=2027-07-01");
+    const { wall } = walk;
+    await wall.getByRole("heading", { name: "Thursday, July 1, 2027" }).waitFor();
+    await wall.getByRole("link", { name: "3 more, Thursday, July 1", exact: true }).waitFor();
+    await wall.getByText("Continues into the next day", { exact: true }).waitFor();
+    return wall;
+  } },
+  { screen: "week view with a crowded date", sizes: { h1: 36, ".week h2": 24, ".blocks strong": 16, ".lanes strong": 16, ".blocks .event-timing": 14, ".lanes .event-timing": 14, "nav a": 16 }, async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Week", exact: true }).click();
+    await wall.getByRole("heading", { name: "June 27 – July 3, 2027" }).waitFor();
+    await wall.getByRole("link", { name: "7 more from 9:00 AM, Thursday, July 1", exact: true }).waitFor();
+    await wall.getByRole("link", { name: "3 more all-day events, Thursday, July 1", exact: true }).waitFor();
+    return wall;
+  } },
+  { screen: "agenda view with a crowded date", sizes: { h1: 36, h2: 24, ".events a": 16, ".event-timing": 14, "nav a": 16 }, async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Agenda", exact: true }).click();
+    await wall.getByRole("heading", { name: "June 27 – July 24, 2027" }).waitFor();
+    assert.equal(await wall.getByRole("link", { name: /^Lesson \d,/ }).count(), 8);
+    return wall;
+  } },
+
   // One occurrence of a series: its details with the four actions, its form and its cancellation.
   { screen: "occurrence details", async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Month", exact: true }).click();
+    await wall.getByRole("heading", { name: "June 2027" }).waitFor();
     await wall.getByRole("link", { name: "Chess club" }).first().click();
     await wall.getByRole("heading", { name: "Chess club" }).waitFor();
     const actionBoxes = await Promise.all(occurrenceActions(wall).map(target));
@@ -698,7 +748,7 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertTheme(page, entry.screen, preferences);
     await assertEveryControlIsTouchSized(page, entry.screen);
     await assertReadable(page, entry.screen, entry.sizes ?? {});
-    await assertMotionAndReducedEffects(page, entry.screen, preferences);
+    await assertMotionAndReducedEffects(page, entry, preferences);
     await assertForcedColoursKeepBoundaries(page, entry.screen, preferences);
     await assertRenderedContrast(page, entry.screen);
     await assertPageStructure(page, entry.screen);
