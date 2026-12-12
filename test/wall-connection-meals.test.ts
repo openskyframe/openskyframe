@@ -292,7 +292,7 @@ test("the plan page leaves for the disconnected calendar when the server is lost
   assertNoMealKeptOutsideCalendar(display);
 
   // The disconnected calendar page, opened while the server is still unreachable.
-  const calendar = open(home, display, { kind: "disconnected", month: null });
+  const calendar = open(home, display, { kind: "disconnected", shows: undefined });
   await settled();
   calendar.network.requests[0].fail();
   await settled();
@@ -357,7 +357,7 @@ test("on reconnect after the plan page left for the disconnected calendar, a dis
   const display = wallDisplay();
   const plan = await planPage(home, display);
   await plan.loseServer();
-  const calendar = open(home, display, { kind: "disconnected", month: null });
+  const calendar = open(home, display, { kind: "disconnected", shows: undefined });
   await settled();
   calendar.network.requests[0].fail();
   await settled();

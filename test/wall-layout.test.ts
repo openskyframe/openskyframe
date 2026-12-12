@@ -125,8 +125,9 @@ test("a household that has stored no layout gets the calendar page with one navi
   assert.equal(bar.place, "after the calendar");
   assert.deepEqual(bar.links, [
     { href: "/wall/calendar", label: "Calendar", current: true },
-    { href: "/wall/lists", label: "Lists", current: false },
-    { href: "/wall/meals", label: "Meals", current: false },
+    // Lists carries the view the calendar shows, which the lists pages lead back to.
+    { href: "/wall/lists?month=2027-06", label: "Lists", current: false },
+    { href: "/wall/meals?month=2027-06", label: "Meals", current: false },
   ]);
   const calendarNavigation = page.match(/<nav aria-label="([^"]*)">/)?.[1];
   assert.equal(calendarNavigation, "Calendar navigation");
@@ -216,8 +217,8 @@ test("a destination registered as turned off is absent from the navigation bar, 
 
   assert.deepEqual(navigationBarOf(await home.calendar()).links, [
     { href: "/wall/calendar", label: "Calendar", current: true },
-    { href: "/wall/chores", label: "Chores", current: false },
-    { href: "/wall/meals", label: "Meals", current: false },
+    { href: "/wall/chores?month=2027-06", label: "Chores", current: false },
+    { href: "/wall/meals?month=2027-06", label: "Meals", current: false },
   ]);
 });
 
@@ -294,6 +295,24 @@ test("storing regions changes the revision the calendar page and the snapshot re
   assert.equal(after.calendarHtml, before.calendarHtml);
   assert.notEqual(after.revision, before.revision);
   assert.match(await home.calendar(), new RegExp(`data-calendar-revision="${after.revision}"`));
+});
+
+// The merge of #138 into spec #81: the regions are rendered once for the page and the reply with the view's full
+// address to return to, so that an agenda's page and its snapshot reply agree and a wall display does not reload.
+test("an agenda's page and its snapshot reply carry the same revision when a widget links back to the view it is shown on", async (t) => {
+  const backLink: WidgetType = {
+    type: "back-link", title: "Back", fits: { column: { small: 1 } }, options: [], available: () => true, keptWhileDisconnected: false,
+    examples: [], render: ({ returnTo }) => ({ state: "ready", content: `<a href="${returnTo.replaceAll("&", "&amp;")}">Back</a>` }),
+  };
+  const home = await household(t, { widgetTypes: [backLink], now: () => Date.UTC(2027, 5, 10, 17) });
+  home.storeRegions({ right: { on: true, size: "medium", placements: [{ type: "back-link", size: "small", options: {} }] } });
+
+  const page = await home.calendar("/wall/calendar?view=agenda&date=2027-06-20");
+  const reply = await (await home.send("/wall/snapshot?view=agenda&date=2027-06-20", home.wall)).json() as { revision: string };
+
+  const [{ widgets: [widget] }] = regionsOf(page);
+  assert.equal(widget.body, '<a href="/wall/calendar?view=agenda&amp;date=2027-06-20">Back</a>');
+  assert.equal(page.match(/data-calendar-revision="([^"]+)"/)?.[1], reply.revision);
 });
 
 test("the calendar page with its regions has no style attribute and no style block beyond those it has without them, and the same content security policy", async (t) => {

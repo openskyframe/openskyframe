@@ -103,11 +103,24 @@ Every colour is one of these roles or made from them, with one deliberate except
 | --- | --- |
 | Spacing | 4, 8, 12, 16, 24, 32 px |
 | Radius | 8 px compact, 16 px card, 24 px panel, pill for segmented controls |
-| Type | Candidate Inter or system sans; 16-18 px body/event text, 14-16 px secondary labels, 24-32 px headings, 36-48 px clock |
+| Type | Candidate Inter or system sans; sizes as drawn against the 18 px root (below): 18-20.25 px body/event text, 16.875-18 px secondary labels, 27-36 px headings, 49.5 px clock |
 | Touch | 48 x 48 CSS px preferred for frequent controls; actual physical size and browser zoom must be checked on reference screen |
 | Motion | 120-220 ms feedback/transitions, no continuous decorative motion; reduced motion alternative |
 | Glass | Candidate 12-24 px backdrop blur on limited surfaces, thin highlight, low elevation; profile performance before committing |
 | Layering | Wallpaper < content < floating controls < popovers < modal/critical alert |
+
+Type sizes are given in rem and stated here as drawn. The stylesheet sets the root element's font to the body token, 1.125 rem of the browser's 16 px default, so the root is 18 px, and on every other element 1 rem is 18 px: each token is drawn at its rem value times 18 px. Text that sets no size of its own, such as a paragraph, takes the root's 18 px. At 200% text size the root is 36 px and every size doubles. A fast test checks this table against `src/design-tokens.ts` and pins the root at 18 px.
+
+| Type token | rem | Drawn | Used for |
+| --- | --- | --- | --- |
+| type.secondary | 0.9375 rem | 16.875 px | An event's time, its Details disclosure, help text, the weekdays of a series |
+| type.label | 1 rem | 18 px | Field labels, legends, weekday headings, the brand mark, the toolbar's access and connection lines, receipts, an event's calendar and details text |
+| type.event | 1.0625 rem | 19.125 px | An event's entry in the month |
+| type.body | 1.125 rem | 20.25 px | Fields, checkboxes, buttons and links drawn as controls, a recovery key |
+| type.heading | 1.5 rem | 27 px | A section heading on a sheet, an event's time on its details page |
+| type.numeral | 1.75 rem | 31.5 px | A day's number |
+| type.title | 2 rem | 36 px | A sheet's heading |
+| type.display | 2.75 rem | 49.5 px | The month's name and the pairing code: the clock size |
 
 Support family colors using a distinct accessible palette with text, avatar/initials or labels as redundant identifiers. Do not use semantic warning colors to imply a family member is in error. Color palette, typeface, icon set, logo and wallpaper direction remain unapproved.
 

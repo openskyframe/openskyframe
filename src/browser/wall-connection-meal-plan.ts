@@ -4,7 +4,7 @@
 // the disconnected calendar, and nothing of it is kept; once it has left, the disconnected calendar returns to the
 // calendar, and never to the plan.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
-import { disconnectedCalendarUrl, wallMealPlanReplyUrl } from "./wall-addresses.ts";
+import { disconnectedCalendarViewUrl, wallMealPlanReplyUrl } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { MealPlanView, WallDisplayAdapters } from "./wall-connection.ts";
@@ -18,6 +18,6 @@ export function connectMealPlanView(adapters: WallDisplayAdapters, snapshots: Sn
     // is replaced by the next week once the household date has moved into it.
     mealPlanReplyUrl: () => wallMealPlanReplyUrl(view.week),
     afterReply: (_reply, _lists, plan) => plan !== undefined && plan.revision !== view.revision ? "reload" : "stay",
-    afterConnectionLoss: () => ({ goTo: disconnectedCalendarUrl() }),
+    afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl() }),
   });
 }

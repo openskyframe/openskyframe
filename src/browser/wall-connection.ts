@@ -12,11 +12,12 @@ import type { ListsContent } from "./lists-reply.ts";
 import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
+import { connectCalendarView } from "./wall-connection-calendar.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectMealPlanView } from "./wall-connection-meal-plan.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
-import { connectMonthView } from "./wall-connection-month.ts";
 import type { Appearance } from "./appearance.ts";
+import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -64,13 +65,19 @@ export type WallNetwork = {
   onConnectivity(listener: (online: boolean) => void): void;
 };
 
-/** The live month view as the server rendered it. */
-export type MonthView = {
-  kind: "month";
-  /** YYYY-MM. */
-  month: string;
+/** A live calendar view as the server rendered it, of whichever kind. */
+export type CalendarView = {
+  kind: "calendar";
+  /** The view's kind and anchor date. */
+  shows: CalendarViewAddress;
+  /**
+   * Whether the page's address names no date, so that it is the calendar's default view of today of its kind: it
+   * drops to the disconnected page of its kind with no date, which returns to the view of today, so that the wall
+   * follows today. Left out, the page drops to the view it shows, at its date.
+   */
+  followsToday?: boolean;
   title: string;
-  /** The month's calendar without its event links: a snapshot is read-only. */
+  /** The view's calendar without its event links: a snapshot is read-only. */
   calendarHtml: string;
   /**
    * The regions around the calendar as the disconnected calendar page shows them (kept-regions.ts): kept widgets
@@ -90,6 +97,8 @@ export type EventDetailsView = {
   kind: "event details";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the page leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   event: string;
   /** The revision of the event the page shows. */
   revision: string;
@@ -115,6 +124,8 @@ export type EventFormSubject = {
   about: "event";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the form leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
   event: string | undefined;
   /** On a form about a series: the date that identifies the occurrence the form was reached from (YYYY-MM-DD). */
@@ -138,6 +149,12 @@ export type StoredFormSubject = {
   about: "stored";
   /** What its messages call it at the start of a sentence: "List", "Item", "Meal slot". */
   name: string;
+  /**
+   * The calendar view the page's address carries: the view the wall last showed, with or without its date. The page
+   * asks for that view's snapshot and drops to its disconnected page. Undefined carries the month of today, as the
+   * address that names nothing does.
+   */
+  returnView?: CarriedCalendarView;
   /**
    * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as the rename
    * and item forms and a meal slot's form: without one it leaves for the disconnected calendar, as the index and a
@@ -270,8 +287,12 @@ export type MealPlanView = {
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
-  /** The month in the page's address, as written there. Null when the address names none. */
-  month: string | null;
+  /**
+   * The calendar view the page's address names, which it returns to when the server answers again
+   * (`disconnectedPageReturnView`): a view at its date, or a kind of view with no date, which returns to that kind's
+   * view of the household's date then. Undefined when it names neither, and the page returns to the view it kept.
+   */
+  shows: CarriedCalendarView | undefined;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -298,7 +319,11 @@ export type DisconnectedScreen = {
  * the administrator password. It holds no draft, and a typed password is none, so it leaves for the disconnected
  * calendar page when the server is lost, and nothing of the list stays on screen or in storage.
  */
-export type ListsConfirmationView = { kind: "lists confirmation" };
+export type ListsConfirmationView = {
+  kind: "lists confirmation";
+  /** The calendar view the page's address carries, as a lists form's subject has it. */
+  returnView?: CarriedCalendarView;
+};
 
 /**
  * A page shown to a wall display without access: connect, pairing code, or "Display access required".
@@ -308,7 +333,7 @@ export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
 export type WallView =
-  MonthView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
+  CalendarView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
@@ -356,12 +381,12 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
     now: () => clock.now(),
   });
 
-  if (view.kind === "month") connectMonthView(adapters, snapshots, view);
+  if (view.kind === "calendar") connectCalendarView(adapters, snapshots, view);
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
   else if (view.kind === "meal plan") connectMealPlanView(adapters, snapshots, view);
-  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots);
+  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

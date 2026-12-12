@@ -80,7 +80,7 @@ export const agendaWidget: WidgetType = {
     const anyShown = candidates.some(({ choice }) => choice.shown);
     const list = candidates.length === 0 ? ""
       : `<ol class="entries" ${wallHooks.entries}="${escapeHtml(householdTimezone)}" ${wallHooks.entriesShown}="${count}">`
-        + `${candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, day: false })).join("")}</ol>`
+        + `${candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, today: householdDateAt(now, householdTimezone), day: false })).join("")}</ol>`
         + `<a class="entries-more" href="${todayInTheCalendar}" ${wallHooks.entriesMore}${more === 0 ? " hidden" : ""}>${moreTodayLine(more)}</a>`;
     const empty = `<p class="widget-empty" ${wallHooks.entriesEmpty}${anyShown ? " hidden" : ""}>Nothing more today.</p>`;
     return { state: anyShown ? "ready" : "empty", content: list + empty, heading: { href: todayInTheCalendar, name: "Today in the calendar" } };

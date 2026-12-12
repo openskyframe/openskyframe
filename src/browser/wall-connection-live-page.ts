@@ -1,7 +1,7 @@
 // What every live wall page does to stay truthful: it asks the server for a snapshot every 15 seconds, applies only
-// the reply to its latest request, and stops applying anything once it has started to leave. The month view, event
+// the reply to its latest request, and stops applying anything once it has started to leave. A calendar view, event
 // details, the forms, the layout editor and the meal plan each say what a reply and a lost connection mean for them
-// (wall-connection-month.ts, wall-connection-event-details.ts, wall-connection-form.ts,
+// (wall-connection-calendar.ts, wall-connection-event-details.ts, wall-connection-form.ts,
 // wall-connection-layout-editor.ts, wall-connection-meal-plan.ts).
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readListsReply } from "./lists-reply.ts";

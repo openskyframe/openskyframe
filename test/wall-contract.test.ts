@@ -201,7 +201,7 @@ test("each page shown to a wall display without access carries the hook that cle
   assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
 });
 
-test("a wall page's only scripts are the wall script, inline on the month view, the lists pages and the meal plan and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
+test("a wall page's only scripts are the wall script, inline on a calendar view, the lists pages and the meal plan and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
@@ -211,14 +211,19 @@ test("a wall page's only scripts are the wall script, inline on the month view, 
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
     "add-form-after-refused-series": wallScriptAtItsAddress,
+    "agenda-view": ["<script>"],
+    "agenda-view-busy-only": ["<script>"],
     "changed-occurrence-details": wallScriptAtItsAddress,
     "connect": wallScriptAtItsAddress,
+    "day-view": ["<script>"],
+    "day-view-busy-only": ["<script>"],
     "delete-confirmation": wallScriptAtItsAddress,
     "delete-confirmation-after-stale-delete": wallScriptAtItsAddress,
     "disconnected-calendar": ["<script>"],
     "display-access-required": wallScriptAtItsAddress,
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
+    "edit-form-from-agenda": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
     "layout-editor": layoutEditorScriptAtItsAddress,
     "layout-editor-after-refused-save": layoutEditorScriptAtItsAddress,
@@ -238,6 +243,7 @@ test("a wall page's only scripts are the wall script, inline on the month view, 
     "lists-index": ["<script>"],
     "lists-index-empty": ["<script>"],
     "month-view": ["<script>"],
+    "month-view-with-crowded-dates": ["<script>"],
     "month-view-calendar-only": ["<script>"],
     "month-view-with-meals": ["<script>"],
     "month-view-with-meals-widget": ["<script>"],
@@ -249,6 +255,7 @@ test("a wall page's only scripts are the wall script, inline on the month view, 
     "occurrence-cancellation": wallScriptAtItsAddress,
     "occurrence-cancellation-after-stale-cancellation": wallScriptAtItsAddress,
     "occurrence-details": wallScriptAtItsAddress,
+    "occurrence-details-from-agenda": wallScriptAtItsAddress,
     "occurrence-form": wallScriptAtItsAddress,
     "occurrence-form-after-stale-save": wallScriptAtItsAddress,
     "pairing-code": wallScriptAtItsAddress,
@@ -268,6 +275,8 @@ test("a wall page's only scripts are the wall script, inline on the month view, 
     "series-review": wallScriptAtItsAddress,
     "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-review-after-wrong-password": wallScriptAtItsAddress,
+    "week-view": ["<script>"],
+    "week-view-busy-only": ["<script>"],
     "wall-layout-editor": bothAtTheirAddresses,
     "wall-layout-editor-after-wrong-pin": bothAtTheirAddresses,
     "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,

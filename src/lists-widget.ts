@@ -3,7 +3,9 @@
 // returns to the calendar address the widget is on, then how many more there are. Its one option is which list it
 // shows, which also tells its widgets apart. It keeps no content while disconnected: the frame shows its title and
 // "Unavailable while disconnected", with nothing of the list.
-import { wallLayoutEditorPath, wallListItemCheckPath, wallListUrl } from "./browser/wall-addresses.ts";
+import {
+  carriedCalendarView, carryingCalendarView, wallLayoutEditorPath, wallListItemCheckPath, wallListUrl, type CarriedCalendarView,
+} from "./browser/wall-addresses.ts";
 import { listFormFields, wallFormFields } from "./browser/wall-markup.ts";
 import { itemNames, uncheckedCount } from "./lists-view.ts";
 import { escapeHtml } from "./page-shell.ts";
@@ -31,10 +33,11 @@ export const everyItemCheckedWords = "Every item of this list is checked.";
 
 /**
  * The check-off control of one item: the same post as the list page's, which returns to the calendar address given.
- * It names the item as the list page's controls do (`itemNames`), and the list.
+ * It names the item as the list page's controls do (`itemNames`), and the list. Its address carries the calendar view
+ * the widget is on, as every lists address does, so that a page answering it with an error leads back to that view.
  */
-function checkOff(list: SharedList, item: { id: string; text: string }, name: string, returnTo: string) {
-  return `<li><form method="post" action="${wallListItemCheckPath}">`
+function checkOff(list: SharedList, item: { id: string; text: string }, name: string, returnTo: string, view: CarriedCalendarView) {
+  return `<li><form method="post" action="${escapeHtml(carryingCalendarView(wallListItemCheckPath, view))}">`
     + `<input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">`
     + `<input type="hidden" name="${listFormFields.item}" value="${escapeHtml(item.id)}">`
     + `<input type="hidden" name="${wallFormFields.returnTo}" value="${escapeHtml(returnTo)}">`
@@ -74,7 +77,9 @@ export function listsWidget(source: ListsWidgetSource, examples: readonly Widget
       const names = itemNames(list);
       const shown = list.unchecked.slice(0, count);
       const more = list.unchecked.length - shown.length;
-      const heading = { href: wallListUrl(list.id), name: `${listsWidgetTitle}: ${list.name}, open the list` };
+      // The list's page carries the calendar view the widget is on, as the navigation bar's link to Lists does.
+      const shownView = carriedCalendarView(returnTo.slice(Math.max(0, returnTo.indexOf("?"))));
+      const heading = { href: wallListUrl(list.id, shownView), name: `${listsWidgetTitle}: ${list.name}, open the list` };
       const counted = `<p class="widget-list-count">${uncheckedCount(list.unchecked.length)}</p>`;
       if (shown.length === 0) {
         const words = list.checked.length === 0 ? noItemsWords : everyItemCheckedWords;
@@ -82,7 +87,7 @@ export function listsWidget(source: ListsWidgetSource, examples: readonly Widget
       }
       return {
         state: "ready", heading,
-        content: counted + `<ol class="widget-list-items">${shown.map((item) => checkOff(list, item, names.get(item.id)?.name ?? item.text, returnTo)).join("")}</ol>`
+        content: counted + `<ol class="widget-list-items">${shown.map((item) => checkOff(list, item, names.get(item.id)?.name ?? item.text, returnTo, shownView)).join("")}</ol>`
           + (more > 0 ? `<p class="widget-list-more">${more} more</p>` : ""),
       };
     },

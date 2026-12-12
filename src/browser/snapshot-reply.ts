@@ -12,11 +12,9 @@ export type SnapshotEventState = "current" | "changed" | "missing" | "restricted
 
 /** A calendar snapshot the wall display may keep, with what a live wall page needs to stay truthful. */
 export type SnapshotReply = CalendarSnapshot & {
-  /** The month that was rendered, which is the household's current month when the request named none. */
-  month: string;
   /** Whether this display may change the event asked about or, with no event, the calendar. */
   canEdit: boolean;
-  /** The calendar's revision, as the month view carries it. Not an event's revision. */
+  /** The calendar's revision, as the calendar view carries it. Not an event's revision. */
   revision: string;
   /** The wall display's appearance, which the page is drawn in from this reply on. */
   appearance: Appearance;

@@ -52,7 +52,7 @@ test("a wall display that loses the server after a refresh with the meal overlay
   const network = inMemoryNetwork(clock);
   const told: string[] = [];
   const page = inMemoryPage({
-    kind: "month", month: "2027-06", title: "June 2027", calendarHtml: "<table><tr><td>June</td></tr></table>",
+    kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: "<table><tr><td>June</td></tr></table>",
     refreshedAt: clock.now() - 20, revision: reply.revision, requestedAt: clock.now() - 30, perimeterHtml: "",
   }, (message) => told.push(message));
   connectWallDisplay({ storage, clock, network, page });
@@ -67,7 +67,7 @@ test("a wall display that loses the server after a refresh with the meal overlay
   await settled();
   assert.deepEqual(told.slice(-1), ["go to /wall/calendar?disconnected=1&month=2027-06"]);
   const disconnectedNetwork = inMemoryNetwork(clock);
-  const disconnected = inMemoryPage({ kind: "disconnected", month: "2027-06" });
+  const disconnected = inMemoryPage({ kind: "disconnected", shows: { kind: "month", date: "2027-06-01" } });
   connectWallDisplay({ storage, clock, network: disconnectedNetwork, page: disconnected });
   await settled();
 

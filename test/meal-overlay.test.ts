@@ -82,7 +82,7 @@ interface ShownMeal {
 
 /** What each date of a month page or snapshot shows: its event titles, and its meals in the list after them. */
 function daysShown(page: string) {
-  const cells = page.matchAll(/<td><time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*((?:(?!<\/td>)[\s\S])*)<\/td>/g);
+  const cells = page.matchAll(/<td>(?:<a [^>]*>)?<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*((?:(?!<\/td>)[\s\S])*)<\/td>/g);
   return Object.fromEntries(Array.from(cells, ([, date, content]) => {
     const events = Array.from(content.matchAll(/<span class="event-title">([^<]+)<\/span>/g), ([, title]) => title);
     const mealList = content.match(/<ul class="meals" aria-label="Meals">(.*?)<\/ul>$/s)?.[1];
