@@ -15,7 +15,7 @@ import {
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
 } from "./browser/wall-addresses.ts";
-import type { ListsReply } from "./browser/lists-reply.ts";
+import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
 import { listFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isRequestId, newEventPage,
@@ -1342,7 +1342,7 @@ export function openAdministration({
         : { revision: listsIndexRevision(lists), ...(withContent ? { content: listsIndexContent(lists) } : {}) };
       return Response.json(reply, { headers });
     }
-    if (aboutOneList && !list) return sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingListPage(), 404);
+    if (aboutOneList && !list) return sentByScript ? listGoneReply() : wallHtml(missingListPage(), 404);
     if (editing && list) return editListOrItem(form, url, display, list, renaming, sentByScript);
     if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation);
     if (deleting && list) return deleteList(form, display, list);
@@ -1398,7 +1398,15 @@ export function openAdministration({
     const current = store.readWallLists(display, listId);
     if (!current) return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
     if (current.list) return shown(current.list);
-    return sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingListPage(), 404);
+    return sentByScript ? listGoneReply() : wallHtml(missingListPage(), 404);
+  }
+
+  /**
+   * The change reply to the rename or item form sent about a list that is gone. It says so, as the form, which says
+   * only what it changes, cannot tell a list that is gone from an item that is.
+   */
+  function listGoneReply() {
+    return changeReply({ outcome: "missing", message: listNoLongerAvailable });
   }
 
   /**
@@ -1446,7 +1454,7 @@ export function openAdministration({
       : lists.editItem(list.id, itemId, revision, typed));
     switch (result.status) {
       case "unpaired": return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
-      case "missing": return sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingListPage(), 404);
+      case "missing": return sentByScript ? listGoneReply() : wallHtml(missingListPage(), 404);
       case "item-missing": return missingItem();
       case "stale": return listReadAgain(display, list.id, stale, sentByScript);
       case "refused": {

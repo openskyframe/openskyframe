@@ -137,6 +137,12 @@ export type StoredFormSubject = {
   /** What its messages call it at the start of a sentence: "List", "Item". */
   name: string;
   /**
+   * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as the rename
+   * and item forms: without one it leaves for the disconnected calendar, as the index and a list's page do. Left out,
+   * a form of its own stays whatever it holds.
+   */
+  staysOnlyWithDraft?: boolean;
+  /**
    * On the index and a list's page, whose form creates a list or adds an item around what the page shows: the list
    * the page is about (undefined on the index) and the revision of what it shows, as the lists reply gives it. Such a
    * form adds something new, so the browser sends it once the server answers, as it sends the calendar's add form.
@@ -183,7 +189,10 @@ export type FormView = {
    * wire key for the content stays `currentEventHtml`. Whether the panel is shown is left to the module.
    */
   putCurrent(current: { html: string; revision: string }): void;
-  /** Whether the household has typed a draft: a field it types into holds more than white space. */
+  /**
+   * Whether the household has typed a draft: a field it types into holds more than white space, or, on a form that
+   * stays only with a draft open, as the rename and item forms, something other than what the form was rendered with.
+   */
   hasDraft(): boolean;
   /**
    * Puts what the page shows around the form, its draft aside, as the lists reply gives it now: each part of the page

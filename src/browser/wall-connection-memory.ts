@@ -284,7 +284,11 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
         form.revision = revision;
         tell("put current");
       },
-      hasDraft: () => Object.values(form.fields).some((value) => value.trim() !== ""),
+      // On the rename and item forms, which are rendered holding what they change, an empty field is a draft too once it
+      // was typed into.
+      hasDraft: () => view.subject.about === "stored" && view.subject.staysOnlyWithDraft
+        ? Object.keys(form.fields).length > 0
+        : Object.values(form.fields).some((value) => value.trim() !== ""),
       putPage(content) {
         form.pageContent = content;
         form.pagesPut.push(content);

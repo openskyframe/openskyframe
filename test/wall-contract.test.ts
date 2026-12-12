@@ -102,7 +102,9 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
       const name = `${form}-${outcome}`;
       const reply = JSON.parse(changeReplies[name]);
       assert.equal(reply.outcome, outcome, name);
-      assert.deepEqual(Object.keys(reply), keys[outcome], name);
+      // The rename form's missing reply is about a list that is gone, which it says, as the item form's would be.
+      if (name === "rename-list-form-missing") assert.deepEqual(reply, { outcome, message: "List no longer available." }, name);
+      else assert.deepEqual(Object.keys(reply), keys[outcome], name);
       // The reader the wall script uses takes the reply as the server sent it.
       assert.deepEqual(readChangeReply(changeReplies[name]), reply, name);
     }

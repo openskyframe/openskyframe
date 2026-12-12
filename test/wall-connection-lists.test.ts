@@ -38,7 +38,11 @@ const index: ListsContent = { title: "Lists · OpenSkyframe", parts: { lists: "<
 /** The words of the household's lists, none of which may be kept or shown while the server is lost. */
 const listWords = ["Groceries", "Packing", "Milk", "Bread", "Eggs", "Tea", "unchecked", "Oat"];
 
-/** The four lists forms with a draft, as the server renders each, and what the household typed into each. */
+/**
+ * The four lists forms with a draft, as the server renders each, and what the household typed into each. The rename
+ * and item forms are rendered holding the list's name and the item's text, and stay when the server is lost only once
+ * they hold a draft: something other than what they were rendered with.
+ */
 const forms = {
   "create list": {
     subject: { about: "stored", name: "List", page: { list: undefined, revision: "index-1" } },
@@ -49,11 +53,11 @@ const forms = {
     address: "/wall/lists/items", pageContent: groceries, typed: { text: "Oat milk" }, listsReply: "/wall/lists/reply?list=groceries",
   },
   rename: {
-    subject: { about: "stored", name: "List" },
+    subject: { about: "stored", name: "List", staysOnlyWithDraft: true },
     address: "/wall/lists/rename?list=groceries", pageContent: undefined, typed: { name: "Weekly groceries" }, listsReply: undefined,
   },
   "edit item": {
-    subject: { about: "stored", name: "Item" },
+    subject: { about: "stored", name: "Item", staysOnlyWithDraft: true },
     address: "/wall/lists/items/edit?list=groceries&item=milk", pageContent: undefined, typed: { text: "Oat milk" }, listsReply: undefined,
   },
 } satisfies Record<string, {
@@ -237,6 +241,79 @@ test("a list's page with an empty add field leaves for the disconnected calendar
   assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?month=2027-06");
   assertNoListKept(display);
 });
+
+test("an item form posted through the module and answered missing says the item is no longer available, and the list when the reply says the list is gone, with the draft kept", async () => {
+  for (const [reply, words] of [
+    [{ outcome: "missing" }, "Item no longer available."],
+    [{ outcome: "missing", message: "List no longer available." }, "List no longer available."],
+  ] as const) {
+    const opened = await connected("edit item");
+    opened.page.pressSubmit();
+    await settled();
+    opened.latest().reply(200, snapshotReply());
+    await settled();
+    assert.equal(opened.latest().method, "POST");
+    opened.latest().reply(404, changeReply(reply));
+    await settled();
+
+    assert.equal(opened.form.shown?.error, words);
+    assert.deepEqual(opened.page.seen().fields, { text: "Oat milk" });
+  }
+});
+
+for (const name of ["rename", "edit item"] as const) {
+  test(`the ${name} form untouched since the server rendered it leaves for the disconnected calendar, hidden first, when the server is lost, and keeps nothing of the list`, async () => {
+    const opened = await connected(name, { typed: {} });
+
+    await loseServer(opened);
+
+    assert.deepEqual(opened.page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1"]);
+    assert.equal(opened.moments.at(-1)?.revealed, false);
+    assertNoListKept(opened.display);
+  });
+
+  test(`the ${name} form untouched since the server rendered it leaves for the disconnected calendar when the browser goes offline`, async () => {
+    const { network, page } = await connected(name, { typed: {} });
+
+    network.goOffline();
+    await settled();
+
+    assert.equal(page.instructions.at(-1), "go to /wall/calendar?disconnected=1");
+  });
+
+  test(`the ${name} form whose field was emptied holds a draft and stays when the server is lost, with saving paused`, async () => {
+    const field = Object.keys(forms[name].typed)[0];
+    const opened = await connected(name, { typed: { [field]: "" } });
+
+    await loseServer(opened);
+
+    assert.ok(!opened.page.instructions.some((instruction) => instruction.startsWith("go to")), opened.page.instructions.join());
+    assert.equal(opened.page.seen().message, paused);
+    assert.deepEqual(opened.page.seen().fields, { [field]: "" });
+  });
+
+  test(`the ${name} form the server rendered with a refused draft stays when the server is lost, though nothing has been typed into it since`, async () => {
+    const display = wallDisplay();
+    const network = inMemoryNetwork(display.clock);
+    const page = inMemoryPage({
+      kind: "form", action: "Saving", subject: forms[name].subject, address: forms[name].address,
+      renderedError: "Another wall display changed this list.",
+    });
+    connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+    const latest = () => network.requests.at(-1) as InMemoryRequest;
+    await settled();
+    latest().reply(200, snapshotReply());
+    await settled();
+
+    display.clock.advance(15_000);
+    await settled();
+    latest().fail();
+    await settled();
+
+    assert.ok(!page.instructions.some((instruction) => instruction.startsWith("go to")), page.instructions.join());
+    assert.equal(page.seen().message, paused);
+  });
+}
 
 test("the index with an empty create field leaves for the disconnected calendar when the browser goes offline", async () => {
   const { network, page } = await connected("create list", { typed: { name: "   " } });
