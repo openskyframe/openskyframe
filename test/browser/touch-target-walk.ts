@@ -7,6 +7,7 @@ import { themes, type Theme } from "../../src/design-tokens.ts";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
+import { assertNoWcagViolations } from "./accessibility-audit.ts";
 import {
   allowWallEditing, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
@@ -89,6 +90,37 @@ async function assertReadable(page: Page, screen: string, sizes: Record<string, 
   }
   assert.deepEqual(measured.small.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected text at the sizes DESIGN.md §6 gives`);
   assert.equal(measured.scrollsSideways, false, `${screen} scrolls sideways`);
+}
+
+// WCAG 2.2 1.4.10: content reflows at 320 CSS px wide, as at 400% zoom of a 1280 px window, without scrolling
+// sideways, except a data table, which needs its two dimensions. Each finding names what still lies outside the window.
+async function reflowFindings(page: Page) {
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 256 });
+  const outside = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("body *")]
+    .filter((element) => element.checkVisibility() && !element.closest("table") && !element.querySelector("table")
+      && element.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
+    .map((element) => `${element.localName}${[...element.classList].map((name) => "." + name).join("")} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 30)}" ends at ${Math.round(element.getBoundingClientRect().right)}px`));
+  if (before) await page.setViewportSize(before);
+  return outside;
+}
+
+// The wall display's screens that still scroll sideways at 320 CSS px: their toolbar keeps one row, which a window of
+// 1920 x 1080 always has room for. Whether 1.4.10 asks more of a page only a wall display is shown is the owner's
+// decision, recorded in docs/accessibility/wcag-2.2-record.md (1.4.10). Each entry must still be needed.
+const reflowAwaitingDecision = new Set([
+  "six-week month view", "month view", "month view with an event's details open", "month view with a series",
+  "disconnected calendar page with its snapshot cleared",
+]);
+const reflowExemptionsUsed = new Set<string>();
+
+async function assertReflows(page: Page, screen: string) {
+  const outside = await reflowFindings(page);
+  if (reflowAwaitingDecision.has(screen) && outside.length) {
+    reflowExemptionsUsed.add(screen);
+    return;
+  }
+  assert.deepEqual(outside.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected nothing but a data table to scroll sideways at 320 CSS px`);
 }
 
 // Every part of the page that moves (an element, or its ::before or ::after, with a transition or an animation longer
@@ -287,8 +319,8 @@ async function assertTheme(page: Page, screen: string, preferences: BrowserPrefe
   await page.emulateMedia({ colorScheme: preferences.colorScheme ?? "light" });
 }
 
-/** The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes. */
-type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page };
+/** The browsers of one walk, and where it is: the wall display's page is replaced as the walk goes; and the recovery key shown. */
+type Walk = Awaited<ReturnType<typeof unclaimedHousehold>> & { unpaired?: Page; recoveryKey?: string };
 
 /**
  * One page or state the walk opens, in the order it opens them: `arrive` takes the walk there from the entry before
@@ -386,6 +418,40 @@ const entries: Entry[] = [
       admin.getByRole("button", { name: "Revoke wall display 1", exact: true }),
     ];
     assertTouchSized(...await Promise.all(controls.map(target)));
+    return admin;
+  } },
+
+  // Backups, set up from Household administration: the recovery key shown once, typed back wrong and then right, and
+  // checked against the archives held.
+  { screen: "save your recovery key", async arrive(walk) {
+    await walk.admin.getByRole("button", { name: "Set up backups" }).click();
+    await walk.admin.getByRole("heading", { name: "Save your recovery key" }).waitFor();
+    walk.recoveryKey = (await walk.admin.locator("code.recovery-key").innerText()).trim();
+    return walk.admin;
+  } },
+  { screen: "confirm your recovery key with an error", fieldInError: "recoveryKey", async arrive({ admin }) {
+    await admin.getByLabel("Type the recovery key").fill("AGE-SECRET-KEY-1NOTTHEKEYTHATWASSHOWN");
+    await admin.getByRole("button", { name: "Confirm recovery key" }).click();
+    await admin.getByRole("heading", { name: "Confirm your recovery key" }).waitFor();
+    return admin;
+  } },
+  { screen: "household administration with backups set up", async arrive({ admin, recoveryKey }) {
+    assert.ok(recoveryKey);
+    await admin.getByLabel("Type the recovery key").fill(recoveryKey);
+    await admin.getByRole("button", { name: "Confirm recovery key" }).click();
+    await admin.getByRole("status").filter({ hasText: "Backups are set up." }).waitFor();
+    return admin;
+  } },
+  { screen: "check your recovery key with an error", fieldInError: "recoveryKey", async arrive({ admin }) {
+    await admin.getByLabel("Check your recovery key").fill("not a recovery key");
+    await admin.getByRole("button", { name: "Check recovery key" }).click();
+    await admin.getByRole("heading", { name: "Check your recovery key" }).waitFor();
+    return admin;
+  } },
+  { screen: "diagnostics", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Return to administration" }).click();
+    await admin.getByRole("link", { name: "Diagnostics" }).click();
+    await admin.getByRole("heading", { name: "Diagnostics" }).waitFor();
     return admin;
   } },
 
@@ -596,11 +662,17 @@ const entries: Entry[] = [
     return wall;
   } },
 
+  // A page about an event that is not there, as when another wall display deleted it.
+  { screen: "event no longer available", async arrive(walk) {
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/events/view?event=no-such-event&month=2027-06");
+    await walk.wall.getByRole("heading", { name: "Event no longer available" }).waitFor();
+    return walk.wall;
+  } },
+
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
   { screen: "disconnected calendar page", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
     async arrive({ wall, display }) {
-      await cancelTo(wall, "Chess club");
-      await eventActions(wall)[2].press("Enter");
+      await wall.getByRole("link", { name: "Return to calendar" }).press("Enter");
       await wall.getByRole("heading", { name: "June 2027" }).waitFor();
       await display.setOffline(true);
       await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
@@ -618,7 +690,8 @@ const entries: Entry[] = [
 
   // The same page for a wall display in reduced-effects mode, which its kept snapshot says: the display has been back
   // with the server since the administrator chose it.
-  { screen: "disconnected calendar page in reduced-effects mode", reducedEffects: true, async arrive({ admin, wall, display }) {
+  { screen: "disconnected calendar page in reduced-effects mode", reducedEffects: true, async arrive({ admin, wall, display, origin }) {
+    await admin.goto(origin + "/admin");
     await setWallAppearance(admin, 1, { effects: "reduced" });
     await display.setOffline(false);
     await wall.getByRole("link", { name: "Picnic" }).waitFor();
@@ -660,12 +733,33 @@ const entries: Entry[] = [
 ];
 
 /**
+ * The same page in reduced-effects mode, where every surface is opaque and nothing moves: every control touch sized,
+ * text and boundary contrast, a name for every control, Tab reaching every control with its focus outline whole, and
+ * the automated audit. The rendering is asked for with the browser's reduced-motion preference, which gives the same
+ * declaration as a wall display's stated reduced-effects mode (assertMotionAndReducedEffects shows the two still and
+ * opaque on every entry) and which no page can undo, as a live wall page would its stated appearance on its next reply.
+ */
+async function assertInReducedEffectsMode(page: Page, entry: string, preferences: BrowserPreferences) {
+  const screen = `${entry} in reduced-effects mode`;
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.deepEqual(await effectsShown(page), [], `${screen}: expected opaque, unblurred surfaces`);
+  await assertEveryControlIsTouchSized(page, screen);
+  await assertRenderedContrast(page, screen);
+  await assertControlsAreNamed(page, screen);
+  await assertKeyboardReachesEveryControl(page, screen);
+  await assertNoWcagViolations(page, screen);
+  await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
+}
+
+/**
  * Opens every entry in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the browser
  * drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving under
  * reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for; and as a keyboard
  * and a screen reader meet it: an error leading to its field, the title, heading, landmarks, labels, legends and
  * messages, a name for every control that tells it apart, and Tab reaching every control in reading order with its
- * focus outline whole. Another colour-scheme preference is one more call, in a test file of its own.
+ * focus outline whole; by the automated audit of WCAG 2.2 A and AA; and at 320 CSS px wide, where nothing but a data
+ * table scrolls sideways. The touch, contrast, name, focus and audit
+ * checks run again in reduced-effects mode. Another colour-scheme preference is one more call, in a test file of its own.
  */
 export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences });
@@ -682,6 +776,10 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertPageStructure(page, entry.screen);
     await assertControlsAreNamed(page, entry.screen);
     await assertKeyboardReachesEveryControl(page, entry.screen);
+    await assertNoWcagViolations(page, entry.screen);
+    await assertReflows(page, entry.screen);
+    if (!entry.reducedEffects && preferences.reducedMotion !== "reduce") await assertInReducedEffectsMode(page, entry.screen, preferences);
   }
+  assert.deepEqual([...reflowAwaitingDecision].filter((screen) => !reflowExemptionsUsed.has(screen)), [], "Expected every screen awaiting a decision on reflow to still scroll sideways");
   assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
 }

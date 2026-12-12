@@ -11,7 +11,7 @@ import { launchTrustedFirefox, testCertificates } from "./support.ts";
 import { referenceScreen, walkEveryEntry } from "./touch-target-walk.ts";
 
 // The same walk in a dark colour scheme is touch-targets-dark.test.ts, in another group of the Firefox suite.
-test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls and a whole focus outline on each control Tab reaches in reading order", { timeout: 180_000 }, async (t) => {
+test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls, a whole focus outline on each control Tab reaches in reading order and no WCAG 2.2 A or AA violation the automated audit finds, with full effects and in reduced-effects mode", { timeout: 300_000 }, async (t) => {
   await walkEveryEntry(t, {});
 });
 

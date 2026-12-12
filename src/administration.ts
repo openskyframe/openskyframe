@@ -448,7 +448,7 @@ export function openAdministration({
       publicKey = undefined;
     }
     if (publicKey !== shown) {
-      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it."), 400);
+      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it.", true), 400);
     }
     store.backups.savePublicKey(publicKey, now());
     shownRecoveryKeys.delete(session);
