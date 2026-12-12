@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { holdsTable } from "./diagnostics-fields.ts";
 import type { HouseholdProfile } from "./household-profiles.ts";
+import type { ProfileFilter } from "./profile-filter.ts";
 import {
   largestCount, occurrenceDatesIn, recurrenceFrequencies, seriesEndsBefore, supportsEventTimezone, weekdayNames,
   type EventTiming, type OccurrenceTiming, type Period, type RecurrenceException, type RecurrenceRule, type Weekday,
@@ -59,6 +60,8 @@ export interface WallCalendar {
   events: WallCalendarEvent[];
   /** Every household profile, in the household's order. Not there when the calendar does not show full details. */
   profiles?: readonly HouseholdProfile[];
+  /** What the wall display's profile filter hides. Not there when the calendar is not handed the profiles. */
+  filter?: ProfileFilter;
 }
 
 function validEndpoint(value: unknown, kind: EventTiming["kind"]): value is string {

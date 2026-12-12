@@ -294,6 +294,13 @@ export async function wallRenderings() {
     await page("series-review-with-profiles", post("/wall/events/edit?" + seriesChange, {
       ...tuesdays, revision: await revisionNow(), profiles: grandparent, password: "",
     }, wall), 428);
+    // Last, the profile filter on July, where the lesson is for Parent, its recital for Teen and the birthday for no
+    // one: the month with the filter bar and nothing hidden, the same month with Parent hidden, which leaves the
+    // recital and the birthday, and the snapshot reply of the display so filtered.
+    await page("month-view-with-profile-filter", send("/wall/calendar?month=2027-07", wall));
+    assert.equal((await post("/wall/profile-filter", { month: "2027-07", hide: parent }, wall)).status, 303, "the filter hides Parent");
+    await page("month-view-with-profile-hidden", send("/wall/calendar?month=2027-07", wall));
+    await reply("filtered-display", "month=2027-07");
     return { pages, replies, changeReplies };
   } finally {
     app.close();

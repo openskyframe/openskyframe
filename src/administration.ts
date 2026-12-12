@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import { adminPage, errorMessage, householdPage, setupPage, signInPage } from "./admin-view.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -42,6 +42,7 @@ import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-calendar.ts";
 import { pageStyleSources } from "./page-shell.ts";
+import { profilesShown, readProfileFilterChange, showsEveryone, wallProfileFilterPath } from "./profile-filter.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
@@ -315,7 +316,9 @@ export function openAdministration({
   // clears the counts.
   const wrongPasswords = wrongPasswordLimit(now);
   const sessions = new Map<string, number>();
-  const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind }>();
+  // A receipt of a save also holds the profiles of what was saved, so that the month view can say when the wall
+  // display's profile filter hides it.
+  const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind; profiles?: readonly string[] }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
   const sessionDuration = 8 * 60 * 60;
@@ -677,13 +680,13 @@ export function openAdministration({
   }
 
   // Returns the calendar address that shows the display its receipt once.
-  function issueEventReceipt(display: string, month: string, kind: EventReceiptKind) {
+  function issueEventReceipt(display: string, month: string, kind: EventReceiptKind, saved?: { profiles?: readonly string[] }) {
     const issuedAt = now();
     for (const [token, receipt] of eventReceipts) {
       if (receipt.expires <= issuedAt) eventReceipts.delete(token);
     }
     const token = randomUUID();
-    eventReceipts.set(token, { display, expires: issuedAt + 60_000, kind });
+    eventReceipts.set(token, { display, expires: issuedAt + 60_000, kind, ...(saved ? { profiles: saved.profiles ?? [] } : {}) });
     return `${wallCalendarUrl(month)}&saved=${token}`;
   }
 
@@ -720,7 +723,7 @@ export function openAdministration({
       return wallHtml(newEventPage(fields, month, profiles,
         { error: "This form already saved a different event. Review the details before saving again." }), 409);
     }
-    return redirect(issueEventReceipt(display, calendarDate.slice(0, 7), "saved"));
+    return redirect(issueEventReceipt(display, calendarDate.slice(0, 7), "saved", event));
   }
 
   type WallEventAccess = ReturnType<typeof store.readWallEvent>;
@@ -857,8 +860,11 @@ export function openAdministration({
      * other request is answered with a page or a redirect, as the browser's own request is.
      */
     sentByScript: boolean;
-    // Issues the receipt for an applied change and sends the display to the calendar that shows it.
-    respondWithReceipt(month: string, kind: EventReceiptKind): Response;
+    /**
+     * Issues the receipt for an applied change and sends the display to the calendar that shows it. A save names
+     * what it saved, an event or an occurrence's replacement, for the profiles it is for.
+     */
+    respondWithReceipt(month: string, kind: EventReceiptKind, saved?: { profiles?: readonly string[] }): Response;
   }
 
   async function openSavedWallEvent(
@@ -876,8 +882,8 @@ export function openAdministration({
     if (access.status === "restricted") return restrictedEvent(month, sentByScript);
     return respond({
       display, timezone, month, id, occurrenceDate, scope, form, sentByScript,
-      respondWithReceipt(receiptMonth, kind) {
-        const location = issueEventReceipt(display, receiptMonth, kind);
+      respondWithReceipt(receiptMonth, kind, saved) {
+        const location = issueEventReceipt(display, receiptMonth, kind, saved);
         return sentByScript ? changeReply({ outcome: "applied", location }) : redirect(location);
       },
     }, access);
@@ -1028,13 +1034,13 @@ export function openAdministration({
     const shown = occurrence.replacement ?? event;
     const unchanged = startsAt === occurrence.startsAt && endsAt === occurrence.endsAt
       && title === shown.title && notes === shown.notes && location === shown.location && sameProfiles(profiles, shown.profiles);
-    if (unchanged) return respondWithReceipt(receiptMonth, "occurrence saved");
+    if (unchanged) return respondWithReceipt(receiptMonth, "occurrence saved", { profiles });
     const paused = refusedChangeWhilePaused(opened, (error) => editOccurrencePage(fields, current, { error }));
     if (paused) return paused;
     const result = store.changeWallOccurrence(display, id, revision, {
       occurrenceDate: occurrence.date, replacement: { startsAt, endsAt, title, notes, location, ...(profiles ? { profiles } : {}) },
     });
-    return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(receiptMonth, "occurrence saved");
+    return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(receiptMonth, "occurrence saved", { profiles });
   };
 
   /**
@@ -1097,7 +1103,7 @@ export function openAdministration({
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined }, current.profiles);
     if ("error" in validated) return wallHtml(editSeriesPage(fields, current, validated), 400);
-    const receipt = () => respondWithReceipt(validated.calendarDate.slice(0, 7), validated.event.recurrence ? "series saved" : "saved");
+    const receipt = () => respondWithReceipt(validated.calendarDate.slice(0, 7), validated.event.recurrence ? "series saved" : "saved", validated.event);
     // A form that would store what is stored already changes nothing, so there is nothing for the password to
     // authorize: nothing is stored, the event keeps its revision, and the wall display goes where a save takes it.
     // What is compared is what would be stored, not what was typed: a title with spaces around it is the same title.
@@ -1155,8 +1161,26 @@ export function openAdministration({
     const paused = refusedChangeWhilePaused(opened, (error) => editEventPage(fields, current, { error }));
     if (paused) return paused;
     const result = store.updateWallEvent(display, validated.event, revision);
-    return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
+    return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved", validated.event);
   }, editWallOccurrence, editWallSeries, { makesSeries: true });
+
+  /**
+   * One change to a paired wall display's profile filter, posted by a button of the filter bar, answered with the
+   * month it was pressed in. A post that names no change, or a profile the household does not have, stores nothing
+   * and is answered the same way. Neither wall editing permission nor a password is asked for.
+   */
+  async function changeProfileFilter(request: Request, display: string, timezone: string) {
+    const form = new URLSearchParams(await request.text());
+    const month = calendarMonth(form.get(wallFormFields.month), calendarDateFormat(timezone).format(now()));
+    const change = readProfileFilterChange(form);
+    if (change) {
+      const paused = refusedWhilePaused({ wall: true, page: (error) => adminPage("Profile filter unchanged", `${errorMessage(error)}
+    <p><a href="${wallCalendarUrl(month)}">Return to calendar</a></p>`) });
+      if (paused) return paused;
+      if (store.changeWallProfileFilter(display, change) === "unpaired") return redirect(wallPairingPath);
+    }
+    return redirect(wallCalendarUrl(month));
+  }
 
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
@@ -1189,7 +1213,8 @@ export function openAdministration({
       : undefined;
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler) {
+    const changingFilter = request.method === "POST" && path === wallProfileFilterPath;
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || changingFilter) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
@@ -1202,6 +1227,7 @@ export function openAdministration({
           `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
       }
       if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
+      if (changingFilter) return changeProfileFilter(request, display, household.timezone);
       if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
       // The clock is read once for the request: the month it shows, the date it marks as today and the revision
       // of what it shows must not come from either side of a household midnight.
@@ -1239,7 +1265,10 @@ export function openAdministration({
       const receipt = eventReceipts.get(token);
       const matches = receipt?.display === display;
       if (matches) eventReceipts.delete(token);
-      const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
+      const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? {
+        kind: receipt.kind,
+        hiddenByFilter: receipt.profiles !== undefined && !profilesShown(receipt.profiles, calendar.filter ?? showsEveryone),
+      } : undefined;
       return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
     }
     if (!household) {

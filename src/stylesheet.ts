@@ -235,6 +235,19 @@ ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).
 .unmatched .profile-labels { margin: var(--space-8) 0 0; }
 .events .profile-labels { gap: var(--space-4); padding: 0 var(--space-8) var(--space-8) var(--space-16); font-size: var(--type-secondary); }
 .events .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
+/* The profile filter above the month: a toggle for each profile and for events with no profile, outlined while its
+   events are shown and dashed on the page's own background while they are hidden, where its text also says hidden;
+   Show everyone is filled, as the one way out of the filter. The words that say what is hidden open the calendar. */
+.wall-calendar main:has(> .profile-filter) { grid-template-rows: auto auto 1fr; }
+form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
+.profile-filter > button { margin-top: 0; padding: 0 var(--space-24); }
+.profile-filter > button[aria-pressed] { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-text-primary); }
+.profile-filter > button[aria-pressed]:hover { background: var(--fill-accent); }
+.profile-filter > button[aria-pressed]:active { background: var(--fill-accent-pressed); }
+.profile-filter > button[aria-pressed="false"] { border-style: dashed; background: var(--color-background); }
+.profile-filter-hidden { margin-left: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.profile-filter-status { padding: var(--space-12) var(--space-24); border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .profiles li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);

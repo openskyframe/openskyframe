@@ -193,6 +193,17 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await disclosure.click();
   await notes.waitFor({ state: "hidden" });
   assert.equal(wall.url(), monthUrl);
+  // The month view has the profile filter bar, measured above with nothing hidden: a button for each profile and one
+  // for events with no profile. With a profile hidden it also has Show everyone, and the words that say what is hidden.
+  const filter = wall.getByRole("form", { name: "Profile filter" });
+  assert.deepEqual(await filter.getByRole("button").allInnerTexts(), ["Parent", "Teen", "No profile"]);
+  await filter.getByRole("button", { name: "Hide events for Teen" }).click();
+  await wall.getByText("Hidden: events for Teen.", { exact: true }).waitFor();
+  assert.deepEqual(await filter.getByRole("button").count(), 4);
+  await assertEveryControlIsTouchSized(wall, "month view with a profile hidden");
+  await filter.getByRole("button", { name: "Show everyone" }).click();
+  await wall.getByText("Hidden: events for Teen.", { exact: true }).waitFor({ state: "detached" });
+  await eventLink.waitFor();
 
   await eventLink.click();
   await wall.getByRole("heading", { name: "Picnic" }).waitFor();
