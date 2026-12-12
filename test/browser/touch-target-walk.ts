@@ -105,10 +105,11 @@ async function reflowFindings(page: Page) {
   return outside;
 }
 
-// The wall display's screens that still scroll sideways at 320 CSS px: their toolbar keeps one row, which a window of
-// 1920 x 1080 always has room for. Whether 1.4.10 asks more of a page only a wall display is shown is the owner's
-// decision, recorded in docs/accessibility/wcag-2.2-record.md (1.4.10). Each entry must still be needed.
-const reflowAwaitingDecision = new Set([
+// The wall-only screens exempt from reflow at 320 CSS px: their toolbar keeps one row, which the wall display's one fixed
+// 1920 x 1080 screen always has room for. The owner decided that 1.4.10 does not apply to a page shown only on the wall
+// display, and that administration pages must still reflow (docs/accessibility/wcag-2.2-record.md, 1.4.10 and F4).
+// Each entry must still be needed.
+const wallOnlyReflowExemptions = new Set([
   "six-week month view", "month view", "month view with an event's details open", "month view with a series",
   "disconnected calendar page with its snapshot cleared",
 ]);
@@ -116,7 +117,7 @@ const reflowExemptionsUsed = new Set<string>();
 
 async function assertReflows(page: Page, screen: string) {
   const outside = await reflowFindings(page);
-  if (reflowAwaitingDecision.has(screen) && outside.length) {
+  if (wallOnlyReflowExemptions.has(screen) && outside.length) {
     reflowExemptionsUsed.add(screen);
     return;
   }
@@ -780,6 +781,6 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertReflows(page, entry.screen);
     if (!entry.reducedEffects && preferences.reducedMotion !== "reduce") await assertInReducedEffectsMode(page, entry.screen, preferences);
   }
-  assert.deepEqual([...reflowAwaitingDecision].filter((screen) => !reflowExemptionsUsed.has(screen)), [], "Expected every screen awaiting a decision on reflow to still scroll sideways");
+  assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => !reflowExemptionsUsed.has(screen)), [], "Expected every wall-only screen exempt from reflow to still scroll sideways");
   assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
 }
