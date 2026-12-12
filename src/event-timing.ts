@@ -167,7 +167,7 @@ export interface Occurrence<Event extends EventTiming = EventTiming> {
   replacement?: ReplacementOf<Event>;
   /** Each household date in the period on which the occurrence is shown, in order. */
   dates: string[];
-  /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight. */
+  /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight or lasts 24 hours or longer. */
   clock?: { start: string; end: string };
 }
 
@@ -534,8 +534,9 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
       if (kind === "all-day") return [{ event, ...happening, dates }];
       const start = Date.parse(startsAt);
       const end = Date.parse(endsAt);
-      // An end at midnight is written with its date, although the occurrence is not shown on that date.
-      const written = first === zoneDayAt(end, household)
+      // An end at midnight is written with its date, although the occurrence is not shown on that date. An occurrence
+      // of 24 hours or longer, which the all-day region shows, is written with its dates even within one 25-hour date.
+      const written = first === zoneDayAt(end, household) && end - start < longestBlock
         ? { start: clockTime(start), end: clockTime(end) }
         : { start: dateAndClock.format(start), end: dateAndClock.format(end) };
       return [{ event, ...happening, dates, clock: written }];

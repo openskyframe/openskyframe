@@ -273,6 +273,20 @@ const occurrenceRows: OccurrenceRow[] = [
     }],
   },
   {
+    name: "a timed occurrence of 24 hours within the 25-hour date the clocks go back in America/New_York, shown in the all-day region, is written with its dated start and end",
+    // 12:00 AM EDT to 11:00 PM EST on November 7, 2027: 24 hours on one household date.
+    event: timed("2027-11-07T04:00:00.000Z", "2027-11-08T04:00:00.000Z"), householdTimezone: "America/New_York", period: ["2027-11-01", "2027-11-30"],
+    occurrences: [{
+      startsAt: "2027-11-07T04:00:00.000Z", endsAt: "2027-11-08T04:00:00.000Z", dates: ["2027-11-07"], clock: ["Nov 7, 12:00 AM", "Nov 7, 11:00 PM"],
+    }],
+  },
+  {
+    name: "a timed occurrence of 23 hours within the date the clocks go back in America/New_York is written with its clock times alone",
+    // 12:00 AM EDT to 10:00 PM EST on November 7, 2027.
+    event: timed("2027-11-07T04:00:00.000Z", "2027-11-08T03:00:00.000Z"), householdTimezone: "America/New_York", period: ["2027-11-01", "2027-11-30"],
+    occurrences: [{ startsAt: "2027-11-07T04:00:00.000Z", endsAt: "2027-11-08T03:00:00.000Z", dates: ["2027-11-07"], clock: ["12:00 AM", "10:00 PM"] }],
+  },
+  {
     name: "a timed event whose household date in America/Chicago is in the year 999 is not in the first month",
     // America/Chicago is behind UTC, so 3:00 AM UTC on January 1 is still December 31 there.
     event: timed("1000-01-01T03:00:00.000Z", "1000-01-01T04:00:00.000Z"), householdTimezone: "America/Chicago", period: firstMonth,
