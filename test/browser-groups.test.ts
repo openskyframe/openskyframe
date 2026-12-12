@@ -1,8 +1,10 @@
 // The Firefox suite in groups of files (#303): each group is a script test:browser:<group> of package.json that stops
-// itself after 10 minutes, and a CI job of its own, so that no one run comes near that limit as tests arrive.
+// itself after 10 minutes, and a CI job of its own, so that no one run comes near that limit as tests arrive. The walk
+// of every page runs in shards, its wall screens apart from its administration screens, each a group of its own.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { walkScreens, walkShards } from "./browser/touch-target-walk.ts";
 
 const scripts: Record<string, string> = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
 const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -18,6 +20,26 @@ function filesOf(group: string) {
   return script.slice(groupCommand.length).split(" ");
 }
 
+/**
+ * The walk shard a file of the suite runs, read from its source: the colour scheme it asks for and the shard of the
+ * walk's screens it passes to walkEveryEntry. Undefined for a file that runs no shard of the walk.
+ */
+function walkShardOf(file: string) {
+  const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  const calls = Array.from(source.matchAll(/walkEveryEntry\(t, \{([^}]*)\}, "(\w+)"\)/g));
+  assert.equal(calls.length > 0, source.includes("walkEveryEntry("), `Expected ${file} to run the walk only by shard`);
+  if (calls.length === 0) return undefined;
+  assert.equal(calls.length, 1, `Expected ${file} to run one shard of the walk`);
+  const [, preferences, shard] = calls[0];
+  return { scheme: /colorScheme: "dark"/.test(preferences) ? "dark" : "light", shard };
+}
+
+const shardFiles = suiteFiles.flatMap((file) => {
+  const shard = walkShardOf(file);
+  return shard ? [{ file, ...shard }] : [];
+});
+const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+
 test("every file of the Firefox suite is in exactly one group, and each group stops itself after 10 minutes", () => {
   assert.ok(groups.length > 1, "Expected the Firefox suite in more than one group");
   const grouped = groups.flatMap(filesOf);
@@ -26,32 +48,33 @@ test("every file of the Firefox suite is in exactly one group, and each group st
   assert.deepEqual(grouped.filter((file, at) => grouped.indexOf(file) !== at), [], "Expected no file in more than one group");
 });
 
-test("the walk of every page in a light colour scheme and the walk in a dark one are in different groups", () => {
-  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
-  const light = groupOf("test/browser/touch-targets.test.ts");
-  const dark = groupOf("test/browser/touch-targets-dark.test.ts");
-  assert.ok(light && dark);
-  assert.notEqual(light, dark);
+test("the two shards of the walk, its wall screens and its administration screens, together hold every screen of the walk exactly once", () => {
+  assert.deepEqual(Object.keys(walkShards).sort(), ["admin", "wall"]);
+  assert.equal(new Set(walkScreens).size, walkScreens.length, "Expected every screen of the walk named once");
+  for (const screen of walkScreens) {
+    const holding = Object.entries(walkShards).filter(([, holds]) => holds(screen)).map(([shard]) => shard);
+    assert.equal(holding.length, 1, `Expected ${screen} in exactly one shard, got ${holding.join(", ") || "none"}`);
+  }
+  for (const [shard, holds] of Object.entries(walkShards)) assert.ok(walkScreens.some(holds), `Expected the ${shard} shard to hold a screen`);
 });
 
-test("the walk of every page in a dark colour scheme is a group of its own, so the connection and dark-theme tests stay well under the limit", () => {
-  const dark = groups.find((group) => filesOf(group).includes("test/browser/touch-targets-dark.test.ts"));
-  assert.ok(dark);
-  assert.deepEqual(filesOf(dark), ["test/browser/touch-targets-dark.test.ts"]);
+test("each shard of the walk runs in a light and in a dark colour scheme, each in exactly one file of the suite", () => {
+  const runs = shardFiles.map(({ scheme, shard }) => `${scheme} ${shard}`).sort();
+  assert.deepEqual(runs, ["dark admin", "dark wall", "light admin", "light wall"]);
 });
 
-test("the walk of every page in a light colour scheme is a group of its own, so the other page tests stay well under the limit", () => {
-  const light = groups.find((group) => filesOf(group).includes("test/browser/touch-targets.test.ts"));
-  assert.ok(light);
-  assert.deepEqual(filesOf(light), ["test/browser/touch-targets.test.ts"]);
+test("the walk shards in a light colour scheme and those in a dark one are in different groups", () => {
+  const light = new Set(shardFiles.filter(({ scheme }) => scheme === "light").map(({ file }) => groupOf(file)));
+  const dark = new Set(shardFiles.filter(({ scheme }) => scheme === "dark").map(({ file }) => groupOf(file)));
+  assert.deepEqual([...light].filter((group) => dark.has(group)), []);
 });
 
-test("the navigation bar, the regions and the layout editor are a group of their own, apart from the walk of every page in a light colour scheme, so that group stays well under the limit", () => {
-  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
-  const layout = groupOf("test/browser/layout-editor.test.ts");
-  assert.ok(layout);
-  assert.deepEqual(filesOf(layout), ["test/browser/navigation-bar.test.ts", "test/browser/wall-regions.test.ts", "test/browser/layout-editor.test.ts"]);
-  assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
+test("a group that runs a shard of the walk runs nothing but that one shard, so the other tests stay well under the limit", () => {
+  for (const { file } of shardFiles) {
+    const group = groupOf(file);
+    assert.ok(group);
+    assert.deepEqual(filesOf(group), [file], `Expected ${group} to hold ${file} alone`);
+  }
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {

@@ -1,5 +1,7 @@
-// The walk of every page and state, wall and administration, that touch-targets.test.ts runs in a light colour scheme
-// and touch-targets-dark.test.ts in a dark one: the two walks are in different groups of the Firefox suite (#303).
+// The walk of every page and state, wall and administration, in two shards: its wall screens, which
+// touch-targets-wall.test.ts runs in a light colour scheme and touch-targets-dark-wall.test.ts in a dark one, and its
+// administration screens, which touch-targets-admin.test.ts and touch-targets-dark-admin.test.ts run. Each shard is a
+// group of the Firefox suite of its own (#303).
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1155,10 +1157,42 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
  * table scrolls sideways. The touch, contrast, name, focus and audit
  * checks run again in reduced-effects mode. Another colour-scheme preference is one more call, in a test file of its own.
  */
-export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
+/** Every screen the walk opens, by name, in the order it opens them. */
+export const walkScreens = entries.map(({ screen }) => screen);
+
+// The screens of household administration, which the administrator's browser shows. Every other screen is one a wall
+// display shows. The walk checks each screen's page against this as it arrives.
+const administrationScreens = new Set([
+  "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
+  "household administration with a status message", "household administration with an error", "layout editor",
+  "layout editor with every region on", "household administration with a wall PIN set",
+  "household administration with a saved appearance", "save your recovery key", "confirm your recovery key with an error",
+  "household administration with backups set up", "check your recovery key with an error", "diagnostics",
+]);
+
+/**
+ * The two shards of the walk, each run by a file of its own in a group of its own: the screens a wall display shows,
+ * and those of household administration. Together they hold every screen once (test/browser-groups.test.ts).
+ */
+export const walkShards = {
+  wall: (screen: string) => !administrationScreens.has(screen),
+  admin: (screen: string) => administrationScreens.has(screen),
+};
+export type WalkShard = keyof typeof walkShards;
+
+/**
+ * Walks to every entry in order, as each takes the walk there from the one before, and checks those of the shard
+ * given. It stops after the shard's last screen.
+ */
+export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences, shard: WalkShard) {
+  const inShard = walkShards[shard];
+  const last = entries.findLastIndex(({ screen }) => inShard(screen));
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences });
-  for (const entry of entries) {
+  for (const entry of entries.slice(0, last + 1)) {
     const page = await entry.arrive(walk);
+    assert.equal(page === walk.admin, administrationScreens.has(entry.screen),
+      `Expected ${entry.screen} on ${administrationScreens.has(entry.screen) ? "the administrator's" : "a wall display's"} browser`);
+    if (!inShard(entry.screen)) continue;
     // Read first, as the page opened: where focus is when it opens with an error.
     await assertErrorLeadsToItsField(page, entry.screen, entry.fieldInError);
     await assertTheme(page, entry.screen, preferences);
@@ -1174,6 +1208,8 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertReflows(page, entry.screen);
     if (!entry.reducedEffects && preferences.reducedMotion !== "reduce") await assertInReducedEffectsMode(page, entry.screen, preferences);
   }
-  assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => !reflowExemptionsUsed.has(screen)), [], "Expected every wall-only screen exempt from reflow to still scroll sideways");
-  assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
+  assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => inShard(screen) && !reflowExemptionsUsed.has(screen)), [],
+    "Expected every wall-only screen exempt from reflow to still scroll sideways");
+  assert.deepEqual(smallerForAReason.filter((entry) => inShard(entry.screen) && !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
+  assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => !walkScreens.includes(screen)), [], "Expected every wall-only screen exempt from reflow to be a screen of the walk");
 }
