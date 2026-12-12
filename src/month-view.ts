@@ -45,9 +45,10 @@ export function monthPeriod(month: string, householdTimezone: string) {
 /**
  * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
  * household date the request read when it chose the month, so that the month, the date marked as today and the
- * revision all come from one reading of the clock. With `linksBackTo` each date's number links to its day view.
- * A date's cell lists its occurrences as the agenda lists a date, and draws at most `monthCell.mostEntries` entries:
- * a date with more draws its first two and "+N more" for the rest.
+ * revision all come from one reading of the clock. With `linksBackTo` each date's number and "+N more" link to its
+ * day view, and the full-detail occurrences to their details. A date's cell lists its occurrences as the agenda
+ * lists a date and draws at most `monthCell.mostEntries` entries: a date with more occurrences than that draws as
+ * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest.
  */
 export function wallMonth(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const timezone = period.householdTimezone;
@@ -85,7 +86,7 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
   const calendarRevision = calendarRevisionOf({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
   });
-  return { title, calendarHtml, calendarRevision };
+  return { heading: title, calendarHtml, calendarRevision };
 }
 
 /** The month that is `months` months from the anchor date's, as a month view anchored on its first date. */
@@ -97,10 +98,7 @@ function monthsFrom({ date }: CalendarViewAddress, months: number): CalendarView
 
 export const monthView: CalendarViewKind = {
   period: ({ date }, householdTimezone) => monthPeriod(date.slice(0, 7), householdTimezone),
-  calendar(period, today, calendar, linksBackTo) {
-    const { title, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, linksBackTo);
-    return { heading: title, calendarHtml, calendarRevision };
-  },
+  calendar: wallMonth,
   previous: (view) => ({ view: monthsFrom(view, -1), name: "Previous month" }),
   next: (view) => ({ view: monthsFrom(view, 1), name: "Next month" }),
   showing: (date) => ({ kind: "month", date: date.slice(0, 7) + "-01" }),

@@ -40,7 +40,7 @@ function shownDatesOf(page: string) {
   return Array.from(calendarOf(page).matchAll(/<h2 [^>]*>(?:<a [^>]*>)?<time [^>]*>([^<]+)<\/time>(?:<\/a>)?<\/h2>/g), ([, shown]) => shown);
 }
 
-test("a week view with a Wednesday date holds the seven dates from the Sunday before to the Saturday after and is headed by that range; a week across New Year names both years", async (t) => {
+test("a week view with a Wednesday date holds the seven dates from the Sunday before to the Saturday after and is headed by that view period in words; a week across New Year names both years", async (t) => {
   const household = await seriesHousehold(t);
 
   const page = await weekPage(household, "2027-06-16");

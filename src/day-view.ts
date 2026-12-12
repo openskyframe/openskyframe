@@ -7,10 +7,10 @@ import { timedRegion, wallHooks } from "./browser/wall-markup.ts";
 import { dateWithWeekday, dateWithWeekdayAndYear } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
-import { eventCard } from "./event-card.ts";
-import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, minutesInADay, occurrencesIn, type Period } from "./event-timing.ts";
+import { continuesText, eventCard } from "./event-card.ts";
+import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
 import type { WallCalendar } from "./native-calendar.ts";
-import { arrangedBlocks, drawnExtent, hoursShown, type Extent } from "./timed-region.ts";
+import { arrangedBlocks, drawnExtent, hoursShown, placed } from "./timed-region.ts";
 
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
@@ -21,20 +21,6 @@ const stepsInAnHour = 60 / timedRegion.stepMinutes;
  */
 export function dayViewLink(date: string, shown: string) {
   return `<a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${dateWithWeekdayAndYear(date)}">${shown}</a>`;
-}
-
-/** The markup hooks that place a block, or a "N more" entry, on the timed region's grid. */
-export function placed({ start, end }: Extent, column: number, columns: number) {
-  return ` ${wallHooks.startStep}="${start}" ${wallHooks.endStep}="${end}" ${wallHooks.column}="${column}" ${wallHooks.columns}="${columns}"`;
-}
-
-/** What a part that continues from the day before, or into the next, says in words. */
-export function continuesText({ start, end }: { start: number; end: number }, startsBefore: boolean, endsAfter: boolean) {
-  const before = startsBefore && start === 0;
-  const after = endsAfter && end === minutesInADay;
-  if (before && after) return "Continues from the day before and into the next day";
-  if (before) return "Continues from the day before";
-  return after ? "Continues into the next day" : undefined;
 }
 
 /**

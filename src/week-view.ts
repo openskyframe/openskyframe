@@ -8,14 +8,14 @@ import { timedRegion, wallHooks, weekLimits } from "./browser/wall-markup.ts";
 import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
-import { continuesText, dayViewLink, placed } from "./day-view.ts";
-import { eventCard } from "./event-card.ts";
+import { dayViewLink } from "./day-view.ts";
+import { continuesText, eventCard } from "./event-card.ts";
 import {
   allDayLastDate, clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, occurrencesIn, type ClockPart, type Occurrence, type Period,
 } from "./event-timing.ts";
 import { firstDateOfWeek } from "./month-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { arrangedBlocks, drawnExtent, hoursShown } from "./timed-region.ts";
+import { arrangedBlocks, drawnExtent, hoursShown, placed } from "./timed-region.ts";
 
 const { mostColumns, mostLanes, daysInAWeek } = weekLimits;
 // A date's heading shows its weekday short and its day of the month, "Tue 8", which fits a narrow column at any text

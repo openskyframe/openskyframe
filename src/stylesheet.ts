@@ -284,8 +284,6 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .agenda h2 { font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
 .agenda h2 time { display: inline-block; padding: var(--space-4) 0; }
 .agenda > li:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
-.agenda h2 time[aria-current] { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill);
-  background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 .agenda .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
 .nothing-scheduled { padding: var(--space-8) 0; color: var(--color-text-secondary); }
 
@@ -295,8 +293,6 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .day-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .day-view h2 { padding: var(--space-16) var(--space-24) var(--space-8); font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
 .day-view h2 time { display: inline-block; padding: var(--space-4) 0; }
-.day-view h2 time[aria-current] { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill);
-  background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 .day-view h2:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
 .all-day-region { display: grid; grid-template-columns: var(--hour-axis) minmax(0, 1fr); align-items: start; gap: var(--space-8);
   padding: var(--space-8) var(--space-24) var(--space-16) var(--space-24); border-bottom: 2px solid var(--color-border); }
@@ -352,8 +348,10 @@ ${timedRegionPlaces}
 .week h2:has(time[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
 /* A date's short heading wraps, its weekday above its day, where its column is narrower than it at a large text size. */
 .week h2 time { padding: var(--space-4) 0; }
-.week h2 time[aria-current] { padding: var(--space-4) var(--space-12); border-radius: var(--radius-pill);
-  background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* Today's date in the agenda, the day view and the week view: filled, in heavier type, narrower in a week's column. */
+.agenda h2 time[aria-current], .day-view h2 time[aria-current], .week h2 time[aria-current] { padding: var(--space-4) var(--space-16);
+  border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+.week h2 time[aria-current] { padding-inline: var(--space-12); }
 ${weekend.map((date) => `${date} > h2`).join(", ")} { background: var(--fill-weekend); color: var(--color-text-secondary); font-weight: 400; }
 ${weekend.map((date) => `${date} > .blocks`).join(", ")} { background: var(--fill-weekend); }
 .week .blocks { grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--color-border);

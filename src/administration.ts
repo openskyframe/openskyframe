@@ -702,6 +702,19 @@ export function openAdministration({
     return returnView.kind === "month" && savedMonth !== undefined ? { kind: "month", date: savedMonth + "-01" } : returnView;
   }
 
+  /**
+   * The return view that an event page's `month`, `view` and `date` name: an invalid `month` is the month of `today`,
+   * the household's current date, and an unknown `view` or an invalid `date` is the month view of `month`.
+   */
+  function returnViewIn({ month, view, date }: { month: string | null; view: string | null; date: string | null }, today: string) {
+    return returnViewNamed(calendarMonth(month, today), { view, date });
+  }
+
+  /** The return view an event page's address names in its query. */
+  function returnViewInAddress(url: URL, today: string) {
+    return returnViewIn({ month: url.searchParams.get("month"), view: url.searchParams.get("view"), date: url.searchParams.get("date") }, today);
+  }
+
   // Returns the calendar address that shows the display its receipt once.
   function issueEventReceipt(display: string, view: CalendarViewAddress, kind: EventReceiptKind) {
     const issuedAt = now();
@@ -717,11 +730,9 @@ export function openAdministration({
     const today = calendarDateFormat(timezone).format(now());
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     // The add form names its return view as an event page's address does, and posts it in its hidden fields.
-    const returnView = returnViewNamed(
-      calendarMonth(form ? form.get(wallFormFields.month) : url.searchParams.get("month"), today),
-      form ? { view: form.get(wallFormFields.view), date: form.get(wallFormFields.viewDate) }
-        : { view: url.searchParams.get("view"), date: url.searchParams.get("date") },
-    );
+    const returnView = form
+      ? returnViewIn({ month: form.get(wallFormFields.month), view: form.get(wallFormFields.view), date: form.get(wallFormFields.viewDate) }, today)
+      : returnViewInAddress(url, today);
     if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(returnView, false);
 
     if (!form) {
@@ -898,9 +909,7 @@ export function openAdministration({
     request: Request, url: URL, display: string, timezone: string,
     respond: (opened: SavedEventRequest, access: StoredWallEvent) => Response | Promise<Response>,
   ) {
-    const returnView = returnViewNamed(calendarMonth(url.searchParams.get("month"), calendarDateFormat(timezone).format(now())), {
-      view: url.searchParams.get("view"), date: url.searchParams.get("date"),
-    });
+    const returnView = returnViewInAddress(url, calendarDateFormat(timezone).format(now()));
     const id = url.searchParams.get("event") ?? "";
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const sentByScript = sendsChangeFromScript(request, form) || asksForCurrentEvent(request, url);

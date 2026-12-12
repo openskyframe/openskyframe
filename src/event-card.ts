@@ -4,7 +4,7 @@
 import { escapeHtml } from "./admin-view.ts";
 import { wallEventDetailsPath, wallEventUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { dateRangeText, dateWithWeekday } from "./calendar-date.ts";
-import { allDayLastDate, type Occurrence } from "./event-timing.ts";
+import { allDayLastDate, minutesInADay, type Occurrence } from "./event-timing.ts";
 import type { WallCalendarEvent } from "./native-calendar.ts";
 
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
@@ -19,6 +19,15 @@ export interface Block {
   hooks: string;
   continues?: string;
   withoutLocation?: true;
+}
+
+/** What a part that continues from the day before, or into the next, says in words. */
+export function continuesText({ start, end }: { start: number; end: number }, startsBefore: boolean, endsAfter: boolean) {
+  const before = startsBefore && start === 0;
+  const after = endsAfter && end === minutesInADay;
+  if (before && after) return "Continues from the day before and into the next day";
+  if (before) return "Continues from the day before";
+  return after ? "Continues into the next day" : undefined;
 }
 
 function continues({ continues }: Block) {
