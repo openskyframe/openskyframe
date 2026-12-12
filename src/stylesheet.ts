@@ -673,7 +673,7 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
    control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
   .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, .layout-problems li, ${reviewed}, output,
-  td:has(> .day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
+  td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
   td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
