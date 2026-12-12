@@ -230,6 +230,8 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await repeats.selectOption({ label: "Daily" });
   await ends.selectOption({ label: "After a number of occurrences" });
   await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
+  // The series is for Teen, so that the occurrence form and the series form are opened with a profile ticked.
+  await teen.check();
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByText("Event saved.", { exact: true }).waitFor();
   await wall.getByRole("link", { name: "Chess club" }).first().click();
@@ -250,6 +252,12 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   ] as const) {
     await link.click();
     await wall.getByRole("heading", { name: heading }).waitFor();
+    // The occurrence form has the profile checkboxes, ticked as its series is.
+    if (screen === "occurrence form") {
+      assertTouchSized(await target(parent), await target(teen));
+      assert.deepEqual([await parent.isChecked(), await teen.isChecked()], [false, true]);
+      await assertKeyboardFocusIsVisible(parent);
+    }
     await assertEveryControlIsTouchSized(wall, screen);
     await wall.getByRole("link", { name: "Cancel" }).click();
     await wall.getByRole("heading", { name: "Chess club" }).waitFor();
@@ -257,6 +265,9 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   // The entire series: its form, with the recurrence controls and the password field, and its deletion confirmation.
   await occurrenceActions[1].click();
   await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+  // The series form has the profile checkboxes too, ticked as the series is.
+  assertTouchSized(await target(parent), await target(teen));
+  assert.deepEqual([await parent.isChecked(), await teen.isChecked()], [false, true]);
   await assertEveryControlIsTouchSized(wall, "series form");
   await assertKeyboardFocusIsVisible(wall.getByLabel("Administrator password"));
   await repeats.selectOption({ label: "Weekly" });

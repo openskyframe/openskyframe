@@ -40,7 +40,7 @@ import { administratorPasswordLength, householdTimezones, validAdministratorPass
 import type { Migration } from "./household-migrations.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
-import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
+import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-calendar.ts";
 import { pageStyleSources } from "./page-shell.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
@@ -1019,20 +1019,20 @@ export function openAdministration({
     const validated = validateEvent(fields, timezone, { form: "occurrence", saved: event, filledFrom: occurrence }, current.profiles);
     if ("error" in validated) {
       return opened.sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
-        : wallHtml(editOccurrencePage(fields, current, { error: validated.error }), 400);
+        : wallHtml(editOccurrencePage(fields, current, validated), 400);
     }
-    const { startsAt, endsAt, title, notes, location } = validated.event;
+    const { startsAt, endsAt, title, notes, location, profiles } = validated.event;
     const receiptMonth = validated.calendarDate.slice(0, 7);
     // Saving an unchanged occurrence stores nothing: the occurrence keeps following the series, or stays the
-    // replacement it already is, and the series' revision is what it was.
+    // replacement it already is, and the series' revision is what it was. Who it is for is part of what it is.
     const shown = occurrence.replacement ?? event;
     const unchanged = startsAt === occurrence.startsAt && endsAt === occurrence.endsAt
-      && title === shown.title && notes === shown.notes && location === shown.location;
+      && title === shown.title && notes === shown.notes && location === shown.location && sameProfiles(profiles, shown.profiles);
     if (unchanged) return respondWithReceipt(receiptMonth, "occurrence saved");
     const paused = refusedChangeWhilePaused(opened, (error) => editOccurrencePage(fields, current, { error }));
     if (paused) return paused;
     const result = store.changeWallOccurrence(display, id, revision, {
-      occurrenceDate: occurrence.date, replacement: { startsAt, endsAt, title, notes, location },
+      occurrenceDate: occurrence.date, replacement: { startsAt, endsAt, title, notes, location, ...(profiles ? { profiles } : {}) },
     });
     return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(receiptMonth, "occurrence saved");
   };
@@ -1096,7 +1096,7 @@ export function openAdministration({
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined }, current.profiles);
-    if ("error" in validated) return wallHtml(editSeriesPage(fields, current, { error: validated.error }), 400);
+    if ("error" in validated) return wallHtml(editSeriesPage(fields, current, validated), 400);
     const receipt = () => respondWithReceipt(validated.calendarDate.slice(0, 7), validated.event.recurrence ? "series saved" : "saved");
     // A form that would store what is stored already changes nothing, so there is nothing for the password to
     // authorize: nothing is stored, the event keeps its revision, and the wall display goes where a save takes it.

@@ -52,8 +52,8 @@ function eventCard(
   const shown = replacement && "title" in replacement ? replacement : event;
   const title = escapeHtml(shown.title);
   const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  // Who it is for, after its timing. A changed occurrence does not take its series' profiles.
-  const labels = replacement ? "" : profileLabels(profilesNamed(profiles, event.profiles));
+  // Who it is for, after its timing: a changed occurrence is for its own profiles, not its series'.
+  const labels = profileLabels(profilesNamed(profiles, shown.profiles));
   if (!link) {
     return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
     <div class="event-timing">${timing}</div>${labels}</li>`;

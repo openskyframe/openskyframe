@@ -43,7 +43,7 @@ test("the profile palette has the eight stable keys, each with its name in words
   assert.deepEqual(Object.values(profilePalette).map(({ name }) => name), ["Sky", "Teal", "Violet", "Rose", "Indigo", "Moss", "Clay", "Slate"]);
   for (const key of Object.keys(profilePalette)) {
     const surfaces = pairings.filter((pairing) => pairing.colour === `profile.${key}`).map(({ on, atLeast }) => [on, atLeast]);
-    assert.deepEqual(surfaces, [["color.surface.calendar", 4.5], ["color.background", 4.5], ["fill.accent", 4.5], ["fill.weekend", 4.5]], key);
+    assert.deepEqual(surfaces, [["color.surface.calendar", 4.5], ["color.background", 4.5], ["fill.accent", 4.5], ["fill.weekend", 4.5], ["fill.warning", 4.5]], key);
   }
   const signals = [colourRoles["color.success"], colourRoles["color.warning"], colourRoles["color.error"]];
   for (const { value } of Object.values(profilePalette)) assert.ok(!signals.includes(value as never), value);

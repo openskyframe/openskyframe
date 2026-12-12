@@ -159,8 +159,9 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "secondary text on glass", colour: "color.text.secondary", on: "glass", atLeast: text },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
-  // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page or on a timed event.
-  ...paletteKeys.flatMap((key) => (["color.surface.calendar", "color.background", "fill.accent", "fill.weekend"] as const).map((on) =>
+  // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page, on a timed event
+  // or on a changed occurrence the series review lists.
+  ...paletteKeys.flatMap((key) => (["color.surface.calendar", "color.background", "fill.accent", "fill.weekend", "fill.warning"] as const).map((on) =>
     ({ what: `a profile label in ${profilePalette[key].name}`, colour: `profile.${key}` as const, on, atLeast: text }))),
 ];
 

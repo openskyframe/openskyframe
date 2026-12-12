@@ -138,13 +138,13 @@ ${reviewed} { margin-bottom: var(--space-24); padding: var(--space-24); border-r
 ${reviewed} > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
 ${reviewed} > :last-child { margin-bottom: 0; }
 
-.error, .sheet p[role="status"]:not(.help), .unmatched li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
+.error, .sheet p[role="status"]:not(.help), .unmatched > li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
 .error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
 .sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
 .sheet p[role="status"]${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
 .unmatched { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
-.unmatched li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
+.unmatched > li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
 .help { color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 400; }
 
 /* Forms. */
@@ -232,6 +232,7 @@ ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).
    fill of an all-day event as it does on a timed event's. */
 .profile-labels { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-16); margin: 0; padding: 0; list-style: none; }
 .sheet .profile-labels { margin-bottom: var(--space-16); }
+.unmatched .profile-labels { margin: var(--space-8) 0 0; }
 .events .profile-labels { gap: var(--space-4); padding: 0 var(--space-8) var(--space-8) var(--space-16); font-size: var(--type-secondary); }
 .events .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
 fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
@@ -255,7 +256,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
   .wall-calendar header, .brand { background: var(--glass-opaque); backdrop-filter: none; }
 }
 @media (forced-colors: active) {
-  .events > li, .error, .sheet p[role="status"]:not(.help), .unmatched li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
+  .events > li, .error, .sheet p[role="status"]:not(.help), .unmatched > li, ${reviewed}, output, td:has(> .day-number[aria-current]) { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .events .profile-label { border: 1px solid; }
 }

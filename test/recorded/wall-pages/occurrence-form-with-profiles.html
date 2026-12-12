@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edit this occurrence · OpenSkyframe</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/wall/client.js" defer></script>
+</head>
+<body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Edit this occurrence</h1>
+    <p>Native calendar</p>
+    <p>Only this occurrence changes. The rest of the series stays as it is.</p>
+    <p class="error" role="alert" data-mutation-error hidden></p>
+    <div data-reviewed-event hidden>
+      
+    </div>
+    <p data-mutation-status role="status" hidden><span></span>
+      <a href="/wall/calendar?month=2027-07" data-return-to-calendar hidden>Return to the calendar</a>
+      <a href="/wall/calendar?month=2027-07" target="_blank" rel="noopener">View calendar in another tab</a>
+    </p>
+    <noscript><style></style></noscript>
+    <form method="post" action="/wall/events/edit?event=5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e&amp;month=2027-07&amp;occurrence=2027-07-07&amp;scope=occurrence" data-event-editor data-event-mutation="Saving" hidden>
+      <input type="hidden" name="month" value="2027-07">
+    <input type="hidden" name="revision" value="random">
+    <input type="hidden" name="event" value="5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e">
+    <input type="hidden" name="occurrence" value="2027-07-07">
+    <input type="hidden" name="scope" value="occurrence">
+      <div class="event-fields" data-event-draft>
+      <label>Title<input name="title" required maxlength="120" value="Recital"></label>
+      <fieldset class="event-time">
+        <legend>Occurrence time</legend>
+        <label>Start<input type="datetime-local" name="startsAt" required value="2027-07-08T18:30"></label>
+        <label>End<input type="datetime-local" name="endsAt" required value="2027-07-08T20:00"></label>
+        <div class="help">Times are in the series' event timezone, America/Chicago.</div>
+      </fieldset>
+      <fieldset class="profile-choices">
+        <legend>For</legend>
+        <label class="checkbox"><input type="checkbox" name="profiles" value="3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57"><span class="profile-label profile-teal">Parent</span></label>
+        <label class="checkbox"><input type="checkbox" name="profiles" value="c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71" checked><span class="profile-label profile-rose">Teen &amp; &quot;co&quot;</span></label>
+        <label class="checkbox"><input type="checkbox" name="profiles" value="9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e"><span class="profile-label profile-slate">Grandparent</span></label>
+      </fieldset>
+      <label>Location<input name="location" maxlength="160" value="Town hall"></label>
+      <label>Notes<textarea name="notes" rows="3" maxlength="500">
+</textarea></label>
+      </div>
+      <button type="submit">Save occurrence</button>
+      <a class="cancel" href="/wall/events/view?event=5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e&amp;month=2027-07&amp;occurrence=2027-07-07">Cancel</a>
+    </form></section></main></body>
+</html>

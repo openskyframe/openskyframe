@@ -296,6 +296,26 @@ function eventProfiles(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 9: the household profiles that changed occurrences are for. Each row pairs one recurrence exception
+ * with one profile, and goes when either does: a cancelled occurrence has none, and an exception from before is for
+ * none.
+ */
+function occurrenceProfiles(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE native_calendar_exception_profiles (
+      series_id TEXT NOT NULL,
+      original_date TEXT NOT NULL,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (series_id, original_date, profile_id),
+      FOREIGN KEY (series_id, original_date)
+        REFERENCES native_calendar_recurrence_exceptions (series_id, original_date) ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID;
+    -- The changed occurrences of one profile, which the deletion of a profile looks for.
+    CREATE INDEX native_calendar_exceptions_of_profile ON native_calendar_exception_profiles (profile_id);
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -309,6 +329,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 6, name: "restored household", change: restoredHousehold },
   { number: 7, name: "household profiles", change: householdProfiles },
   { number: 8, name: "event profiles", change: eventProfiles },
+  { number: 9, name: "occurrence profiles", change: occurrenceProfiles },
 ];
 
 /**

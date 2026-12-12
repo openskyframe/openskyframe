@@ -31,15 +31,18 @@ export interface EventDetails {
   location: string;
 }
 
-/** What a changed occurrence was replaced with: its own start and end, and its own details in place of its series'. */
-export type OccurrenceReplacement = OccurrenceTiming & EventDetails;
-/** A recurrence exception as the native calendar stores it. A changed occurrence is replaced completely. */
-export type NativeRecurrenceException = RecurrenceException & { replacement?: OccurrenceReplacement };
-
 /** What says who an event is for: the identities of its household profiles. Not there when it is for none. */
 export interface EventProfiles {
   profiles?: readonly string[];
 }
+
+/**
+ * What a changed occurrence was replaced with: its own start and end, and its own details and profiles in place of
+ * its series'.
+ */
+export type OccurrenceReplacement = OccurrenceTiming & EventDetails & EventProfiles;
+/** A recurrence exception as the native calendar stores it. A changed occurrence is replaced completely. */
+export type NativeRecurrenceException = RecurrenceException & { replacement?: OccurrenceReplacement };
 
 /** A single event or a series as the native calendar stores it. A series' profiles are for every occurrence that was not changed. */
 export type NativeEvent = EventTiming & EventDetails & EventProfiles & { id: string; timezone: string | null };
@@ -114,8 +117,8 @@ export function storesTheSame(event: NativeEvent, stored: NativeEvent) {
   return columns(event).every((value, column) => value === held[column]) && sameProfiles(event.profiles, stored.profiles);
 }
 
-/** Whether two events are for the same profiles, whatever order each names them in. */
-function sameProfiles(one: readonly string[] = [], other: readonly string[] = []) {
+/** Whether two events, or two occurrences, are for the same profiles, whatever order each names them in. */
+export function sameProfiles(one: readonly string[] = [], other: readonly string[] = []) {
   return one.length === other.length && one.every((id) => other.includes(id));
 }
 
@@ -134,16 +137,34 @@ function rowException(row: EventRow, kind: EventTiming["kind"]): NativeRecurrenc
   if (!validEndpoint(occurrenceDate, "all-day")) return undefined;
   const details = rowDetails(row);
   if (cancelled !== 0 || !validEndpoint(startsAt, kind) || !validEndpoint(endsAt, kind) || !details) return { occurrenceDate };
-  return { occurrenceDate, replacement: { startsAt, endsAt, ...details } };
+  return { occurrenceDate, replacement: { startsAt, endsAt, ...details, ...rowProfiles(row) } };
 }
 
-/** The native calendar's settings, events, the profiles they are for, deleted events and recurrence exceptions hold no secret. */
+/**
+ * Who a changed occurrence is for, as its row holds it: the identities of its profiles joined with commas, which no
+ * identity holds, in the order of the identities, or nothing when it is for none.
+ */
+function rowProfiles({ profiles }: EventRow): EventProfiles {
+  return typeof profiles === "string" && profiles ? { profiles: profiles.split(",").sort() } : {};
+}
+
+/** The column that reads who the exception of a row of the table named is for (`rowProfiles`). */
+function exceptionProfilesColumn(exceptions: string) {
+  return `(SELECT group_concat(profile_id) FROM native_calendar_exception_profiles AS assigned
+    WHERE assigned.series_id = ${exceptions}.series_id AND assigned.original_date = ${exceptions}.original_date) AS profiles`;
+}
+
+/**
+ * The native calendar's settings, events, the profiles they are for, deleted events, recurrence exceptions and the
+ * profiles changed occurrences are for hold no secret.
+ */
 export const nativeCalendarTables: readonly TableDeclaration[] = [
   { table: "native_calendar", holds: "no-secret", onRestore: "kept" },
   { table: "native_calendar_events", holds: "no-secret", onRestore: "kept" },
   { table: "native_calendar_deleted_events", holds: "no-secret", onRestore: "kept" },
   { table: "native_calendar_recurrence_exceptions", holds: "no-secret", onRestore: "kept" },
   { table: "native_calendar_event_profiles", holds: "no-secret", onRestore: "kept" },
+  { table: "native_calendar_exception_profiles", holds: "no-secret", onRestore: "kept" },
 ];
 
 /** How many single events and series the native calendar holds, for diagnostics: none before it has its table. */
@@ -174,7 +195,8 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     FROM native_calendar_events WHERE id = ?
   `);
 
-  const exception = "original_date, cancelled, starts_at, ends_at, title, notes, location";
+  const exception = `original_date, cancelled, starts_at, ends_at, title, notes, location,
+    ${exceptionProfilesColumn("native_calendar_recurrence_exceptions")}`;
   const readException = database.prepare(`
     SELECT ${exception} FROM native_calendar_recurrence_exceptions WHERE series_id = ? AND original_date = ?
   `);
@@ -191,7 +213,7 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   // an instant, and :earliest is whichever of the period's first date and first instant comes first as text.
   const readReplacementsIn = database.prepare(`
     SELECT changed.series_id, changed.original_date, changed.cancelled, changed.starts_at, changed.ends_at,
-      changed.title, changed.notes, changed.location
+      changed.title, changed.notes, changed.location, ${exceptionProfilesColumn("changed")}
     FROM native_calendar_recurrence_exceptions AS changed INDEXED BY native_calendar_changed_occurrences
     JOIN native_calendar_events AS series ON series.id = changed.series_id
     WHERE changed.cancelled = 0 AND changed.ends_at > :earliest
@@ -211,6 +233,13 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (series_id, original_date) DO UPDATE SET cancelled = excluded.cancelled, starts_at = excluded.starts_at,
       ends_at = excluded.ends_at, title = excluded.title, notes = excluded.notes, location = excluded.location
+  `);
+
+  const clearExceptionProfiles = database.prepare(`
+    DELETE FROM native_calendar_exception_profiles WHERE series_id = ? AND original_date = ?
+  `);
+  const assignExceptionProfile = database.prepare(`
+    INSERT INTO native_calendar_exception_profiles (series_id, original_date, profile_id) VALUES (?, ?, ?)
   `);
 
   const insertEvent = database.prepare(`
@@ -333,8 +362,9 @@ export function prepareNativeCalendar(database: DatabaseSync) {
     },
     /**
      * Changes or cancels one occurrence of a series that is at the revision given, which changes that revision: a
-     * series has one, for itself and all its occurrences. Nothing else of the series is touched. The caller has
-     * found the date to be one of the series' occurrences.
+     * series has one, for itself and all its occurrences. Nothing else of the series is touched. A changed
+     * occurrence is for the profiles of its replacement and no other, and a cancelled one is for none. The caller
+     * has found the date to be one of the series' occurrences.
      *
      * The new revision and the exception are two writes that are stored together or not at all, and the revision
      * is the one the caller read its permissions and the occurrence at. So the caller's transaction holds them, as
@@ -345,6 +375,8 @@ export function prepareNativeCalendar(database: DatabaseSync) {
       if (reviseSeries.run(randomUUID(), seriesId, revision).changes !== 1) return false;
       const { startsAt = null, endsAt = null, title = null, notes = null, location = null } = replacement ?? {};
       writeException.run(seriesId, occurrenceDate, replacement ? 0 : 1, startsAt, endsAt, title, notes, location);
+      clearExceptionProfiles.run(seriesId, occurrenceDate);
+      for (const profile of replacement?.profiles ?? []) assignExceptionProfile.run(seriesId, occurrenceDate, profile);
       return true;
     },
     /** Every recurrence exception of a series, in the order of their dates. None for a single event and for no event. */
