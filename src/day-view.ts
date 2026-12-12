@@ -10,7 +10,7 @@ import type { CalendarViewKind } from "./calendar-view.ts";
 import { continuesText, eventCard } from "./event-card.ts";
 import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
 import type { WallCalendar } from "./native-calendar.ts";
-import { arrangedBlocks, drawnExtent, hoursShown, placed } from "./timed-region.ts";
+import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
@@ -42,7 +42,7 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
     const hooks = placed(entry, entry.column, entry.columns);
     if ("more" in entry) {
       const text = `${entry.more} more`;
-      const name = `${text}, ${shownDate}`;
+      const name = `${text} from ${stepTime(entry.start)}, ${shownDate}`;
       return linksBackTo
         ? `<li class="more"${hooks}><a href="${escapeHtml(calendarViewUrl({ kind: "agenda", date }))}" aria-label="${name}">${text}</a></li>`
         : `<li class="more"${hooks}><span>${text}</span></li>`;

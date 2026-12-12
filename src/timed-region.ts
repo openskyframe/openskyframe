@@ -98,3 +98,13 @@ export function hoursShown(extents: readonly Extent[]) {
 export function placed({ start, end }: Extent, column: number, columns: number) {
   return ` ${wallHooks.startStep}="${start}" ${wallHooks.endStep}="${end}" ${wallHooks.column}="${column}" ${wallHooks.columns}="${columns}"`;
 }
+
+const clockTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+
+/**
+ * The clock time a step starts at, as the household reads its clock: "9:15 AM". A "N more" entry is named by the
+ * step its group is drawn from, so that two groups on one date, which never start on the same step, differ.
+ */
+export function stepTime(step: number) {
+  return clockTime.format(step * stepMinutes * 60_000);
+}

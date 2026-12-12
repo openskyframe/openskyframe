@@ -335,7 +335,24 @@ test("six occurrences overlapping are each drawn, and eight give five blocks and
     hooks: { [wallHooks.startStep]: "36", [wallHooks.endStep]: "72", [wallHooks.column]: "5", [wallHooks.columns]: "6" },
     href: "/wall/calendar?view=agenda&date=2027-03-11",
   });
-  assert.match(page, /<a href="\/wall\/calendar\?view=agenda&amp;date=2027-03-11" aria-label="3 more, Thursday, March 11">3 more<\/a>/);
+  assert.match(page, /<a href="\/wall\/calendar\?view=agenda&amp;date=2027-03-11" aria-label="3 more from 9:00 AM, Thursday, March 11">3 more<\/a>/);
+});
+
+test("two groups that each need \"N more\" on one date are named from each group's drawn start, so that their names differ", async (t) => {
+  const household = await seriesHousehold(t);
+  for (const [first, end] of [[7, "13:00"], [14, "20:00"]] as const) {
+    for (let index = 0; index < 7; index++) {
+      const hour = String(first + Math.floor(index / 2)).padStart(2, "0");
+      await addEvent(household, {
+        title: `Session ${first}-${index + 1}`, kind: "timed", startsAt: `2027-03-12T${hour}:${index % 2 ? "15" : "00"}`, endsAt: `2027-03-12T${end}`,
+      });
+    }
+  }
+
+  const page = await dayPage(household, "2027-03-12");
+
+  const names = Array.from(page.matchAll(/<li class="more"[^>]*><a [^>]*aria-label="([^"]+)"/g), ([, name]) => name.replace(/\s/g, " "));
+  assert.deepEqual(names, ["2 more from 7:00 AM, Friday, March 12", "2 more from 2:00 PM, Friday, March 12"]);
 });
 
 test("a snapshot request for a day is answered with its calendar without links, its view and date, and the page's revision", async (t) => {

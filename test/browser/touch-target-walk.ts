@@ -594,7 +594,7 @@ const entries: Entry[] = [
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?view=day&date=2027-07-01");
     const { wall } = walk;
     await wall.getByRole("heading", { name: "Thursday, July 1, 2027" }).waitFor();
-    await wall.getByRole("link", { name: "3 more, Thursday, July 1", exact: true }).waitFor();
+    await wall.getByRole("link", { name: "3 more from 9:00 AM, Thursday, July 1", exact: true }).waitFor();
     await wall.getByText("Continues into the next day", { exact: true }).waitFor();
     return wall;
   } },

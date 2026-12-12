@@ -15,14 +15,12 @@ import {
 } from "./event-timing.ts";
 import { firstDateOfWeek } from "./month-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { arrangedBlocks, drawnExtent, hoursShown, placed } from "./timed-region.ts";
+import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
 const { mostColumns, mostLanes, daysInAWeek } = weekLimits;
 // A date's heading shows its weekday short and its day of the month, "Tue 8", which fits a narrow column at any text
 // size; the heading is named with the date in full, "Tuesday, June 8".
 const shortWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
-// A clock time as the step it is drawn at gives it, for the name of a "N more" entry: "9:15 AM".
-const stepTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
 /** The first and last day counts of the week that contains a date, of which only those a wall display can show. */
@@ -139,7 +137,7 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
     const parts = partsOn.get(date) ?? [];
     const blocks = arrangedBlocks(parts.map(({ part }) => part), mostColumns).map((entry) => {
       const hooks = placed(entry, entry.column, entry.columns);
-      if ("more" in entry) return moreEntry(hooks, entry.more, `from ${stepTime.format(entry.start * timedRegion.stepMinutes * 60_000)}`);
+      if ("more" in entry) return moreEntry(hooks, entry.more, `from ${stepTime(entry.start)}`);
       const { occurrence, continues } = parts[entry.part];
       return eventCard(occurrence, link, { block: { hooks, continues, withoutLocation: true } });
     });
