@@ -1,11 +1,12 @@
 // The lists widget: requests to the application's handler. What is observed is the calendar page the widget is on,
 // the layout editor that chooses its list, the snapshot reply, and the list's own page.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import { updateHoldFile } from "../src/updates.ts";
 import { pressed } from "./layout-editor-form.ts";
 import { recordedPasswordCost } from "./recorded-household.ts";
 import { origin, password, postedBy, withFields, type Fields } from "./series-fixture.ts";
@@ -46,7 +47,7 @@ async function listsHousehold(t: TestContext, lists: Record<string, { name: stri
   }
 
   const home = {
-    send, post, wall,
+    send, post, wall, directory,
     get admin() { return admin; },
     async page(address: string, cookie = wall) {
       const response = await send(address, cookie);
@@ -75,7 +76,7 @@ async function listsHousehold(t: TestContext, lists: Record<string, { name: stri
       assert.ok(form, `Expected a control named ${name}`);
       const fields: Fields = Array.from(form[2].matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g),
         ([, field, value]) => [field, unescaped(value)]);
-      return post(form[1], fields, wall);
+      return post(unescaped(form[1]), fields, wall);
     },
     /** Deletes a list at the wall display with the administrator password. */
     async deleteList(list: string) {
@@ -342,4 +343,60 @@ test("on a week view the widget's link to its list carries the week, and checkin
     list: groceries, item: "00000000-0000-4000-8000-000000000001", returnTo: "//example.invalid/wall/calendar?view=week&date=2027-06-10",
   }, home.wall);
   assert.equal(elsewhere.headers.get("location"), "/wall/calendar");
+});
+
+// --- A check-off from the widget answered with an error page carries the view the widget is on (spec #86 review) ---
+
+const weekQuery = "view=week&date=2027-06-10";
+const week = "/wall/calendar?" + weekQuery;
+
+/** The navigation bar's links of a page, by what each says. */
+function navigationLinks(page: string) {
+  return Object.fromEntries(Array.from((page.match(/<nav class="navigation-bar"[\s\S]*?<\/nav>/)?.[0] ?? "").matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g),
+    ([, href, text]) => [text, unescaped(href)]));
+}
+
+/** The address of the link on a page that says the words given. */
+function linkSaying(page: string, words: string) {
+  const href = page.match(new RegExp(`<a href="([^"]*)">${words}</a>`))?.[1];
+  assert.ok(href, `Expected a link saying ${words}`);
+  return unescaped(href);
+}
+
+/** A household whose wall display shows a lists widget of Groceries on a week view, and that week's page. */
+async function widgetOnAWeek(t: TestContext) {
+  const home = await listsHousehold(t, { [groceries]: { name: "Groceries", items: ["Milk", "Bread"] } });
+  await home.place(groceries);
+  return { home, shown: await home.page(week) };
+}
+
+test("a check-off from the widget on a week view refused while writes are paused answers with the list's page leading back to that week", async (t) => {
+  const { home, shown } = await widgetOnAWeek(t);
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+  const paused = await home.press(shown, "Check off Milk in Groceries");
+  assert.equal(paused.status, 503);
+  const page = await paused.text();
+  assert.equal(navigationLinks(page).Calendar, week);
+  assert.equal(navigationLinks(page).Lists, "/wall/lists?" + weekQuery);
+  assert.equal(linkSaying(page, "All lists"), "/wall/lists?" + weekQuery);
+});
+
+test("a check-off from the widget on a week view of an item another display removed answers \"Item no longer available\", leading back to the list with that week", async (t) => {
+  const { home, shown } = await widgetOnAWeek(t);
+  assert.equal((await home.press(await home.page(`/wall/lists/view?list=${groceries}`), "Remove Bread")).status, 303);
+  const answer = await home.press(shown, "Check off Bread in Groceries");
+  assert.equal(answer.status, 404);
+  const page = await answer.text();
+  assert.match(page, /Item no longer available/);
+  assert.equal(linkSaying(page, "Return to the list"), `/wall/lists/view?list=${groceries}&${weekQuery}`);
+});
+
+test("a check-off from the widget on a week view of a list another display deleted answers \"List no longer available\", leading back to Lists with that week", async (t) => {
+  const { home, shown } = await widgetOnAWeek(t);
+  await home.deleteList(groceries);
+  const answer = await home.press(shown, "Check off Milk in Groceries");
+  assert.equal(answer.status, 404);
+  const page = await answer.text();
+  assert.match(page, /List no longer available/);
+  assert.equal(linkSaying(page, "Return to Lists"), "/wall/lists?" + weekQuery);
 });
