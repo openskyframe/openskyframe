@@ -1,20 +1,17 @@
 // The day view: the calendar view of one household date, with an all-day region above a timed region in which each
 // timed occurrence is a block placed against the hours of the day in the household timezone.
-import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { timedRegion, wallHooks } from "./browser/wall-markup.ts";
+import { dateWithWeekday, dateWithWeekdayAndYear } from "./calendar-date.ts";
+import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { eventCard } from "./event-card.ts";
-import { clockParts, hourLabels, householdPeriod, inDayOrder, minutesInADay, occurrencesIn, type Period } from "./event-timing.ts";
+import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, minutesInADay, occurrencesIn, type Period } from "./event-timing.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown, type Extent } from "./timed-region.ts";
 
-const dayHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
-// A timed occurrence this long or longer is listed in the all-day region and has no block.
-const longestBlock = 24 * 60 * 60 * 1000;
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
 /**
@@ -23,7 +20,7 @@ const stepsInAnHour = 60 / timedRegion.stepMinutes;
  * which shows today's date without it and leads elsewhere.
  */
 export function dayViewLink(date: string, shown: string) {
-  return `<a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${dayHeading.format(new Date(date))}">${shown}</a>`;
+  return `<a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${dateWithWeekdayAndYear(date)}">${shown}</a>`;
 }
 
 /** The markup hooks that place a block, or a "N more" entry, on the timed region's grid. */
@@ -49,13 +46,11 @@ export function continuesText({ start, end }: { start: number; end: number }, st
 export function wallDay(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const date = period.firstDate;
   const timezone = period.householdTimezone;
-  const shownDate = dateHeading.format(new Date(date));
+  const shownDate = dateWithWeekday(date);
   const occurrences = occurrencesIn(calendar.events, period);
-  const long = (occurrence: (typeof occurrences)[number]) =>
-    occurrence.event.kind === "all-day" || Date.parse(occurrence.endsAt) - Date.parse(occurrence.startsAt) >= longestBlock;
   const shown = { date, returnView: linksBackTo };
-  const allDayRegion = inDayOrder(occurrences.filter(long)).map((occurrence) => eventCard(occurrence, shown, { allDayDates: true }));
-  const timed = inDayOrder(occurrences.filter((occurrence) => !long(occurrence)));
+  const allDayRegion = inDayOrder(occurrences.filter(inAllDayRegion)).map((occurrence) => eventCard(occurrence, shown, { allDayDates: true }));
+  const timed = inDayOrder(occurrences.filter((occurrence) => !inAllDayRegion(occurrence)));
   const parts = timed.map((occurrence) => clockParts(occurrence, timezone)[0]);
   const timedRegionEntries = arrangedBlocks(parts, timedRegion.mostColumns).map((entry) => {
     const hooks = placed(entry, entry.column, entry.columns);
@@ -85,10 +80,10 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
         </div>
         ${occurrences.length ? "" : '<p class="empty">No events on this day.</p>'}
       </div>`;
-  const calendarRevision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = calendarRevisionOf({
     view: "day", period: [date, date], today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
-  })).digest("hex");
-  return { heading: dayHeading.format(new Date(date)), calendarHtml, calendarRevision };
+  });
+  return { heading: dateWithWeekdayAndYear(date), calendarHtml, calendarRevision };
 }
 
 /** The day `days` days from the anchor date, which may lie outside the dates a wall display can show. */

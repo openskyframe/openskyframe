@@ -1,9 +1,9 @@
 // The agenda view: the calendar view that lists occurrences in order under date headings, for the 28 household
 // dates from its anchor date.
-import { createHash } from "node:crypto";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import type { CalendarViewAddress } from "./browser/wall-addresses.ts";
-import { dateRangeText } from "./calendar-date.ts";
+import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay } from "./calendar-date.ts";
+import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
@@ -12,10 +12,6 @@ import type { WallCalendar } from "./native-calendar.ts";
 
 /** The number of household dates an agenda lists, and by which Previous and Next move it. */
 const agendaLength = 28;
-// The dates a wall display can show: those of the years 1000 to 9999.
-const firstShownDay = dayOf("1000-01-01");
-const lastShownDay = dayOf("9999-12-31");
-const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
 /**
  * The agenda's view period: the 28 household dates from its anchor date, of which only those up to the end of the
@@ -40,7 +36,7 @@ export function wallAgenda(period: Period, today: string, calendar: WallCalendar
     if (!listed.length && !isToday) continue;
     const cards = listed.map((occurrence) =>
       eventCard(occurrence, { date, returnView: linksBackTo }, { allDayDates: true }));
-    const shown = `<time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateHeading.format(new Date(date))}</time>`;
+    const shown = `<time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateWithWeekday(date)}</time>`;
     sections.push(`<li><h2>${linksBackTo ? dayViewLink(date, shown) : shown}</h2>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : '<p class="nothing-scheduled">Nothing scheduled today.</p>'}</li>`);
   }
@@ -48,10 +44,10 @@ export function wallAgenda(period: Period, today: string, calendar: WallCalendar
   const calendarHtml = `
       ${sections.length ? `<ol class="agenda" aria-label="Agenda, ${heading}">${sections.join("\n      ")}</ol>` : ""}
       ${occurrences.length ? "" : '<p class="empty">No events in these four weeks.</p>'}`;
-  const calendarRevision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = calendarRevisionOf({
     view: "agenda", period: [period.firstDate, period.lastDate], today, timezone: period.householdTimezone,
     canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
-  })).digest("hex");
+  });
   return { heading, calendarHtml, calendarRevision };
 }
 

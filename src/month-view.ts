@@ -1,9 +1,10 @@
 // The month view: the calendar view whose view period is one calendar month, drawn as a grid of its weeks.
-import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { monthCell, wallHooks } from "./browser/wall-markup.ts";
+import { dateWithWeekday } from "./calendar-date.ts";
+import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
@@ -12,7 +13,6 @@ import type { WallCalendar } from "./native-calendar.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
-const dateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
 /**
  * The "+N more" entry of a date's cell, for `count` occurrences the cell does not draw. With `linksBackTo` it links to
@@ -22,7 +22,7 @@ const dateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "lo
 function moreOnDate(date: string, count: number, linksBackTo?: CalendarViewAddress) {
   const text = `+${count} more`;
   return linksBackTo
-    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateLabel.format(new Date(date))}">${text}</a></li>`
+    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateWithWeekday(date)}">${text}</a></li>`
     : `<li ${wallHooks.moreOnDate}><span>${text}</span></li>`;
 }
 
@@ -82,9 +82,9 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
         <tbody>${weeks.join("")}</tbody>
       </table>
       ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
-  const calendarRevision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = calendarRevisionOf({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
-  })).digest("hex");
+  });
   return { title, calendarHtml, calendarRevision };
 }
 

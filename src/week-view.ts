@@ -1,35 +1,29 @@
 // The week view: the calendar view of the seven household dates from Sunday to Saturday, as columns against one
 // shared set of hours. Its all-day region draws each all-day occurrence as one entry across the dates it occupies in
 // the week, in lanes; below it each date has the day view's timed region, with at most two columns of blocks.
-import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { timedRegion, wallHooks, weekLimits } from "./browser/wall-markup.ts";
-import { dateRangeText } from "./calendar-date.ts";
+import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay } from "./calendar-date.ts";
+import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { continuesText, dayViewLink, placed } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
 import {
-  allDayLastDate, clockParts, hourLabels, householdPeriod, inDayOrder, occurrencesIn, type ClockPart, type Occurrence, type Period,
+  allDayLastDate, clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, occurrencesIn, type ClockPart, type Occurrence, type Period,
 } from "./event-timing.ts";
 import { firstDateOfWeek } from "./month-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown } from "./timed-region.ts";
 
 const { mostColumns, mostLanes, daysInAWeek } = weekLimits;
-const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 // A date's heading shows its weekday short and its day of the month, "Tue 8", which fits a narrow column at any text
 // size; the heading is named with the date in full, "Tuesday, June 8".
 const shortWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
 // A clock time as the step it is drawn at gives it, for the name of a "N more" entry: "9:15 AM".
 const stepTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
-// A timed occurrence this long or longer is an entry of the all-day region and has no block.
-const longestBlock = 24 * 60 * 60 * 1000;
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
-// The dates a wall display can show: those of the years 1000 to 9999.
-const firstShownDay = dayOf("1000-01-01");
-const lastShownDay = dayOf("9999-12-31");
 
 /** The first and last day counts of the week that contains a date, of which only those a wall display can show. */
 function weekDays(date: string) {
@@ -100,17 +94,15 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
   const sunday = dayOf(firstDateOfWeek(period.firstDate));
   const days = Array.from({ length: dayOf(period.lastDate) - dayOf(period.firstDate) + 1 }, (_, index) => dayOf(period.firstDate) + index);
   const occurrences = occurrencesIn(calendar.events, period);
-  const long = ({ event, startsAt, endsAt }: WallOccurrence) =>
-    event.kind === "all-day" || Date.parse(endsAt) - Date.parse(startsAt) >= longestBlock;
 
-  const { drawn, more, lanes } = laidInLanes(occurrences.filter(long), sunday);
+  const { drawn, more, lanes } = laidInLanes(occurrences.filter(inAllDayRegion), sunday);
   const startsBefore = ({ event, startsAt }: WallOccurrence) => event.kind === "all-day"
     ? dayOf(startsAt) < dayOf(period.firstDate) : Date.parse(startsAt) < Date.parse(period.startsAt);
   const endsAfter = ({ event, endsAt }: WallOccurrence) => event.kind === "all-day"
     ? dayOf(allDayLastDate({ endsAt })) > dayOf(period.lastDate) : Date.parse(endsAt) > Date.parse(period.endsAt);
 
   // Each timed occurrence's part on each date it is shown on, with what it says when it continues past that date.
-  const timed = inDayOrder(occurrences.filter((occurrence) => !long(occurrence)));
+  const timed = inDayOrder(occurrences.filter((occurrence) => !inAllDayRegion(occurrence)));
   const partsOn = new Map<string, { occurrence: WallOccurrence; part: ClockPart; continues: string | undefined }[]>();
   for (const occurrence of timed) {
     const parts = clockParts(occurrence, timezone);
@@ -125,7 +117,7 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
   const dates = days.map((day) => {
     const date = dateOf(day);
     const dayOfWeek = day - sunday;
-    const shownDate = dateHeading.format(new Date(date));
+    const shownDate = dateWithWeekday(date);
     const link = { date, returnView: linksBackTo };
     const dayView = escapeHtml(calendarViewUrl({ kind: "day", date }));
     const moreEntry = (hooks: string, count: number, name: string) => linksBackTo
@@ -176,10 +168,10 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
         <ol class="hours" ${wallHooks.firstHour}="${hours.first}" aria-hidden="true">${labels.join("")}</ol>
       </div>
       ${occurrences.length ? "" : '<p class="empty">No events this week.</p>'}`;
-  const calendarRevision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = calendarRevisionOf({
     view: "week", period: [period.firstDate, period.lastDate], today, timezone, canEdit: calendar.canEdit,
     events: occurrences.map(({ event }) => event),
-  })).digest("hex");
+  });
   return { heading, calendarHtml, calendarRevision };
 }
 

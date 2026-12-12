@@ -543,6 +543,17 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
   });
 }
 
+/** How long a timed occurrence lasts, at the least, to be shown in the all-day region rather than as a block. */
+const longestBlock = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a calendar view shows an occurrence in its all-day region: an all-day occurrence, or a timed one of 24
+ * hours or longer, which has no block in the timed region.
+ */
+export function inAllDayRegion({ event, startsAt, endsAt }: Pick<Occurrence, "event" | "startsAt" | "endsAt">) {
+  return event.kind === "all-day" || Date.parse(endsAt) - Date.parse(startsAt) >= longestBlock;
+}
+
 /** The order of a date's entries: all-day occurrences first, then timed ones by start, ties in the order given. */
 export function inDayOrder<Event extends EventTiming>(occurrences: readonly Occurrence<Event>[]) {
   const startOf = ({ event, startsAt }: Occurrence<Event>) => event.kind === "all-day" ? -Infinity : Date.parse(startsAt);
