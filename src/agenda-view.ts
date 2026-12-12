@@ -18,7 +18,12 @@ const agendaLength = 28;
  * year 9999 when the agenda reaches past it.
  */
 function agendaPeriod({ date }: CalendarViewAddress, householdTimezone: string) {
-  return householdPeriod(date, dateOf(Math.min(dayOf(date) + agendaLength - 1, lastShownDay)), householdTimezone);
+  return householdPeriod(date, dateOf(lastAgendaDay(date)), householdTimezone);
+}
+
+/** The day count of an agenda's last date: 27 dates after its first, or the last date a wall display can show. */
+function lastAgendaDay(firstDate: string) {
+  return Math.min(dayOf(firstDate) + agendaLength - 1, lastShownDay);
 }
 
 /**
@@ -67,5 +72,6 @@ export const agendaView: CalendarViewKind = {
   previous: (view) => ({ view: agendaFrom(view, -agendaLength), name: "Previous four weeks" }),
   next: (view) => ({ view: agendaFrom(view, agendaLength), name: "Next four weeks" }),
   showing: (date) => ({ kind: "agenda", date }),
-  addFormDate: ({ date }) => date,
+  // Today when the agenda's dates contain it, as for the week view, and otherwise the agenda's first date.
+  addFormDate: ({ date }, today) => dayOf(date) <= dayOf(today) && dayOf(today) <= lastAgendaDay(date) ? today : date,
 };

@@ -233,7 +233,7 @@ test("the month view and the agenda each carry the view selector, with the open 
   assert.deepEqual((await selector("/wall/calendar?view=agenda&date=2027-06-20"))[0], { name: "Month", href: "/wall/calendar?month=2027-06", current: false });
 });
 
-test("Add event is on the agenda only when wall editing is permitted, and the add form it opens starts on the agenda's date", async (t) => {
+test("Add event is on the agenda only when wall editing is permitted, and the add form it opens starts on today when the agenda's four weeks contain it and on the agenda's first date otherwise", async (t) => {
   const { send, wall, setAccess } = await seriesHousehold(t);
   const agenda = await (await send("/wall/calendar?view=agenda&date=2027-06-20", wall)).text();
   const addEvent = linksOf(agenda).find(({ name }) => name === "Add event");
@@ -243,6 +243,21 @@ test("Add event is on the agenda only when wall editing is permitted, and the ad
   assert.match(form, /name="startsAt"[^>]* value="2027-06-20T09:00"/);
   assert.match(form, /name="date"[^>]* value="2027-06-20"/);
   assert.match(form, /name="month"[^>]* value="2027-06"/);
+
+  // The household date is January 4, 2027, the fourth of the agenda's dates from January 1.
+  const withToday = await (await send("/wall/calendar?view=agenda&date=2027-01-01", wall)).text();
+  const addToday = linksOf(withToday).find(({ name }) => name === "Add event");
+  assert.ok(addToday);
+  const todayForm = await (await send(addToday.href, wall)).text();
+  assert.match(todayForm, /name="startsAt"[^>]* value="2027-01-04T09:00"/);
+  assert.match(todayForm, /name="date"[^>]* value="2027-01-04"/);
+  // Its last date is January 28; an agenda from December 8, 2026 ends on January 4 and still contains today.
+  for (const [date, startsOn] of [["2026-12-08", "2027-01-04"], ["2026-12-07", "2026-12-07"], ["2027-01-05", "2027-01-05"]]) {
+    const agendaFrom = await (await send(`/wall/calendar?view=agenda&date=${date}`, wall)).text();
+    const add = linksOf(agendaFrom).find(({ name }) => name === "Add event");
+    assert.ok(add, date);
+    assert.match(await (await send(add.href, wall)).text(), new RegExp(`name="date"[^>]* value="${startsOn}"`), date);
+  }
 
   await setAccess("public", false);
   const readOnly = await (await send("/wall/calendar?view=agenda&date=2027-06-20", wall)).text();
