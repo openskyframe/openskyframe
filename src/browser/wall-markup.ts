@@ -8,6 +8,13 @@
  * A test refuses any of these names written anywhere else under src/.
  */
 export const wallHooks = {
+  // Every page rendered for a paired wall display, on its root element: the display's appearance, its theme ("light"
+  // or "dark") and its effects ("full" or "reduced"). The stylesheet draws the page by them; a page without them
+  // follows the browser's preferences. The wall scripts set them again from a snapshot reply, and on the disconnected
+  // calendar page from the kept snapshot.
+  appearanceTheme: "data-theme",
+  appearanceEffects: "data-effects",
+
   // Month view. The calendar element: its value is the month, and its content is the snapshot's calendar.
   pairedCalendar: "data-paired-calendar",
   // On the calendar element: the server's clock when the page was rendered.
@@ -35,10 +42,89 @@ export const wallHooks = {
   reviewedEvent: "data-reviewed-event",
   // The status line, holding a `span` for its message.
   mutationStatus: "data-mutation-status",
-  // The link inside the status line that is offered when the event no longer exists.
+  // The link inside the status line that is offered when what the form is about no longer exists: back to the
+  // calendar from an event's form, and back to Lists from a list's page.
   returnToCalendar: "data-return-to-calendar",
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
+
+  // The forms with a draft about something else the server stores: the lists forms (create a list, add an item,
+  // rename a list and edit an item) and a meal slot's form. The form: its value is what its messages call what it
+  // changes ("List", "Item", "Meal slot"). They share the status line, the error line and the panel of what is
+  // reviewed with the calendar's forms. With storedContent, the shared hooks of a form about anything the server
+  // stores other than the calendar, which the forms of chores are meant to use too.
+  storedForm: "data-stored-form",
+  // On the form of the index or of a list's page: the revision of what the page shows, as the lists reply gives it.
+  listsRevision: "data-lists-revision",
+  // An element that shows a list, or the lists, beside a form's draft: replaced by "Unavailable while disconnected"
+  // while the server is lost, and asked for afresh when it answers again. Shared, as storedForm is: meals and chores
+  // are meant to mark what their pages show beside a draft with it too.
+  storedContent: "data-stored-content",
+  // The meal plan's week: its value is the revision of the week the page shows, as the meal plan reply gives it.
+  mealPlanRevision: "data-meal-plan-revision",
+  // The form of a confirmation about a shared list, which holds no draft: the one that removes the checked items and
+  // the one that deletes the list. Such a page leaves for the disconnected calendar page when the server is lost.
+  listsConfirmation: "data-lists-confirmation",
+
+  // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
+  // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
+  region: "data-region",
+  regionSize: "data-region-size",
+  // A widget in a region: its value is the widget's type. Its units, a whole number, and the state it was rendered in.
+  widget: "data-widget",
+  // On a widget whose type keeps its content in the disconnected calendar snapshot (kept-regions.ts). Any other widget
+  // is kept as its title and "Unavailable while disconnected".
+  widgetKept: "data-widget-kept",
+  // On a widget whose type keeps no content: its value is the type's title, which is all the disconnected calendar
+  // shows of its title, since the title on the page may name what it shows, such as a shared list's name.
+  widgetTitle: "data-widget-title",
+  widgetUnits: "data-widget-units",
+  widgetState: "data-widget-state",
+  // The clock widget: its value is the household timezone it shows. Inside it, the time, empty and hidden until the
+  // script shows it, and the date, which the server writes.
+  clock: "data-clock",
+  clockTime: "data-clock-time",
+  clockDate: "data-clock-date",
+  // On the clock, what it shows: `date` as the server writes it, with no time; then, from the script, `time-and-date`,
+  // or `time` when its widget cannot hold the two together, as at a large text size in a widget of one unit, and the
+  // date is then said to a screen reader alone.
+  clockShows: "data-clock-shows",
+  // A calendar widget's list of entries that move with the clock (widget-entries.ts): its value is the household
+  // timezone. The number of days it looks ahead, and how many entries it shows.
+  entries: "data-entries",
+  entriesLookAhead: "data-entries-look-ahead",
+  entriesShown: "data-entries-shown",
+  // An entry, which is hidden when not shown: its start and end instants in milliseconds and its first household
+  // date. Inside it, the label of its day and, but for an all-day entry, the "Now" mark, hidden unless it is in progress.
+  entry: "data-entry",
+  entryStartsAt: "data-entry-starts-at",
+  entryEndsAt: "data-entry-ends-at",
+  entryDate: "data-entry-date",
+  entryDay: "data-entry-day",
+  entryNow: "data-entry-now",
+  // Beside the list: the widget's empty state, hidden while an entry is shown, and the agenda's last line, which says
+  // how many more of today's entries remain and is hidden when none do.
+  entriesEmpty: "data-entries-empty",
+  entriesMore: "data-entries-more",
+
+  // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps its
+  // height in toolbarHeightProperty on the toolbar's scrolling centre, which the stylesheet keeps clear of it.
+  toolbar: "data-toolbar",
+
+  // The layout editor, whose script adds a drag handle to each widget of the draft. A region's fieldset: its value is
+  // the region's name. A widget of the draft, in order: its value is its name as the editor lists it, and beside it the
+  // names of the other regions it can be moved to, separated by spaces.
+  layoutRegion: "data-layout-region",
+  layoutWidget: "data-layout-widget",
+  layoutMovesTo: "data-layout-moves-to",
+  // The layout editor at the wall display. Its form: its value is the household's current month (YYYY-MM), which the
+  // editor asks the server about and leaves for when the connection is lost. On it, whether the draft it holds
+  // differs from the stored layout ("true" or "false"). The status line that says saving is paused, and why.
+  wallLayoutEditor: "data-wall-layout-editor",
+  layoutDraftChanged: "data-layout-draft-changed",
+  layoutEditorStatus: "data-layout-editor-status",
+  // Its Save button, which the script disables while saving is paused.
+  layoutSave: "data-layout-save",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
@@ -61,6 +147,9 @@ export const wallHooks = {
   retryWall: "data-retry-wall",
   snapshotCalendar: "data-snapshot-calendar",
 } as const;
+
+/** The custom property in which the script gives a calendar view's centre its toolbar's height, in px. */
+export const toolbarHeightProperty = "--toolbar-height";
 
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
 
@@ -99,6 +188,12 @@ export const wallFormFields = {
   count: "count",
   // The connect page's server address field, which is offered the address the wall display last used.
   serverUrl: "serverUrl",
+  // The calendar-only switch: the state it asks for, `on` or `off`, and on the wall display the calendar address it
+  // was pressed on, which the answer returns to.
+  calendarOnly: "calendarOnly",
+  returnTo: "returnTo",
+  // The layout editor's action: the step of the draft that a button, or a drag that its script posts, asks for (layout-drag.ts).
+  layoutAction: "action",
 } as const;
 
 /**
@@ -114,6 +209,36 @@ export const seriesFormFields = {
   // Hidden, in the form that the review page's Cancel sends: says that the post asks for the series form again,
   // holding the draft the post carries, and saves nothing. That form has no password field.
   back: "back",
+} as const;
+
+/**
+ * The form fields of the lists pages: the list a form is about, hidden, which the wall scripts read on a list's page
+ * to ask the lists reply about it; the item a one-press action or an item's form is about, hidden; the request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
+ * form store nothing more; the revision of the list that a rename or item form was rendered from, hidden, which is
+ * the calendar forms' field of that name; a list's name; an item's text, which the wall scripts read to tell
+ * whether a draft is in progress; and the administrator password typed into the confirmation that deletes a list,
+ * which is the series pages' field of that name and is sent with that one deletion.
+ */
+export const listFormFields = {
+  list: "list",
+  item: "item",
+  requestId: "requestId",
+  revision: "revision",
+  name: "name",
+  text: "text",
+  password: "password",
+} as const;
+
+/**
+ * The form fields of the meals pages: the meal entry as typed, which the wall scripts read to tell whether a draft is
+ * open on a slot's form, and the state the meal overlay's control asks for, `shown` or `hidden`, which only the server
+ * reads. The slot form also carries the slot's revision as it was when the page was rendered, in
+ * `wallFormFields.revision`, and the overlay's control the calendar address it was pressed on, in
+ * `wallFormFields.returnTo`.
+ */
+export const mealFormFields = {
+  entry: "entry",
+  overlay: "overlay",
 } as const;
 
 /** The selector that finds the element carrying a hook. */

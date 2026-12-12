@@ -1,14 +1,17 @@
 // What every live wall page runs: each small page behaviour is handed its part of the page, and then the
-// connection module is started on it. The disconnected calendar page runs the connection module alone.
+// connection module is started on it. The disconnected calendar page runs the connection module, which starts the
+// widgets' behaviours (widget-behaviours.ts) on the regions it draws.
 // Browser source (ADR-0013). With the browser adapters (wall-connection-browser.ts) this is the only place a wall
 // page's script touches the browser itself. The Firefox suite is what proves it.
 import { keepAllDayLength } from "./all-day-length.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
+import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { rememberServerAddress } from "./server-address.ts";
-import { connectBrowserWallDisplay, installDisconnectedCalendarPage } from "./wall-connection-browser.ts";
-import { hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
+import { keepToolbarClear } from "./text-size-fit.ts";
+import { connectBrowserWallDisplay, installDisconnectedCalendarPage, resizeWatcher } from "./wall-connection-browser.ts";
+import { hookDataKey, hookSelector, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
@@ -20,10 +23,41 @@ type ChangingField = Field & { addEventListener(type: Change, listener: () => vo
 export type WallPageWindow = BrowserWindow & {
   location: { origin: string };
   fetch(path: string): Promise<{ status: number }>;
+  ResizeObserver: NonNullable<BrowserWindow["ResizeObserver"]>;
+};
+
+type SizedElement = PageElement & {
+  getBoundingClientRect(): { height: number };
+  style: { setProperty(name: string, value: string): void };
 };
 
 export function startWallPage(browser: WallPageWindow) {
   const find = (selector: string) => browser.document.querySelector(selector);
+  // The display's clock when the script began, which is taken for its clock at the page's refresh.
+  const displayTimeAtRefresh = browser.Date.now();
+
+  // Calls an action whenever one of the elements changes size, as when the text size or the font changes.
+  const whenResized = resizeWatcher(browser);
+
+  // The widgets follow the server's clock from the time the page was rendered at.
+  const refreshed = find(hookSelector(wallHooks.refreshedAt));
+  if (refreshed) {
+    startWidgetBehaviours({
+      find,
+      findAll: (selector) => find("body")?.querySelectorAll(selector) ?? [],
+      serverTime: Number(refreshed.dataset[hookDataKey(wallHooks.refreshedAt)]),
+      displayTimeAtRefresh,
+      displayTime: () => browser.Date.now(),
+      later: (action, delay) => { browser.setTimeout(action, delay); },
+      whenResized,
+    });
+  }
+
+  const toolbar = find(hookSelector(wallHooks.toolbar)) as SizedElement | null;
+  const centre = toolbar?.closest("main") as SizedElement | null | undefined;
+  if (toolbar && centre) {
+    keepToolbarClear({ toolbar, centre, property: toolbarHeightProperty, whenResized: whenResized([toolbar]) });
+  }
 
   rememberServerAddress({
     origin: browser.location.origin,

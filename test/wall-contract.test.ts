@@ -35,9 +35,11 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
-    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
+  // The regions come after every key the reply had before them, the event state among them (#142).
   for (const state of ["current", "changed", "missing", "restricted"]) {
-    assert.ok(replies[`event-${state}`].endsWith(`,"eventState":"${state}"}`), state);
+    assert.deepEqual(Object.keys(JSON.parse(replies[`event-${state}`])).slice(-2), ["eventState", "perimeterHtml"], state);
+    assert.equal(JSON.parse(replies[`event-${state}`]).eventState, state, state);
   }
   // A request that names an occurrence of a series is answered with the same keys and the same version.
   const eventReplyKeys = Object.keys(JSON.parse(replies["event-current"]));
@@ -55,7 +57,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
   }
 });
 
-test("each change reply is byte for byte what is recorded, one for each outcome each kind of form can have and one current-event reply, with the declared keys of its outcome, and a stale one carries what the recorded stale page shows", async () => {
+test("each change reply is byte for byte what is recorded, one for each outcome each kind of form can have and one current-state reply for an event, one for a list and one for a meal slot, with the declared keys of its outcome, and a stale one carries what the recorded stale page shows", async () => {
   const { changeReplies, pages } = await rendered();
 
   assertRecorded(recorded, "change-replies/", changeReplies);
@@ -66,15 +68,33 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
   };
   assert.deepEqual(Object.keys(keys).sort(), Object.keys(changeReplyStatus).sort());
   const outcomes = Object.keys(keys) as (keyof typeof keys)[];
+  const calendar = /^\/wall\/calendar\?month=2027-0[67]&saved=random$/;
+  // The lists forms the script sends are refused as not permitted only when the display is not paired, as every
+  // change is: that reply is recorded for the calendar's forms.
+  const list = /^\/wall\/lists\/view\?list=[0-9a-f-]{36}$/;
+  const listOutcomes = outcomes.filter((outcome) => outcome !== "not-permitted");
   const forms = {
-    "edit-form": { outcomes, stalePage: "edit-form-after-stale-save" },
-    "delete-confirmation": { outcomes: outcomes.filter((outcome) => outcome !== "invalid"), stalePage: "delete-confirmation-after-stale-delete" },
-    "occurrence-form": { outcomes, stalePage: "occurrence-form-after-stale-save" },
-    "occurrence-cancellation": { outcomes: outcomes.filter((outcome) => outcome !== "invalid"), stalePage: "occurrence-cancellation-after-stale-cancellation" },
+    "edit-form": { outcomes, stalePage: "edit-form-after-stale-save", location: calendar },
+    "delete-confirmation": {
+      outcomes: outcomes.filter((outcome) => outcome !== "invalid"), stalePage: "delete-confirmation-after-stale-delete", location: calendar,
+    },
+    "occurrence-form": { outcomes, stalePage: "occurrence-form-after-stale-save", location: calendar },
+    "occurrence-cancellation": {
+      outcomes: outcomes.filter((outcome) => outcome !== "invalid"), stalePage: "occurrence-cancellation-after-stale-cancellation", location: calendar,
+    },
+    "rename-list-form": { outcomes: listOutcomes, stalePage: "rename-list-form-after-stale-save", location: list },
+    "item-form": { outcomes: listOutcomes, stalePage: "item-form-after-stale-save", location: list },
+    // A meal slot's form, as the lists forms, returns to the week of the slot it saved (#178).
+    "meal-slot-form": { outcomes: listOutcomes, stalePage: "meal-slot-form-after-stale-save", location: /^\/wall\/meals\?week=2027-06-06$/ },
   };
   const expected = Object.entries(forms).flatMap(([form, { outcomes: has }]) => has.map((outcome) => `${form}-${outcome}`));
   // One current-event reply (#105): the answer to a GET that asks for JSON to the edit form's own address.
-  assert.deepEqual(Object.keys(changeReplies).sort(), [...expected, "edit-form-current-event"].sort());
+  // And one for a list (#173): the answer to a GET that asks for JSON to the rename form's own address. And one for a
+  // meal slot (#178), to a GET that asks for JSON to the slot form's own address.
+  assert.deepEqual(Object.keys(changeReplies).sort(),
+    [...expected, "edit-form-current-event", "rename-list-form-current-list", "meal-slot-form-current-entry"].sort());
+  assert.equal(changeReplies["rename-list-form-current-list"], changeReplies["rename-list-form-stale"]);
+  assert.equal(changeReplies["meal-slot-form-current-entry"], changeReplies["meal-slot-form-stale"]);
   // The event has not changed between the two, so the current-event reply is byte for byte the reply to the refused save:
   // the stale page's message, the content of its current-event panel and the revision the form must carry next.
   assert.equal(changeReplies["edit-form-current-event"], changeReplies["edit-form-stale"]);
@@ -82,12 +102,14 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
   assert.deepEqual(readChangeReply(changeReplies["edit-form-current-event"]), JSON.parse(changeReplies["edit-form-current-event"]));
 
   const unescaped = (text: string) => text.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-  for (const [form, { outcomes: has, stalePage }] of Object.entries(forms)) {
+  for (const [form, { outcomes: has, stalePage, location }] of Object.entries(forms)) {
     for (const outcome of has) {
       const name = `${form}-${outcome}`;
       const reply = JSON.parse(changeReplies[name]);
       assert.equal(reply.outcome, outcome, name);
-      assert.deepEqual(Object.keys(reply), keys[outcome], name);
+      // The rename form's missing reply is about a list that is gone, which it says, as the item form's would be.
+      if (name === "rename-list-form-missing") assert.deepEqual(reply, { outcome, message: "List no longer available." }, name);
+      else assert.deepEqual(Object.keys(reply), keys[outcome], name);
       // The reader the wall script uses takes the reply as the server sent it.
       assert.deepEqual(readChangeReply(changeReplies[name]), reply, name);
     }
@@ -95,10 +117,10 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
     // line, the current event is the content of the page's panel, and the revision is the one the page's form holds.
     const stale = JSON.parse(changeReplies[`${form}-stale`]);
     const page = pages[stalePage];
-    assert.equal(stale.message, unescaped(page.match(/<p class="error" role="alert" data-mutation-error>([^<]+)<\/p>/)?.[1] ?? ""), form);
-    assert.equal(stale.currentEventHtml, page.match(/<div data-reviewed-event>([\s\S]*?)<\/div>/)?.[1].trim(), form);
+    assert.equal(stale.message, unescaped(page.match(/<p class="error" role="alert" id="page-error" data-mutation-error>([^<]+)<\/p>/)?.[1] ?? ""), form);
+    assert.equal(stale.currentEventHtml, page.match(/<div(?: class="[^"]*")? data-reviewed-event>([\s\S]*?)<\/div>/)?.[1].trim(), form);
     assert.equal(stale.revision, page.match(/name="revision" value="([^"]+)"/)?.[1], form);
-    assert.match(JSON.parse(changeReplies[`${form}-applied`]).location, /^\/wall\/calendar\?month=2027-0[67]&saved=random$/, form);
+    assert.match(JSON.parse(changeReplies[`${form}-applied`]).location, location, form);
   }
 });
 
@@ -179,10 +201,12 @@ test("each page shown to a wall display without access carries the hook that cle
   assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
 });
 
-test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, and the disconnected calendar page's own", async () => {
+test("a wall page's only scripts are the wall script, inline on the month view, the lists pages and the meal plan and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
+  const layoutEditorScriptAtItsAddress = ['<script src="/layout-editor.js" defer>'];
+  const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
 
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
@@ -196,8 +220,30 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
+    "layout-editor": layoutEditorScriptAtItsAddress,
+    "layout-editor-after-refused-save": layoutEditorScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
+    "item-form": wallScriptAtItsAddress,
+    "item-form-after-stale-save": wallScriptAtItsAddress,
+    "list-deletion-confirmation": wallScriptAtItsAddress,
+    "list-deletion-confirmation-after-stale-deletion": wallScriptAtItsAddress,
+    "list-deletion-confirmation-after-too-many-wrong-passwords": wallScriptAtItsAddress,
+    "list-deletion-confirmation-after-wrong-password": wallScriptAtItsAddress,
+    "meal-plan": ["<script>"],
+    "meal-slot-form": wallScriptAtItsAddress,
+    "meal-slot-form-after-stale-save": wallScriptAtItsAddress,
+    "meal-slot-form-after-stale-save-against-a-cleared-slot": wallScriptAtItsAddress,
+    "list-page": ["<script>"],
+    "list-page-after-stale-move": ["<script>"],
+    "lists-index": ["<script>"],
+    "lists-index-empty": ["<script>"],
     "month-view": ["<script>"],
+    "month-view-calendar-only": ["<script>"],
+    "month-view-with-meals": ["<script>"],
+    "month-view-with-meals-widget": ["<script>"],
+    "month-view-with-empty-meals-widget": ["<script>"],
+    "month-view-with-wall-pin": ["<script>"],
+    "month-view-with-lists-widgets": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
     "occurrence-cancellation": wallScriptAtItsAddress,
@@ -206,6 +252,9 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "occurrence-form": wallScriptAtItsAddress,
     "occurrence-form-after-stale-save": wallScriptAtItsAddress,
     "pairing-code": wallScriptAtItsAddress,
+    "remove-checked-confirmation": wallScriptAtItsAddress,
+    "rename-list-form": wallScriptAtItsAddress,
+    "rename-list-form-after-stale-save": wallScriptAtItsAddress,
     "series-deletion-confirmation": wallScriptAtItsAddress,
     "series-deletion-confirmation-after-stale-deletion": wallScriptAtItsAddress,
     "series-deletion-confirmation-after-too-many-wrong-passwords": wallScriptAtItsAddress,
@@ -219,6 +268,10 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "series-review": wallScriptAtItsAddress,
     "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-review-after-wrong-password": wallScriptAtItsAddress,
+    "wall-layout-editor": bothAtTheirAddresses,
+    "wall-layout-editor-after-wrong-pin": bothAtTheirAddresses,
+    "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,
+    "wall-layout-editor-without-wall-pin": wallScriptAtItsAddress,
   });
 });
 

@@ -120,7 +120,7 @@ test("a last day before the first day is refused with status 400 and its message
 
   assert.equal(refused.status, 400);
   const page = await refused.text();
-  assert.match(page, /<p class="error" role="alert">The last day cannot be before the first day\.<\/p>/);
+  assert.match(page, /<p class="error" role="alert" id="page-error">The last day cannot be before the first day\.<\/p>/);
   assertDraftShown(page, { date: "2027-06-29", lastDate: "2027-06-28" }, "the draft");
   assert.deepEqual(storedEvents(fixture.directory), fixture.before);
 });
@@ -141,7 +141,7 @@ test("a last day that is no calendar date, and one beyond the range the calendar
 
     assert.equal(refused.status, 400, row.name);
     const page = await refused.text();
-    assert.match(page, /<p class="error" role="alert">Choose a valid last day for the all-day event\.<\/p>/, row.name);
+    assert.match(page, /<p class="error" role="alert" id="page-error">Choose a valid last day for the all-day event\.<\/p>/, row.name);
     assertDraftShown(page, row, row.name);
     assert.deepEqual(storedEvents(fixture.directory), fixture.before, row.name);
   }
@@ -155,7 +155,7 @@ test("an all-day event over several days posted with each Repeats value other th
 
     assert.equal(refused.status, 400, repeats);
     const page = await refused.text();
-    assert.match(page, /<p class="error" role="alert">An all-day event that repeats is on a single day\. Set the last day to the first day, or choose Does not repeat\.<\/p>/, repeats);
+    assert.match(page, /<p class="error" role="alert" id="page-error">An all-day event that repeats is on a single day\. Set the last day to the first day, or choose Does not repeat\.<\/p>/, repeats);
     assertDraftShown(page, { date: "2027-06-29", lastDate: "2027-07-02", repeats }, repeats);
     assert.deepEqual(storedEvents(fixture.directory), fixture.before, repeats);
   }
@@ -177,7 +177,7 @@ test("the snapshot reply for a month that holds an all-day event over several da
   assert.deepEqual(datesShowing(june.calendarHtml, "Camping trip"), tripDates.june);
   assert.deepEqual(datesShowing(july.calendarHtml, "Camping trip"), tripDates.july);
   for (const reply of [june, july]) {
-    assert.deepEqual(Object.keys(reply), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision"]);
+    assert.deepEqual(Object.keys(reply), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
     assert.deepEqual(Object.keys(reply), Object.keys(before));
     assert.equal(reply.version, 1);
     assert.equal(reply.version, before.version);

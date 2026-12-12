@@ -38,7 +38,13 @@ async function servedToWallDisplay(t: TestContext) {
   const monthPage = await send("/wall/calendar", wall);
   assert.equal(monthPage.status, 200);
   const worker = await (await send("/wall/snapshot-worker.js")).text();
+  const editorPage = await send("/admin/layout", admin);
   return {
+    layoutEditor: {
+      script: await (await send("/layout-editor.js")).text(),
+      page: await editorPage.text(),
+      policy: editorPage.headers.get("content-security-policy") ?? "",
+    },
     wallScript: await (await send("/wall/client.js")).text(),
     monthPage: await monthPage.text(),
     worker,
@@ -81,6 +87,7 @@ test("every script sent to a wall display's browser is valid JavaScript", async 
 
   assertJavaScript(served.wallScript, "The wall script route");
   assertJavaScript(served.worker, "The service worker");
+  assertJavaScript(served.layoutEditor.script, "The layout editor's script");
   for (const script of inlineScripts(served.monthPage)) assertJavaScript(script, "The month view's script");
   for (const script of inlineScripts(served.disconnectedPage)) assertJavaScript(script, "The disconnected calendar page's script");
 
@@ -94,11 +101,27 @@ test("no script sent to a wall display's browser contains the in-memory adapters
   assert.deepEqual(names, ["inMemoryClock", "inMemoryNetwork", "inMemoryPage", "inMemoryStorage"]);
 
   // The service worker's text holds the whole disconnected calendar page, script included.
-  const scripts = { "the wall script": served.wallScript, "the month view": served.monthPage, "the service worker": served.worker };
+  const scripts = {
+    "the wall script": served.wallScript, "the month view": served.monthPage, "the service worker": served.worker,
+    "the layout editor's script": served.layoutEditor.script,
+  };
   const found = Object.entries(scripts).flatMap(([where, text]) =>
     names.filter((name) => text.includes(name)).map((name) => `${name} in ${where}`));
 
   assert.deepEqual(found, []);
+});
+
+test("the layout editor's page loads its script from its address, which contains the drag behaviour and does nothing on a page without the editor's regions", async (t) => {
+  const { layoutEditor } = await servedToWallDisplay(t);
+  assert.match(layoutEditor.page, /<script src="\/layout-editor\.js" defer><\/script>/);
+  assert.match(layoutEditor.policy, /(?:^|; )script-src 'self'(?:;|$)/);
+  assert.match(layoutEditor.script, /^function dropOutcome\(/m);
+  assert.match(layoutEditor.script, /^function startLayoutEditor\(/m);
+  assert.match(layoutEditor.script, /\nstartLayoutEditor\(globalThis\);\n$/);
+
+  const asked: string[] = [];
+  runInNewContext(layoutEditor.script, { document: { querySelectorAll: (selector: string) => (asked.push(selector), []) } });
+  assert.deepEqual(asked, ["[data-layout-region]"]);
 });
 
 test("no script sent to a wall display's browser names the page parser, and the wall script reads a change by the declared change reply", async (t) => {
@@ -142,11 +165,13 @@ function openDisconnectedPage(
     elements.set(selector, found);
     return found;
   };
-  const absent = ["[data-paired", "[data-event", "[data-pairing", "[data-clear", "input"];
+  const absent = ["[data-paired", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input"];
+  const root = { dataset: {}, ...element("html") };
   const page = createContext({
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },
     document: {
+      documentElement: root,
       querySelector: (selector: string) => absent.some((start) => selector.startsWith(start)) ? null : element(selector),
       addEventListener() {},
     },
@@ -164,7 +189,7 @@ function openDisconnectedPage(
     fetch,
   });
   runInContext(script, page);
-  return { page, element };
+  return { page, element, root };
 }
 
 const juneSnapshot = {
@@ -184,6 +209,8 @@ function openLiveWallPage(script: string, page: {
   navigator?: object;
   fetch?: (path: string) => Promise<{ status: number }>;
   clock?: { now: number };
+  /** The attributes of the page's root element, as its dataset holds them. */
+  root?: Record<string, string>;
 }) {
   const clock = page.clock;
   const stored = page.stored ?? new Map<string, string>();
@@ -193,7 +220,7 @@ function openLiveWallPage(script: string, page: {
   const browser: Record<string, unknown> = {
     Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
-    document: { querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
+    document: { documentElement: { dataset: page.root ?? {} }, querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
     location: { search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
     navigator: page.navigator ?? {},
     localStorage: {
@@ -397,15 +424,18 @@ test("the script served with the month view keeps the calendar that page shows, 
     elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
     navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
     clock,
+    root: { theme: "dark", effects: "reduced" },
   });
   await settled();
 
   // The keep: the served month view script stored the page's own calendar, then left for the disconnected calendar.
-  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_500, checkedAt: noon + 1_500 });
+  // A page whose body has no region keeps no region.
+  const kept = { ...juneSnapshot, perimeterHtml: "", appearance: { theme: "dark", effects: "reduced" }, requestedAt: noon + 1_500 };
+  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 1_500 });
   assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1&month=2027-06"]);
 
   clock.now = noon + 2_000;
-  const { element } = openDisconnectedPage(disconnectedPageScript, clock, monthView.stored, new URL(monthView.opened[0], origin).search);
+  const { element, root } = openDisconnectedPage(disconnectedPageScript, clock, monthView.stored, new URL(monthView.opened[0], origin).search);
   await settled();
 
   // The read: the served disconnected calendar page script got that snapshot back and shows it.
@@ -413,7 +443,16 @@ test("the script served with the month view keeps the calendar that page shows, 
   assert.equal(element("[data-snapshot-calendar]").innerHTML, "<table>Dentist</table>");
   assert.equal(element("[data-snapshot-calendar]").hidden, false);
   assert.equal(element("[data-refresh] time").dateTime, new Date(noon + 1_000).toISOString());
-  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, requestedAt: noon + 1_500, checkedAt: noon + 2_000 });
+  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 2_000 });
+  // It is drawn in the appearance the month view stated, which the snapshot kept.
+  assert.deepEqual(root.attributes, { "data-theme": "dark", "data-effects": "reduced" });
+
+  // Once the snapshot's 24 hours are up, the page states no appearance and follows the browser's preference.
+  clock.now = noon + 1_500 + day;
+  const expired = openDisconnectedPage(disconnectedPageScript, clock, monthView.stored);
+  await settled();
+  assert.equal(expired.element("h1").textContent, "Connection lost");
+  assert.deepEqual(expired.root.attributes, {});
 });
 
 test("the script of the disconnected calendar page the service worker delivers shows the kept snapshot and records that it looked", async (t) => {
@@ -469,4 +508,105 @@ test("on the disconnected calendar page the \"Try again\" link carries aria-disa
   assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Read-only");
   // The link never takes the wall display anywhere by itself.
   assert.equal(navigated, 0);
+});
+
+test("the wall script contains the clock's behaviour, and on a page with the clock shows the server's household time on a wall display whose clock is hours out", async (t) => {
+  const { wallScript, monthPage } = await servedToWallDisplay(t);
+  assert.match(wallScript, /^function runWallClock\(/m);
+  // The month view's clock, as the server sends it, carries no time.
+  assert.match(monthPage, /<time class="clock-time" data-clock-time hidden><\/time>/);
+
+  const serverTime = Date.UTC(2027, 5, 10, 17, 5);
+  const time = { textContent: null, hidden: true };
+  const date = { textContent: "Thursday, June 10", dateTime: "2027-06-10" };
+  const clock = {
+    dataset: { clock: "America/Chicago" },
+    querySelector: (selector: string) => ({ "[data-clock-time]": time, "[data-clock-date]": date })[selector] ?? null,
+    // Outside a widget, so nothing measures whether it holds the date.
+    closest: () => null,
+  };
+  const { timers } = openLiveWallPage(wallScript, {
+    elements: { "[data-refreshed-at]": { dataset: { refreshedAt: String(serverTime) } }, "[data-clock]": clock },
+    clock: { now: serverTime - 5 * 60 * 60 * 1000 + 123 },
+  });
+
+  assert.equal(time.hidden, false);
+  assert.equal(String(time.textContent).replace(/\s/g, " "), "12:05 PM");
+  assert.ok(timers.some(({ delay }) => delay === 60 * 1000), "Expected the clock to show the next minute when it begins");
+});
+
+test("the wall script contains the behaviour that moves calendar widgets' entries with the clock, and on a page with them shows those the server's clock gives", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  assert.match(wallScript, /^function runWidgetEntries\(/m);
+
+  // Noon on June 10 in Chicago by the server's clock: the first entry, which ended at 11:00 AM, gives way.
+  const serverTime = Date.UTC(2027, 5, 10, 17);
+  const entry = (startsAt: number, endsAt: number, hidden: boolean) => {
+    const day = { textContent: "Today" };
+    const now = { hidden: true };
+    return {
+      hidden, day, now,
+      dataset: { entryStartsAt: String(startsAt), entryEndsAt: String(endsAt), entryDate: "2027-06-10" },
+      querySelector: (selector: string) => ({ "[data-entry-day]": day, "[data-entry-now]": now })[selector] ?? null,
+    };
+  };
+  const ended = entry(serverTime - 2 * 60 * 60 * 1000, serverTime - 60 * 60 * 1000, false);
+  const inProgress = entry(serverTime - 30 * 60 * 1000, serverTime + 30 * 60 * 1000, true);
+  const empty = { hidden: true };
+  const list = {
+    dataset: { entries: "America/Chicago", entriesLookAhead: "7", entriesShown: "1" },
+    querySelectorAll: (selector: string) => selector === "[data-entry]" ? [ended, inProgress] : [],
+    closest: (selector: string) => selector === "[data-widget]" ? { querySelector: (inner: string) => inner === "[data-entries-empty]" ? empty : null } : null,
+  };
+  const { timers } = openLiveWallPage(wallScript, {
+    elements: {
+      "[data-refreshed-at]": { dataset: { refreshedAt: String(serverTime) } },
+      body: { querySelectorAll: (selector: string) => selector === "[data-entries]" ? [list] : [] },
+    },
+    clock: { now: serverTime - 5 * 60 * 60 * 1000 },
+  });
+
+  assert.deepEqual({ ended: ended.hidden, inProgress: inProgress.hidden, now: inProgress.now.hidden, empty: empty.hidden },
+    { ended: true, inProgress: false, now: false, empty: true });
+  assert.ok(timers.some(({ delay }) => delay === 60 * 1000), "Expected the entries to be decided again when the next minute begins");
+});
+
+test("on a page with the agenda, the wall script shows today's entries the server's clock gives and says in the last line how many more remain", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+
+  // Noon on June 10 in Chicago by the server's clock: the first entry ended at 11:00 AM, the agenda shows one entry,
+  // and of the two of today's that have not ended, one more remains. Tomorrow's is not today's.
+  const serverTime = Date.UTC(2027, 5, 10, 17);
+  const hour = 60 * 60 * 1000;
+  const entry = (startsAt: number, endsAt: number, date: string, hidden: boolean) => {
+    const now = { hidden: true };
+    return {
+      hidden, now,
+      dataset: { entryStartsAt: String(startsAt), entryEndsAt: String(endsAt), entryDate: date },
+      querySelector: (selector: string) => ({ "[data-entry-now]": now })[selector] ?? null,
+    };
+  };
+  const ended = entry(serverTime - 2 * hour, serverTime - hour, "2027-06-10", false);
+  const inProgress = entry(serverTime - hour / 2, serverTime + hour / 2, "2027-06-10", true);
+  const later = entry(serverTime + hour, serverTime + 2 * hour, "2027-06-10", true);
+  const tomorrow = entry(serverTime + 24 * hour, serverTime + 25 * hour, "2027-06-11", true);
+  const empty = { hidden: true };
+  const more = { hidden: true, textContent: "0 more today" };
+  const widget = { querySelector: (inner: string) => ({ "[data-entries-empty]": empty, "[data-entries-more]": more })[inner] ?? null };
+  const list = {
+    dataset: { entries: "America/Chicago", entriesShown: "1" },
+    querySelectorAll: (selector: string) => selector === "[data-entry]" ? [ended, inProgress, later, tomorrow] : [],
+    closest: (selector: string) => selector === "[data-widget]" ? widget : null,
+  };
+  openLiveWallPage(wallScript, {
+    elements: {
+      "[data-refreshed-at]": { dataset: { refreshedAt: String(serverTime) } },
+      body: { querySelectorAll: (selector: string) => selector === "[data-entries]" ? [list] : [] },
+    },
+    clock: { now: serverTime - 5 * hour },
+  });
+
+  assert.deepEqual({
+    shown: [ended, inProgress, later, tomorrow].map(({ hidden }) => !hidden), now: inProgress.now.hidden, empty: empty.hidden, more,
+  }, { shown: [false, true, false, false], now: false, empty: true, more: { hidden: false, textContent: "1 more today" } });
 });

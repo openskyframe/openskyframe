@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-effects="full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lunch on Thursday, June 10, 2027 · OpenSkyframe</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/wall/client.js" defer></script>
+</head>
+<body class="sheet"><main><p class="brand">OpenSkyframe</p><section><h1>Lunch on Thursday, June 10, 2027</h1>
+    <p>Meal plan</p>
+    <p class="error" role="alert" id="page-error" data-mutation-error>Another wall display cleared this meal slot, which is now empty. Save to plan your meal entry in it.</p>
+    <p data-mutation-status role="status" hidden><span></span></p>
+    <div class="current-meal" data-reviewed-event>
+      <h2>Current meal entry</h2>
+      <p>This meal slot is now empty.</p>
+    </div>
+    <form method="post" action="/wall/meals/slot?date=2027-06-10&amp;slot=lunch" data-stored-form="Meal slot">
+      <input type="hidden" name="revision" value="random">
+      <label>Meal entry<input name="entry" autocomplete="off" aria-describedby="meal-entry-help" value="Salad"></label>
+      <div id="meal-entry-help" class="help">One line of up to 200 characters. Save an empty line to clear this meal slot.</div>
+      <button type="submit">Save meal</button>
+      <a class="cancel" href="/wall/meals?week=2027-06-06">Cancel</a>
+    </form></section></main></body>
+</html>

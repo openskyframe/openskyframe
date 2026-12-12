@@ -8,6 +8,8 @@ import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.
 import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { householdProfileTables, prepareHouseholdProfiles } from "./household-profiles.ts";
+import { integrationSecretTables, prepareIntegrationSecretStore } from "./integration-secret-store.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
@@ -17,6 +19,11 @@ import {
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
+import { mealPlanTables, prepareMealPlan, type MealOverlayState, type MealSlotName } from "./meal-plan.ts";
+import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
+import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
+import type { WidgetType } from "./wall-widgets.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -58,6 +65,12 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...recoveryKeyCheckTables,
   ...backupDestinationTables,
   ...restoredHouseholdTables,
+  ...householdProfileTables,
+  ...integrationSecretTables,
+  ...wallLayoutTables,
+  ...sharedListTables,
+  ...mealPlanTables,
+  ...wallPinTables,
 ];
 
 /**
@@ -125,7 +138,13 @@ export function openHouseholdStore(
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
-    restored.putSettingsBack(credentials, now());
+    const profiles = prepareHouseholdProfiles(database);
+    const integrationSecrets = prepareIntegrationSecretStore(database, directory);
+    const wallLayout = prepareWallLayout(database);
+    const sharedLists = prepareSharedLists(database);
+    const mealPlan = prepareMealPlan(database);
+    const wallPin = prepareWallPin(database);
+    restored.putSettingsBack(credentials, directory, now());
 
     function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
       database.exec(`BEGIN ${mode}`);
@@ -178,6 +197,44 @@ export function openHouseholdStore(
       updates,
       recoveryKeyChecks,
       backupDestinations,
+      /** The household profiles, which administration keeps. */
+      profiles,
+      /**
+       * The integration secret store, for server code alone: it refuses, in plain words, when its key file is there
+       * and any account but the server's may read it. Nothing else of the household store depends on it.
+       */
+      integrationSecrets() {
+        return integrationSecrets.open();
+      },
+      /** The household's layout of the wall display, which administration changes. */
+      wallLayout,
+      /**
+       * Saves a layout from the layout editor, held at the revision given: the comparison with the stored layout,
+       * the check that it fits and the write are one transaction.
+       */
+      saveWallLayout(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
+        return transaction("IMMEDIATE", () => wallLayout.save(layout, heldRevision, registry));
+      },
+      /** The wall PIN's record, which administration sets, changes and removes. */
+      wallPin,
+      /**
+       * Saves a layout from the layout editor at a wall display, whose wall PIN was found to be the one given: the
+       * pairing check, the check that the wall PIN is still that one, the comparison with the stored layout, the
+       * check that it fits and the write are one transaction. A wall display no longer paired, or a wall PIN removed
+       * or changed meanwhile, stores nothing.
+       */
+      saveWallLayoutAtWall(display: string, checkedPin: StoredWallPin, layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
+        return transaction("IMMEDIATE", () => {
+          if (!displays.paired(display)) return { outcome: "unpaired" } as const;
+          const current = wallPin.read();
+          if (current?.hash !== checkedPin.hash || current.salt !== checkedPin.salt) return { outcome: "pin-changed" } as const;
+          return wallLayout.save(layout, heldRevision, registry);
+        });
+      },
+      /** Turns calendar-only mode on or off: the comparison with the stored state and the write are one transaction. */
+      switchCalendarOnly(on: boolean) {
+        return transaction("IMMEDIATE", () => wallLayout.switchCalendarOnly(on));
+      },
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
@@ -199,14 +256,77 @@ export function openHouseholdStore(
       copyDatabase(to: string) {
         return sqlite.backup(database, to);
       },
-      readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
+      /**
+       * The calendar a paired wall display may see for the period, the layout, and the authorized view of each period
+       * the layout's widgets ask for, all read in one transaction, so that the widgets show nothing the calendar
+       * beside them does not. With them, whether the meal overlay is shown, and when it is, the filled meal slots of
+       * the period, which no calendar visibility or wall editing permission governs.
+       */
+      readWallCalendar(
+        display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
+        widgetPeriods: (layout: WallLayout) => readonly Period[] = () => [],
+      ) {
         return transaction("DEFERRED", () => {
           if (!displays.paired(display)) return undefined;
+          const layout = wallLayout.read();
+          const mealOverlayShown = mealPlan.overlayShown();
           return {
             calendar: nativeCalendar.wallView(period),
+            meals: mealOverlayShown ? mealPlan.filledSlots(period.firstDate, period.lastDate) : undefined,
+            layout,
+            widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: nativeCalendar.wallView(asked) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
+      },
+      /**
+       * The household's shared lists as the lists widget reads them, beside the calendar a paired wall display was
+       * found to see: every list with its count of unchecked items, and one list with its items.
+       */
+      sharedLists: { lists: () => sharedLists.lists(), find: (id: string) => sharedLists.find(id) },
+      /**
+       * The household's shared lists and the layout their pages are drawn in, as a paired wall display may see them,
+       * or nothing when the display is not paired. With a list's identity, that list too, which is absent when there
+       * is no such list.
+       */
+      readWallLists(display: string, listId?: string) {
+        return transaction("DEFERRED", () => {
+          if (!displays.paired(display)) return undefined;
+          return { lists: sharedLists.lists(), layout: wallLayout.read(), list: listId === undefined ? undefined : sharedLists.find(listId) };
+        });
+      },
+      /**
+       * The week of the meal plan that contains a date and the layout its page is drawn in, as a paired wall display
+       * may see them, or nothing when the display is not paired.
+       */
+      readWallMealWeek(display: string, date: string) {
+        return transaction("DEFERRED", () => displays.paired(display) ? { week: mealPlan.week(date), layout: wallLayout.read() } : undefined);
+      },
+      /** The household's meal plan as the meals widget reads it, beside the calendar a paired wall display was found to see. */
+      plannedMeals: { filledSlots: (first: string, last: string) => mealPlan.filledSlots(first, last) },
+      /** One meal slot as it is stored now, as a paired wall display may see it, or nothing when the display is not paired. */
+      readWallMealSlot(display: string, date: string, slot: MealSlotName) {
+        return transaction("DEFERRED", () => displays.paired(display) ? mealPlan.slot(date, slot) : undefined);
+      },
+      /** Saves a meal slot for a paired wall display: the pairing check, the revision check and the change are one transaction. */
+      saveWallMealSlot(display: string, date: string, slot: MealSlotName, revision: string, typed: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.save(date, slot, revision, typed) : { status: "unpaired" } as const);
+      },
+      /**
+       * Shows or hides the meal overlay for the household, for a paired wall display: the pairing check, the comparison
+       * with the stored state and the change are one transaction.
+       */
+      showWallMealOverlay(display: string, state: MealOverlayState) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.showOverlay(state) : { status: "unpaired" } as const);
+      },
+      /**
+       * Makes a change to the shared lists for a paired wall display: creating a list, adding, checking, unchecking,
+       * editing, moving or removing items, renaming or deleting a list. The pairing check and the change are one
+       * transaction, so a display whose pairing was revoked changes nothing, and is answered `unpaired`. A change
+       * from a form or a page that held a revision of the list checks it in the same transaction.
+       */
+      forPairedDisplay<Result>(display: string, change: (lists: typeof sharedLists) => Result) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? change(sharedLists) : { status: "unpaired" } as const);
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));

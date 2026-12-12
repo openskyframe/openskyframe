@@ -1,0 +1,187 @@
+// The meals pages of the wall display: the meal plan for one week, a main screen of the wall frame with the
+// navigation bar, and a meal slot's form, which holds one line of text. Both are drawn with the one stylesheet and no
+// style of their own; every form is sent by the browser and works without scripts.
+import { adminPage, fieldErrorAttributes, pageErrorId } from "./admin-view.ts";
+import { wallMealOverlayPath, wallMealPlanUrl, wallMealSlotUrl, wallMealsPath, wallScriptPath } from "./browser/wall-addresses.ts";
+import { mealFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { isCalendarDate } from "./browser/calendar-date.ts";
+import {
+  adjacentWeeks, largestEntryLength, weekOf, weekRevision, type EntryRefusal, type MealSlotName, type MealSlotState, type MealWeek, type ShownMeal,
+} from "./meal-plan.ts";
+import type { NavigationDestination } from "./navigation-bar.ts";
+import { escapeHtml } from "./page-shell.ts";
+import { wallFramePage, type WallFrame } from "./wall-frame.ts";
+
+/** The navigation bar's destination for Meals, the main screen of the meal plan. */
+export const mealsDestination: NavigationDestination = {
+  name: "meals", label: "Meals", address: wallMealsPath, order: 30, turnedOn: () => true,
+};
+
+/** The four slots' names as they are shown. */
+export const slotLabels: Record<MealSlotName, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
+const dayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+const fullDateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+function dateLabel(date: string, format = dayLabel) {
+  return format.format(new Date(`${date}T00:00:00Z`));
+}
+
+const monthLabel = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
+
+/** The meal overlay's control on a calendar view, named by what it will do. */
+export const mealOverlayButton = { show: "Show meals", hide: "Hide meals" } as const;
+
+/**
+ * The meal overlay's control: a form whose one button is named by what it will do, posting the state it asks for and
+ * the calendar address it was pressed on, which the answer returns to. It is sent by the browser.
+ */
+export function mealOverlaySwitch(shown: boolean, returnTo: string) {
+  return `<form method="post" action="${wallMealOverlayPath}" class="meal-overlay-switch">`
+    + `<input type="hidden" name="${mealFormFields.overlay}" value="${shown ? "hidden" : "shown"}">`
+    + `<input type="hidden" name="${wallFormFields.returnTo}" value="${escapeHtml(returnTo)}">`
+    + `<button type="submit">${shown ? mealOverlayButton.hide : mealOverlayButton.show}</button></form>`;
+}
+
+/**
+ * The meal overlay on one date of a calendar view: the date's filled meal slots, in slot order, each its slot name
+ * and its meal entry, in a list of its own named Meals, so that a meal is told from an event by its words and its
+ * markup. With a calendar address, each is a link to its slot's form, which returns to that address, and is named
+ * with its slot, its entry and the date it is on; without one, as the disconnected calendar snapshot keeps it, there
+ * is no link. A date with no filled slot shows nothing.
+ */
+export function mealOverlayLines(meals: readonly ShownMeal[], date: string, returnTo?: string) {
+  const lines = meals.filter((meal) => meal.date === date).map(({ name, entry }) => {
+    const shown = `<span class="meal-slot-name">${slotLabels[name]}</span> <span class="meal-entry">${escapeHtml(entry)}</span>`;
+    if (returnTo === undefined) return `<li>${shown}</li>`;
+    const label = escapeHtml(`${slotLabels[name]}, ${entry}, ${dateLabel(date)}`);
+    return `<li><a href="${escapeHtml(wallMealSlotUrl(date, name, returnTo))}" aria-label="${label}">${shown}</a></li>`;
+  });
+  return lines.length ? `<ul class="meals" aria-label="Meals">${lines.join("")}</ul>` : "";
+}
+
+/**
+ * The dates a week covers, from its Sunday to its Saturday: "June 6 to 12, 2027", "May 30 to June 5, 2027" or
+ * "December 26, 2027 to January 1, 2028".
+ */
+export function weekDatesLabel(first: string, last: string) {
+  const [from, to] = [first, last].map((date) => {
+    const at = new Date(`${date}T00:00:00Z`);
+    return { year: at.getUTCFullYear(), month: monthLabel.format(at), day: at.getUTCDate() };
+  });
+  if (from.year !== to.year) return `${from.month} ${from.day}, ${from.year} to ${to.month} ${to.day}, ${to.year}`;
+  if (from.month !== to.month) return `${from.month} ${from.day} to ${to.month} ${to.day}, ${to.year}`;
+  return `${from.month} ${from.day} to ${to.day}, ${to.year}`;
+}
+
+/** A link to the week that starts on a Sunday, absent when that Sunday is not a date an address can name. */
+function weekLink(sunday: string, label: string) {
+  return isCalendarDate(sunday) ? `<a href="${escapeHtml(wallMealPlanUrl(sunday))}">${label}</a>` : "";
+}
+
+/** The words a refused entry is shown with. */
+export function entryRefusalMessage(refusal: EntryRefusal) {
+  switch (refusal) {
+    case "line-break": return "Enter the meal entry on one line.";
+    case "length": return `Enter a meal entry of up to ${largestEntryLength} characters.`;
+  }
+}
+
+export const changedSlotMessage = "Another wall display changed this meal slot. Review the current meal entry before saving yours.";
+export const clearedSlotMessage = "Another wall display cleared this meal slot, which is now empty. Save to plan your meal entry in it.";
+
+type Navigation = WallFrame["navigation"];
+
+/**
+ * The week of the meal plan: its seven dates from Sunday, each with its four meal slots in order, today marked. Each
+ * slot is a link to its form, named by its date, its slot name and its entry, or "Empty" when it has none. The title
+ * and the heading state the dates the week covers, and Previous week, This week and Next week move through the plan;
+ * This week names no date, so it leads to the week of the household date when it is pressed. The week carries its
+ * revision, which the wall display's script compares with the meal plan reply's to replace the page once a slot of
+ * the week has changed.
+ */
+export function mealPlanPage(week: MealWeek, today: string, navigation: Navigation) {
+  const days = week.map(({ date, slots }) => {
+    const dateId = `meal-date-${date}`;
+    const isToday = date === today;
+    const links = slots.map(({ name, entry }) => {
+      const slotId = `meal-slot-${date}-${name}`;
+      const shown = entry === undefined ? '<span class="meal-entry empty">Empty</span>' : `<span class="meal-entry">${escapeHtml(entry)}</span>`;
+      return `
+          <li><a id="${slotId}" href="${escapeHtml(wallMealSlotUrl(date, name))}" aria-labelledby="${dateId} ${slotId}"><span class="meal-slot-name">${slotLabels[name]}</span> ${shown}</a></li>`;
+    }).join("");
+    return `
+      <section class="meal-day${isToday ? " today" : ""}" aria-labelledby="${dateId}">
+        <h2 id="${dateId}"><time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateLabel(date)}</time>${isToday ? ' <span class="today-label">Today</span>' : ""}</h2>
+        <ul class="meal-slots">${links}
+        </ul>
+      </section>`;
+  }).join("");
+  const dates = weekDatesLabel(week[0].date, week[6].date);
+  const { previous, next } = adjacentWeeks(week[0].date);
+  return wallFramePage({ title: `Meals, ${dates}`, navigation, centre: `
+    <header>
+      <div>
+        <h1>Meals, ${dates}</h1>
+      </div>
+      <nav aria-label="Meal plan navigation">
+        <span class="week-steps">
+        ${weekLink(previous, "Previous week")}
+        <a href="${wallMealsPath}">This week</a>
+        ${weekLink(next, "Next week")}
+        </span>
+      </nav>
+    </header>
+    <div class="meal-plan" ${wallHooks.mealPlanRevision}="${weekRevision(week)}">${days}
+    </div>` });
+}
+
+/** What the slot form holds: the text as typed, and the revision the slot had when the form was given it. */
+export interface MealDraft {
+  typed: string;
+  revision: string;
+}
+
+/** A meal slot's entry as it is now, as its form shows it for review: what a stale change reply carries for its panel. */
+export function currentMealContent(current: MealSlotState) {
+  return `
+      <h2>Current meal entry</h2>
+      <p>${current.entry === undefined ? "This meal slot is now empty." : escapeHtml(current.entry)}</p>
+    `;
+}
+
+/**
+ * A meal slot's form: one line of text and the slot's revision, with Cancel back to the slot's week, or, for a form
+ * opened from a calendar view, back to the calendar address given, which its address carries to the save too. After a
+ * stale save it shows the entry as it is now for review, or that the slot is now empty, above the draft as typed; after
+ * a refused entry the field is marked as the one the error is about.
+ *
+ * It joins the wall display's connection module as a form about something else the server stores, which sends its
+ * save and keeps the draft while the server is lost: the error line, the status line and the panel of what is reviewed
+ * are those of the lists forms, which the script fills from a change reply.
+ */
+export function mealSlotPage(
+  date: string, slot: MealSlotName, draft: MealDraft,
+  { error, current, returnTo, refused = false }: { error?: string; current?: MealSlotState; returnTo?: string; refused?: boolean } = {},
+) {
+  const review = current ? `
+    <div class="current-meal" ${wallHooks.reviewedEvent}>${currentMealContent(current)}</div>` : `
+    <div class="current-meal" ${wallHooks.reviewedEvent} hidden></div>`;
+  return adminPage(`${slotLabels[slot]} on ${dateLabel(date, fullDateLabel)}`, `
+    <p>Meal plan</p>
+    <p class="error" role="alert" id="${pageErrorId}" ${wallHooks.mutationError}${error ? "" : " hidden"}>${escapeHtml(error ?? "")}</p>
+    <p ${wallHooks.mutationStatus} role="status" hidden><span></span></p>${review}
+    <form method="post" action="${escapeHtml(wallMealSlotUrl(date, slot, returnTo))}" ${wallHooks.storedForm}="Meal slot">
+      <input type="hidden" name="${wallFormFields.revision}" value="${escapeHtml(draft.revision)}">
+      <label>Meal entry<input name="${mealFormFields.entry}" autocomplete="off"${fieldErrorAttributes(refused, "meal-entry-help")} value="${escapeHtml(draft.typed)}"></label>
+      <div id="meal-entry-help" class="help">One line of up to ${largestEntryLength} characters. Save an empty line to clear this meal slot.</div>
+      <button type="submit">Save meal</button>
+      <a class="cancel" href="${escapeHtml(returnTo ?? wallMealPlanUrl(weekOf(date)[0]))}">Cancel</a>
+    </form>`, wallScriptPath);
+}
+
+/** The answer about an address that names no meal slot: a date that is not a calendar date, or a slot name that is not one of the four. */
+export function missingMealSlotPage() {
+  return adminPage("Meal slot not found", `
+    <p>That address names no meal slot. A meal slot is a calendar date and breakfast, lunch, dinner or snack.</p>
+    <p class="actions"><a href="${wallMealsPath}">Return to Meals</a></p>`, wallScriptPath);
+}

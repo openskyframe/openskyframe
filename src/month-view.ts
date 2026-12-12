@@ -6,9 +6,11 @@ import {
 import { wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
+import type { ShownMeal } from "./meal-plan.ts";
+import { mealOverlayLines, mealOverlaySwitch } from "./meals-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
-import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
-import { wallScript } from "./wall-view.ts";
+import { wallFramePage, type WallFrame } from "./wall-frame.ts";
+import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
 
 // What a wall display is told after its change to an event, to one occurrence of a series, or to an entire series succeeds.
 const receipts = {
@@ -31,9 +33,18 @@ function monthLink(date: Date, label: string) {
 
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
-// A card is rendered once for each day its occurrence is shown on, so a linked card takes the day to keep its ids unique.
+// The day an entry is shown on, in the words a screen reader says it in.
+const dayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+
+/**
+ * An event's entry on one day of the month: its title, its time and, when it has any, its details behind a
+ * disclosure. A card is rendered once for each day its occurrence is shown on, and an occurrence of a series on each
+ * day of the series, so its link and its disclosure are named, for a screen reader, with its title, the day it is shown
+ * on and the time it starts: that is what tells the entries of one event apart. With `month`, the title is a link to
+ * the event's details.
+ */
 function eventCard(
-  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, link?: { month: string; date: string },
+  { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>, date: string, month?: string,
 ) {
   const clockTimes = clock ? `
     <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
@@ -41,32 +52,25 @@ function eventCard(
     <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : "All day";
   if (event.visibility === "busy-only") {
     // A busy-only calendar shows time and availability: not that the time is part of a series.
-    return `<li><strong>Busy</strong><div class="event-timing">${clockTimes}</div></li>`;
+    return `<li><strong><span class="event-title">Busy</span></strong><div class="event-timing">${clockTimes}</div></li>`;
   }
   // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
   const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
   // A changed occurrence is a complete replacement: the card shows its own title, location and notes, not its series'.
   const shown = replacement && "title" in replacement ? replacement : event;
-  const title = escapeHtml(shown.title);
+  const shownOn = `${dayLabel.format(new Date(`${date}T00:00:00Z`))}${clock ? `, starting ${clock.start}` : ""}`;
+  // The name is given whole as a label: Firefox reads a space into a name between a title and text hidden after it.
+  const name = escapeHtml(`${shown.title}, ${shownOn}`);
+  const title = `<span class="event-title">${escapeHtml(shown.title)}</span>`;
   const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
-  if (!link) {
-    return `<li>${details ? `<details><summary>${title}</summary>${details}</details>` : `<strong>${title}</strong>`}
-    <div class="event-timing">${timing}</div></li>`;
-  }
-  const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, link.month, occurrenceDate));
-  if (!details) {
-    return `<li><strong><a href="${href}">${title}</a></strong>
-    <div class="event-timing">${timing}</div></li>`;
-  }
   // A link never sits inside a summary: one tap would both follow it and toggle the disclosure.
-  // The disclosure is named after its event by reference, so the title is written once.
-  // Two occurrences of one series can be shown on the same day, so an occurrence's ids take its own date too.
-  const card = occurrenceDate === undefined ? `${event.id}-${link.date}` : `${event.id}-${occurrenceDate}-${link.date}`;
-  const titleId = escapeHtml(`event-title-${card}`);
-  const disclosureId = escapeHtml(`event-disclosure-${card}`);
-  return `<li><strong><a id="${titleId}" href="${href}">${title}</a></strong>
+  const linked = month === undefined ? title
+    : `<a href="${escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, month, occurrenceDate))}" aria-label="${name}">${title}</a>`;
+  if (!details) return `<li><strong>${linked}</strong>
+    <div class="event-timing">${timing}</div></li>`;
+  return `<li><strong>${linked}</strong>
     <div class="event-timing">${timing}</div>
-    <details><summary id="${disclosureId}" aria-labelledby="${titleId} ${disclosureId}">Details</summary>${details}</details></li>`;
+    <details><summary aria-label="${name} Details">Details</summary>${details}</details></li>`;
 }
 
 /** The period a wall display's month view shows: every date of one calendar month in the household timezone. */
@@ -79,9 +83,11 @@ export function monthPeriod(month: string, householdTimezone: string) {
 /**
  * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
  * household date the request read when it chose the month, so that the month, the date marked as today and the
- * revision all come from one reading of the clock.
+ * revision all come from one reading of the clock. With `meals`, the meal overlay is shown: each date shows its
+ * filled meal slots after its events, as links to their forms when the events are links, and the revision covers
+ * them; without, it is hidden, and the revision is what it was before meals existed.
  */
-export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false) {
+export function wallMonth(period: Period, today: string, calendar: WallCalendar, linkEvents = false, meals?: readonly ShownMeal[]) {
   const timezone = period.householdTimezone;
   const shownMonth = period.firstDate.slice(0, 7);
   // Dates in the grid are calendar dates. UTC arithmetic keeps days independent of DST and the server's timezone.
@@ -98,9 +104,10 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
       const cards = occurrences.filter(({ dates }) => dates.includes(isoDate))
-        .map((occurrence) => eventCard(occurrence, linkEvents ? { month: shownMonth, date: isoDate } : undefined));
+        .map((occurrence) => eventCard(occurrence, isoDate, linkEvents ? shownMonth : undefined));
+      const mealLines = meals ? mealOverlayLines(meals, isoDate, linkEvents ? wallCalendarUrl(shownMonth) : undefined) : "";
       return `<td><time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>
-        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}</td>`;
+        ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : ""}${mealLines}</td>`;
     });
     return `<tr>${days.join("")}</tr>`;
   });
@@ -113,27 +120,31 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
   const calendarRevision = createHash("sha256").update(JSON.stringify({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
+    ...(meals ? { meals } : {}),
   })).digest("hex");
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }
 
-function calendarDocument(title: string, content: string, script: string, { guardLiveView = false, styles }: { guardLiveView?: boolean; styles?: string } = {}) {
-  return pageDocument({
-    title, layout: "wall-calendar", styles,
-    head: guardLiveView ? revealedWithoutScripts("page") : "",
-    body: `
-  <main${guardLiveView ? " hidden" : ""}>${content}</main>
-  ${script}
-`,
-  });
-}
-
+/**
+ * The month view in the wall frame, arranged as the layout says, with the navigation bar and the regions given. Its
+ * toolbar holds the meal overlay's control, which returns to `returnTo`, and with `meals` the overlay is shown.
+ */
 export function monthPage(
-  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt?: EventReceiptKind,
+  period: Period, today: string, calendar: WallCalendar, refreshedAt: number, receipt: EventReceiptKind | undefined,
+  { layout, navigation, regions, offersEditLayout = false, meals, returnTo }: {
+    layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>>;
+    /** Whether the navigation bar offers "Edit layout", which the page's revision covers. */
+    offersEditLayout?: boolean;
+    /** The filled meal slots of the month while the meal overlay is shown; absent while it is hidden. */
+    meals?: readonly ShownMeal[];
+    /** The calendar address the meal overlay's control returns to: this page's own, by default its month's. */
+    returnTo?: string;
+  },
 ) {
-  const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true);
-  return calendarDocument(title, `
-    <header>
+  const { title, shownMonth, year, month, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, true, meals);
+  const revision = calendarPageRevision(calendarRevision, layout, regions, offersEditLayout);
+  return wallFramePage({ title, guardLiveView: true, navigation, regions, centre: `
+    <header ${wallHooks.toolbar}>
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
@@ -145,16 +156,16 @@ export function monthPage(
         <a href="${wallCalendarPath}">Today</a>
         ${monthLink(new Date(Date.UTC(year, month + 1, 1)), "Next month")}
         </span>
+        ${mealOverlaySwitch(meals !== undefined, returnTo ?? wallCalendarUrl(shownMonth))}
         ${calendar.canEdit ? `<a class="add-event" href="${newWallEventPath}?month=${shownMonth}">Add event</a>` : ""}
       </nav>
     </header>
-    <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${calendarRevision}">${calendarHtml}</div>`,
-    `<script>${wallScript}</script>`, { guardLiveView: true });
+    <div class="calendar" ${wallHooks.pairedCalendar}="${shownMonth}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
 }
 
 /** The disconnected calendar page: it carries its script and the stylesheet whole, since it is shown when the server cannot be asked for either. */
 export function disconnectedMonthPage(script: string, styles: string) {
-  return calendarDocument("Connection lost", `
+  return wallFramePage({ title: "Connection lost", script, styles, centre: `
     <header>
       <div>
         <h1>Connection lost</h1>
@@ -163,6 +174,5 @@ export function disconnectedMonthPage(script: string, styles: string) {
       </div>
       <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
     </header>
-    <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>`,
-    `<script>${script}</script>`, { styles });
+    <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>` });
 }
