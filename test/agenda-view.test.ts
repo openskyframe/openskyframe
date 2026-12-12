@@ -93,6 +93,20 @@ test("within one date the agenda lists all-day occurrences first, then timed one
   assert.deepEqual(entriesByDate(page)["2027-03-10"].map(({ title }) => title), ["Bin day", "Morning swim", "Afternoon walk", "Late dinner"]);
 });
 
+test("within one date a timed occurrence of 24 hours or longer is listed with the all-day occurrences, before the timed ones, in the agenda and in a month's day cell", async (t) => {
+  const household = await seriesHousehold(t);
+  await addEvent(household, { title: "Bin day", kind: "all-day", date: "2027-03-10" });
+  await addEvent(household, { title: "Morning swim", kind: "timed", startsAt: "2027-03-10T09:00", endsAt: "2027-03-10T10:00" });
+  await addEvent(household, { title: "Road trip", kind: "timed", startsAt: "2027-03-10T20:00", endsAt: "2027-03-12T02:00" });
+
+  const page = await (await household.send("/wall/calendar?view=agenda&date=2027-03-01", household.wall)).text();
+  const month = await (await household.send("/wall/calendar?month=2027-03", household.wall)).text();
+
+  assert.deepEqual(entriesByDate(page)["2027-03-10"].map(({ title }) => title), ["Bin day", "Road trip", "Morning swim"]);
+  const cell = month.match(/datetime="2027-03-10">10<\/time>(?:<\/a>)?\s*<ul class="events">([\s\S]*?)<\/ul>/)?.[1] ?? "";
+  assert.deepEqual(Array.from(cell.matchAll(/<span class="event-title">([^<]+)/g), ([, title]) => title), ["Bin day", "Road trip", "Morning swim"]);
+});
+
 test("an all-day event over three dates and a timed occurrence crossing midnight are listed under each date they occupy, with the full start and end", async (t) => {
   const household = await seriesHousehold(t);
   await addEvent(household, { title: "Grandparents visit", kind: "all-day", date: "2027-03-01", lastDate: "2027-03-03" });

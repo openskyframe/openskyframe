@@ -554,9 +554,12 @@ export function inAllDayRegion({ event, startsAt, endsAt }: Pick<Occurrence, "ev
   return event.kind === "all-day" || Date.parse(endsAt) - Date.parse(startsAt) >= longestBlock;
 }
 
-/** The order of a date's entries: all-day occurrences first, then timed ones by start, ties in the order given. */
+/**
+ * The order of a date's entries: those of the all-day region first (all-day occurrences and timed ones of 24 hours
+ * or longer), then the other timed ones by start, ties in the order given.
+ */
 export function inDayOrder<Event extends EventTiming>(occurrences: readonly Occurrence<Event>[]) {
-  const startOf = ({ event, startsAt }: Occurrence<Event>) => event.kind === "all-day" ? -Infinity : Date.parse(startsAt);
+  const startOf = (occurrence: Occurrence<Event>) => inAllDayRegion(occurrence) ? -Infinity : Date.parse(occurrence.startsAt);
   return [...occurrences].sort((one, other) => {
     const [a, b] = [startOf(one), startOf(other)];
     return a === b ? 0 : a < b ? -1 : 1;
