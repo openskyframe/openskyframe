@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { isAppearanceEffects, isAppearanceTheme, type Appearance } from "./browser/appearance.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { holdsTable } from "./diagnostics-fields.ts";
 
@@ -7,7 +8,8 @@ export const pairingDurationMinutes = 5;
 
 /**
  * A wall display's credential and a pending pairing code grant access now: a backup archive holds neither, and every
- * wall display is paired again after a restore. A row means nothing without its credential, so it goes with it.
+ * wall display is paired again after a restore. A row means nothing without its credential, so it goes with it, and
+ * the display's appearance with it.
  */
 export const displayPairingTables: readonly TableDeclaration[] = [{
   table: "wall_display", holds: "secrets", onRestore: "kept", columns: {
@@ -15,6 +17,8 @@ export const displayPairingTables: readonly TableDeclaration[] = [{
     credential_hash: { kind: "live-credential", removal: "row" },
     pairing_code: { kind: "live-credential", removal: "row" },
     pairing_expires_at: { kind: "not-a-secret" },
+    theme: { kind: "not-a-secret" },
+    effects: { kind: "not-a-secret" },
   },
 }];
 
@@ -38,8 +42,16 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     WHERE pairing_code = ? AND pairing_expires_at > ?
   `);
   const paired = database.prepare("SELECT id FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
-  const list = database.prepare("SELECT id FROM wall_display WHERE pairing_code IS NULL ORDER BY id");
+  const list = database.prepare("SELECT id, theme, effects FROM wall_display WHERE pairing_code IS NULL ORDER BY id");
   const revoke = database.prepare("DELETE FROM wall_display WHERE id = ? AND pairing_code IS NULL");
+  const appearanceOf = database.prepare("SELECT theme, effects FROM wall_display WHERE credential_hash = ? AND pairing_code IS NULL");
+  const setAppearance = database.prepare("UPDATE wall_display SET theme = ?, effects = ? WHERE id = ? AND pairing_code IS NULL");
+
+  function appearance(row: Record<string, unknown>): Appearance {
+    const { theme, effects } = row;
+    if (!isAppearanceTheme(theme) || !isAppearanceEffects(effects)) throw new Error("A wall display's stored appearance is invalid.");
+    return { theme, effects };
+  }
 
   return {
     request(credentialHash: string) {
@@ -61,11 +73,21 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
       const code = submittedCode.toUpperCase().replace(/[\s-]/g, "");
       return /^[A-F0-9]{12}$/.test(code) && approve.run(code, now()).changes === 1;
     },
+    /** Every paired wall display, with its appearance, in the order they were paired. */
     list() {
-      return list.all().map(({ id }) => Number(id));
+      return list.all().map((row) => ({ id: Number(row.id), appearance: appearance(row) }));
     },
     revoke(id: number) {
       revoke.run(id);
+    },
+    /** The appearance of the paired wall display with this credential, or nothing when it is not paired. */
+    appearance(credentialHash: string) {
+      const row = appearanceOf.get(credentialHash);
+      return row ? appearance(row) : undefined;
+    },
+    /** Stores a paired wall display's appearance. False when no paired wall display has the id, and nothing is stored. */
+    setAppearance(id: number, { theme, effects }: Appearance) {
+      return setAppearance.run(theme, effects, id).changes === 1;
     },
   };
 }

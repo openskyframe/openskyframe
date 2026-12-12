@@ -346,7 +346,7 @@ test("a name the administrator typed is shown as text and never as markup", asyn
 
 test("a database at the schema version before household profiles is brought forward at start, reads as a household with no profiles, and a profile can be added to it", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-6"));
+  writeDatabase(directory, recordedDatabase("schema-version-7"));
   const opened = openedOn(t, directory);
   const admin = await opened.signIn();
 

@@ -23,6 +23,18 @@ The one-time code that lets the first **Administrator** claim the **Household**.
 **Display pairing**
 An **Administrator**'s grant of revocable access to a specific **Wall display**.
 
+**Theme**
+The light or the dark rendering of OpenSkyframe's pages: Light or Dark.
+_Avoid_: Skin, mode (for a theme), colour scheme (for a theme; it is the browser's own preference)
+
+**Effects: Full/Reduced**
+Whether a page's surfaces may be translucent, blurred and moving (Full), or every surface is opaque and nothing is blurred or animated (Reduced, the reduced-effects mode).
+_Avoid_: Low-power mode, performance mode, accessibility mode
+
+**Appearance**
+A **Wall display**'s **Theme** together with its **Effects: Full/Reduced**, set by the **Administrator** for that display alone.
+_Avoid_: Display settings, look (for an appearance), style (for an appearance)
+
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
 

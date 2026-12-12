@@ -2,12 +2,31 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  colour, composite, contrast, luminance, materialBackdrops, materialExtremes, materials, mixes, outlines, pairingContrast, pairings,
+  colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings,
   profilePalette, shadowColour, sizes, themes, tokenDeclarations, type Theme,
 } from "../src/design-tokens.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
 
 const everyTheme: Theme[] = ["light", "dark"];
+
+/**
+ * The blocks of the token declaration: the light theme for every browser, the dark theme for a browser that asks for
+ * a dark colour scheme, and each theme for a page that states it as a wall display's appearance, in that order.
+ */
+function declarationBlocks() {
+  const [light, rest] = tokenDeclarations().split("@media (prefers-color-scheme: dark) {");
+  assert.ok(rest, "Expected one block for a dark colour-scheme preference");
+  const [dark, ...stated] = rest.split(/\n(?=\[)/);
+  const statedTheme = (theme: Theme) => {
+    const opening = `[${wallHooks.appearanceTheme}="${theme}"] {`;
+    const blocks = stated.filter((block) => block.startsWith(opening));
+    assert.equal(blocks.length, 1, `Expected one block for a page that states the ${theme} theme`);
+    return blocks[0];
+  };
+  assert.equal(stated.length, everyTheme.length);
+  return { light, dark, stated: { light: statedTheme("light"), dark: statedTheme("dark") } };
+}
 
 test("the colour roles of each theme are the light and the dark values of DESIGN.md §6, unchanged", () => {
   const design = readFileSync(new URL("../docs/product/DESIGN.md", import.meta.url), "utf8");
@@ -68,7 +87,7 @@ test("the state colours are computed again from the dark roles: a hovered or pre
 
 test("in the dark theme no shadow is lighter than the surface it falls on, and the edge of a glass surface stands out from the page at least as much as in the light theme", () => {
   for (const theme of everyTheme) {
-    const { low, raised } = outlines[theme];
+    const { low, raised } = depth[theme];
     for (const surface of ["color.background", "color.surface.calendar"] as const) {
       for (const opacity of [...low, ...raised]) {
         const shaded = composite(shadowColour(theme), opacity, themes[theme][surface]);
@@ -77,18 +96,21 @@ test("in the dark theme no shadow is lighter than the surface it falls on, and t
     }
   }
   assert.equal(shadowColour("dark"), "#000000");
-  const edgeAgainstPage = (theme: Theme) => contrast(themes[theme][outlines[theme].glassEdge], themes[theme]["color.background"]);
-  const edgeAgainstGlass = (theme: Theme) => contrast(themes[theme][outlines[theme].glassEdge], composite(themes[theme]["color.surface.calendar"], materials.glass.opacity, themes[theme]["color.background"]));
+  const edgeAgainstPage = (theme: Theme) => contrast(themes[theme][depth[theme].glassEdge], themes[theme]["color.background"]);
   assert.ok(edgeAgainstPage("dark") >= 2, `the dark glass edge is ${edgeAgainstPage("dark").toFixed(2)}:1 against the page`);
   assert.ok(edgeAgainstPage("dark") >= edgeAgainstPage("light"));
-  assert.ok(edgeAgainstGlass("dark") >= edgeAgainstGlass("light"));
+  // The frosted surface is edged by the same token (test/stylesheet.test.ts), so its edge must stand out from it too.
+  for (const material of ["glass", "frosted"] as const) {
+    const edgeAgainstMaterial = (theme: Theme) => contrast(themes[theme][depth[theme].glassEdge], composite(themes[theme][materials[material].surface], materials[material].opacity, themes[theme]["color.background"]));
+    assert.ok(edgeAgainstMaterial("dark") >= edgeAgainstMaterial("light"), `the dark edge of ${material} stands out less than the light one`);
+  }
 });
 
 test("in each theme, every pairing drawn on a translucent material reaches its contrast on the material's opaque fallback, which reduced effects draw it as", () => {
-  // The light theme is declared first; the dark theme is declared again under the dark colour-scheme preference.
-  const [light, dark] = tokenDeclarations().split("@media (prefers-color-scheme: dark)");
-  assert.ok(dark, "the dark theme is declared");
-  for (const [theme, declaration] of [["light", light], ["dark", dark]] as [Theme, string][]) {
+  // The light theme is declared first; the dark theme is declared again under the dark colour-scheme preference,
+  // and each theme once more for a page that states it.
+  const { light, dark, stated } = declarationBlocks();
+  for (const [theme, declaration] of [["light", light], ["dark", dark], ["light", stated.light], ["dark", stated.dark]] as [Theme, string][]) {
     for (const name of Object.keys(materials)) {
       const opaque = new RegExp(`--${name}-opaque: (#[0-9A-F]{6});`).exec(declaration)?.[1];
       assert.ok(opaque, `${theme}: ${name} declares an opaque fallback`);
@@ -155,8 +177,7 @@ function properties(block: string) {
 
 test("the declaration gives every browser the light theme, and a browser that asks for a dark colour scheme the dark theme's colours over it, with its own controls drawn dark", () => {
   const declaration = tokenDeclarations();
-  const [light, dark] = declaration.split("@media (prefers-color-scheme: dark) {");
-  assert.ok(dark, "Expected one block for a dark colour-scheme preference");
+  const { light, dark } = declarationBlocks();
   assert.equal(declaration.split("@media").length, 2);
   for (const [theme, block] of [["light", properties(light)], ["dark", properties(dark)]] as const) {
     for (const [role, value] of Object.entries(themes[theme])) assert.equal(block[`--${role.replaceAll(".", "-")}`], value, `${theme} ${role}`);
@@ -166,6 +187,16 @@ test("the declaration gives every browser the light theme, and a browser that as
   // Every colour the light theme declares is declared again for the dark theme; nothing else is.
   const colours = Object.entries(properties(light)).filter(([, value]) => /#|rgb\(/.test(value)).map(([name]) => name);
   assert.deepEqual(Object.keys(properties(dark)).filter((name) => name !== "color-scheme").sort(), colours.sort());
+});
+
+test("a page that states a wall display's theme is given that theme's colours, and its own controls drawn in it, whatever the browser asks for", () => {
+  const { light, dark, stated } = declarationBlocks();
+  // The light theme of a page that states it holds against a browser's dark preference: every colour, and the scheme.
+  assert.deepEqual(properties(stated.light), { "color-scheme": "light", ...Object.fromEntries(Object.entries(properties(light)).filter(([, value]) => /#|rgb\(/.test(value))) });
+  assert.deepEqual(properties(stated.dark), properties(dark));
+  // As specific as the root's own declarations and after them, so that the stated theme wins over the preference.
+  const blocks = tokenDeclarations();
+  assert.ok(blocks.indexOf(stated.light) > blocks.indexOf("@media (prefers-color-scheme: dark)"));
 });
 
 test("with a light preference, or none, every colour is declared as it was before the dark theme", () => {

@@ -177,7 +177,7 @@ test("the snapshot reply for a month that holds an all-day event over several da
   assert.deepEqual(datesShowing(june.calendarHtml, "Camping trip"), tripDates.june);
   assert.deepEqual(datesShowing(july.calendarHtml, "Camping trip"), tripDates.july);
   for (const reply of [june, july]) {
-    assert.deepEqual(Object.keys(reply), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "perimeterHtml"]);
+    assert.deepEqual(Object.keys(reply), ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
     assert.deepEqual(Object.keys(reply), Object.keys(before));
     assert.equal(reply.version, 1);
     assert.equal(reply.version, before.version);

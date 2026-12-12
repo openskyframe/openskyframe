@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { wallRootPath } from "../src/browser/wall-addresses.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 import { materials, sizes, themes, type Theme } from "../src/design-tokens.ts";
-import { reducedEffectsClass, stylesheet, stylesheetPath } from "../src/stylesheet.ts";
+import { reducedEffectsRoot, stylesheet, stylesheetPath } from "../src/stylesheet.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -159,15 +160,16 @@ function styleRules(css: string) {
 
 /**
  * The custom properties the root element ends with when the browser reports the media features in `features` and
- * the root element carries the classes `classes`, read from the stylesheet as served without a browser: a media query holds
- * when one query of its list is a reported feature, so support for any one preference is not needed.
+ * the root element is also selected by each of `selectors`, read from the stylesheet as served without a browser: a
+ * media query holds when one query of its list is a reported feature, so support for any one preference is not
+ * needed. Every selector of the root is as specific as :root, so the last rule wins, as in the browser.
  */
-function rootProperties(features: string[], classes: string[] = []) {
+function rootProperties(features: string[], selectors: string[] = []) {
   const holds = (condition: string) => {
     const media = /^@media (.*)$/.exec(condition)?.[1];
     return media !== undefined && media.split(",").some((query) => features.includes(query.trim()));
   };
-  const roots = new Set([":root", ...classes.map((name) => `:root.${name}`)]);
+  const roots = new Set([":root", ...selectors]);
   const properties: Record<string, string> = {};
   for (const rule of styleRules(stylesheet)) {
     if (!rule.within.every(holds) || !rule.selector.split(",").some((selector) => roots.has(selector.trim()))) continue;
@@ -182,7 +184,7 @@ function rootProperties(features: string[], classes: string[] = []) {
 test("the browser's reduced-motion and reduced-transparency preferences select the same rules as reduced-effects mode, in each theme: every material opaque and unblurred, and no motion", () => {
   for (const [theme, scheme] of [["light", []], ["dark", ["(prefers-color-scheme: dark)"]]] as [Theme, string[]][]) {
     const full = rootProperties(scheme);
-    const mode = rootProperties(scheme, [reducedEffectsClass]);
+    const mode = rootProperties(scheme, [reducedEffectsRoot]);
     const reducedMotion = rootProperties([...scheme, "(prefers-reduced-motion: reduce)"]);
     const reducedTransparency = rootProperties([...scheme, "(prefers-reduced-transparency: reduce)"]);
 
@@ -205,6 +207,30 @@ test("the browser's reduced-motion and reduced-transparency preferences select t
   for (const { selector, declarations } of selected) {
     assert.equal(selector, ":root");
     for (const [name] of declarations) assert.ok(name.startsWith("--"), `${selector} sets ${name}`);
+  }
+});
+
+const statedTheme = (theme: Theme) => `[${wallHooks.appearanceTheme}="${theme}"]`;
+
+test("a page that states a wall display's appearance is drawn in its theme whatever the browser's colour-scheme preference, and in reduced-effects mode is opaque and still in that theme, as it is for a browser that asks for reduced motion or reduced transparency", () => {
+  const preferences: [string, string[]][] = [["light", []], ["dark", ["(prefers-color-scheme: dark)"]]];
+  for (const theme of ["light", "dark"] as Theme[]) {
+    const drawnIn = rootProperties(theme === "dark" ? ["(prefers-color-scheme: dark)"] : []);
+    for (const [preference, scheme] of preferences) {
+      const how = `${theme} stated, ${preference} preferred`;
+      const full = rootProperties(scheme, [statedTheme(theme)]);
+      assert.deepEqual(full, drawnIn, how);
+      const reduced = rootProperties(scheme, [statedTheme(theme), reducedEffectsRoot]);
+      assert.equal(reduced["--motion"], "0s", how);
+      for (const [name, { surface }] of Object.entries(materials)) {
+        assert.equal(reduced[`--${name}`], themes[theme][surface], `${how}: ${name}`);
+        assert.equal(reduced[`--${name}-backdrop`], "none", `${how}: ${name}`);
+      }
+      // The browser's own preferences still apply over a stated appearance of full effects.
+      for (const asked of ["(prefers-reduced-motion: reduce)", "(prefers-reduced-transparency: reduce)"]) {
+        assert.deepEqual(rootProperties([...scheme, asked], [statedTheme(theme)]), reduced, `${how}, ${asked}`);
+      }
+    }
   }
 });
 
@@ -233,4 +259,15 @@ test("the frosted surface is a shared style built from the declared material", (
   assert.equal(frosted.length, 1);
   assert.deepEqual(Object.fromEntries(frosted[0].declarations.filter(([name]) => /^(?:background|backdrop-filter)$/.test(name))),
     { background: "var(--frosted)", "backdrop-filter": "var(--frosted-backdrop)" });
+});
+
+test("every surface that lays a translucent material is edged by the theme's edge token, so that in the dark theme its edge stands out from the page", () => {
+  const surfaces = styleRules(stylesheet).filter(({ declarations }) =>
+    declarations.some(([name, value]) => /^background/.test(name) && /var\(--(?:glass|frosted)\)/.test(value)));
+  assert.ok(surfaces.some(({ selector }) => selector === ".frosted"));
+  for (const { selector, declarations } of surfaces) {
+    const border = declarations.find(([name]) => name === "border");
+    assert.ok(border, `${selector} lays a material without an edge`);
+    assert.match(border[1], /var\(--glass-edge\)/, `${selector} is edged by ${border[1]}`);
+  }
 });

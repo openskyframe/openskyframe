@@ -206,9 +206,9 @@ test("the copy of the household database that a backup archive is made from hold
   assert.notDeepEqual(readFileSync(keyFile(restoredDirectory)), readFileSync(keyFile(directory)));
 });
 
-test("a household database from before the store, at schema version 7, is brought forward at start and then stores and returns a secret", (t) => {
+test("a household database from before the store, at schema version 8, is brought forward at start and then stores and returns a secret", (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-7"));
+  writeDatabase(directory, recordedDatabase("schema-version-8"));
 
   const household = opened(t, directory);
   household.store.integrationSecrets().write("test-integration.token", "MARKER-SECRET-c4d5");

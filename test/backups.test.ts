@@ -164,7 +164,7 @@ test("the setup page shows a recovery key and tells the administrator to save it
   }
 });
 
-test("typing back a different key stores nothing, and backups remain not set up", async (t) => {
+test("typing back a different key stores nothing, marks the field the key is typed into as in error, and backups remain not set up", async (t) => {
   const household = await recordedHousehold(t);
   await shownRecoveryKey(household);
   const before = readFileSync(databaseFile(household.directory));
@@ -176,7 +176,10 @@ test("typing back a different key stores nothing, and backups remain not set up"
   })(), "AGE-SECRET-KEY-1NOTAKEY", ""]) {
     const response = await household.post("/admin/backups/recovery-key/confirm", { recoveryKey: typed }, household.admin);
     assert.equal(response.status, 400);
-    assert.match(await response.text(), /That is not the recovery key that was shown\. Nothing was stored\./);
+    const page = await response.text();
+    assert.match(page, /That is not the recovery key that was shown\. Nothing was stored\./);
+    // The field the key is typed into is the one in error: it is described by the error and has focus.
+    assert.match(page, /<input name="recoveryKey"[^>]* aria-describedby="page-error recovery-key-help" aria-invalid="true" autofocus>/);
   }
 
   assert.ok(readFileSync(databaseFile(household.directory)).equals(before), "Expected the household database to be unchanged");
