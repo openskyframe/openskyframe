@@ -104,6 +104,15 @@ function retryAfter(seconds: number) {
   return { "Retry-After": String(seconds) };
 }
 
+/**
+ * How a reply refused in a refusal period tells the time left: in whole minutes, worded for the page, and in whole
+ * seconds in the Retry-After header.
+ */
+function refusalWait(remaining: number) {
+  const minutes = Math.ceil(remaining / 60_000);
+  return { wait: `${minutes} ${minutes === 1 ? "minute" : "minutes"}`, headers: retryAfter(Math.ceil(remaining / 1000)) };
+}
+
 /** The status a change refused during a write pause is answered with, and the wait it is told, in seconds. */
 const writePauseStatus = 503;
 const writePauseHeaders = retryAfter(60);
@@ -227,10 +236,11 @@ interface AdministrationOptions {
   directory: string;
   origin: string;
   /**
-   * The clock, in milliseconds, that the limit on wrong passwords at a wall display and the backup scheduler run on,
-   * and that backup runs, the backup public key, recovery key checks, backup destination confirmations and the
-   * dismissal of the restored notice are recorded by, and that sessions, receipts, pairing codes and the calendar's
-   * today are decided by. A test drives it.
+   * The clock, in milliseconds, that the limit on wrong passwords at sign-in and at a wall display and the backup
+   * scheduler run on, and that backup runs, the backup public key, recovery key checks, backup destination
+   * confirmations, the dismissal of the restored notice and the issue of each recognized browser's token are recorded
+   * by, and that sessions, receipts, pairing codes, the expiry of recognized browsers' tokens and the calendar's today
+   * are decided by. A test drives it.
    */
   now?: () => number;
   /**
@@ -326,10 +336,10 @@ export function openAdministration({
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
-  const browserCookie = "__Host-openskyframe-browser";
+  const recognizedBrowserCookie = "__Host-openskyframe-browser";
   const sessionDuration = 8 * 60 * 60;
   const displayCookieDuration = 365 * 24 * 60 * 60;
-  const browserCookieDuration = recognitionDays * 24 * 60 * 60;
+  const recognizedBrowserCookieDuration = recognitionDays * 24 * 60 * 60;
 
   /** The administrator session a request carries, when it is one that has not expired. */
   function sessionOf(request: Request) {
@@ -347,7 +357,7 @@ export function openAdministration({
    * nothing may be written.
    */
   function presentedRecognizedBrowser(request: Request) {
-    const token = readRecognizedBrowserToken(cookieValue(request, browserCookie));
+    const token = readRecognizedBrowserToken(cookieValue(request, recognizedBrowserCookie));
     if (token === undefined || !store.recognizesBrowser(token.hash)) return undefined;
     if (token.replaces !== undefined && !store.writesPaused()) {
       try {
@@ -621,13 +631,16 @@ export function openAdministration({
     const count = recognized === undefined ? sharedSignInCount : recognizedSignInCount(recognized.lineage);
     const remaining = wrongPasswords.refusalPeriodLeft(count);
     if (remaining > 0) {
-      const minutes = Math.ceil(remaining / 60_000);
-      const wait = `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+      const { wait, headers: waitHeaders } = refusalWait(remaining);
       const refusal = recognized === undefined
         ? `Too many wrong passwords were entered. Sign-in is refused for ${wait} in browsers the administrator has not signed in from before. A browser the administrator has signed in from is not affected.`
         : `Too many wrong passwords were entered in this browser. Try again in ${wait}.`;
-      return html(signInPage(refusal), 429, retryAfter(Math.ceil(remaining / 1000)));
+      return html(signInPage(refusal), 429, waitHeaders);
     }
+    // A wrong password found by the check is counted when the check ends. Wrong passwords of a length no
+    // administrator password has are counted without waiting for the turn, so during the check some may have been
+    // counted for the same count and started a refusal period. This one still counts, and lengthens the next period,
+    // as at a wall display: it was checked before the period began, so the period did not refuse it.
     const wrongPassword = () => {
       wrongPasswords.countWrongPassword(count);
       return html(signInPage("The password is incorrect."), 401);
@@ -645,12 +658,12 @@ export function openAdministration({
     wrongPasswords.clear(count);
     const cookies: string[] = [];
     if (!store.writesPaused()) {
-      const browserToken = newRecognizedBrowserToken(recognized);
+      const recognizedBrowserToken = newRecognizedBrowserToken(recognized);
       // Recognition is never worth refusing a correct password for: when the token cannot be stored, the browser is
       // sent none and keeps the one it has.
       try {
-        store.recognizeBrowser(browserToken.hash);
-        cookies.push(cookie(browserCookie, browserToken.value, browserCookieDuration));
+        store.recognizeBrowser(recognizedBrowserToken.hash);
+        cookies.push(cookie(recognizedBrowserCookie, recognizedBrowserToken.value, recognizedBrowserCookieDuration));
       } catch {
         log({ step: "recognized-browser", outcome: "not-recognized" });
       }
@@ -686,11 +699,11 @@ export function openAdministration({
     const refusedInPeriod = () => {
       const remaining = wrongPasswords.refusalPeriodLeft(display);
       if (remaining <= 0) return undefined;
-      const minutes = Math.ceil(remaining / 60_000);
+      const { wait, headers: waitHeaders } = refusalWait(remaining);
       return {
-        refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+        refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${wait}.`,
         status: 429,
-        headers: retryAfter(Math.ceil(remaining / 1000)),
+        headers: waitHeaders,
       } as const;
     };
     // The count is read when the password has been found wrong, after its check and whatever wait came before it:
