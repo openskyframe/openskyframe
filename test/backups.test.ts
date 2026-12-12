@@ -164,7 +164,7 @@ test("the setup page shows a recovery key and tells the administrator to save it
   }
 });
 
-test("typing back a different key stores nothing, and backups remain not set up", async (t) => {
+test("typing back a different key stores nothing, marks the field the key is typed into as in error, and backups remain not set up", async (t) => {
   const household = await recordedHousehold(t);
   await shownRecoveryKey(household);
   const before = readFileSync(databaseFile(household.directory));
@@ -176,7 +176,10 @@ test("typing back a different key stores nothing, and backups remain not set up"
   })(), "AGE-SECRET-KEY-1NOTAKEY", ""]) {
     const response = await household.post("/admin/backups/recovery-key/confirm", { recoveryKey: typed }, household.admin);
     assert.equal(response.status, 400);
-    assert.match(await response.text(), /That is not the recovery key that was shown\. Nothing was stored\./);
+    const page = await response.text();
+    assert.match(page, /That is not the recovery key that was shown\. Nothing was stored\./);
+    // The field the key is typed into is the one in error: it is described by the error and has focus.
+    assert.match(page, /<input name="recoveryKey"[^>]* aria-describedby="page-error recovery-key-help" aria-invalid="true" autofocus>/);
   }
 
   assert.ok(readFileSync(databaseFile(household.directory)).equals(before), "Expected the household database to be unchanged");
@@ -420,7 +423,7 @@ test("every table of the household database after every migration is declared to
     + "with every column classified as a live credential, a setting to keep or not a secret; and whether a restore clears it.");
 });
 
-test("today's tables are declared as they were kept and left out before: wall display credentials and pending pairing codes are live credentials, the administrator password hash and the backup public key are settings to keep, and every other table holds no secret", () => {
+test("today's tables are declared as they were kept and left out before: wall display credentials and pending pairing codes are live credentials, the administrator password hash, the wall PIN hash and the backup public key are settings to keep, the integration secret store keeps its live credentials and its settings to keep apart, and every other table holds no secret", () => {
   const secrets = Object.fromEntries(credentialRegistry.flatMap((declaration) => declaration.holds === "secrets"
     ? [[declaration.table, Object.fromEntries(Object.entries(declaration.columns).filter(([, { kind }]) => kind !== "not-a-secret")
       .map(([column, { kind }]) => [column, kind]))]]
@@ -429,6 +432,8 @@ test("today's tables are declared as they were kept and left out before: wall di
     household: { administrator_hash: "setting-to-keep" },
     wall_display: { credential_hash: "live-credential", pairing_code: "live-credential" },
     backup_public_key: { public_key: "setting-to-keep" },
+    integration_secrets: { live_credential: "live-credential", setting_to_keep: "setting-to-keep" },
+    wall_pin: { pin_hash: "setting-to-keep" },
   });
 });
 
