@@ -245,13 +245,23 @@ export function pairingContrast({ colour: drawn, on }: (typeof pairings)[number]
   return Math.min(...surfaces.map((surface) => contrast(colour(drawn, theme), surface)));
 }
 
-/** DESIGN.md §6: spacing, radius, type sizes, touch size, motion and the frame of the 1920 x 1080 reference screen, in CSS px and ms. */
+/**
+ * The root element's font size, in CSS px. The stylesheet sets the root's font to the body token, 1.125 rem of the
+ * browser's 16 px default, so the root is 18 px, and on every other element 1 rem is 18 px. A test pins it here.
+ */
+export const rootFontSize = 18;
+
+/**
+ * DESIGN.md §6: spacing, radius, type sizes, touch size, motion and the frame of the 1920 x 1080 reference screen, in
+ * CSS px and ms, except type, which is in rem of the 18 px root (drawnTypeSize).
+ */
 export const sizes = {
   space: [4, 8, 12, 16, 24, 32],
   radius: { compact: 8, card: 16, panel: 24, pill: 999 },
-  // Body and event text 16-18, secondary labels 14-16, headings 24-32 (a day's number is one), and the 36-48 clock
-  // size, which the month's name and the pairing code take: each is what its page is read for from across the room.
-  type: { secondary: 15, label: 16, event: 17, body: 18, heading: 24, numeral: 28, title: 32, display: 44 },
+  // In rem, drawn against the 18 px root: secondary 16.875 px, label 18, event 19.125, body 20.25 (text that sets no
+  // size of its own takes the root's 18), headings 27 and 36 with a day's number at 31.5 between them, and the clock
+  // size, 49.5 px, which the month's name and the pairing code take: each is what its page is read for from across the room.
+  type: { secondary: 0.9375, label: 1, event: 1.0625, body: 1.125, heading: 1.5, numeral: 1.75, title: 2, display: 2.75 },
   touch: 48,
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
@@ -271,17 +281,24 @@ export const sizes = {
   },
 } as const;
 
+export type TypeToken = keyof typeof sizes.type;
+
+/** The size a type token is drawn at, in CSS px: its rem value times the 18 px root. */
+export function drawnTypeSize(name: TypeToken) {
+  return sizes.type[name] * rootFontSize;
+}
+
 /**
- * A length given in px at the default text size, as rem of the root element, whose text is the body size: so it is
+ * A length given in px at the default text size, as rem of the root element, whose font size is rootFontSize: so it is
  * those px at the default text size and grows with a larger one. (A media query's rem is the browser's default text
  * size instead, 16 px at the default; see regionsHiddenBelow in stylesheet.ts.)
  */
+export function rootRem(px: number) {
+  return `${Math.round(px / rootFontSize * 10000) / 10000}rem`;
+}
+
 // The fallback of toolbarHeightProperty, in px at the default text size.
 const toolbarHeightBeforeMeasured = 160;
-
-export function rootRem(px: number) {
-  return `${Math.round(px / sizes.type.body * 10000) / 10000}rem`;
-}
 
 function customProperty(name: string) {
   return "--" + name.replaceAll(".", "-");
@@ -318,14 +335,14 @@ export function tokenDeclarations() {
     ...Object.entries(materials).map(([name, { blur }]) => `--${name}-backdrop: blur(${blur}px) saturate(140%);`),
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
-    ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value / 16}rem;`),
+    ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value}rem;`),
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
     `--navigation-bar: ${sizes.frame.navigationBar}px;`,
-    // In rem of the root's text, which is the body size: the same px at the default text size, scaled with it.
+    // In rem of the 18 px root (rootFontSize): the same px at the default text size, scaled with it.
     ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${rootRem(value)};`),
     ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${rootRem(value)};`),
     `--region-unit: ${rootRem(sizes.frame.unit)};`,

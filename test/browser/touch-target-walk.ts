@@ -56,13 +56,14 @@ export async function assertEveryControlIsTouchSized(page: Page, screen: string)
   assert.deepEqual(tooSmall, [], `Expected every control at least ${minimumTarget} x ${minimumTarget} CSS px`);
 }
 
-// The smallest size DESIGN.md §6 gives each role, in CSS px: headings 24, body text and what a control says 16, and
-// 14 for a secondary label, the smallest of all, which every other text must reach.
+// The least each role may be drawn at, in CSS px, read from what the browser computed: headings 24, body text and what
+// a control says 16, and 14, which every other text must reach. These are floors under the sizes DESIGN.md §6 states
+// against the 18 px root: headings 27-36, body text 18, a control 20.25 and secondary text 16.875, the smallest.
 const smallestTextSizes = { "h1, h2": 24, "p:not(.help), input, select, textarea, button": 16 };
 const smallestText = 14;
 
-// What the shared stylesheet gives a page at 1920 x 1080, read from what the browser computed: text at the sizes
-// DESIGN.md §6 sets, and nothing cut off sideways.
+// What the shared stylesheet gives a page at 1920 x 1080, read from what the browser computed: text at no less than
+// those floors, and nothing cut off sideways.
 async function assertReadable(page: Page, screen: string, sizes: Record<string, number>) {
   const measured = await page.evaluate(({ roles, smallest }) => {
     const visible = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => element.checkVisibility());

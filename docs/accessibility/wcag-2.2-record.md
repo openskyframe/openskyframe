@@ -15,7 +15,7 @@ A change that adds a page or state adds it to the walk's list (CODING_STANDARDS.
 **The hand-written checks** run on every entry beside the audit:
 
 - touch size of 48 px;
-- text sizes;
+- text sizes as drawn: at least 24 px for headings, 16 px for body text and what a control says, and 14 px for any text, floors under the sizes DESIGN.md §6 states against the 18 px root (secondary text 16.875 px, body text 18 px, a control 20.25 px, headings 27-36 px);
 - no sideways scrolling at 1920 x 1080, and reflow at 320 CSS px;
 - rendered contrast of text and boundaries;
 - boundaries and focus outlines with forced colours;
