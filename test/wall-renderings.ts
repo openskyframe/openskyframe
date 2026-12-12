@@ -277,6 +277,23 @@ export async function wallRenderings() {
     await page("month-view-with-profiles", send("/wall/calendar?month=2027-08", wall));
     await page("add-form-with-profiles", send("/wall/events/new?month=2027-08", wall));
     await page("event-details-with-profiles", send(`/wall/events/view?event=${swimming}&month=2027-08`, wall));
+    // Then the lesson is for Parent and its recital of July 7, a changed occurrence, for Teen: the series form, the
+    // recital's occurrence form, and the review of an edit on Tuesdays only, drafted for Grandparent, which lists the
+    // recital with its own profile.
+    const assigned = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      assigned.exec(`
+        INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('${lesson}', '${parent}');
+        INSERT INTO native_calendar_exception_profiles (series_id, original_date, profile_id) VALUES ('${lesson}', '2027-07-07', '${teen}');
+      `);
+    } finally {
+      assigned.close();
+    }
+    await page("series-form-with-profiles", send("/wall/events/edit?" + seriesChange, wall));
+    await page("occurrence-form-with-profiles", send(`/wall/events/edit?event=${lesson}&month=2027-07&occurrence=2027-07-07&scope=occurrence`, wall));
+    await page("series-review-with-profiles", post("/wall/events/edit?" + seriesChange, {
+      ...tuesdays, revision: await revisionNow(), profiles: grandparent, password: "",
+    }, wall), 428);
     return { pages, replies, changeReplies };
   } finally {
     app.close();

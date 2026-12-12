@@ -100,11 +100,8 @@ type EventForm =
   | { form: "add" }
   | {
     form: "edit" | "occurrence" | "series";
-    /**
-     * The saved event, which keeps its id and may keep a timezone the household list does not offer. The forms about
-     * a series have no profile control, so an event they change keeps its profiles.
-     */
-    saved: Pick<NativeEvent, "id" | "timezone" | "profiles">;
+    /** The saved event, which keeps its id and may keep a timezone the household list does not offer. */
+    saved: Pick<NativeEvent, "id" | "timezone">;
     /** The start and end the form was filled from, which the event timing module reads it with. */
     filledFrom?: OccurrenceTiming;
   };
@@ -138,12 +135,11 @@ export function validateEvent(
   if (!saved && !isEventRequestId(requestId)) {
     return { error: "The save request is invalid. Try saving again." };
   }
-  // Said before anything else that is wrong with the draft: the form shown with a refusal has no box for a profile
-  // that was removed, so a tick it lost would otherwise go unsaid.
-  const assigns = posted.form === "add" || posted.form === "edit";
-  const assigned = profilesNamed(householdProfiles, fields.profiles).map(({ id }) => id);
-  if (assigns && fields.profiles.some((id) => !assigned.includes(id))) return removedProfile(householdProfiles);
-  const profiles = assigns ? assigned : saved?.profiles ?? [];
+  // Every form says who the event, the series or the occurrence is for. Said before anything else that is wrong with
+  // the draft: the form shown with a refusal has no box for a profile that was removed, so a tick it lost would
+  // otherwise go unsaid.
+  const profiles = profilesNamed(householdProfiles, fields.profiles).map(({ id }) => id);
+  if (fields.profiles.some((id) => !profiles.includes(id))) return removedProfile(householdProfiles);
   if (!title || title.length > titleLimit || notes.length > notesLimit || location.length > locationLimit) {
     return { error: "Enter a title and keep the event details within the field limits." };
   }
@@ -199,7 +195,7 @@ export type OccurrenceView = EventView & { occurrence: NonNullable<EventView["oc
  */
 export type SeriesView = Omit<EventView, "occurrence"> & { occurrence?: { date: string; occurs: boolean } };
 
-/** The title, notes and location that are shown: a changed occurrence's own, and otherwise its event's. */
+/** The title, notes, location and profiles that are shown: a changed occurrence's own, and otherwise its event's. */
 function shownDetails({ event, occurrence }: EventView) {
   return occurrence?.replacement ?? event;
 }
@@ -210,8 +206,7 @@ function eventDetails(view: EventView) {
   const { startsAt, endsAt } = occurrence ?? event;
   const rule = occurrence ? recurrenceRuleText(event, householdTimezone) : undefined;
   const { location, notes } = shownDetails(view);
-  // A changed occurrence does not take its series' profiles.
-  const labels = occurrence?.replacement ? "" : profileLabels(profilesNamed(view.profiles, event.profiles));
+  const labels = profileLabels(profilesNamed(view.profiles, shownDetails(view).profiles));
   return `<p>Native calendar</p>
     <p>${escapeHtml(eventTimingText({ kind: event.kind, startsAt, endsAt }, householdTimezone))}</p>${rule ? `
     <p>${escapeHtml(rule)}</p>` : ""}${occurrence?.replacement ? `
@@ -371,13 +366,15 @@ export function editSeriesPage(fields: EventFields, editing: SeriesView, options
   return eventEditorPage(fields, editing.month, { ...options, profiles: editing.profiles, editing, entireSeries: true });
 }
 
-/** A series as its own pages show it: its first occurrence, its recurrence rule in words, and its details. */
-function seriesDetails({ event, householdTimezone }: SeriesView) {
+/** A series as its own pages show it: its first occurrence, its recurrence rule in words, its profiles and its details. */
+function seriesDetails({ event, householdTimezone, profiles }: SeriesView) {
   const rule = recurrenceRuleText(event, householdTimezone);
   const timing = escapeHtml(eventTimingText(event, householdTimezone));
+  const labels = profileLabels(profilesNamed(profiles, event.profiles));
   return `<p>Native calendar</p>
     <p>${rule ? `First occurrence: ${timing}` : timing}</p>${rule ? `
-    <p>${escapeHtml(rule)}</p>` : ""}
+    <p>${escapeHtml(rule)}</p>` : ""}${labels && `
+    ${labels}`}
     ${event.kind === "timed" ? `<p>Event timezone: ${escapeHtml(event.timezone ?? householdTimezone)}</p>` : ""}
     ${event.location ? `<p>Location: ${escapeHtml(event.location)}</p>` : ""}
     ${event.notes ? `<p class="notes">${escapeHtml(event.notes)}</p>` : ""}`;
@@ -427,6 +424,23 @@ function carried(name: string, value: string) {
   return `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
 }
 
+/**
+ * The draft of a series form, field by field, as the form posts it: every field a page that carries the draft
+ * without showing it carries, which the series review's saving form and the form its Cancel sends both do. A
+ * field that is posted once for each value, as the weekdays and the profiles are, is listed once for each.
+ */
+function seriesDraft(fields: EventFields): [name: string, value: string][] {
+  const { recurrence } = fields;
+  return [
+    [wallFormFields.kind, fields.kind], ["title", fields.title], ["location", fields.location], ["notes", fields.notes],
+    ["timezone", fields.timezone], [wallFormFields.date, fields.date], [wallFormFields.lastDate, fields.lastDate],
+    [wallFormFields.startsAt, fields.startsAt], ["endsAt", fields.endsAt], [wallFormFields.repeats, recurrence.repeats],
+    ...recurrence.weekdays.map((weekday): [string, string] => [wallFormFields.weekdays, weekday]),
+    [wallFormFields.ends, recurrence.ends], [wallFormFields.endDate, recurrence.endDate], [wallFormFields.count, recurrence.count],
+    ...fields.profiles.map((profile): [string, string] => [profilesField, profile]),
+  ];
+}
+
 /** What the review says of a recurrence exception that a series edit leaves unmatched, by the reason it is. */
 const unmatchedReasons: Record<UnmatchedReason, string> = {
   "date no longer in series": "this date is no longer part of the series",
@@ -451,22 +465,15 @@ export function seriesReviewPage(
   { error }: { error?: string } = {},
 ) {
   const { event, householdTimezone, month, occurrence } = editing;
-  const { recurrence } = fields;
+  // A changed occurrence is listed with who it is for, after its title, time and location: that goes with it too.
   const listed = unmatched.map(({ occurrenceDate, replacement, reason }) => {
     const changed = replacement && `It was changed to “${escapeHtml(replacement.title)}”, ${
       escapeHtml(eventTimingText({ kind: event.kind, startsAt: replacement.startsAt, endsAt: replacement.endsAt }, householdTimezone))}${
-      replacement.location ? `, at ${escapeHtml(replacement.location)}` : ""}.`;
+      replacement.location ? `, at ${escapeHtml(replacement.location)}` : ""}.${profileLabels(profilesNamed(editing.profiles, replacement.profiles))}`;
     return `<li><strong>${escapeHtml(exceptionDate.format(new Date(occurrenceDate)))}</strong>: ${unmatchedReasons[reason]}. ${
       changed ?? "It was cancelled."}</li>`;
   });
-  const draft = [
-    carried(wallFormFields.kind, fields.kind), carried("title", fields.title), carried("location", fields.location),
-    carried("notes", fields.notes), carried("timezone", fields.timezone), carried(wallFormFields.date, fields.date),
-    carried(wallFormFields.lastDate, fields.lastDate), carried(wallFormFields.startsAt, fields.startsAt), carried("endsAt", fields.endsAt),
-    carried(wallFormFields.repeats, recurrence.repeats), ...recurrence.weekdays.map((weekday) => carried(wallFormFields.weekdays, weekday)),
-    carried(wallFormFields.ends, recurrence.ends), carried(wallFormFields.endDate, recurrence.endDate),
-    carried(wallFormFields.count, recurrence.count),
-  ];
+  const draft = seriesDraft(fields).map(([name, value]) => carried(name, value));
   return adminPage("Review occurrences this edit removes", `
     <p>Native calendar</p>
     ${mutationError(error)}
@@ -498,14 +505,14 @@ export function seriesReviewPage(
 
 /**
  * What the occurrence form holds for an occurrence as it is now: its own start and end in the series' event
- * timezone, and its own details when it was changed before, or its series' when it was not.
+ * timezone, and its own details and profiles when it was changed before, or its series' when it was not.
  */
 export function occurrenceFields(view: OccurrenceView): EventFields {
   const { event, householdTimezone, occurrence } = view;
-  const { title, location, notes } = shownDetails(view);
+  const { title, location, notes, profiles = [] } = shownDetails(view);
   const timezone = event.timezone ?? householdTimezone;
   return {
-    requestId: "", kind: event.kind, title, location, notes, timezone, profiles: [], recurrence: doesNotRepeat(),
+    requestId: "", kind: event.kind, title, location, notes, timezone, profiles: [...profiles], recurrence: doesNotRepeat(),
     ...eventTimingFields({ kind: event.kind, startsAt: occurrence.startsAt, endsAt: occurrence.endsAt }, timezone),
   };
 }
@@ -525,8 +532,9 @@ export function currentOccurrencePanel(view: OccurrenceView) {
  * event type and the event timezone stay the series', so the form has no control for either, and it has no
  * recurrence control: those are the series'.
  */
-export function editOccurrencePage(fields: EventFields, editing: OccurrenceView, { error, showCurrent }: EventEditorOptions = {}) {
+export function editOccurrencePage(fields: EventFields, editing: OccurrenceView, { error, field, showCurrent }: EventEditorOptions = {}) {
   const { event, month, occurrence } = editing;
+  const errorId = field && "event-error";
   const timing = event.kind === "all-day"
     ? `<fieldset>
         <legend>Occurrence date</legend>
@@ -541,7 +549,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
   return adminPage("Edit this occurrence", `
     <p>Native calendar</p>
     <p>Only this occurrence changes. The rest of the series stays as it is.</p>
-    ${mutationError(error)}
+    ${mutationError(error, errorId)}
     <div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
       ${showCurrent ? currentOccurrencePanel(editing) : ""}
     </div>
@@ -550,7 +558,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
       ${mutationFields(month, event, occurrence, "occurrence")}
       <div class="event-fields" ${wallHooks.eventDraft}>
       <label>Title<input name="title" required maxlength="${titleLimit}" value="${escapeHtml(fields.title)}"></label>
-      ${timing}
+      ${timing}${profileChoices(editing.profiles, fields.profiles, errorId)}
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>
       <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>
       </div>
@@ -614,8 +622,7 @@ function recurrenceControls({ kind, date, startsAt, recurrence }: EventFields) {
 }
 
 /**
- * The profile checkboxes of the add form and a single event's edit form, in the household's order, each labelled with
- * its profile. A household with no profiles has none. When the form was refused over a profile, the error line
+ * The profile checkboxes of every event form, in the household's order, each labelled with its profile. A household with no profiles has none. When the form was refused over a profile, the error line
  * describes the group.
  */
 function profileChoices(profiles: readonly HouseholdProfile[], ticked: readonly string[], describedBy?: string) {
@@ -694,7 +701,7 @@ function eventEditorPage(
         <label>First day<input type="date" name="${wallFormFields.date}" required value="${escapeHtml(fields.date)}"></label>
         <label>Last day<input type="date" name="${wallFormFields.lastDate}" required value="${escapeHtml(fields.lastDate)}"></label>
       </fieldset>${editing && !entireSeries ? "" : `
-      ${recurrenceControls(fields)}`}${entireSeries ? "" : profileChoices(profiles, fields.profiles, errorId)}
+      ${recurrenceControls(fields)}`}${profileChoices(profiles, fields.profiles, errorId)}
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>
       <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>${entireSeries ? `
       ${passwordField("this edit")}` : ""}
