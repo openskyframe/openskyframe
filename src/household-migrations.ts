@@ -295,7 +295,19 @@ function integrationSecrets(database: DatabaseSync) {
 }
 
 /**
- * Schema version 9: the household's layout of the wall display, one record beside the household record. So far it
+ * Schema version 9: each wall display's appearance, beside its pairing: its theme, light or dark, and its effects,
+ * full or reduced. A wall display has the light theme and full effects until the administrator changes them, the ones
+ * already paired when this arrives among them, and its appearance goes with its row when its pairing is revoked.
+ */
+function wallDisplayAppearance(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE wall_display ADD COLUMN theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark'));
+    ALTER TABLE wall_display ADD COLUMN effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced'));
+  `);
+}
+
+/**
+ * Schema version 10: the household's layout of the wall display, one record beside the household record. So far it
  * holds the navigation bar's position, and the revision every stored change of the layout draws anew. A household
  * from before has none stored, and is shown the default layout.
  */
@@ -310,7 +322,7 @@ function wallLayout(database: DatabaseSync) {
 }
 
 /**
- * Schema version 10: the regions of the household's layout. A region record for each of the four regions, on or off
+ * Schema version 11: the regions of the household's layout. A region record for each of the four regions, on or off
  * with its size, and the widget placements of each region in order, each with its type, its size and its type's
  * options. A household with no region records is shown the default regions, which is how a household from before is
  * shown them, with its navigation bar where it was.
@@ -334,18 +346,6 @@ function wallLayoutRegions(database: DatabaseSync) {
 }
 
 /**
- * Schema version 11: each wall display's appearance, beside its pairing: its theme, light or dark, and its effects,
- * full or reduced. A wall display has the light theme and full effects until the administrator changes them, the ones
- * already paired when this arrives among them, and its appearance goes with its row when its pairing is revoked.
- */
-function wallDisplayAppearance(database: DatabaseSync) {
-  database.exec(`
-    ALTER TABLE wall_display ADD COLUMN theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark'));
-    ALTER TABLE wall_display ADD COLUMN effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced'));
-  `);
-}
-
-/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -359,9 +359,9 @@ export const householdMigrations: readonly Migration[] = [
   { number: 6, name: "restored household", change: restoredHousehold },
   { number: 7, name: "household profiles", change: householdProfiles },
   { number: 8, name: "integration secrets", change: integrationSecrets },
-  { number: 9, name: "wall layout", change: wallLayout },
-  { number: 10, name: "wall layout regions", change: wallLayoutRegions },
-  { number: 11, name: "wall display appearance", change: wallDisplayAppearance },
+  { number: 9, name: "wall display appearance", change: wallDisplayAppearance },
+  { number: 10, name: "wall layout", change: wallLayout },
+  { number: 11, name: "wall layout regions", change: wallLayoutRegions },
 ];
 
 /**

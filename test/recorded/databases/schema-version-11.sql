@@ -1,7 +1,7 @@
 -- A household database at schema version 11: the recorded database at schema version 10, brought forward by migration
--- 11 (wall display appearance), with its paired wall display at the light theme and full effects, as the migration
--- leaves every wall display paired before it. Recorded once, and never recorded again: every later migration is tried
--- on it. It holds the household and the stored layout of the recording at schema version 10.
+-- 11 (wall layout regions), with stored regions: the left region on at its widest, holding the clock, which does not
+-- return to today when tapped, and a placement of a type no build registers yet; the right region off; the navigation
+-- bar still at the top. Recorded once, and never recorded again: every later migration is tried on it.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 11;
 
