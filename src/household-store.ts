@@ -280,6 +280,11 @@ export function openHouseholdStore(
         });
       },
       /**
+       * The household's shared lists as the lists widget reads them, beside the calendar a paired wall display was
+       * found to see: every list with its count of unchecked items, and one list with its items.
+       */
+      sharedLists: { lists: () => sharedLists.lists(), find: (id: string) => sharedLists.find(id) },
+      /**
        * The household's shared lists and the layout their pages are drawn in, as a paired wall display may see them,
        * or nothing when the display is not paired. With a list's identity, that list too, which is absent when there
        * is no such list.
@@ -289,14 +294,6 @@ export function openHouseholdStore(
           if (!displays.paired(display)) return undefined;
           return { lists: sharedLists.lists(), layout: wallLayout.read(), list: listId === undefined ? undefined : sharedLists.find(listId) };
         });
-      },
-      /** Creates a shared list for a paired wall display: the pairing check and the change are one transaction. */
-      createWallList(display: string, id: string, name: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.create(id, name) : { status: "unpaired" } as const);
-      },
-      /** Adds an item to a shared list for a paired wall display: the pairing check and the change are one transaction. */
-      addWallListItem(display: string, listId: string, id: string, text: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.addItem(listId, id, text) : { status: "unpaired" } as const);
       },
       /**
        * The week of the meal plan that contains a date and the layout its page is drawn in, as a paired wall display
@@ -323,44 +320,13 @@ export function openHouseholdStore(
         return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.showOverlay(state) : { status: "unpaired" } as const);
       },
       /**
-       * Checks an item of a shared list off at the time given, or unchecks it with none, for a paired wall display:
-       * the pairing check and the change are one transaction.
+       * Makes a change to the shared lists for a paired wall display: creating a list, adding, checking, unchecking,
+       * editing, moving or removing items, renaming or deleting a list. The pairing check and the change are one
+       * transaction, so a display whose pairing was revoked changes nothing, and is answered `unpaired`. A change
+       * from a form or a page that held a revision of the list checks it in the same transaction.
        */
-      markWallListItem(display: string, listId: string, itemId: string, checkedAt: number | undefined) {
-        return transaction("IMMEDIATE", () => !displays.paired(display) ? { status: "unpaired" } as const
-          : checkedAt === undefined ? sharedLists.uncheck(listId, itemId) : sharedLists.check(listId, itemId, checkedAt));
-      },
-      /**
-       * Renames a shared list from a form rendered at the revision given, for a paired wall display: the pairing
-       * check, the revision check and the change are one transaction.
-       */
-      renameWallList(display: string, listId: string, revision: string, name: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.rename(listId, revision, name) : { status: "unpaired" } as const);
-      },
-      /**
-       * Edits the text of an item of a shared list from a form rendered at the revision given, for a paired wall
-       * display: the pairing check, the revision check and the change are one transaction.
-       */
-      editWallListItem(display: string, listId: string, itemId: string, revision: string, text: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.editItem(listId, itemId, revision, text) : { status: "unpaired" } as const);
-      },
-      /**
-       * Moves an item of a shared list up or down among the unchecked items, from a page rendered at the revision
-       * given, for a paired wall display: the pairing check, the revision check and the move are one transaction.
-       */
-      moveWallListItem(display: string, listId: string, itemId: string, revision: string, direction: "up" | "down") {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.move(listId, itemId, revision, direction) : { status: "unpaired" } as const);
-      },
-      /** Removes an item of a shared list from a page rendered at the revision given, for a paired wall display, in one transaction. */
-      removeWallListItem(display: string, listId: string, itemId: string, revision: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.remove(listId, itemId, revision) : { status: "unpaired" } as const);
-      },
-      /** Removes every checked item of a shared list from a confirmation rendered at the revision given, for a paired wall display, in one transaction. */
-      removeCheckedWallListItems(display: string, listId: string, revision: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.removeChecked(listId, revision) : { status: "unpaired" } as const);
-      },
-      deleteWallList(display: string, listId: string, revision: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.delete(listId, revision) : { status: "unpaired" } as const);
+      forPairedDisplay<Result>(display: string, change: (lists: typeof sharedLists) => Result) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? change(sharedLists) : { status: "unpaired" } as const);
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));

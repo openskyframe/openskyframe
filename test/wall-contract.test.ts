@@ -35,7 +35,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
-    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "perimeterHtml"]);
+    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
   // The regions come after every key the reply had before them, the event state among them (#142).
   for (const state of ["current", "changed", "missing", "restricted"]) {
     assert.deepEqual(Object.keys(JSON.parse(replies[`event-${state}`])).slice(-2), ["eventState", "perimeterHtml"], state);
@@ -107,7 +107,9 @@ test("each change reply is byte for byte what is recorded, one for each outcome 
       const name = `${form}-${outcome}`;
       const reply = JSON.parse(changeReplies[name]);
       assert.equal(reply.outcome, outcome, name);
-      assert.deepEqual(Object.keys(reply), keys[outcome], name);
+      // The rename form's missing reply is about a list that is gone, which it says, as the item form's would be.
+      if (name === "rename-list-form-missing") assert.deepEqual(reply, { outcome, message: "List no longer available." }, name);
+      else assert.deepEqual(Object.keys(reply), keys[outcome], name);
       // The reader the wall script uses takes the reply as the server sent it.
       assert.deepEqual(readChangeReply(changeReplies[name]), reply, name);
     }
@@ -241,6 +243,7 @@ test("a wall page's only scripts are the wall script, inline on the month view, 
     "month-view-with-meals-widget": ["<script>"],
     "month-view-with-empty-meals-widget": ["<script>"],
     "month-view-with-wall-pin": ["<script>"],
+    "month-view-with-lists-widgets": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
     "occurrence-cancellation": wallScriptAtItsAddress,

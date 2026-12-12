@@ -9,6 +9,7 @@ import { mealsWidget } from "../src/meals-widget.ts";
 import { monthPage, monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
+import { listsWidget, type ListsWidgetSource } from "../src/lists-widget.ts";
 import { registeredWidgetTypes, widgetSizes, type Orientation, type WidgetExample, type WidgetSize, type WidgetType } from "../src/wall-widgets.ts";
 
 const timezone = "America/Chicago";
@@ -51,9 +52,29 @@ function accessibleNames(markup: string) {
 const everySlot = mealsWidget({ filledSlots: (date) => mealSlotNames.map((name) => ({ date, name, entry: `A meal for ${name}` })) }, [{ state: "ready" }]);
 const noSlot = mealsWidget({ filledSlots: () => [] }, [{ state: "empty" }]);
 
+/** The lists widget, reading lists of its own: one with more unchecked items than any size shows, one with none, one with every item checked. */
+const listsFixture: ListsWidgetSource = (() => {
+  const items = (texts: string[], checkedAt?: number) => texts.map((text, index) => ({ id: `item-${text}-${index}`, text, ...(checkedAt ? { checkedAt } : {}) }));
+  const lists = [
+    { id: "groceries", name: "Groceries", revision: "1", unchecked: items(["Milk", "Bread", "Eggs", "Apples", "Rice", "Tea", "Oats", "Pears", "Jam"]), checked: [] },
+    { id: "packing", name: "Packing", revision: "1", unchecked: [], checked: [] },
+    { id: "done", name: "Done", revision: "1", unchecked: [], checked: items(["Milk"], now) },
+  ];
+  return {
+    lists: () => lists.map(({ id, name, unchecked }) => ({ id, name, uncheckedCount: unchecked.length })),
+    find: (id) => lists.find((list) => list.id === id),
+  };
+})();
+
 const conformed: readonly (readonly [string, WidgetType])[] = [
   ...registeredWidgetTypes.map((type) => [type.title, type] as const),
   ["Meals today", everySlot], ["Meals today with nothing planned", noSlot],
+  ["Shared list", listsWidget(listsFixture, [
+    { state: "ready", options: { list: "groceries" } },
+    { state: "empty", options: { list: "packing" } },
+    { state: "empty", options: { list: "done" } },
+    { state: "empty", options: { list: "deleted" } },
+  ])],
 ];
 
 for (const [subject, type] of conformed) {

@@ -1,6 +1,8 @@
 // The rules for keeping, reading and clearing the disconnected calendar snapshot on a wall display.
 // Browser source (ADR-0013): the server links this into the wall scripts, and Node tests import it.
+import { isAppearance } from "./appearance.ts";
 import { calendarMonthPattern } from "./calendar-month.ts";
+import type { Appearance } from "./appearance.ts";
 
 export const snapshotKey = "openskyframe.disconnectedCalendar";
 export const invalidationKey = snapshotKey + ".invalidatedAt";
@@ -26,6 +28,8 @@ export type CalendarSnapshot = {
    * snapshot kept before the regions were, which is shown with the calendar alone; empty when no region is on.
    */
   perimeterHtml?: string;
+  /** The wall display's appearance. A snapshot kept before it was carried has none: light theme, full effects. */
+  appearance?: Appearance;
 };
 
 /** A kept snapshot. Its lifetime is measured on the wall display's own clock, from the start of its request. */
@@ -50,7 +54,8 @@ function validSnapshot(value: unknown): value is CalendarSnapshot {
     && typeof snapshot.refreshedAt === "number" && Number.isSafeInteger(snapshot.refreshedAt) && snapshot.refreshedAt > 0
     && typeof snapshot.expiresAt === "number" && Number.isSafeInteger(snapshot.expiresAt)
     && snapshot.expiresAt - snapshot.refreshedAt === snapshotLifetime
-    && (snapshot.perimeterHtml === undefined || typeof snapshot.perimeterHtml === "string");
+    && (snapshot.perimeterHtml === undefined || typeof snapshot.perimeterHtml === "string")
+    && (snapshot.appearance === undefined || isAppearance(snapshot.appearance));
 }
 
 export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies) {
@@ -147,9 +152,9 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
         }
 
         // The server's clock labels the refresh. The browser measures its lifetime from request start.
-        const { version, title, month, calendarHtml, refreshedAt, expiresAt, perimeterHtml } = snapshot;
+        const { version, title, month, calendarHtml, refreshedAt, expiresAt, perimeterHtml, appearance } = snapshot;
         const checkedAt = Math.max(time, previous?.checkedAt ?? time);
-        const kept: KeptSnapshot = { version, title, month, calendarHtml, refreshedAt, expiresAt, perimeterHtml, requestedAt, checkedAt };
+        const kept: KeptSnapshot = { version, title, month, calendarHtml, refreshedAt, expiresAt, perimeterHtml, appearance, requestedAt, checkedAt };
         storage.setItem(snapshotKey, JSON.stringify(kept));
       } catch { /* The live calendar remains usable if snapshots cannot be stored. */ }
       return true;

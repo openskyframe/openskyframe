@@ -67,13 +67,13 @@ export function databaseDump(database: DatabaseSync) {
 }
 
 /**
- * What the recording at each schema version from 13 holds beyond the recording before it, brought forward by that
+ * What the recording at each schema version from 14 holds beyond the recording before it, brought forward by that
  * version's migration: the sentences that say so, which open the recording, and the rows that give the migration's
  * tables something to carry forward. A new migration adds its entry here, and the recording command writes it once.
  */
 const versionRecordings: Record<number, { says: string; rows: string }> = {
-  13: {
-    says: "13 (shared lists), with two lists: Groceries, whose items in the manual order are Milk, Eggs, which is checked, and\n"
+  14: {
+    says: "14 (shared lists), with two lists: Groceries, whose items in the manual order are Milk, Eggs, which is checked, and\n"
       + "-- Bread, and Packing, which has no items.",
     rows: `
       INSERT INTO shared_lists (id, name, revision) VALUES
@@ -85,8 +85,8 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('2c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Bread', 3, NULL);
     `,
   },
-  14: {
-    says: "14 (meal plan), with three saved meal slots in the week of June 6, 2027: breakfast on June 6, Pancakes, dinner on\n"
+  15: {
+    says: "15 (meal plan), with three saved meal slots in the week of June 6, 2027: breakfast on June 6, Pancakes, dinner on\n"
       + "-- June 10, Tacos, rice and salad, and lunch on June 10, which was filled and then cleared.",
     rows: `
       INSERT INTO meal_slots (date, slot, entry, revision) VALUES
@@ -95,8 +95,8 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('2027-06-10', 'lunch', NULL, '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e');
     `,
   },
-  15: {
-    says: "15 (meal overlay), with the meal overlay shown.",
+  16: {
+    says: "16 (meal overlay), with the meal overlay shown.",
     rows: `
       INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1);
     `,
@@ -109,7 +109,7 @@ export function recordedStatements(recording: string) {
 }
 
 /**
- * The recording of a database at a schema version from 13: the recording at the version before, brought forward by
+ * The recording of a database at a schema version from 14: the recording at the version before, brought forward by
  * the migration to this one, with the rows `versionRecordings` gives it.
  */
 export function versionRecording(version: number) {

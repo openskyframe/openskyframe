@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BrowserContext, Locator, Page } from "playwright-core";
-import { testAdministratorPassword, unclaimedHousehold } from "./support.ts";
+import type { BrowserContext } from "playwright-core";
+import { tabTo, testAdministratorPassword, unclaimedHousehold } from "./support.ts";
 
 /**
  * Counts every press of a pointer in the pages of a browser, across the pages it opens. A key that activates a link
@@ -17,19 +17,6 @@ async function countPointerPresses(context: BrowserContext) {
     }
   });
   return presses;
-}
-
-/**
- * Presses Tab until `control` has focus, as a person with a keyboard does, from wherever focus is. Fails when Tab
- * goes round the whole page without reaching it.
- */
-async function tabTo(page: Page, control: Locator) {
-  await control.waitFor();
-  for (let step = 0; step < 120; step++) {
-    if (await control.evaluate((element) => element === document.activeElement)) return;
-    await page.keyboard.press("Tab");
-  }
-  assert.fail(`Tab did not reach ${control}`);
 }
 
 test("a keyboard alone, with no pointer, claims the installation, signs in, approves a wall display, adds an event at the wall, edits it, and deletes its series with the administrator password", { timeout: 120_000 }, async (t) => {

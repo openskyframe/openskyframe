@@ -1419,7 +1419,7 @@ test("the add form offers the recurrence controls, each with its own accessible 
 test("a snapshot request with event, month and occurrence is answered with the keys and version the snapshot reply has today", async (t) => {
   const { send, wall, lesson } = await seriesFixture(t);
   const ask = async (query: string) => JSON.parse(await (await send("/wall/snapshot?" + query, wall)).text());
-  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "eventState", "perimeterHtml"];
+  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "eventState", "perimeterHtml"];
   const occurrence = `event=${lesson}&month=2027-06&occurrence=2027-06-14`;
   const { revision } = await ask("month=2027-06");
   const details = await (await send("/wall/events/view?" + occurrence, wall)).text();
@@ -1935,7 +1935,7 @@ test("two wall displays open occurrence forms for different occurrences of one s
 test("a snapshot request with occurrence is answered current while nothing changed, changed after any occurrence of the same series is changed or cancelled, and missing for a cancelled occurrence, with the keys and version the reply had", async (t) => {
   const fixture = await seriesFixture(t);
   const { send, wall, lesson } = fixture;
-  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "eventState", "perimeterHtml"];
+  const keys = ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "eventState", "perimeterHtml"];
   const revisionNow = async () => seriesRevision(await (await send(occurrenceAddresses(lesson, "2027-06-14").details, wall)).text());
   const ask = async (date: string, revision: string) =>
     JSON.parse(await (await send(`/wall/snapshot?event=${lesson}&month=2027-06&occurrence=${date}&revision=${revision}`, wall)).text());

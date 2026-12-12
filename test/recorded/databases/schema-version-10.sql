@@ -1,7 +1,6 @@
 -- A household database at schema version 10: the recorded database at schema version 9, brought forward by migration
--- 10 (wall layout regions), with stored regions: the left region on at its widest, holding the clock, which does not
--- return to today when tapped, and a placement of a type no build registers yet; the right region off; the navigation
--- bar still at the top. Recorded once, and never recorded again: every later migration is tried on it.
+-- 10 (wall layout), with a stored layout that puts the navigation bar at the top. Recorded once, and never recorded
+-- again: every later migration is tried on it. It holds the household of the recording at schema version 9.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 10;
 
@@ -16,7 +15,7 @@ CREATE TABLE wall_display (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       credential_hash TEXT NOT NULL UNIQUE,
       pairing_code TEXT UNIQUE,
-      pairing_expires_at INTEGER,
+      pairing_expires_at INTEGER, theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')), effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced')),
       CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
     ) STRICT;
 
@@ -168,23 +167,8 @@ CREATE TABLE wall_layout (
       revision TEXT NOT NULL
     ) STRICT;
 
-CREATE TABLE wall_layout_region (
-      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
-      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
-      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
-    ) STRICT;
-
-CREATE TABLE wall_widget_placement (
-      region TEXT NOT NULL REFERENCES wall_layout_region (region),
-      position INTEGER NOT NULL CHECK (position >= 0),
-      type TEXT NOT NULL,
-      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
-      options TEXT NOT NULL,
-      PRIMARY KEY (region, position)
-    ) STRICT;
-
 INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone) VALUES (1, '63d49878f9996540d79208daac64070b5b7ff9292d129af7eb90be58b009eb5a907c96648dcb7210a3e6525d4108fab3ca7802659564cdcd87d1fe9ab849cf60', '72b3a18c612efd9d1a520cc4c349ba52', 'America/Chicago');
-INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL);
+INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at, theme, effects) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL, 'light', 'full');
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 1);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'timed', '2027-06-11T14:30:00.000Z', '2027-06-11T15:15:00.000Z', 'Dentist', 'Bring the forms', 'Main Street', 'America/Chicago', '1efd58ea-3876-4ca1-8b49-62069a7d99c8', NULL, NULL, NULL, NULL);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('77777777-7777-4777-8777-777777777771', 'timed', '2027-06-10T21:00:00.000Z', '2027-06-10T22:00:00.000Z', 'Piano lesson', 'Bring the blue book', '', 'America/Chicago', '26144864-776a-4ff0-bfcb-89667932d360', 'weekly', 'monday,thursday', '2027-06-30', NULL);
@@ -203,10 +187,4 @@ INSERT INTO household_profiles (id, name, colour, position) VALUES ('3b7e2c90-5d
 INSERT INTO household_profiles (id, name, colour, position) VALUES ('c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71', 'Teen', 'rose', 2);
 INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.client-secret', NULL, 'ln03NSz7JDws3FiXs5dXN7U+15V1l16V83k9ESTfj8n85zyiGuIwA1J/PyvKl4wRm3PQFxi+LS3L/u9te0j/hsDVrGrK4p7fpg==');
 INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.token', '1DJe5ft0PzksURN1IoSiYCBnFTSDZV7pz1otsD5Kn6Xky5eNLEyQN9M6QK1l/lRGpMMPd8Ovoam6MuRup2txEiw=', NULL);
-INSERT INTO wall_layout (singleton, navigation_position, revision) VALUES (1, 'top', '2b7e9c41-8d3f-4a56-9e10-7c4b5a6d8e2f');
-INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('bottom', 0, 'medium');
-INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('left', 1, 'wide');
-INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('right', 0, 'medium');
-INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medium');
-INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 0, 'clock', 'medium', '{"tapReturnsToToday":"off"}');
-INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 1, 'chores', 'small', '{}');
+INSERT INTO wall_layout (singleton, navigation_position, revision) VALUES (1, 'top', '6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b');

@@ -1,6 +1,7 @@
 -- A household database at schema version 13: the recorded database at schema version 12, brought forward by migration
--- 13 (shared lists), with two lists: Groceries, whose items in the manual order are Milk, Eggs, which is checked, and
--- Bread, and Packing, which has no items. Recorded once, and never recorded again: every later migration is tried on it.
+-- 13 (wall PIN), with the wall PIN 2468 set, hashed as the administrator password is at the recorded cost: the layout,
+-- calendar-only mode stored on, and everything else are kept as they were. Recorded once, and never recorded again:
+-- every later migration is tried on it.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 13;
 
@@ -15,7 +16,7 @@ CREATE TABLE wall_display (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       credential_hash TEXT NOT NULL UNIQUE,
       pairing_code TEXT UNIQUE,
-      pairing_expires_at INTEGER,
+      pairing_expires_at INTEGER, theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')), effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced')),
       CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
     ) STRICT;
 
@@ -188,24 +189,8 @@ CREATE TABLE wall_pin (
       pin_salt TEXT NOT NULL
     ) STRICT;
 
-CREATE TABLE shared_lists (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      revision TEXT NOT NULL
-    ) STRICT;
-
-CREATE TABLE shared_list_items (
-      id TEXT PRIMARY KEY,
-      list_id TEXT NOT NULL REFERENCES shared_lists (id) ON DELETE CASCADE,
-      text TEXT NOT NULL,
-      position INTEGER NOT NULL,
-      checked_at INTEGER
-    ) STRICT;
-
-CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
-
 INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone) VALUES (1, '63d49878f9996540d79208daac64070b5b7ff9292d129af7eb90be58b009eb5a907c96648dcb7210a3e6525d4108fab3ca7802659564cdcd87d1fe9ab849cf60', '72b3a18c612efd9d1a520cc4c349ba52', 'America/Chicago');
-INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL);
+INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at, theme, effects) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL, 'light', 'full');
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 1);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'timed', '2027-06-11T14:30:00.000Z', '2027-06-11T15:15:00.000Z', 'Dentist', 'Bring the forms', 'Main Street', 'America/Chicago', '1efd58ea-3876-4ca1-8b49-62069a7d99c8', NULL, NULL, NULL, NULL);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('77777777-7777-4777-8777-777777777771', 'timed', '2027-06-10T21:00:00.000Z', '2027-06-10T22:00:00.000Z', 'Piano lesson', 'Bring the blue book', '', 'America/Chicago', '26144864-776a-4ff0-bfcb-89667932d360', 'weekly', 'monday,thursday', '2027-06-30', NULL);
@@ -232,8 +217,3 @@ INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medi
 INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 0, 'clock', 'medium', '{"tapReturnsToToday":"off"}');
 INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 1, 'chores', 'small', '{}');
 INSERT INTO wall_pin (singleton, pin_hash, pin_salt) VALUES (1, '02240f554e1e64305b9778341b7dea09efdd21a267b61590ede158bab011c549896f479179b3802e7ce0cf05f295395f2b3c61e9eb62be3651c3331f00bd7fa6', '5f1e9a3c7b2d4e6f8a0c1b3d5e7f9a2b');
-INSERT INTO shared_lists (id, name, revision) VALUES ('4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Groceries', '8c2d4e6f-1a3b-4c5d-8e7f-9a0b1c2d3e4f');
-INSERT INTO shared_lists (id, name, revision) VALUES ('b5c6d7e8-9f0a-4b1c-8d2e-3f4a5b6c7d8e', 'Packing', 'e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b');
-INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES ('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Milk', 1, NULL);
-INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES ('1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Eggs', 2, 1796000800000);
-INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES ('2c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f', '4e8a1c2d-6b3f-4a5e-9d7c-0f1e2a3b4c5d', 'Bread', 3, NULL);

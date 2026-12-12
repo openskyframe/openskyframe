@@ -169,7 +169,7 @@ test("draft steps at the wall display need no wall PIN and store nothing, and an
   const home = await pinHousehold(t);
   const page = await home.editor();
 
-  for (const button of ["Turn on the top region", "Remove Clock from the right region", "Apply the Top strip preset", "Restore the default layout"]) {
+  for (const button of ["Turn on the top region", "Remove Clock from the right region", "Apply the Top strip preset", "Restore default layout"]) {
     const response = await home.press(page, button);
     assert.equal(response.status, 200, button);
   }
@@ -330,7 +330,7 @@ test("the wall editor and its posts are refused for an unpaired wall display and
 });
 
 test("a household database from before the wall PIN is brought forward at start with no wall PIN set, and one at its schema version keeps the PIN it holds", async (t) => {
-  for (const [version, offered] of [[11, false], [12, true]] as const) {
+  for (const [version, offered] of [[12, false], [13, true]] as const) {
     const directory = privateDataDirectory(t);
     writeDatabase(directory, recordedDatabase(`schema-version-${version}`));
     const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });

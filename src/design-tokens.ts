@@ -1,8 +1,10 @@
 // The one declaration of OpenSkyframe's design tokens: every colour, size and duration a page is drawn with.
 // The colour roles are the light and dark starting values of docs/product/DESIGN.md §6, unchanged. Every other colour
 // is made from one theme's roles here, as a mix, a translucent material or a shadow, so the stylesheet holds no colour
-// of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme.
-import { toolbarHeightProperty } from "./browser/wall-markup.ts";
+// of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
+// a page for a paired wall display in the theme of the display's appearance.
+
+import { toolbarHeightProperty, wallHooks } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -32,6 +34,7 @@ export const themes = {
   },
 } as const;
 export type Theme = keyof typeof themes;
+const themeNames = Object.keys(themes) as Theme[];
 export type ColourRole = keyof typeof themes.light;
 
 function rgb(hex: string): Rgb {
@@ -154,18 +157,20 @@ export function materialExtremes(name: Material, theme: Theme) {
 }
 
 /**
- * What lies outside a surface in each theme. A shadow is a colour at two layered opacities for a low and a raised
- * surface; in the dark theme it is black, since the primary text colour that shades the light theme is the lightest
- * colour there. The edge of a glass surface is a fine line in a role that sets it apart from the page behind it.
+ * How a surface stands off the page in each theme: its shadows and the edge of a translucent surface. A shadow is a
+ * colour at two layered opacities for a low and a raised surface. In the dark theme it is black, the one colour here
+ * that is not a role, and deliberately so: a shadow is darkness, not a colour role, and the primary text colour that
+ * shades the light theme is the lightest colour of the dark one (DESIGN.md §6). The edge of a glass or frosted surface
+ * is a fine line in a role that sets it apart from the page behind it.
  */
-export const outlines = {
+export const depth = {
   light: { shadow: "color.text.primary", low: [0.08, 0.08], raised: [0.08, 0.14], glassEdge: "color.surface.calendar" },
   dark: { shadow: "black", low: [0.32, 0.32], raised: [0.32, 0.48], glassEdge: "color.border" },
 } as const satisfies Record<Theme, { shadow: ColourRole | "black"; low: readonly [number, number]; raised: readonly [number, number]; glassEdge: ColourRole }>;
 
 /** The opaque colour a theme's shadows are made of. */
 export function shadowColour(theme: Theme) {
-  const { shadow } = outlines[theme];
+  const { shadow } = depth[theme];
   return shadow === "black" ? "#000000" : themes[theme][shadow];
 }
 
@@ -188,6 +193,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the focus outline on a solid surface", colour: "color.accent", on: "color.surface.calendar", atLeast: graphic },
   { what: "the focus outline on the page", colour: "color.accent", on: "color.background", atLeast: graphic },
   { what: "the focus outline in a weekend column", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
+  { what: "the focus outline on the glass toolbar", colour: "color.accent", on: "glass", atLeast: graphic },
   { what: "a day number in a weekend column", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
   { what: "the label of a primary control, today's day number, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
   { what: "the label of a hovered primary control", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
@@ -223,6 +229,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the bar that marks an error message", colour: "color.error", on: "fill.error", atLeast: graphic },
   { what: "a receipt or a status message", colour: "color.success", on: "fill.success", atLeast: text },
   { what: "a connection message", colour: "color.warning", on: "fill.warning", atLeast: text },
+  { what: "the text of an unmatched entry on its warning fill", colour: "color.text.primary", on: "fill.warning", atLeast: text },
   { what: "a heading on glass", colour: "color.text.primary", on: "glass", atLeast: text },
   { what: "secondary text on glass", colour: "color.text.secondary", on: "glass", atLeast: text },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
@@ -245,6 +252,9 @@ export const sizes = {
   // Body and event text 16-18, secondary labels 14-16, headings 24-32 (a day's number is one), and the 36-48 clock
   // size, which the month's name and the pairing code take: each is what its page is read for from across the room.
   type: { secondary: 15, label: 16, event: 17, body: 18, heading: 24, numeral: 28, title: 32, display: 44 },
+  // A narrow window, at most this wide in px at the default text size, as at 400% zoom of a 1280 px window: the wall
+  // pages' display headings step down to the title size there, at which a whole word of a heading fits the line.
+  narrow: { width: 480, display: 32 },
   touch: 48,
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
@@ -283,7 +293,7 @@ function customProperty(name: string) {
 // The colours of one theme, as custom properties.
 function themeDeclarations(theme: Theme) {
   const roles = themes[theme];
-  const { low, raised, glassEdge } = outlines[theme];
+  const { low, raised, glassEdge } = depth[theme];
   const shadow = (opacity: number) => `rgb(${rgb(shadowColour(theme)).join(" ")} / ${opacity})`;
   return [
     ...Object.entries(roles).map(([name, value]) => `${customProperty(name)}: ${value};`),
@@ -302,7 +312,8 @@ function themeDeclarations(theme: Theme) {
 /**
  * The CSS declaration of every token, which the stylesheet opens with. Nothing else in the stylesheet names a colour.
  * The light theme is declared for every browser; a browser that asks for a dark colour scheme has the dark theme's
- * colours declared over it, and its own controls, such as a date picker, drawn dark.
+ * colours declared over it, and its own controls, such as a date picker, drawn dark. A page that states a wall
+ * display's theme on its root element is drawn in that theme, whatever the browser asks for.
  */
 export function tokenDeclarations() {
   const lines = [
@@ -311,6 +322,7 @@ export function tokenDeclarations() {
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
     ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value / 16}rem;`),
+    `--type-display-narrow: ${sizes.narrow.display / 16}rem;`,
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,
@@ -325,8 +337,17 @@ export function tokenDeclarations() {
     // a scrolling centre keeps clear of it until the wall page's script gives the centre its measured height.
     `${toolbarHeightProperty}: ${rootRem(toolbarHeightBeforeMeasured)};`,
   ];
-  const dark = ["color-scheme: dark;", ...themeDeclarations("dark")];
-  return `:root {\n  ${lines.join("\n  ")}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    ${dark.join("\n    ")}\n  }\n}`;
+  const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
+  // A page for a paired wall display states its appearance's theme on its root element, which wins over the
+  // browser's preference: the selector is as specific as :root and comes after it, and the rules for reduced effects
+  // come after both, so that a theme's translucent materials do not win over them.
+  const appearance = themeNames.map((theme) =>
+    `[${wallHooks.appearanceTheme}="${theme}"] {\n  ${scheme(theme).join("\n  ")}\n}`);
+  return [
+    `:root {\n  ${lines.join("\n  ")}\n}`,
+    `@media (prefers-color-scheme: dark) {\n  :root {\n    ${scheme("dark").join("\n    ")}\n  }\n}`,
+    ...appearance,
+  ].join("\n");
 }
 
 /**

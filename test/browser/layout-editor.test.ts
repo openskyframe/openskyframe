@@ -142,8 +142,8 @@ test("dragging a widget's handle by touch or with a mouse reorders the draft, wh
   const withoutScript = await home.adminWithoutJavaScript();
   await withoutScript.goto(origin + "/admin/layout");
   assert.equal(await withoutScript.getByRole("button", { name: /^Drag / }).count(), 0);
-  await withoutScript.getByRole("button", { name: "Move Today later in the right region" }).click();
-  await withoutScript.getByRole("button", { name: "Move Today earlier in the right region" }).waitFor();
+  await withoutScript.getByRole("button", { name: "Move later: Today in the right region" }).click();
+  await withoutScript.getByRole("button", { name: "Move earlier: Today in the right region" }).waitFor();
   assert.deepEqual(await draftOrder(withoutScript, "right"), ["Clock", "Today", "Up next"]);
 });
 

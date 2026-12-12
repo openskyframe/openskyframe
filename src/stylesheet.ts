@@ -9,10 +9,11 @@ import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } fro
 export const stylesheetPath = "/styles.css";
 
 /**
- * The class the root element of a page carries in reduced-effects mode: every surface opaque, nothing blurred and
- * nothing moving, as for a browser that asks for reduced motion or reduced transparency.
+ * What selects the root element of a page in reduced-effects mode, the appearance of a paired wall display that
+ * states reduced effects: every surface opaque, nothing blurred and nothing moving, as for a browser that asks for
+ * reduced motion or reduced transparency. It is as specific as :root, and comes after the theme a page states.
  */
-export const reducedEffectsClass = "reduced-effects";
+export const reducedEffectsRoot = `[${wallHooks.appearanceEffects}="reduced"]`;
 
 const reviewed = `[${wallHooks.reviewedEvent}]`;
 const mutationStatus = `[${wallHooks.mutationStatus}]`;
@@ -93,8 +94,9 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
   background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
 .skip-link:focus { position: static; transform: none; align-self: flex-start; justify-self: start; grid-area: skip; }
 /* The navigation bar, at the top or the bottom of the frame and never over the centre. The current destination is
-   filled and heavier, so it is told by more than its colour, and says so to assistive technology. */
-.navigation-bar { flex: none; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
+   filled and heavier, so it is told by more than its colour, and says so to assistive technology. Its destinations
+   keep one row on the wall display and wrap to more in a narrow window, which no row of them fits. */
+.navigation-bar { flex: none; flex-wrap: wrap; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
 .navigation-bar a { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
@@ -189,6 +191,18 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 .widget-plan-meal:hover { background: var(--fill-accent); }
 .widget-plan-meal:active { background: var(--fill-accent-pressed); }
 .widget-plan-meal:focus-visible { outline-offset: -3px; }
+/* The lists widget (lists-widget.ts): how many items are unchecked, then its first unchecked items, each pressed as a
+   whole to check it off, at least the touch size tall with an empty box before its text, then how many more there are. */
+.widget-list-count, .widget-list-more { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.widget-list-items { display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.widget-list-items form { display: block; }
+.widget .widget-check { justify-content: flex-start; gap: var(--space-12); width: 100%; min-height: var(--touch); padding: 0 var(--space-8);
+  border: 0; border-radius: var(--radius-compact); background: none; color: inherit; font-size: var(--type-event); text-align: left; }
+.widget .widget-check:hover { background: var(--fill-accent); }
+.widget .widget-check:active { background: var(--fill-accent-pressed); }
+.widget .widget-check:focus-visible { outline-offset: -3px; }
+.widget-check-box { flex: none; width: var(--space-24); height: var(--space-24); border: 2px solid var(--color-accent); border-radius: var(--radius-compact); }
+.widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
@@ -209,7 +223,10 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 /* The parts of the panel that show the lists, which the wall display's script replaces while the server is lost, are
    laid out as if what they hold stood in the panel itself. */
 .lists > ${storedContent} { display: contents; }
+/* A wall page's heading wraps between words: in a narrow window its display type steps down to a size at which a whole
+   word fits the line (design-tokens.ts), and only a word longer than the line, such as a long list name, breaks. */
 .wall-calendar h1 { overflow-wrap: anywhere; }
+@media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar h1 { font-size: var(--type-display-narrow); } }
 .lists h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
 .shared-lists, .list-items { margin: 0; padding: 0; list-style: none; }
 .shared-lists li + li, .list-items li + li { border-top: 1px solid var(--color-border); }
@@ -263,6 +280,12 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
 :is(.month-steps, .week-steps) a:hover { background: var(--fill-accent); }
 :is(.month-steps, .week-steps) a:active { background: var(--fill-accent-pressed); }
 :is(.month-steps, .week-steps) a:focus-visible { position: relative; z-index: 1; }
+/* The meal plan's week steps, which no narrow window holds in one row, are three pills apart there and wrap, as the
+   navigation bar's destinations do. The month steps keep their row: the month view is shown only on the wall display. */
+@media (max-width: ${sizes.narrow.width / 16}em) {
+  .week-steps { flex-wrap: wrap; gap: var(--space-8); background: none; }
+  .week-steps a, .week-steps a:first-child, .week-steps a:last-child { margin-left: 0; border-radius: var(--radius-pill); }
+}
 /* A header's links outside the month steps sit on the calendar's surface as the month steps do, so that their text
    keeps its contrast over the glass toolbar. */
 .wall-calendar header nav > a:not(.add-event) { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
@@ -279,8 +302,7 @@ nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; 
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
 nav .add-event:active, .retry:active { background: var(--accent-pressed); }
-.retry[aria-disabled="true"] { border-style: dashed; border-color: var(--color-text-secondary);
-  background: var(--fill-disabled); color: var(--color-text-secondary); cursor: default; }
+.retry[aria-disabled="true"] { background: var(--fill-disabled); color: var(--color-text-secondary); }
 
 /* The calendar cuts off what lies outside its rounded corners. It clips without becoming a scroll container, so it is
    never shorter than what it holds: in a frame with regions, whose centre has a fixed height, a month taller than the
@@ -357,7 +379,7 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
 .sheet { display: grid; justify-items: center; align-content: center; }
-.sheet main { width: min(100%, 760px); }
+.sheet main { width: min(100%, 760px); min-width: 0; }
 .brand { width: fit-content; margin-bottom: var(--space-16); padding: var(--space-8) var(--space-24);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-pill);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low);
@@ -401,7 +423,7 @@ form > button, form > .cancel { grid-column: auto; margin-top: var(--space-8); }
 .event-fields > p, .event-fields > .unmatched { margin-bottom: 0; }
 label { display: grid; gap: var(--space-8); font-size: var(--type-label); font-weight: 600; }
 form .help { margin-top: calc(-1 * var(--space-16)); }
-input, select, textarea { width: 100%; min-height: var(--control); padding: 0 var(--space-16);
+input, select, textarea { width: 100%; min-width: 0; min-height: var(--control); padding: 0 var(--space-16);
   border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-compact);
   background-color: var(--color-surface-calendar); color: var(--color-text-primary);
   font-family: inherit; font-size: var(--type-body); font-weight: 400; }
@@ -409,8 +431,7 @@ input:hover, select:hover, textarea:hover { border-color: var(--color-accent); }
 /* A field that cannot be changed answers no pointer. A disabled one is dashed, on the page's colour, with lighter text;
    a read-only one keeps its text, dotted, on a quiet tint. A select cannot be read-only in HTML, so it says so with ARIA. */
 input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover, textarea:disabled:hover {
-  border-style: dashed; border-color: var(--color-text-secondary); background-color: var(--color-background);
-  color: var(--color-text-secondary); cursor: default; }
+  background-color: var(--color-background); color: var(--color-text-secondary); }
 input[readonly], textarea[readonly], select[aria-readonly="true"], input[readonly]:hover, textarea[readonly]:hover, select[aria-readonly="true"]:hover {
   border-style: dotted; border-color: var(--color-text-secondary); background-color: var(--fill-weekend); cursor: default; }
 textarea { min-height: 112px; padding: var(--space-12) var(--space-16); line-height: 1.45; resize: vertical; }
@@ -436,8 +457,7 @@ input[type="checkbox"]:checked:hover { border-color: var(--accent-hover); backgr
 input[type="checkbox"]:checked:active { border-color: var(--accent-pressed); background-color: var(--accent-pressed); }
 /* A checkbox that cannot be changed, such as the start date's weekday of a weekly series, is a dashed box on the page's
    colour with a lighter tick, beside a lighter label: not the filled box of a choice that can be undone. */
-input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover {
-  border-style: dashed; border-color: var(--color-text-secondary); background-color: var(--color-background); cursor: default; }
+input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover { background-color: var(--color-background); }
 input[type="checkbox"]:checked:disabled::before { border-color: var(--color-text-secondary); }
 label.checkbox:has(> input:disabled) { color: var(--color-text-secondary); cursor: default; }
 /* The weekdays of a weekly series, laid out as the week is in the calendar. */
@@ -465,8 +485,13 @@ button.cancel:active, a.cancel:active, .event-actions a:active, section > a:acti
 .event-actions a.delete-event { color: var(--color-error); }
 .event-actions a.delete-event:hover { background: var(--fill-error); }
 .event-actions a.delete-event:active { background: var(--fill-error-pressed); }
-button:disabled, button:disabled:hover { border-style: dashed; border-color: var(--color-text-secondary);
-  background: var(--fill-disabled); color: var(--color-text-secondary); cursor: default; }
+button:disabled, button:disabled:hover { background: var(--fill-disabled); color: var(--color-text-secondary); }
+/* Whatever cannot be used now, a button, Retry, a field or a checkbox, has a dashed boundary in the secondary text
+   colour and answers no pointer, so that it differs from a ready control by more than colour. This comes after every
+   rule above that draws those controls' boundaries. */
+.retry[aria-disabled="true"], input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover,
+textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover, button:disabled, button:disabled:hover {
+  border-style: dashed; border-color: var(--color-text-secondary); cursor: default; }
 .event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
 .sheet p.event-actions { margin-bottom: 0; }
 .event-actions + .event-actions { margin-top: var(--space-16); }
@@ -482,15 +507,21 @@ output { display: block; margin-bottom: var(--space-24); padding: var(--space-32
   background: var(--fill-weekend); text-align: center; }
 output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
+/* A code, key or fingerprint has no spaces to wrap at: on a narrow window it wraps anywhere rather than run off the sheet. */
+.sheet code { overflow-wrap: anywhere; }
 /* A recovery key is read once, to be copied whole: it wraps anywhere rather than run off the sheet. */
 output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overflow-wrap: anywhere; }
 .archives { display: grid; gap: var(--space-12); margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .archives li { display: grid; gap: var(--space-4); padding-top: var(--space-12); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .archive-name { font-weight: 600; }
 .displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
-.displays li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
-  padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
+/* Each paired wall display: its name, its appearance with the control that saves it, and the control that revokes it. */
+.displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
+.displays .display-name { font-weight: 600; }
 .displays form { display: block; }
+.displays form.appearance { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
+.displays form.appearance > label { flex: 1 1 8em; }
+.displays form.appearance > button { flex: none; max-width: 100%; margin-top: 0; }
 
 /* A profile label: the profile's name in its colour, beside a swatch of it. The name is always there, so the colour
    tells nothing the text does not. A palette option shows the same swatch beside the colour's name. */
@@ -513,6 +544,8 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
    applies it, and a schematic of the frame drawn from the draft, with every length a share of the reference frame. */
 .sheet main:has(.layout-editor) { width: min(100%, 1120px); }
 .layout-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* One region a row in a narrow window, as at 400% zoom, where two columns leave a region no room for its controls. */
+@media (max-width: 40rem) { .layout-editor { grid-template-columns: minmax(0, 1fr); } }
 .layout-editor > fieldset { grid-column: auto; grid-template-columns: minmax(0, 1fr) auto; align-items: end; align-content: start; }
 .layout-editor > fieldset:is(.layout-navigation, .layout-presets) { grid-column: 1 / -1; }
 .layout-editor > fieldset.layout-presets { display: flex; flex-wrap: wrap; gap: var(--space-12); }
@@ -558,7 +591,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 ${schematicRules()}
 
 /* A surface for widgets and popovers: frosted, thicker than glass, so that text on it reads whatever lies under it. */
-.frosted { border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-card);
+.frosted { border: 1px solid var(--glass-edge); border-radius: var(--radius-card);
   background: var(--frosted); backdrop-filter: var(--frosted-backdrop); box-shadow: var(--shadow-low); }
 
 /* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
@@ -566,7 +599,7 @@ ${schematicRules()}
 @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
   :root { ${reducedEffectsDeclarations()} }
 }
-:root.${reducedEffectsClass} { ${reducedEffectsDeclarations()} }
+${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
 
 /* Forced colours draw no fills and no shadows: what a fill or a bar told apart keeps a boundary, and so does every
    control that a fill, an underline or its entry alone set apart. */
@@ -575,7 +608,7 @@ ${schematicRules()}
   .lists p${mutationStatus}, .current-meal, .meal-day, td:has(> .day-number[aria-current]) { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
-  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .meal-slots a, .meals a { border: 1px solid; }
+  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check, .meal-slots a, .meals a { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

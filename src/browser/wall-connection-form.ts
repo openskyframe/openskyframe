@@ -10,7 +10,7 @@ import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
   changeScopes, disconnectedCalendarUrl, occurrenceParameter, scopeParameter, wallCalendarUrl, wallListsReplyUrl,
 } from "./wall-addresses.ts";
-import { readListsReply } from "./lists-reply.ts";
+import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
@@ -48,9 +48,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // Undefined on every other form.
   const page = view.subject.about === "stored" && view.subject.page ? { ...view.subject.page, name: view.subject.name } : undefined;
   // Whether a lost connection leaves for the disconnected calendar while no draft is open on it: the index, a list's
-  // page and a meal slot's form. Every other form stays, whatever it holds. A meal slot's form the server rendered
-  // with an error was refused a save of the draft it was rendered with, which is open on it whether or not it has been
-  // typed into since.
+  // page, the rename and item forms and a meal slot's form. Every other form stays, whatever it holds. A rename, item
+  // or meal slot form the server rendered with an error was refused a save of the draft it was rendered with, which
+  // is open on it whether or not it has been typed into since.
   const leavesWithoutDraft = page !== undefined
     || (view.subject.about === "stored" && view.subject.staysOnlyWithDraft === true && view.renderedError === "");
   const words = serverWordsOf(view);
@@ -130,8 +130,10 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       else show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" });
       return;
     }
+    // Only a list's page is told its list is missing: the index is about no one list. It offers the way back to Lists,
+    // and no draft can be saved to a list that is gone.
     if (lists === "missing") {
-      showRefusal(page.name + " no longer available.");
+      show(listNoLongerAvailable, { showsDraft: true, showsCurrentEvent: true, offersReturn: true });
       return;
     }
     const lossesBefore = losses;
@@ -197,9 +199,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
     },
     /**
      * The draft stays as visible as it was: the household can read it and go on typing through an outage. Of anything
-     * else the server stores nothing else stays: the index, a list's page and a meal slot's form with no draft in
-     * progress leave for the disconnected calendar, and every other page says "Unavailable while disconnected" in place
-     * of its subject.
+     * else the server stores nothing else stays: the index, a list's page, and the rename, item and meal slot forms
+     * with no draft in progress leave for the disconnected calendar, and every other page says "Unavailable while
+     * disconnected" in place of its subject.
      */
     afterConnectionLoss() {
       losses++;
@@ -252,13 +254,14 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       } else if (change.outcome === "applied") {
         live.leave(change.location);
       } else if (change.outcome === "missing" && view.subject.about === "stored") {
-        // No snapshot reply can say so of anything but an event: the error line does, and the draft stays.
-        showRefusal(view.subject.name + " no longer available.");
+        // No snapshot reply can say so of anything but an event: the error line does, and the draft stays. The reply
+        // says what is gone when it is not what the form changes, as the list of an item form.
+        showRefusal(change.message ?? view.subject.name + " no longer available.");
       } else if (change.outcome === "missing" || change.outcome === "not-permitted") {
         // No such event, or no longer permitted: the next snapshot reply says which, and what to show.
         await live.askServer();
       } else if (change.outcome === "stale") {
-        view.putCurrentEvent({ html: change.currentEventHtml, revision: change.revision });
+        view.putCurrent({ html: change.currentEventHtml, revision: change.revision });
         holdsCurrent = true;
         showRefusal(change.message, () => show("", { showsDraft: true, showsCurrentEvent: true, subjectReplacedBy: "" }));
       } else {

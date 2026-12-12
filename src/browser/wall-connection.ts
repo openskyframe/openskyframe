@@ -14,7 +14,9 @@ import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectMealPlanView } from "./wall-connection-meal-plan.ts";
+import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
 import { connectMonthView } from "./wall-connection-month.ts";
+import type { Appearance } from "./appearance.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -129,16 +131,17 @@ export type EventFormSubject = {
  * Anything else the server stores, such as a shared list or a meal slot. The snapshot reply says nothing about it and the
  * calendar's permissions play no part in it: its snapshot requests name no month and no event, and tell only
  * whether the server answers, so that saving pauses while it does not. Its change is always sent by this module,
- * and the change reply alone says what became of it.
+ * and the change reply alone says what became of it. It is the one way a form keeps a draft of something the server
+ * stores other than the calendar: shared lists now, and the forms of meals and chores are meant to use it too.
  */
 export type StoredFormSubject = {
   about: "stored";
   /** What its messages call it at the start of a sentence: "List", "Item", "Meal slot". */
   name: string;
   /**
-   * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as a meal
-   * slot's form: without one it leaves for the disconnected calendar, as the index and a list's page do. Left out, a
-   * form of its own stays whatever it holds.
+   * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as the rename
+   * and item forms and a meal slot's form: without one it leaves for the disconnected calendar, as the index and a
+   * list's page do. Left out, a form of its own stays whatever it holds.
    */
   staysOnlyWithDraft?: boolean;
   /**
@@ -182,14 +185,16 @@ export type FormView = {
    */
   read(): string;
   /**
-   * Puts the event as it is now into the "Current event" panel, as the content the server rendered for that panel
-   * (`html`), and its revision into the form, which the next press then carries. Both come from a stale change
-   * reply, to a change or to a request for the current event. Whether the panel is shown is left to the module.
+   * Puts what the form changes as it is now, the event or the list or item, into the panel of what is reviewed, as
+   * the content the server rendered for that panel (`html`), and its revision into the form, which the next press
+   * then carries. Both come from a stale change reply, to a change or to a request for the current state; the reply's
+   * wire key for the content stays `currentEventHtml`. Whether the panel is shown is left to the module.
    */
-  putCurrentEvent(current: { html: string; revision: string }): void;
+  putCurrent(current: { html: string; revision: string }): void;
   /**
-   * Whether the household has typed a draft: a field it types into holds more than white space, or, on a meal slot's
-   * form, a meal entry other than the one the form was rendered with.
+   * Whether the household has typed a draft: a field it types into holds more than white space, or, on a form that
+   * stays only with a draft open, as the rename and item forms and a meal slot's form, something other than what the
+   * form was rendered with: on a meal slot's form, a meal entry other than the one it was rendered with.
    */
   hasDraft(): boolean;
   /**
@@ -213,7 +218,7 @@ export type FormState = {
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */
   checksRequiredFields: boolean;
-  /** Whether the link back to the calendar is offered. */
+  /** Whether the link back is offered: to the calendar on a form about an event, to Lists on a list's page. */
   offersReturn: boolean;
   showsDraft: boolean;
   /** The "Current event" panel, which the page shows only when it has an event to put in it. */
@@ -289,18 +294,30 @@ export type DisconnectedScreen = {
 };
 
 /**
+ * A confirmation about a shared list: the one that removes the checked items and the one that deletes the list with
+ * the administrator password. It holds no draft, and a typed password is none, so it leaves for the disconnected
+ * calendar page when the server is lost, and nothing of the list stays on screen or in storage.
+ */
+export type ListsConfirmationView = { kind: "lists confirmation" };
+
+/**
  * A page shown to a wall display without access: connect, pairing code, or "Display access required".
  * Nothing of the calendar may be kept once it opens.
  */
 export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
-export type WallView = MonthView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | DisconnectedView | WithoutAccessView;
+export type WallView =
+  MonthView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
   /** What the page is, read once. Undefined on a page the module has no part in. */
   view: WallView | undefined;
+  /** The wall display's appearance as the page states it now. Undefined on a page that states none. */
+  appearance(): Appearance | undefined;
+  /** Draws the page in this appearance from now on. Undefined: in none, as the browser prefers. */
+  applyAppearance(appearance: Appearance | undefined): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
@@ -344,6 +361,7 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
   else if (view.kind === "meal plan") connectMealPlanView(adapters, snapshots, view);
+  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

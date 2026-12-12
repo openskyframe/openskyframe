@@ -1,5 +1,6 @@
 -- A household database at schema version 15: the recorded database at schema version 14, brought forward by migration
--- 15 (meal overlay), with the meal overlay shown. Recorded once, and never recorded again: every later migration is tried on it.
+-- 15 (meal plan), with three saved meal slots in the week of June 6, 2027: breakfast on June 6, Pancakes, dinner on
+-- June 10, Tacos, rice and salad, and lunch on June 10, which was filled and then cleared. Recorded once, and never recorded again: every later migration is tried on it.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 15;
 
@@ -14,7 +15,7 @@ CREATE TABLE wall_display (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       credential_hash TEXT NOT NULL UNIQUE,
       pairing_code TEXT UNIQUE,
-      pairing_expires_at INTEGER,
+      pairing_expires_at INTEGER, theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')), effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced')),
       CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
     ) STRICT;
 
@@ -211,13 +212,8 @@ CREATE TABLE meal_slots (
       PRIMARY KEY (date, slot)
     ) STRICT;
 
-CREATE TABLE meal_overlay (
-      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-      shown INTEGER NOT NULL CHECK (shown IN (0, 1))
-    ) STRICT;
-
 INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone) VALUES (1, '63d49878f9996540d79208daac64070b5b7ff9292d129af7eb90be58b009eb5a907c96648dcb7210a3e6525d4108fab3ca7802659564cdcd87d1fe9ab849cf60', '72b3a18c612efd9d1a520cc4c349ba52', 'America/Chicago');
-INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL);
+INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at, theme, effects) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL, 'light', 'full');
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 1);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'timed', '2027-06-11T14:30:00.000Z', '2027-06-11T15:15:00.000Z', 'Dentist', 'Bring the forms', 'Main Street', 'America/Chicago', '1efd58ea-3876-4ca1-8b49-62069a7d99c8', NULL, NULL, NULL, NULL);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('77777777-7777-4777-8777-777777777771', 'timed', '2027-06-10T21:00:00.000Z', '2027-06-10T22:00:00.000Z', 'Piano lesson', 'Bring the blue book', '', 'America/Chicago', '26144864-776a-4ff0-bfcb-89667932d360', 'weekly', 'monday,thursday', '2027-06-30', NULL);
@@ -252,4 +248,3 @@ INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES (
 INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-06', 'breakfast', 'Pancakes', '3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a');
 INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-10', 'dinner', 'Tacos, rice and salad', '5f6a7b8c-9d0e-4f1a-9b2c-3d4e5f6a7b8c');
 INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-10', 'lunch', NULL, '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e');
-INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1);

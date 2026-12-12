@@ -34,6 +34,20 @@ test("the walk of every page in a light colour scheme and the walk in a dark one
   assert.notEqual(light, dark);
 });
 
+test("the walk of every page in a dark colour scheme is a group of its own, so the connection and dark-theme tests stay well under the limit", () => {
+  const dark = groups.find((group) => filesOf(group).includes("test/browser/touch-targets-dark.test.ts"));
+  assert.ok(dark);
+  assert.deepEqual(filesOf(dark), ["test/browser/touch-targets-dark.test.ts"]);
+});
+
+test("the navigation bar, the regions and the layout editor are a group of their own, apart from the walk of every page in a light colour scheme, so that group stays well under the limit", () => {
+  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const layout = groupOf("test/browser/layout-editor.test.ts");
+  assert.ok(layout);
+  assert.deepEqual(filesOf(layout), ["test/browser/navigation-bar.test.ts", "test/browser/wall-regions.test.ts", "test/browser/layout-editor.test.ts"]);
+  assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
+});
+
 test("npm run test:browser runs every group, each under its own limit", () => {
   assert.equal(scripts["test:browser"], groups.map((group) => `npm run ${groupPrefix}${group}`).join(" && "));
 });

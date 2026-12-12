@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { firefox, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
+import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
+import type { Appearance } from "../../src/browser/appearance.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
@@ -12,12 +13,12 @@ import { testCertificates } from "../test-certificates.ts";
 export { testCertificates };
 
 /**
- * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, and whether it
- * runs scripts. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
+ * runs scripts, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch"> & { textSize?: number };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
@@ -53,6 +54,19 @@ export async function replaceWithNewPage(page: Page, url?: string) {
   await page.close();
   if (url !== undefined) await opened.goto(url);
   return opened;
+}
+
+/**
+ * Presses Tab until `control` has focus, as a person with a keyboard does, from wherever focus is. Fails when Tab
+ * goes round the whole page without reaching it.
+ */
+export async function tabTo(page: Page, control: Locator) {
+  await control.waitFor();
+  for (let step = 0; step < 120; step++) {
+    if (await control.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  assert.fail(`Tab did not reach ${control}`);
 }
 
 export const testAdministratorPassword = "window garden night lamp";
@@ -151,12 +165,29 @@ export async function allowWallEditing(admin: Page) {
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
 }
 
+/**
+ * Saves the appearance of a paired wall display, by its number, in Household administration, where the administrator
+ * is signed in: what `appearance` leaves out stays as it is.
+ */
+export async function setWallAppearance(admin: Page, display: number, appearance: Partial<Appearance>) {
+  const which = `wall display ${display}`;
+  if (appearance.theme) await admin.getByRole("combobox", { name: `Theme of ${which}`, exact: true }).selectOption(appearance.theme);
+  if (appearance.effects) await admin.getByRole("combobox", { name: `Effects of ${which}`, exact: true }).selectOption(appearance.effects);
+  await admin.getByRole("button", { name: `Save appearance of ${which}`, exact: true }).click();
+  // The page it was saved from may show the status message of an earlier save, so the message is waited for by what it says.
+  const chosen = Object.entries(appearance).map(([part, value]) => `${value} ${part}`).join(", ");
+  await admin.getByRole("status").filter({ hasText: new RegExp(`Appearance of ${which} saved:.*${chosen}`) }).waitFor();
+}
+
 // A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in
-// browsers set up with `preferences`.
+// browsers set up with `preferences`. A wall display is drawn in its appearance, light unless the administrator
+// chooses dark, whatever its browser prefers: in browsers that prefer dark, its appearance is set to dark, so that its
+// pages are drawn in the theme the browsers ask for.
 export async function pairedEditingWall(t: TestContext, preferences: BrowserPreferences = {}) {
   const household = await unclaimedHousehold(t, preferences);
   const { admin, wall, origin, setupCode } = household;
   await claimAndPairWall(admin, wall, origin, setupCode);
   await allowWallEditing(admin);
+  if (preferences.colorScheme === "dark") await setWallAppearance(admin, 1, { theme: "dark" });
   return household;
 }

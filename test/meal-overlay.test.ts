@@ -413,7 +413,7 @@ test("a snapshot reply for a month with the overlay shown carries the meals in i
 
 test("a database at the schema version before the meal overlay is brought forward at start with meals hidden and every saved entry kept", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-14"));
+  writeDatabase(directory, recordedDatabase("schema-version-15"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
   const send = (path: string) => app.handle(new Request(origin + path, { headers: { Cookie: recordedWall } }));
@@ -439,7 +439,7 @@ test("a database at the schema version before the meal overlay is brought forwar
 
 test("the recorded database at the schema version of the meal overlay shows its meals on the month view", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-15"));
+  writeDatabase(directory, recordedDatabase("schema-version-16"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 

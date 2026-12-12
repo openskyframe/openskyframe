@@ -8,6 +8,13 @@
  * A test refuses any of these names written anywhere else under src/.
  */
 export const wallHooks = {
+  // Every page rendered for a paired wall display, on its root element: the display's appearance, its theme ("light"
+  // or "dark") and its effects ("full" or "reduced"). The stylesheet draws the page by them; a page without them
+  // follows the browser's preferences. The wall scripts set them again from a snapshot reply, and on the disconnected
+  // calendar page from the kept snapshot.
+  appearanceTheme: "data-theme",
+  appearanceEffects: "data-effects",
+
   // Month view. The calendar element: its value is the month, and its content is the snapshot's calendar.
   pairedCalendar: "data-paired-calendar",
   // On the calendar element: the server's clock when the page was rendered.
@@ -35,7 +42,8 @@ export const wallHooks = {
   reviewedEvent: "data-reviewed-event",
   // The status line, holding a `span` for its message.
   mutationStatus: "data-mutation-status",
-  // The link inside the status line that is offered when the event no longer exists.
+  // The link inside the status line that is offered when what the form is about no longer exists: back to the
+  // calendar from an event's form, and back to Lists from a list's page.
   returnToCalendar: "data-return-to-calendar",
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
@@ -43,15 +51,20 @@ export const wallHooks = {
   // The forms with a draft about something else the server stores: the lists forms (create a list, add an item,
   // rename a list and edit an item) and a meal slot's form. The form: its value is what its messages call what it
   // changes ("List", "Item", "Meal slot"). They share the status line, the error line and the panel of what is
-  // reviewed with the calendar's forms.
+  // reviewed with the calendar's forms. With storedContent, the shared hooks of a form about anything the server
+  // stores other than the calendar, which the forms of chores are meant to use too.
   storedForm: "data-stored-form",
   // On the form of the index or of a list's page: the revision of what the page shows, as the lists reply gives it.
   listsRevision: "data-lists-revision",
   // An element that shows a list, or the lists, beside a form's draft: replaced by "Unavailable while disconnected"
-  // while the server is lost, and asked for afresh when it answers again.
+  // while the server is lost, and asked for afresh when it answers again. Shared, as storedForm is: meals and chores
+  // are meant to mark what their pages show beside a draft with it too.
   storedContent: "data-stored-content",
   // The meal plan's week: its value is the revision of the week the page shows, as the meal plan reply gives it.
   mealPlanRevision: "data-meal-plan-revision",
+  // The form of a confirmation about a shared list, which holds no draft: the one that removes the checked items and
+  // the one that deletes the list. Such a page leaves for the disconnected calendar page when the server is lost.
+  listsConfirmation: "data-lists-confirmation",
 
   // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
   // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
@@ -62,6 +75,9 @@ export const wallHooks = {
   // On a widget whose type keeps its content in the disconnected calendar snapshot (kept-regions.ts). Any other widget
   // is kept as its title and "Unavailable while disconnected".
   widgetKept: "data-widget-kept",
+  // On a widget whose type keeps no content: its value is the type's title, which is all the disconnected calendar
+  // shows of its title, since the title on the page may name what it shows, such as a shared list's name.
+  widgetTitle: "data-widget-title",
   widgetUnits: "data-widget-units",
   widgetState: "data-widget-state",
   // The clock widget: its value is the household timezone it shows. Inside it, the time, empty and hidden until the

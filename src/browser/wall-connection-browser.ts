@@ -1,6 +1,7 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
+import { isAppearance } from "./appearance.ts";
 import { wallSnapshotWorkerPath, weekParameter } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks } from "./wall-markup.ts";
@@ -22,6 +23,7 @@ export type PageElement = {
   attributes: Iterable<{ name: string; value: string }>;
   childNodes: Iterable<unknown>;
   hasAttribute(name: string): boolean;
+  getAttribute(name: string): string | null;
   append(...nodes: unknown[]): void;
   before(...nodes: unknown[]): void;
   after(...nodes: unknown[]): void;
@@ -50,6 +52,7 @@ type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean }
 /** The parts of a browser window the adapters use. A page passes its own global object. */
 export type BrowserWindow = {
   document: {
+    documentElement: Pick<PageElement, "dataset" | "setAttribute" | "removeAttribute">;
     querySelector(selector: string): PageElement | null;
     querySelectorAll(selector: string): Iterable<PageElement>;
     createElement(tag: string): PageElement;
@@ -195,16 +198,19 @@ function eventFormView(browser: BrowserWindow, form: FormElement): FormView {
 
 /**
  * A form with a draft about something else the server stores: the form of the lists index, which creates a list, and
- * of a list's page, which adds an item, each of which carries the revision of what its page shows; the forms that
- * rename a list and edit an item; and a meal slot's form, which stays on a lost connection only with a draft open.
+ * of a list's page, which adds an item, each of which carries the revision of what its page shows; and the forms that
+ * rename a list and edit an item and a meal slot's form, which stay on a lost connection only with a draft open.
  */
 function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
   const pageRevision = form.dataset[hookDataKey(wallHooks.listsRevision)];
   return formView(browser, form, "Saving", {
     about: "stored",
     name: form.dataset[hookDataKey(wallHooks.storedForm)] ?? "",
-    ...(pageRevision === undefined ? {} : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
-    ...(form.elements[mealFormFields.entry] === undefined ? {} : { staysOnlyWithDraft: true }),
+    // The index and a list's page carry the revision of what the page shows; the rename and item forms, which are
+    // rendered holding what they change, and a meal slot's form stay on a lost connection only with a draft open.
+    ...(pageRevision === undefined
+      ? { staysOnlyWithDraft: true }
+      : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
   });
 }
 
@@ -267,18 +273,25 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     // The one field, by its name: the form's other fields, a password among them, are not looked at.
     revision: () => form.elements[wallFormFields.revision]?.value,
     read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),
-    putCurrentEvent({ html, revision }) {
+    putCurrent({ html, revision }) {
       const revisionField = form.elements[wallFormFields.revision];
       if (reviewedEvent) reviewedEvent.innerHTML = html;
       panelHolds = html !== "";
       if (revisionField) revisionField.value = revision;
     },
-    // The fields the household types into on a lists form, a list's name and an item's text, and a meal slot's entry,
-    // which is a draft once it differs from the entry the form was rendered with.
+    // The fields the household types into on a lists form, a list's name and an item's text, and a meal slot's entry.
+    // A meal slot's entry is a draft once it differs from the entry the form was rendered with. On the rename and item
+    // forms, which are rendered holding the list's name or the item's text, a field is a draft once it differs from
+    // what the form was rendered with.
     hasDraft() {
       const entry = form.elements[mealFormFields.entry];
       if (entry) return entry.value.trim() !== (entry.defaultValue ?? "").trim();
-      return [listFormFields.name, listFormFields.text].some((name) => (form.elements[name]?.value ?? "").trim() !== "");
+      const staysOnlyWithDraft = subject.about === "stored" && subject.staysOnlyWithDraft === true;
+      return [listFormFields.name, listFormFields.text].some((name) => {
+        const field = form.elements[name];
+        if (field === undefined) return false;
+        return staysOnlyWithDraft ? field.value.trim() !== (field.defaultValue ?? "").trim() : field.value.trim() !== "";
+      });
     },
     putPage({ title, parts }) {
       // Each part of the page is put by its name; one the server no longer renders is left empty.
@@ -418,6 +431,8 @@ function browserPage(browser: BrowserWindow): WallPage {
   const eventDetails = find(wallHooks.eventDetails);
   const layoutEditor = find(wallHooks.wallLayoutEditor);
   const mealPlan = find(wallHooks.mealPlanRevision);
+  // The confirmations about a shared list, which hold no draft.
+  const listsConfirmation = find(wallHooks.listsConfirmation);
   let view: WallView | undefined;
   if (calendar) view = monthView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
@@ -427,15 +442,31 @@ function browserPage(browser: BrowserWindow): WallPage {
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
   else if (mealPlan) view = mealPlanView(browser, mealPlan);
+  else if (listsConfirmation) view = { kind: "lists confirmation" };
   // The month view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor and the meal plan are served shown: each is hidden only as it leaves.
+  // The layout editor, the meal plan and the confirmations about a shared list are served shown: each is hidden only
+  // as it leaves.
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
-    ?? mealPlan?.closest("main");
+    ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main");
   const formPage = form?.closest("main");
   return {
     view,
+    appearance() {
+      const { dataset } = browser.document.documentElement;
+      const stated = {
+        theme: dataset[hookDataKey(wallHooks.appearanceTheme)], effects: dataset[hookDataKey(wallHooks.appearanceEffects)],
+      };
+      return isAppearance(stated) ? stated : undefined;
+    },
+    applyAppearance(appearance) {
+      const root = browser.document.documentElement;
+      for (const [hook, value] of [[wallHooks.appearanceTheme, appearance?.theme], [wallHooks.appearanceEffects, appearance?.effects]] as const) {
+        if (value === undefined) root.removeAttribute(hook);
+        else root.setAttribute(hook, value);
+      }
+    },
     reveal() {
       if (form) {
         form.hidden = false;

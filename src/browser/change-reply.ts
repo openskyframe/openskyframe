@@ -10,7 +10,8 @@
  * `stale`: the event, or the series the occurrence belongs to, is at another revision. `message` is what the
  * stale page says, `currentEventHtml` the content of that page's current-event panel, and `revision` the revision
  * the form must carry next.
- * `missing`: there is no such event or occurrence.
+ * `missing`: there is no such event or occurrence, list or item. `message`, when present, says what is no longer
+ * available where the form alone cannot tell: an item form whose list was deleted says the list is.
  * `not-permitted`: the calendar is read-only, event details are restricted, or the wall display is not paired.
  * `paused`: the household is being updated, and changes are paused. `message` says so; the draft is kept to be
  * saved again shortly.
@@ -20,7 +21,7 @@ export type ChangeReply =
   | { outcome: "applied"; location: string }
   | { outcome: "invalid"; message: string }
   | { outcome: "stale"; message: string; currentEventHtml: string; revision: string }
-  | { outcome: "missing" }
+  | { outcome: "missing"; message?: string }
   | { outcome: "not-permitted" }
   | { outcome: "paused"; message: string };
 
@@ -30,17 +31,18 @@ export type ChangeOutcome = ChangeReply["outcome"];
 export const changeReplyStatus = { applied: 200, invalid: 400, stale: 409, missing: 404, "not-permitted": 403, paused: 503 } as const;
 
 /**
- * The keys each outcome carries beside `outcome`, every one of them a string. They are checked against the type:
- * a key that one names and the other does not fails to compile.
+ * The keys each outcome carries beside `outcome`, every one of them a string: `true` for a key it always carries,
+ * `"optional"` for one it may leave out. They are checked against the type: a key that one names and the other does
+ * not fails to compile.
  */
 const changeReplyKeys = {
   applied: { location: true },
   invalid: { message: true },
   stale: { message: true, currentEventHtml: true, revision: true },
-  missing: {},
+  missing: { message: "optional" },
   "not-permitted": {},
   paused: { message: true },
-} satisfies { [Outcome in ChangeOutcome]: Record<Exclude<keyof Extract<ChangeReply, { outcome: Outcome }>, "outcome">, true> };
+} satisfies { [Outcome in ChangeOutcome]: Record<Exclude<keyof Extract<ChangeReply, { outcome: Outcome }>, "outcome">, true | "optional"> };
 
 /** Reads the body of a reply to a change. Undefined when it is not the declared shape. */
 export function readChangeReply(body: string): ChangeReply | undefined {
@@ -54,5 +56,7 @@ export function readChangeReply(body: string): ChangeReply | undefined {
   const read = reply as Record<string, unknown>;
   const outcome = read.outcome;
   if (typeof outcome !== "string" || !Object.hasOwn(changeReplyKeys, outcome)) return undefined;
-  return Object.keys(changeReplyKeys[outcome as ChangeOutcome]).every((key) => typeof read[key] === "string") ? reply as ChangeReply : undefined;
+  const keys: Record<string, true | "optional"> = changeReplyKeys[outcome as ChangeOutcome];
+  return Object.entries(keys).every(([key, carried]) => typeof read[key] === "string" || (carried === "optional" && read[key] === undefined))
+    ? reply as ChangeReply : undefined;
 }

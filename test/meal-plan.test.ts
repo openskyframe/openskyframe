@@ -415,7 +415,7 @@ test("after the household timezone is changed, each entry is on the date it was 
 
 test("a database at the schema version before the meal plan is brought forward at start and then shows an empty week", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-13"));
+  writeDatabase(directory, recordedDatabase("schema-version-14"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -429,7 +429,7 @@ test("a database at the schema version before the meal plan is brought forward a
 
 test("the recorded database at the schema version of the meal plan serves its entries on their dates, with a cleared slot empty", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-14"));
+  writeDatabase(directory, recordedDatabase("schema-version-15"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 

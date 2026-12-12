@@ -207,6 +207,7 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
         return undefined;
       }
       if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
+      if (snapshot.appearance) page.applyAppearance(snapshot.appearance);
       const lists = await askListsReply(isCurrent);
       if (lists === "not shown" || !isCurrent()) return undefined;
       const plan = await askMealPlanReply(isCurrent);

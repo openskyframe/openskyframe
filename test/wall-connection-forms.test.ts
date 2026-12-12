@@ -970,7 +970,7 @@ test("at the moment each change reply is applied the form shows what its outcome
   stale.change.reply(409, changeReply({ outcome: "stale", message, currentEventHtml: "<h2>Current event</h2><p><strong>Dentist at 4 pm</strong></p>", revision: "revision-2" }));
   await settled();
   // The panel and the revision are in the form before it is told to show the panel.
-  assert.deepEqual(told(stale.moments).slice(3), ["put current event", "show form"]);
+  assert.deepEqual(told(stale.moments).slice(3), ["put current", "show form"]);
   assert.deepEqual(stale.form.shown, { ...savingAllowed, error: message });
   assert.equal(stale.form.shown.showsCurrentEvent, true);
   assert.equal(stale.form.shown.showsDraft, true);
@@ -1035,7 +1035,7 @@ test("pressing \"Review current event\" on an edit form makes exactly one reques
   await settled();
 
   // The panel and the revision are in the form before it is told to show the panel.
-  assert.deepEqual(told(sinceThePress()), ["put current event", "show form"]);
+  assert.deepEqual(told(sinceThePress()), ["put current", "show form"]);
   const applied = sinceThePress()[1];
   assert.equal(applied.requests, 3);
   assert.deepEqual(network.requests.map((request) => request.method), ["GET", "GET", "GET"]);

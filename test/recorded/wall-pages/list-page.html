@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light" data-effects="full">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -58,7 +58,9 @@
       </div>
       <h2>Add an item</h2>
       <p class="error" role="alert" id="page-error" data-mutation-error hidden></p>
-      <p data-mutation-status role="status" hidden><span></span></p>
+      <p data-mutation-status role="status" hidden><span></span>
+        <a href="/wall/lists" data-return-to-calendar hidden>Return to Lists</a>
+      </p>
       <form method="post" action="/wall/lists/items" id="add-item" data-stored-form="Item" data-lists-revision="random">
         <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
         <input type="hidden" name="requestId" value="random">
@@ -69,11 +71,11 @@
       <section data-stored-content="checked">
       <h2>Checked items</h2>
       <ol class="list-items checked-items">
-        <li><span class="item-text"><s>Eggs &amp; &quot;free range&quot;</s></span><a href="/wall/lists/items/edit?list=6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d&amp;item=5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f" aria-label="Edit Eggs &amp; &quot;free range&quot;">Edit</a><form method="post" action="/wall/lists/items/remove">
+        <li><span class="item-text"><s>Eggs &amp; &quot;free range&quot;</s></span><a href="/wall/lists/items/edit?list=6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d&amp;item=5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f" aria-label="Edit Eggs &amp; &quot;free range&quot;, checked">Edit</a><form method="post" action="/wall/lists/items/remove">
           <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
           <input type="hidden" name="item" value="5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f">
           <input type="hidden" name="revision" value="random">
-          <button type="submit" aria-label="Remove Eggs &amp; &quot;free range&quot;">Remove</button>
+          <button type="submit" aria-label="Remove Eggs &amp; &quot;free range&quot;, checked">Remove</button>
         </form><form method="post" action="/wall/lists/items/uncheck">
           <input type="hidden" name="list" value="6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d">
           <input type="hidden" name="item" value="5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f">

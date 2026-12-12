@@ -140,7 +140,7 @@ export async function servedFrom(app: Application) {
   };
   return {
     signIn: signIn.status,
-    wallDisplays: Array.from(administration.matchAll(/<li>Wall display (\d+)/g), ([, id]) => Number(id)),
+    wallDisplays: Array.from(administration.matchAll(/<span class="display-name">Wall display (\d+)</g), ([, id]) => Number(id)),
     may: await month("2027-05"),
     june: await month("2027-06"),
     dentist: await about(`/wall/events/view?event=${dentist}&month=2027-06`),

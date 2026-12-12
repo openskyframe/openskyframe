@@ -14,6 +14,12 @@ export type ListsReply = { revision: string; content?: ListsContent };
 
 export type ListsContent = { title: string; parts: Record<string, string> };
 
+/**
+ * What a form about a list says once the list is gone: a list's page that finds it gone, and the rename and item
+ * forms, whose change reply says so when they were sent about a list that was deleted.
+ */
+export const listNoLongerAvailable = "List no longer available.";
+
 function isRecordOfStrings(value: unknown): value is Record<string, string> {
   return typeof value === "object" && value !== null && Object.values(value).every((part) => typeof part === "string");
 }

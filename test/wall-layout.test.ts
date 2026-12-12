@@ -223,7 +223,7 @@ test("a destination registered as turned off is absent from the navigation bar, 
 
 test("a database at the schema version before the layout is brought forward at start and shows the navigation bar at the bottom", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-8"));
+  writeDatabase(directory, recordedDatabase("schema-version-9"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -314,7 +314,7 @@ test("the calendar page with its regions has no style attribute and no style blo
 
 test("a household database from before the regions is brought forward at start, keeps its navigation bar at the top and shows the default right region", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-9"));
+  writeDatabase(directory, recordedDatabase("schema-version-10"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -722,7 +722,7 @@ test("calendar-only mode survives closing and reopening the household's data", a
 
 test("a household database from before calendar-only mode is brought forward at start with it off and its arrangement unchanged", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-10"));
+  writeDatabase(directory, recordedDatabase("schema-version-11"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -749,7 +749,7 @@ test("a household database from before calendar-only mode is brought forward at 
 
 test("a household database at the schema version of calendar-only mode shows the calendar without regions when it was stored on", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-11"));
+  writeDatabase(directory, recordedDatabase("schema-version-12"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 

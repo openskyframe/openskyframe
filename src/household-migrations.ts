@@ -295,7 +295,19 @@ function integrationSecrets(database: DatabaseSync) {
 }
 
 /**
- * Schema version 9: the household's layout of the wall display, one record beside the household record. So far it
+ * Schema version 9: each wall display's appearance, beside its pairing: its theme, light or dark, and its effects, full
+ * or reduced. A wall display has the light theme and full effects until the administrator changes them, the ones
+ * already paired when this arrives among them, and its appearance goes with its row when its pairing is revoked.
+ */
+function wallDisplayAppearance(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE wall_display ADD COLUMN theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark'));
+    ALTER TABLE wall_display ADD COLUMN effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced'));
+  `);
+}
+
+/**
+ * Schema version 10: the household's layout of the wall display, one record beside the household record. So far it
  * holds the navigation bar's position, and the revision every stored change of the layout draws anew. A household
  * from before has none stored, and is shown the default layout.
  */
@@ -310,7 +322,7 @@ function wallLayout(database: DatabaseSync) {
 }
 
 /**
- * Schema version 10: the regions of the household's layout. A region record for each of the four regions, on or off
+ * Schema version 11: the regions of the household's layout. A region record for each of the four regions, on or off
  * with its size, and the widget placements of each region in order, each with its type, its size and its type's
  * options. A household with no region records is shown the default regions, which is how a household from before is
  * shown them, with its navigation bar where it was.
@@ -334,7 +346,7 @@ function wallLayoutRegions(database: DatabaseSync) {
 }
 
 /**
- * Schema version 11: calendar-only mode, held on the layout's record. A household from before has it off, and keeps
+ * Schema version 12: calendar-only mode, held on the layout's record. A household from before has it off, and keeps
  * its arrangement as it was.
  */
 function wallLayoutCalendarOnly(database: DatabaseSync) {
@@ -342,7 +354,7 @@ function wallLayoutCalendarOnly(database: DatabaseSync) {
 }
 
 /**
- * Schema version 12: the wall PIN, one record beside the household record, held as a slow hash with its salt, as the
+ * Schema version 13: the wall PIN, one record beside the household record, held as a slow hash with its salt, as the
  * administrator password is. A household from before has none, so the layout cannot be changed at a wall display
  * until the administrator sets one.
  */
@@ -357,7 +369,7 @@ function wallPin(database: DatabaseSync) {
 }
 
 /**
- * Schema version 13: the household's shared lists. Each list holds the identity it was created with, its name and the
+ * Schema version 14: the household's shared lists. Each list holds the identity it was created with, its name and the
  * one revision that every change to it or to any of its items replaces. Each item belongs to one list, which takes
  * its items with it when it is deleted, and holds its identity, its text, its place in the list's manual order and,
  * when it is checked, the time it was checked. A household from before has no lists.
@@ -381,7 +393,7 @@ function sharedLists(database: DatabaseSync) {
 }
 
 /**
- * Schema version 14: the household's meal plan. One record for each meal slot that has ever been saved, by its
+ * Schema version 15: the household's meal plan. One record for each meal slot that has ever been saved, by its
  * calendar date and its slot name, holding its meal entry, or nothing once the slot was cleared, and the revision
  * that every stored change to it replaces. A slot without a record is empty at the initial revision, which is how a
  * household from before is shown every slot.
@@ -399,7 +411,7 @@ function mealPlan(database: DatabaseSync) {
 }
 
 /**
- * Schema version 15: the meal overlay, one record beside the household record that says whether the calendar shows
+ * Schema version 16: the meal overlay, one record beside the household record that says whether the calendar shows
  * meal entries on their dates. A household from before has none, which is the overlay hidden, and keeps every meal
  * entry it holds.
  */
@@ -426,13 +438,14 @@ export const householdMigrations: readonly Migration[] = [
   { number: 6, name: "restored household", change: restoredHousehold },
   { number: 7, name: "household profiles", change: householdProfiles },
   { number: 8, name: "integration secrets", change: integrationSecrets },
-  { number: 9, name: "wall layout", change: wallLayout },
-  { number: 10, name: "wall layout regions", change: wallLayoutRegions },
-  { number: 11, name: "calendar-only mode", change: wallLayoutCalendarOnly },
-  { number: 12, name: "wall PIN", change: wallPin },
-  { number: 13, name: "shared lists", change: sharedLists },
-  { number: 14, name: "meal plan", change: mealPlan },
-  { number: 15, name: "meal overlay", change: mealOverlay },
+  { number: 9, name: "wall display appearance", change: wallDisplayAppearance },
+  { number: 10, name: "wall layout", change: wallLayout },
+  { number: 11, name: "wall layout regions", change: wallLayoutRegions },
+  { number: 12, name: "calendar-only mode", change: wallLayoutCalendarOnly },
+  { number: 13, name: "wall PIN", change: wallPin },
+  { number: 14, name: "shared lists", change: sharedLists },
+  { number: 15, name: "meal plan", change: mealPlan },
+  { number: 16, name: "meal overlay", change: mealOverlay },
 ];
 
 /**
