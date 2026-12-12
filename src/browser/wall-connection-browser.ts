@@ -163,6 +163,9 @@ function keptRegions(browser: BrowserWindow) {
 function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarView {
   const withoutLinks = calendar.cloneNode(true);
   unwrapLinks(withoutLinks);
+  // The sizes the page's script sets through the CSSOM (ADR-0020) are this page's measurements: the snapshot keeps the
+  // markup as the server wrote it, without a style attribute, and is measured again where it is drawn.
+  for (const sized of withoutLinks.querySelectorAll("[style]")) sized.removeAttribute("style");
   return {
     kind: "calendar",
     shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
