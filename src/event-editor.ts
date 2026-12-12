@@ -116,7 +116,7 @@ interface FormRefusal {
  * What a form that names a profile the household does not have is told. The form that a wall display's script sends
  * stays on the page with the removed profile's tick on it, so the message says which profiles there are.
  */
-function removedProfile(profiles: readonly HouseholdProfile[]): FormRefusal {
+export function removedProfileRefusal(profiles: readonly HouseholdProfile[]): FormRefusal {
   const now = profiles.length ? `The profiles are now: ${profiles.map(({ name }) => name).join(", ")}.` : "It has no profiles now.";
   return {
     error: `A profile ticked on this form was removed from the household, so nothing was saved. ${now} Check who the event is for, and save again.`,
@@ -139,7 +139,7 @@ export function validateEvent(
   // the draft: the form shown with a refusal has no box for a profile that was removed, so a tick it lost would
   // otherwise go unsaid.
   const profiles = profilesNamed(householdProfiles, fields.profiles).map(({ id }) => id);
-  if (fields.profiles.some((id) => !profiles.includes(id))) return removedProfile(householdProfiles);
+  if (fields.profiles.some((id) => !profiles.includes(id))) return removedProfileRefusal(householdProfiles);
   if (!title || title.length > titleLimit || notes.length > notesLimit || location.length > locationLimit) {
     return { error: "Enter a title and keep the event details within the field limits." };
   }

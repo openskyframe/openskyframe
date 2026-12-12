@@ -9,8 +9,13 @@ export const newEvent = "/wall/events/new?month=2027-06";
 export const unknownProfile = "00000000-0000-4000-8000-000000000000";
 
 /** The series fixture's household with profiles added in administration, in the order given. */
-export async function householdWith(t: TestContext, ...names: string[]) {
-  const home = await seriesHousehold(t);
+export function householdWith(t: TestContext, ...names: string[]) {
+  return householdOpenedWith(t, {}, ...names);
+}
+
+/** The same household, its application opened with the options given. */
+export async function householdOpenedWith(t: TestContext, options: Parameters<typeof seriesHousehold>[1], ...names: string[]) {
+  const home = await seriesHousehold(t, options);
   for (const [index, name] of names.entries()) {
     assert.equal((await home.post("/admin/profiles", { name, colour: ["teal", "rose", "moss"][index % 3] }, home.admin)).status, 303, name);
   }

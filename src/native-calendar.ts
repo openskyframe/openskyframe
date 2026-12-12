@@ -276,6 +276,15 @@ export function prepareNativeCalendar(database: DatabaseSync) {
   const clearProfiles = database.prepare("DELETE FROM native_calendar_event_profiles WHERE event_id = ?");
   const assignProfile = database.prepare("INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES (?, ?)");
 
+  // How much a profile is assigned to, each read by the index on its assignments' profile.
+  const assignedEvents = database.prepare(`
+    SELECT COUNT(*) FILTER (WHERE event.recurrence_frequency IS NULL) AS events,
+      COUNT(*) FILTER (WHERE event.recurrence_frequency IS NOT NULL) AS series
+    FROM native_calendar_event_profiles AS assigned JOIN native_calendar_events AS event ON event.id = assigned.event_id
+    WHERE assigned.profile_id = ?
+  `);
+  const assignedOccurrences = database.prepare("SELECT COUNT(*) AS occurrences FROM native_calendar_exception_profiles WHERE profile_id = ?");
+
   /** Who an event is for, as part of the event: nothing when it is for no profile. */
   function eventProfiles(id: string): EventProfiles {
     const profiles = readProfiles.all(id).map(({ profile_id: profile }) => String(profile));
@@ -321,6 +330,12 @@ export function prepareNativeCalendar(database: DatabaseSync) {
 
   return {
     settings,
+    /** How many single events, series and changed occurrences a profile is assigned to. */
+    profileAssignments(profile: string) {
+      const { events, series } = assignedEvents.get(profile) ?? {};
+      const { occurrences } = assignedOccurrences.get(profile) ?? {};
+      return { events: Number(events ?? 0), series: Number(series ?? 0), occurrences: Number(occurrences ?? 0) };
+    },
     wallCanEdit,
     findEvent(id: string): SavedNativeEvent | undefined {
       const row = readEvent.get(id);

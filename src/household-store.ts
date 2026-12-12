@@ -8,7 +8,7 @@ import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.
 import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
 import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
-import { householdProfileTables, prepareHouseholdProfiles } from "./household-profiles.ts";
+import { householdProfileTables, prepareHouseholdProfiles, type ProfileDeletionCheck } from "./household-profiles.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
 import { prepareProfileFilters, profileFilterTables, type ProfileFilterChange } from "./profile-filter.ts";
 import type { Period } from "./event-timing.ts";
@@ -84,8 +84,10 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
  */
 export function openHouseholdStore(
   directory: string,
-  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now }: {
+  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now, profileDeletionChecks = [] }: {
     migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
+    /** The checks asked before a household profile is deleted, each of which may refuse with a reason. */
+    profileDeletionChecks?: readonly ProfileDeletionCheck[];
     /** The clock that pairing codes expire by and a restore's settings are recorded as put back at. */
     now?: () => number;
   } = {},
@@ -129,7 +131,7 @@ export function openHouseholdStore(
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
-    const profiles = prepareHouseholdProfiles(database);
+    const profiles = prepareHouseholdProfiles(database, profileDeletionChecks);
     const profileFilters = prepareProfileFilters(database);
     restored.putSettingsBack(credentials, now());
 
@@ -165,14 +167,18 @@ export function openHouseholdStore(
       return displays.paired(display) ? readEventForPairedDisplay(id, occurrenceDate) : { status: "unpaired" } as const;
     }
 
-    function changeWallEvent(display: string, id: string, applyChange: () => boolean) {
-      // Pairing, permissions and the revision check stay in the same transaction as the change.
+    function changeWallEvent(display: string, id: string, applyChange: () => boolean, assigns: readonly string[] = []) {
+      // Pairing, permissions, the revision check and the profiles the change assigns stay in the same transaction as
+      // the change.
       return transaction("IMMEDIATE", () => {
         const access = readWallEvent(display, id);
         if (access.status === "unpaired" || access.status === "restricted" || !access.canEdit) {
           return { status: "denied" } as const;
         }
         if (access.status === "missing") return access;
+        if (!assigns.every((profile) => access.profiles.some((stored) => stored.id === profile))) {
+          return { status: "removed profile", profiles: access.profiles } as const;
+        }
         return applyChange() ? { status: "applied" } as const : { status: "stale", event: access.event } as const;
       });
     }
@@ -268,10 +274,22 @@ export function openHouseholdStore(
       /**
        * Stores a series edit of an event that is at the revision given, and removes the recurrence exceptions on
        * the dates the edit left unmatched. The caller found them at that revision, and a series has one revision
-       * for itself and every occurrence, so they are still what the edit leaves unmatched when the revision is.
+       * for itself and every occurrence, so they are still what the edit leaves unmatched when the revision is. The
+       * caller found the profiles the edit assigns too, but waited for the administrator password since, so they
+       * are looked for again here: a profile deleted meanwhile is answered with the profiles there are now.
        */
       editWallSeries(display: string, event: NativeEvent, revision: string, unmatchedDates: readonly string[]) {
-        return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates));
+        return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates), event.profiles);
+      },
+      /**
+       * A profile as its deletion confirmation shows it: how many single events, series and changed occurrences it
+       * is assigned to, and the reasons the checks give for not deleting it now. Nothing when it is not there.
+       */
+      readProfileDeletion(id: string) {
+        return transaction("DEFERRED", () => {
+          const profile = profiles.find(id);
+          return profile && { profile, assigned: nativeCalendar.profileAssignments(id), refusals: profiles.deletionRefusals(profile) };
+        });
       },
       /**
        * The schema version, read from the database file now and given only when the database passes its quick
