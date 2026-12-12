@@ -264,19 +264,7 @@ function restoredHousehold(database: DatabaseSync) {
 }
 
 /**
- * Schema version 7: each wall display's appearance, beside its pairing: its theme, light or dark, and its effects, full
- * or reduced. A wall display has the light theme and full effects until the administrator changes them, the ones
- * already paired when this arrives among them, and its appearance goes with its row when its pairing is revoked.
- */
-function wallDisplayAppearance(database: DatabaseSync) {
-  database.exec(`
-    ALTER TABLE wall_display ADD COLUMN theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark'));
-    ALTER TABLE wall_display ADD COLUMN effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced'));
-  `);
-}
-
-/**
- * Schema version 8: household profiles. Each holds the identity the server drew for it, its name, the key of its
+ * Schema version 7: household profiles. Each holds the identity the server drew for it, its name, the key of its
  * colour in the palette and its position in the household's order, which no two share. A household from before has
  * none. The palette keys are stable wire names, written here as they are stored.
  */
@@ -292,7 +280,7 @@ function householdProfiles(database: DatabaseSync) {
 }
 
 /**
- * Schema version 9: the integration secret store. Each secret is kept under its name, encrypted, in the column that
+ * Schema version 8: the integration secret store. Each secret is kept under its name, encrypted, in the column that
  * says what it is: a live credential or a setting to keep, never both. The key it is encrypted under is not here.
  */
 function integrationSecrets(database: DatabaseSync) {
@@ -303,6 +291,18 @@ function integrationSecrets(database: DatabaseSync) {
       setting_to_keep TEXT,
       CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
     ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 9: each wall display's appearance, beside its pairing: its theme, light or dark, and its effects, full
+ * or reduced. A wall display has the light theme and full effects until the administrator changes them, the ones
+ * already paired when this arrives among them, and its appearance goes with its row when its pairing is revoked.
+ */
+function wallDisplayAppearance(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE wall_display ADD COLUMN theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark'));
+    ALTER TABLE wall_display ADD COLUMN effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced'));
   `);
 }
 
@@ -380,9 +380,9 @@ export const householdMigrations: readonly Migration[] = [
   { number: 4, name: "recovery key checks", change: recoveryKeyChecks },
   { number: 5, name: "backup destination confirmations", change: backupDestinationConfirmations },
   { number: 6, name: "restored household", change: restoredHousehold },
-  { number: 7, name: "wall display appearance", change: wallDisplayAppearance },
-  { number: 8, name: "household profiles", change: householdProfiles },
-  { number: 9, name: "integration secrets", change: integrationSecrets },
+  { number: 7, name: "household profiles", change: householdProfiles },
+  { number: 8, name: "integration secrets", change: integrationSecrets },
+  { number: 9, name: "wall display appearance", change: wallDisplayAppearance },
   { number: 10, name: "wall layout", change: wallLayout },
   { number: 11, name: "wall layout regions", change: wallLayoutRegions },
   { number: 12, name: "calendar-only mode", change: wallLayoutCalendarOnly },

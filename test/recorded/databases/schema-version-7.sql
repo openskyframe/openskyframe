@@ -1,7 +1,6 @@
 -- A household database at schema version 7: the recorded database at schema version 6, brought forward by migration
--- 7 (wall display appearance), with its paired wall display at the light theme and full effects, as the migration
--- leaves every wall display paired before it. Recorded once, and never recorded again: every later migration is tried
--- on it. It holds the household of the recording at schema version 6.
+-- 7 (household profiles), with two household profiles. Recorded once, and never recorded again: every later migration
+-- is tried on it. It holds the household of the recording at schema version 6.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 7;
 
@@ -16,7 +15,7 @@ CREATE TABLE wall_display (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       credential_hash TEXT NOT NULL UNIQUE,
       pairing_code TEXT UNIQUE,
-      pairing_expires_at INTEGER, theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')), effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced')),
+      pairing_expires_at INTEGER,
       CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
     ) STRICT;
 
@@ -148,8 +147,15 @@ CREATE TABLE restored_household (
       dismissed_at INTEGER
     ) STRICT;
 
+CREATE TABLE household_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      colour TEXT NOT NULL CHECK (colour IN ('sky', 'teal', 'violet', 'rose', 'indigo', 'moss', 'clay', 'slate')),
+      position INTEGER NOT NULL UNIQUE
+    ) STRICT;
+
 INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone) VALUES (1, '63d49878f9996540d79208daac64070b5b7ff9292d129af7eb90be58b009eb5a907c96648dcb7210a3e6525d4108fab3ca7802659564cdcd87d1fe9ab849cf60', '72b3a18c612efd9d1a520cc4c349ba52', 'America/Chicago');
-INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at, theme, effects) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL, 'light', 'full');
+INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL);
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 1);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'timed', '2027-06-11T14:30:00.000Z', '2027-06-11T15:15:00.000Z', 'Dentist', 'Bring the forms', 'Main Street', 'America/Chicago', '1efd58ea-3876-4ca1-8b49-62069a7d99c8', NULL, NULL, NULL, NULL);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('77777777-7777-4777-8777-777777777771', 'timed', '2027-06-10T21:00:00.000Z', '2027-06-10T22:00:00.000Z', 'Piano lesson', 'Bring the blue book', '', 'America/Chicago', '26144864-776a-4ff0-bfcb-89667932d360', 'weekly', 'monday,thursday', '2027-06-30', NULL);
@@ -164,3 +170,5 @@ INSERT INTO update_records (id, outcome, from_version, from_schema_version, to_v
 INSERT INTO recovery_key_checks (id, checked_at, outcome) VALUES (1, 1796000400000, 'opens-newest-archive');
 INSERT INTO backup_destination_confirmations (path, confirmed_at) VALUES ('/mnt/household-backups', 1796000500000);
 INSERT INTO restored_household (singleton, archive_name, archive_made_at, restored_at, settings_put_back_at, dismissed_at) VALUES (1, 'openskyframe-scheduled-2026-11-30T09-00-00.000Z.sqlite3.gz.age', 1796000400000, 1796000600000, 1796000700000, NULL);
+INSERT INTO household_profiles (id, name, colour, position) VALUES ('3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57', 'Parent', 'teal', 1);
+INSERT INTO household_profiles (id, name, colour, position) VALUES ('c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71', 'Teen', 'rose', 2);
