@@ -138,10 +138,12 @@ export const recital = { title: "Recital", startsAt: "2027-06-18T18:30", endsAt:
  * lesson, a series on Mondays and Thursdays from 4:00 PM to 5:00 PM in America/Chicago, from Thursday June 10
  * until June 30, 2027. A test of how a password check waits its turn brings the timer that runs the wait limit.
  */
-export async function seriesHousehold(t: TestContext, { passwordWaitTimer }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer"> = {}) {
+export async function seriesHousehold(
+  t: TestContext, { passwordWaitTimer, log }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer" | "log"> = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
   let time = Date.UTC(2027, 0, 4, 12);
-  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer });
+  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer, log });
   let app = open();
   t.after(() => {
     app.close();

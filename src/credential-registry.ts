@@ -10,7 +10,10 @@ import type { DatabaseSync } from "node:sqlite";
 
 export type ColumnClassification =
   /**
-   * A credential that grants access now, such as a wall display's credential or an integration's token. It is
+   * A credential that grants access now, such as a wall display's credential or an integration's token, or one that
+   * grants no access but must never leave the installation that issued it, such as the hash of a recognized
+   * browser's token: an archive holds no recognized browser, so after a restore every browser signs in from the
+   * shared count of wrong passwords until it is recognized again. It is
    * removed from the copy: with its row when the row means nothing without it, or as a value set to null.
    */
   | { kind: "live-credential"; removal: "row" | "value" }
