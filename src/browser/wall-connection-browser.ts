@@ -43,7 +43,7 @@ export type PageElement = {
 
 type FormElement = PageElement & {
   action: string;
-  elements: Record<string, { value: string } | undefined>;
+  elements: Record<string, { value: string; defaultValue?: string } | undefined>;
   requestSubmit(submitter: unknown): void;
 };
 type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
@@ -196,14 +196,19 @@ function eventFormView(browser: BrowserWindow, form: FormElement): FormView {
 
 /**
  * A lists form with a draft: the form of the index, which creates a list, and of a list's page, which adds an item,
- * each of which carries the revision of what its page shows, and the forms that rename a list and edit an item.
+ * each of which carries the revision of what its page shows, and the forms that rename a list and edit an item, which
+ * stay on a lost connection only with a draft open.
  */
 function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
   const pageRevision = form.dataset[hookDataKey(wallHooks.listsRevision)];
   return formView(browser, form, "Saving", {
     about: "stored",
     name: form.dataset[hookDataKey(wallHooks.storedForm)] ?? "",
-    ...(pageRevision === undefined ? {} : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
+    // The index and a list's page carry the revision of what the page shows; the rename and item forms, which are
+    // rendered holding what they change, stay on a lost connection only with a draft open.
+    ...(pageRevision === undefined
+      ? { staysOnlyWithDraft: true }
+      : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
   });
 }
 
@@ -263,8 +268,17 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
       panelHolds = html !== "";
       if (revisionField) revisionField.value = revision;
     },
-    // The fields the household types into on a lists form: a list's name and an item's text.
-    hasDraft: () => [listFormFields.name, listFormFields.text].some((name) => (form.elements[name]?.value ?? "").trim() !== ""),
+    // The fields the household types into on a lists form: a list's name and an item's text. On the rename and item
+    // forms, which are rendered holding the list's name or the item's text, a field is a draft once it differs from
+    // what the form was rendered with.
+    hasDraft() {
+      const staysOnlyWithDraft = subject.about === "stored" && subject.staysOnlyWithDraft === true;
+      return [listFormFields.name, listFormFields.text].some((name) => {
+        const field = form.elements[name];
+        if (field === undefined) return false;
+        return staysOnlyWithDraft ? field.value.trim() !== (field.defaultValue ?? "").trim() : field.value.trim() !== "";
+      });
+    },
     putPage({ title, parts }) {
       // Each part of the page is put by its name; one the server no longer renders is left empty.
       for (const part of browser.document.querySelectorAll(storedContent)) {

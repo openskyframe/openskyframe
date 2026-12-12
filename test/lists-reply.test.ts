@@ -154,6 +154,27 @@ test("the rename and item forms sent asking for JSON are answered with change re
   assert.deepEqual([goneItem.status, await goneItem.json()], [404, { outcome: "missing" }]);
 });
 
+test("an item form or a rename form sent asking for JSON about a list that was deleted is answered missing with the words that the list is no longer available, and one about a removed item of a list still there without them", async (t) => {
+  const { wall, send, post, page, list, listId, milk } = await householdWithGroceries(t);
+  const json = { Accept: "application/json" };
+  const revision = listsRevisionOf(await page(list)) ?? "";
+  const itemAddress = `/wall/lists/items/edit?list=${listId}&item=${milk}`;
+  const itemGone = `/wall/lists/items/edit?list=${listId}&item=${listId}`;
+  const removedItem = await post(itemGone, { list: listId, item: listId, revision, text: "Tea" }, wall, json);
+  assert.deepEqual([removedItem.status, await removedItem.json()], [404, { outcome: "missing" }]);
+
+  const deletion = postedBy(await page(`/wall/lists/delete?list=${listId}`));
+  assert.equal((await post(deletion.path, withFields(deletion.fields, { password }), wall)).status, 303);
+
+  const listGone = { outcome: "missing", message: "List no longer available." };
+  const item = await post(itemAddress, { list: listId, item: milk, revision, text: "Oat milk" }, wall, json);
+  assert.deepEqual([item.status, await item.json()], [404, listGone]);
+  const itemAsked = await send(itemAddress, wall, json);
+  assert.deepEqual([itemAsked.status, await itemAsked.json()], [404, listGone]);
+  const rename = await post("/wall/lists/rename?list=" + listId, { list: listId, revision, name: "Weekly groceries" }, wall, json);
+  assert.deepEqual([rename.status, await rename.json()], [404, listGone]);
+});
+
 test("a rename or item form sent asking for JSON by a display that is not paired is answered as not permitted", async (t) => {
   const { admin, wall, send, post, listId, milk } = await householdWithGroceries(t);
   const management = await (await send("/admin", admin)).text();
