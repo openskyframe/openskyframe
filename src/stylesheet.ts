@@ -348,7 +348,7 @@ ${timedRegionPlaces}
   height: var(--week-date-heading); min-width: 0; padding: 0 var(--space-8); overflow: hidden; background: var(--color-surface-calendar);
   font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
 .week h2:has(time[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
-/* A date's short heading wraps, its weekday above its day, where its column is narrower than it at a large text size. */
+/* A date's heading, its weekday and date, wraps onto a second line where its column is narrower than it. */
 .week h2 time { padding: var(--space-4) 0; }
 /* Today's date in the agenda, the day view and the week view: filled, in heavier type, narrower in a week's column. */
 .agenda h2 time[aria-current], .day-view h2 time[aria-current], .week h2 time[aria-current] { padding: var(--space-4) var(--space-16);

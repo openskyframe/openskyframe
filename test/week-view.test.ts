@@ -50,7 +50,7 @@ test("a week view with a Wednesday date holds the seven dates from the Sunday be
     ["2027-06-16", "Wednesday, June 16"], ["2027-06-17", "Thursday, June 17"], ["2027-06-18", "Friday, June 18"],
     ["2027-06-19", "Saturday, June 19"],
   ]);
-  assert.deepEqual(shownDatesOf(page), ["Sun 13", "Mon 14", "Tue 15", "Wed 16", "Thu 17", "Fri 18", "Sat 19"]);
+  assert.deepEqual(shownDatesOf(page), ["Sunday, June 13", "Monday, June 14", "Tuesday, June 15", "Wednesday, June 16", "Thursday, June 17", "Friday, June 18", "Saturday, June 19"]);
 
   const newYear = await weekPage(household, "2027-12-29");
   assert.match(newYear, /<h1>December 26, 2027 – January 1, 2028<\/h1>/);
@@ -205,7 +205,7 @@ test("the markup reads in order: for each date its heading, its all-day entries,
   const order = Array.from(calendarOf(page).matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})"[^>]*>|<span class="event-title">([^<]+)/g),
     ([, date, title]) => date ?? title);
   assert.deepEqual(order, ["2027-01-03", "2027-01-04", "Club", "2027-01-05", "Bin day", "Morning swim", "Afternoon walk", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]);
-  assert.match(calendarOf(page), /<h2 aria-label="Monday, January 4"><a href="\/wall\/calendar\?view=day&amp;date=2027-01-04" aria-label="Monday, January 4, 2027"><time datetime="2027-01-04" aria-current="date">Mon 4<\/time><\/a><\/h2>/);
+  assert.match(calendarOf(page), /<h2 aria-label="Monday, January 4"><a href="\/wall\/calendar\?view=day&amp;date=2027-01-04" aria-label="Monday, January 4, 2027"><time datetime="2027-01-04" aria-current="date">Monday, January 4<\/time><\/a><\/h2>/);
   assert.equal(calendarOf(page).match(/aria-current/g)?.length, 1);
   assert.equal(await weekPage(household, "2027-01-06"), page.replace("/wall/calendar?view=week&amp;date=2027-01-04", "/wall/calendar?view=week&amp;date=2027-01-06")
     .replaceAll("view=week&amp;date=2027-01-04", "view=week&amp;date=2027-01-06").replace('data-paired-calendar="week:2027-01-04"', 'data-paired-calendar="week:2027-01-06"'));

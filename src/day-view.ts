@@ -17,7 +17,8 @@ const stepsInAnHour = 60 / timedRegion.stepMinutes;
 /**
  * A link to the day view of a date around what shows the date in another view, named by the date in full with its
  * year, as the day view is headed: "Tuesday, June 8, 2027". The year keeps the name apart from the clock widget's,
- * which shows today's date without it and leads elsewhere.
+ * which shows today's date without it and leads elsewhere. What it shows is the day of the month, or the date with its
+ * weekday, so that the name holds the words shown (WCAG 2.5.3).
  */
 export function dayViewLink(date: string, shown: string) {
   return `<a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${dateWithWeekdayAndYear(date)}">${shown}</a>`;

@@ -48,12 +48,12 @@ test("every day heading of the week view links to the day view of that date, nam
 
   const week = calendarOf(await pageOf(household, "view=week&date=2027-06-16"));
   assert.deepEqual(dayLinksOf(week), linksTo(datesFrom("2027-06-13", 7)));
-  assert.match(week, /<h2 aria-label="Wednesday, June 16"><a href="\/wall\/calendar\?view=day&amp;date=2027-06-16" aria-label="Wednesday, June 16, 2027"><time datetime="2027-06-16">Wed 16<\/time><\/a><\/h2>/);
+  assert.match(week, /<h2 aria-label="Wednesday, June 16"><a href="\/wall\/calendar\?view=day&amp;date=2027-06-16" aria-label="Wednesday, June 16, 2027"><time datetime="2027-06-16">Wednesday, June 16<\/time><\/a><\/h2>/);
 
   // A week across New Year, with today in it, names each date in full and keeps today's mark.
   const newYear = calendarOf(await pageOf(household, "view=week&date=2027-01-04"));
   assert.deepEqual(dayLinksOf(newYear), linksTo(datesFrom("2027-01-03", 7)));
-  assert.match(newYear, /aria-label="Monday, January 4, 2027"><time datetime="2027-01-04" aria-current="date">Mon 4<\/time><\/a><\/h2>/);
+  assert.match(newYear, /aria-label="Monday, January 4, 2027"><time datetime="2027-01-04" aria-current="date">Monday, January 4<\/time><\/a><\/h2>/);
 });
 
 test("every date heading of the agenda view links to the day view of that date, named by its full date", async (t) => {
