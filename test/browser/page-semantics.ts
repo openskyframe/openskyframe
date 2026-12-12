@@ -242,8 +242,8 @@ export async function assertControlsAreNamed(page: Page, screen: string) {
   const named = await Promise.all(targets.map(async ({ index, target, summary }) => {
     if (summary || controls[index].control.startsWith("summary")) return { index, target, role: "disclosure", name: summary };
     const snapshot = await page.locator(`[${attribute}="${index}"]`).ariaSnapshot();
-    // A line whose name holds ": " is written as a YAML string in single quotes, with each quote in it doubled.
-    const first = snapshot.split("\n")[0].replace(/^- '((?:[^']|'')*)'/, (_quoted, inner: string) => `- ${inner.replaceAll("''", "'")}`);
+    // A role and name holding ": " are written as one YAML single-quoted key, its own quotes doubled.
+    const first = snapshot.split("\n")[0].replace(/^- '((?:[^']|'')*)'/, (_, quoted: string) => `- ${quoted.replaceAll("''", "'")}`);
     const line = first.match(/^- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?/);
     return { index, target, role: line?.[1] ?? "none", name: line?.[2] ? JSON.parse(`"${line[2]}"`) as string : "" };
   }));

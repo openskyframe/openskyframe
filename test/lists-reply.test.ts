@@ -200,5 +200,5 @@ test("neither the snapshot reply nor the disconnected calendar page the service 
     for (const word of ["Groceries", "Milk", "Bread"]) assert.ok(!text.includes(word), `${word} in the ${name}`);
   }
   assert.deepEqual(Object.keys(JSON.parse(snapshot)).sort(),
-    ["calendarHtml", "canEdit", "expiresAt", "month", "perimeterHtml", "refreshedAt", "revision", "title", "version"]);
+    ["appearance", "calendarHtml", "canEdit", "expiresAt", "month", "perimeterHtml", "refreshedAt", "revision", "title", "version"]);
 });

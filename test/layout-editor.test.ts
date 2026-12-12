@@ -328,12 +328,12 @@ test("every control of the editor has an accessible name that tells it apart fro
   assert.ok(buttons.includes("Remove Clock from the right region"));
   assert.ok(buttons.includes("Remove Up next from the right region"));
   for (const control of [
-    "Move Clock later in the right region", "Move Up next earlier in the right region", "Move Up next later in the right region",
-    "Move Today earlier in the right region", "Move Clock from the right region to the top region", "Move Today from the right region to the left region",
+    "Move later: Clock in the right region", "Move earlier: Up next in the right region", "Move later: Up next in the right region",
+    "Move earlier: Today in the right region", "Move to top: Clock from the right region", "Move to left: Today from the right region",
     "Set size and options of Clock in the right region", "Set size and options of Up next in the right region", "Set size of Today in the right region",
     "Size of Clock in the right region", "Tap returns to today for Clock in the right region", "Size of Up next in the right region",
     "Look ahead for Up next in the right region", "Size of Today in the right region",
-    "Apply the Right rail preset", "Apply the Top strip preset", "Apply the Left agenda preset", "Restore the default layout",
+    "Apply the Right rail preset", "Apply the Top strip preset", "Apply the Left agenda preset", "Restore default layout",
   ]) assert.ok(names.includes(control), `Expected a control named “${control}”`);
   assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
 });
@@ -347,19 +347,19 @@ test("the household administration page leads to the layout editor", async (t) =
 test("“Move later” and “Move earlier” change the order in the draft, the first widget has no “Move earlier” and the last no “Move later”, and after Save the calendar page shows the widgets in the saved order", async (t) => {
   const home = await household(t);
   let page = await home.open();
-  const ordering = (shown: string) => editorButtons(shown).map(({ name }) => name).filter((name) => /^Move .* (earlier|later) in the right region$/.test(name));
+  const ordering = (shown: string) => editorButtons(shown).map(({ name }) => name).filter((name) => /^Move (earlier|later): .* in the right region$/.test(name));
   assert.deepEqual(ordering(page), [
-    "Move Clock later in the right region", "Move Up next earlier in the right region", "Move Up next later in the right region",
-    "Move Today earlier in the right region",
+    "Move later: Clock in the right region", "Move earlier: Up next in the right region", "Move later: Up next in the right region",
+    "Move earlier: Today in the right region",
   ]);
 
-  page = await home.step(page, "Move Clock later in the right region");
+  page = await home.step(page, "Move later: Clock in the right region");
   assert.deepEqual(regionsShown(page).right.widgets, ["Up next", "Clock", "Today"]);
-  page = await home.step(page, "Move Today earlier in the right region");
+  page = await home.step(page, "Move earlier: Today in the right region");
   assert.deepEqual(regionsShown(page).right.widgets, ["Up next", "Today", "Clock"]);
   assert.deepEqual(ordering(page), [
-    "Move Up next later in the right region", "Move Today earlier in the right region", "Move Today later in the right region",
-    "Move Clock earlier in the right region",
+    "Move later: Up next in the right region", "Move earlier: Today in the right region", "Move later: Today in the right region",
+    "Move earlier: Clock in the right region",
   ]);
   // A post asking to move the first widget earlier, or the last later, is no action the editor has.
   for (const action of ["move-earlier:right:1", "move-later:right:3"]) {
@@ -376,17 +376,17 @@ test("“Move later” and “Move earlier” change the order in the draft, the
 test("moving a widget to another region keeps its options, gives it a size its type supports there when its present size is not one, and is not offered for a region whose orientation its type does not declare", async (t) => {
   const home = await household(t);
   let page = await home.open();
-  const moves = (shown: string, widget: string) => editorButtons(shown).map(({ name }) => name).filter((name) => name.startsWith(`Move ${widget} from `));
-  assert.deepEqual(moves(page, "Today"), ["Move Today from the right region to the left region"]);
+  const moves = (shown: string, widget: string) => editorButtons(shown).map(({ name }) => name).filter((name) => /^Move to \w+: /.test(name) && name.includes(`: ${widget} from `));
+  assert.deepEqual(moves(page, "Today"), ["Move to left: Today from the right region"]);
   assert.deepEqual(moves(page, "Clock"), [
-    "Move Clock from the right region to the top region", "Move Clock from the right region to the bottom region",
-    "Move Clock from the right region to the left region",
+    "Move to top: Clock from the right region", "Move to bottom: Clock from the right region",
+    "Move to left: Clock from the right region",
   ]);
 
   page = await home.step(page, "Set size and options of Clock in the right region", { "right.1.size": "medium", "right.1.option.tapReturnsToToday": "off" });
   page = await home.step(page, "Set size and options of Up next in the right region", { "right.2.size": "large", "right.2.option.lookAhead": "30-days" });
-  page = await home.step(page, "Move Clock from the right region to the top region");
-  page = await home.step(page, "Move Up next from the right region to the left region");
+  page = await home.step(page, "Move to top: Clock from the right region");
+  page = await home.step(page, "Move to left: Up next from the right region");
 
   const fields = Object.fromEntries(editorFields(page));
   // The clock is small in a row, the one size it has there; Up next keeps large in the other column.
@@ -394,10 +394,10 @@ test("moving a widget to another region keeps its options, gives it a size its t
   assert.deepEqual([fields["left.1.type"], fields["left.1.size"], fields["left.1.option.lookAhead"]], ["upcoming", "large", "30-days"]);
   assert.deepEqual(regionsShown(page).right.widgets, ["Today"]);
   assert.deepEqual(moves(page, "Clock"), [
-    "Move Clock from the top region to the right region", "Move Clock from the top region to the bottom region",
-    "Move Clock from the top region to the left region",
+    "Move to right: Clock from the top region", "Move to bottom: Clock from the top region",
+    "Move to left: Clock from the top region",
   ]);
-  page = await home.step(page, "Move Up next from the left region to the bottom region");
+  page = await home.step(page, "Move to bottom: Up next from the left region");
   assert.deepEqual([Object.fromEntries(editorFields(page))["bottom.1.size"], Object.fromEntries(editorFields(page))["bottom.1.option.lookAhead"]], ["medium", "30-days"]);
 
   // A post moving the agenda to a region of a row, which its type does not declare, moves nothing.
@@ -433,18 +433,18 @@ test("a widget dragged to a place in a region gives the same draft as the move b
   assert.deepEqual(editorWidgets(opened).map(({ region, name, movesTo }) => [region, name, movesTo]), [
     ["right", "Clock", ["top", "bottom", "left"]], ["right", "Up next", ["top", "bottom", "left"]], ["right", "Today", ["left"]],
   ]);
-  const twoRegions = await home.step(opened, "Move Clock from the right region to the left region");
+  const twoRegions = await home.step(opened, "Move to left: Clock from the right region");
   const drops: { from: string; drop: [string, string, number]; buttons: string[]; shows: Partial<Record<RegionName, string[]>> }[] = [
-    { from: opened, drop: ["Today", "right", 0], buttons: ["Move Today earlier in the right region", "Move Today earlier in the right region"],
+    { from: opened, drop: ["Today", "right", 0], buttons: ["Move earlier: Today in the right region", "Move earlier: Today in the right region"],
       shows: { right: ["Today", "Clock", "Up next"] } },
-    { from: opened, drop: ["Clock", "right", 3], buttons: ["Move Clock later in the right region", "Move Clock later in the right region"],
+    { from: opened, drop: ["Clock", "right", 3], buttons: ["Move later: Clock in the right region", "Move later: Clock in the right region"],
       shows: { right: ["Up next", "Today", "Clock"] } },
-    { from: opened, drop: ["Clock", "right", 2], buttons: ["Move Clock later in the right region"], shows: { right: ["Up next", "Clock", "Today"] } },
-    { from: opened, drop: ["Up next", "left", 0], buttons: ["Move Up next from the right region to the left region"],
+    { from: opened, drop: ["Clock", "right", 2], buttons: ["Move later: Clock in the right region"], shows: { right: ["Up next", "Clock", "Today"] } },
+    { from: opened, drop: ["Up next", "left", 0], buttons: ["Move to left: Up next from the right region"],
       shows: { right: ["Clock", "Today"], left: ["Up next"] } },
-    { from: twoRegions, drop: ["Today", "left", 0], buttons: ["Move Today from the right region to the left region", "Move Today earlier in the left region"],
+    { from: twoRegions, drop: ["Today", "left", 0], buttons: ["Move to left: Today from the right region", "Move earlier: Today in the left region"],
       shows: { right: ["Up next"], left: ["Today", "Clock"] } },
-    { from: twoRegions, drop: ["Up next", "left", 1], buttons: ["Move Up next from the right region to the left region"],
+    { from: twoRegions, drop: ["Up next", "left", 1], buttons: ["Move to left: Up next from the right region"],
       shows: { right: ["Today"], left: ["Clock", "Up next"] } },
   ];
   for (const { from, drop, buttons, shows } of drops) {
@@ -499,9 +499,9 @@ test("the size choice for a widget lists only the sizes its type declares for it
   assert.deepEqual(sizesOffered(page, "right.1.size"), ["small", "medium"]);
   assert.deepEqual(sizesOffered(page, "right.2.size"), ["small", "medium", "large"]);
   assert.deepEqual(sizesOffered(page, "right.3.size"), ["medium", "large"]);
-  page = await home.step(page, "Move Up next from the right region to the top region");
+  page = await home.step(page, "Move to top: Up next from the right region");
   assert.deepEqual(sizesOffered(page, "top.1.size"), ["small", "medium"]);
-  page = await home.step(page, "Move Clock from the right region to the bottom region");
+  page = await home.step(page, "Move to bottom: Clock from the right region");
   assert.deepEqual(sizesOffered(page, "bottom.1.size"), ["small"]);
   assert.deepEqual(upNextShown(await home.calendar()), ["Event0", "Event1", "Event2", "Event3"]);
 
@@ -584,7 +584,7 @@ test("applying a layout preset with the navigation bar at the top and calendar-o
 test("“Restore default” then Save leaves calendar-only mode as it is", async (t) => {
   const home = await household(t);
   assert.equal((await home.post("/wall/calendar-only", { calendarOnly: "on", returnTo: "/wall/calendar" }, home.wall)).status, 303);
-  const page = await home.step(await home.step(await home.open(), "Apply the Top strip preset"), "Restore the default layout");
+  const page = await home.step(await home.step(await home.open(), "Apply the Top strip preset"), "Restore default layout");
 
   assert.equal((await home.press(page, "Save wall layout")).status, 303);
 
@@ -610,7 +610,7 @@ test("“Restore default” then Save gives a calendar page equal to that of a h
   assert.equal((await home.press(stripped, "Save wall layout")).status, 303);
   assert.notDeepEqual(calendarRegions(await home.calendar()), calendarRegions(await never.calendar()));
 
-  const restored = await home.step(await home.open(), "Restore the default layout");
+  const restored = await home.step(await home.open(), "Restore default layout");
   assert.equal(schematicOf(restored).bar, "bottom");
   assert.equal((await home.press(restored, "Save wall layout")).status, 303);
 
