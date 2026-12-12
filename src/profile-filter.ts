@@ -5,8 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { wallRootPath } from "./browser/wall-addresses.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import type { Occurrence } from "./event-timing.ts";
-import type { HouseholdProfile } from "./household-profiles.ts";
-import type { WallCalendarEvent } from "./native-calendar.ts";
+import { shownVersion, type WallCalendarEvent } from "./native-calendar.ts";
 
 /**
  * What one wall display hides: the identities of the profiles whose events it hides, and whether it hides events with
@@ -40,13 +39,7 @@ export function shownUnderFilter(
   { event, replacement }: Pick<Occurrence<WallCalendarEvent>, "event" | "replacement">, filter: ProfileFilter,
 ) {
   if (event.visibility === "busy-only") return true;
-  const shown = replacement && "title" in replacement ? replacement : event;
-  return profilesShown(shown.profiles, filter);
-}
-
-/** The hidden profiles as they are listed: in the household's order, with a profile the household no longer has left out. */
-export function hiddenProfilesOf(profiles: readonly HouseholdProfile[], { hiddenProfiles }: ProfileFilter) {
-  return profiles.filter(({ id }) => hiddenProfiles.includes(id));
+  return profilesShown(shownVersion(event, replacement).profiles, filter);
 }
 
 /**
@@ -69,15 +62,21 @@ export function readProfileFilterChange(form: URLSearchParams): ProfileFilterCha
   if (hides.length + shows.length !== 1) return undefined;
   const [value] = [...hides, ...shows];
   if (!value) return undefined;
-  const named = value === profileFilterValues.noProfile ? "no profile" as const : { profile: value };
+  const named = value === profileFilterValues.noProfile ? "noProfile" as const : { profile: value };
   if (hides.length) return value === profileFilterValues.everyone ? undefined : { hide: named };
   return { show: value === profileFilterValues.everyone ? "everyone" : named };
 }
 
+/** The profile a change names, or nothing when it is about events with no profile or about everyone. */
+export function profileNamedBy(change: ProfileFilterChange) {
+  const whom = "hide" in change ? change.hide : change.show;
+  return typeof whom === "object" ? whom.profile : undefined;
+}
+
 /** A change to one wall display's filter, as one button of the filter bar posts it. */
 export type ProfileFilterChange =
-  | { hide: { profile: string } | "no profile" }
-  | { show: { profile: string } | "no profile" | "everyone" };
+  | { hide: { profile: string } | "noProfile" }
+  | { show: { profile: string } | "noProfile" | "everyone" };
 
 /**
  * A wall display's filter holds no secret. It belongs to the display's pairing, which a restore does not bring back,
@@ -113,14 +112,15 @@ export function prepareProfileFilters(database: DatabaseSync) {
      * named in the household, in the same transaction.
      */
     change(display: number, change: ProfileFilterChange) {
+      const profile = profileNamedBy(change);
       if ("hide" in change) {
-        hide.run(display, change.hide === "no profile" ? null : change.hide.profile);
+        hide.run(display, profile ?? null);
       } else if (change.show === "everyone") {
         showEveryone.run(display);
-      } else if (change.show === "no profile") {
+      } else if (profile === undefined) {
         showNoProfile.run(display);
       } else {
-        showProfile.run(display, change.show.profile);
+        showProfile.run(display, profile);
       }
     },
   };

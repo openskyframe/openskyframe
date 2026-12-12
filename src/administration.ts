@@ -1280,7 +1280,7 @@ export function openAdministration({
       if (matches) eventReceipts.delete(token);
       const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? {
         kind: receipt.kind,
-        hiddenByFilter: receipt.profiles !== undefined && !profilesShown(receipt.profiles, calendar.filter ?? showsEveryone),
+        savedIsHidden: receipt.profiles !== undefined && !profilesShown(receipt.profiles, calendar.filter ?? showsEveryone),
       } : undefined;
       return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
     }
@@ -1325,9 +1325,14 @@ export function openAdministration({
     return redirect("/admin");
   }
 
-  function showProfiles(options: { draft?: ProfileDraft; error?: string } = {}, status = 200) {
+  /** The profiles page with the household's profiles as they are now, read once. */
+  function profilesPageNow(options: { draft?: ProfileDraft; error?: string } = {}) {
     const profiles = store.profiles.list();
-    return html(profilesPage(profiles, { offered: firstUnusedPaletteKey(profiles), ...options }), status);
+    return profilesPage(profiles, { offered: firstUnusedPaletteKey(profiles), ...options });
+  }
+
+  function showProfiles(options: { draft?: ProfileDraft; error?: string } = {}, status = 200) {
+    return html(profilesPageNow(options), status);
   }
 
   /**
@@ -1355,7 +1360,7 @@ export function openAdministration({
     const form = new URLSearchParams(await request.text());
     const draft = { name: form.get("name") ?? "", colour: form.get("colour") ?? "" };
     if (url.pathname === profilesPaths.page) {
-      const paused = refusedWhilePaused({ page: (error) => profilesPage(store.profiles.list(), { offered: firstUnusedPaletteKey(store.profiles.list()), draft, error }) });
+      const paused = refusedWhilePaused({ page: (error) => profilesPageNow({ draft, error }) });
       if (paused) return paused;
       const added = store.profiles.add(draft.name, draft.colour);
       if (added.status === "refused") return showProfiles({ draft, error: profileRefusalMessage(added.refusal) }, 400);
@@ -1366,7 +1371,7 @@ export function openAdministration({
       const direction = form.get("direction");
       if (!isProfileMove(direction)) return html(adminPage("Invalid move", "<p>Move a profile earlier or later.</p>"), 400);
       if (!store.profiles.find(id)) return missing();
-      const paused = refusedWhilePaused({ page: (error) => profilesPage(store.profiles.list(), { offered: firstUnusedPaletteKey(store.profiles.list()), error }) });
+      const paused = refusedWhilePaused({ page: (error) => profilesPageNow({ error }) });
       if (paused) return paused;
       return store.profiles.move(id, direction).status === "missing" ? missing() : redirect(profilesPaths.page);
     }

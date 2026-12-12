@@ -7,10 +7,10 @@ import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
-import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
+import { shownVersion, type WallCalendar, type WallCalendarEvent } from "./native-calendar.ts";
 import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
 import {
-  hiddenProfilesOf, hidesAnything, profileFilterFields, profileFilterValues, shownUnderFilter, showsEveryone, wallProfileFilterPath,
+  hidesAnything, profileFilterFields, profileFilterValues, shownUnderFilter, showsEveryone, wallProfileFilterPath,
   type ProfileFilter,
 } from "./profile-filter.ts";
 import { profileLabel, profileLabels } from "./profiles-view.ts";
@@ -28,12 +28,12 @@ const receipts = {
 export type EventReceiptKind = keyof typeof receipts;
 
 /** What the receipt of a save adds when the wall display's profile filter hides what was saved. */
-const hiddenByFilter = "It is hidden by this wall display&#39;s profile filter.";
+const hiddenByFilterNote = "It is hidden by this wall display&#39;s profile filter.";
 
 /** A receipt shown on the month view: what was done, and whether the display's filter hides what was saved. */
 export interface ShownReceipt {
   kind: EventReceiptKind;
-  hiddenByFilter: boolean;
+  savedIsHidden: boolean;
 }
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -62,7 +62,7 @@ function eventCard(
   // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
   const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
   // A changed occurrence is a complete replacement: the card shows its own title, location and notes, not its series'.
-  const shown = replacement && "title" in replacement ? replacement : event;
+  const shown = shownVersion(event, replacement);
   const title = escapeHtml(shown.title);
   const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
   // Who it is for, after its timing: a changed occurrence is for its own profiles, not its series'.
@@ -153,7 +153,8 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
  */
 function hiddenWords(profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
   const hidden = [
-    ...hiddenProfilesOf(profiles, filter).map(({ name }) => `events for ${escapeHtml(name)}`),
+    // In the household's order, with a profile the household no longer has left out.
+    ...profilesNamed(profiles, filter.hiddenProfiles).map(({ name }) => `events for ${escapeHtml(name)}`),
     ...(filter.hidesNoProfile ? ["events with no profile"] : []),
   ];
   return hidden.length ? `Hidden: ${hidden.join("; ")}.` : "";
@@ -210,7 +211,7 @@ export function monthPage(
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
-        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}${receipt.hiddenByFilter ? ` ${hiddenByFilter}` : ""}</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}${receipt.savedIsHidden ? ` ${hiddenByFilterNote}` : ""}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         <span class="month-steps">
