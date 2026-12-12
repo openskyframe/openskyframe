@@ -97,6 +97,8 @@ Values below are starting points for the prototype, not finalized branding. Use 
 | color.warning | #815400 | #F4CB78 |
 | color.error | #AA303A | #FFAAA9 |
 
+Every colour is one of these roles or made from them, with one deliberate exception: a shadow in the dark theme is black at low opacities, since a shadow is darkness, not a colour role, and the primary text colour that shades the light theme is the lightest colour of the dark one.
+
 | Token group | Initial values |
 | --- | --- |
 | Spacing | 4, 8, 12, 16, 24, 32 px |

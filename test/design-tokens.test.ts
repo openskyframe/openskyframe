@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  colour, composite, contrast, luminance, materialBackdrops, materialExtremes, materials, mixes, outlines, pairingContrast, pairings,
+  colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings,
   shadowColour, sizes, themes, tokenDeclarations, type Theme,
 } from "../src/design-tokens.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
@@ -87,7 +87,7 @@ test("the state colours are computed again from the dark roles: a hovered or pre
 
 test("in the dark theme no shadow is lighter than the surface it falls on, and the edge of a glass surface stands out from the page at least as much as in the light theme", () => {
   for (const theme of everyTheme) {
-    const { low, raised } = outlines[theme];
+    const { low, raised } = depth[theme];
     for (const surface of ["color.background", "color.surface.calendar"] as const) {
       for (const opacity of [...low, ...raised]) {
         const shaded = composite(shadowColour(theme), opacity, themes[theme][surface]);
@@ -96,11 +96,14 @@ test("in the dark theme no shadow is lighter than the surface it falls on, and t
     }
   }
   assert.equal(shadowColour("dark"), "#000000");
-  const edgeAgainstPage = (theme: Theme) => contrast(themes[theme][outlines[theme].glassEdge], themes[theme]["color.background"]);
-  const edgeAgainstGlass = (theme: Theme) => contrast(themes[theme][outlines[theme].glassEdge], composite(themes[theme]["color.surface.calendar"], materials.glass.opacity, themes[theme]["color.background"]));
+  const edgeAgainstPage = (theme: Theme) => contrast(themes[theme][depth[theme].glassEdge], themes[theme]["color.background"]);
   assert.ok(edgeAgainstPage("dark") >= 2, `the dark glass edge is ${edgeAgainstPage("dark").toFixed(2)}:1 against the page`);
   assert.ok(edgeAgainstPage("dark") >= edgeAgainstPage("light"));
-  assert.ok(edgeAgainstGlass("dark") >= edgeAgainstGlass("light"));
+  // The frosted surface is edged by the same token (test/stylesheet.test.ts), so its edge must stand out from it too.
+  for (const material of ["glass", "frosted"] as const) {
+    const edgeAgainstMaterial = (theme: Theme) => contrast(themes[theme][depth[theme].glassEdge], composite(themes[theme][materials[material].surface], materials[material].opacity, themes[theme]["color.background"]));
+    assert.ok(edgeAgainstMaterial("dark") >= edgeAgainstMaterial("light"), `the dark edge of ${material} stands out less than the light one`);
+  }
 });
 
 test("in each theme, every pairing drawn on a translucent material reaches its contrast on the material's opaque fallback, which reduced effects draw it as", () => {
