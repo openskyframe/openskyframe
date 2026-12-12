@@ -141,3 +141,12 @@ For the native calendar checkpoint sign-off, use a separate wall device on the p
 ## License
 
 OpenSkyframe is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+
+The server runs on Node's built-ins and installs no packages. The packages in `package.json` are development tools: they typecheck and test the code and never ship. They are recorded here for the licence audit (PRD A-02); the application tests fail when this table and the installed packages disagree.
+
+| Package | Version | Licence | Used for |
+| --- | --- | --- | --- |
+| `@types/node` | 22.20.7 | MIT | Node's types for the typecheck |
+| `axe-core` | 4.14.1 | MPL-2.0 | The accessibility rule engine of the Firefox suite's audit ([record](docs/accessibility/wcag-2.2-record.md)) |
+| `playwright-core` | 1.62.1 | Apache-2.0 | Driving Firefox in the browser tests |
+| `typescript` | 5.9.3 | Apache-2.0 | The typecheck |
