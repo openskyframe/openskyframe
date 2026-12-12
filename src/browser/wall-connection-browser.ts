@@ -4,7 +4,8 @@ import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import { calendarViewInQuery, calendarViewMarked, calendarViewNamed, wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
-import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
+import { focusOutlineRoom, hookDataKey, hookSelector, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
+import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormView, LayoutEditorView, WallClock, WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
@@ -309,6 +310,25 @@ export function resizeWatcher(browser: Pick<BrowserWindow, "ResizeObserver">) {
   };
 }
 
+type Sized = PageElement & {
+  getBoundingClientRect(): { height: number };
+  style: { setProperty(name: string, value: string): void };
+};
+
+/**
+ * Keeps the week view's row of date headings as tall as its tallest heading needs, when what is given holds a week
+ * view: the live page, or the disconnected page's kept snapshot each time it is drawn.
+ */
+export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
+  const week = within.querySelector(".week-view") as Sized | null;
+  if (!week) return;
+  // A heading's content: its link on a live page, its date once the links are taken out of a kept snapshot.
+  const headings = Array.from(week.querySelectorAll(".week h2 > :first-child")) as Sized[];
+  keepWeekHeadingsWhole({
+    headings, week, property: weekHeadingProperty, outline: focusOutlineRoom, whenResized: resizeWatcher(browser)(headings),
+  });
+}
+
 /** Puts a screen of the disconnected calendar page into its markup. */
 function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement, screen: DisconnectedScreen) {
   const title = browser.document.querySelector("h1");
@@ -330,6 +350,7 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
     snapshotCalendar.innerHTML = screen.calendar.html;
     unwrapLinks(snapshotCalendar);
     refresh.hidden = snapshotCalendar.hidden = false;
+    fitWeekHeadings(browser, snapshotCalendar);
   } else {
     refresh.hidden = snapshotCalendar.hidden = true;
     refreshTime.removeAttribute("datetime");

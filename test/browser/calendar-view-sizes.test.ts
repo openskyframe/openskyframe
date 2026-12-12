@@ -201,3 +201,97 @@ test("a week view's date headings show their full date at 1920 by 1080 and their
     assert.deepEqual(shown.filter(({ whole }) => !whole).map(({ says }) => says), [], `${screen}: expected every date heading and its focus outline whole`);
   }
 });
+
+// The owner's decision on today's week date heading: at 1920 x 1080 with the default regions, today's date is filled
+// and in heavier type, and its side padding made a long date, such as "September 30", wrap to three lines in the
+// heading's 88 px. Today's mark is slim at its sides in the week view alone, so the full date takes two lines with the
+// usual fonts. Where it still takes three, as with wider fonts (DejaVu), the row of the week's headings grows to hold
+// them and the focus outline, and the lanes, the timed regions and the sticky band under the headings move down with it.
+// The server marks today by its own clock, so each date is marked as today here as the server marks it (`aria-current`
+// on the heading's time): the stylesheet and the page's script alone decide how the heading is drawn. 2026 is the year
+// of the widest case, as September 30 is a Wednesday, the longest weekday; an all-day event on it gives its week a lane.
+test("today's week date heading shows its full date, with its link and focus outline inside it, at 1920 by 1080 on every date of the year, and the week's grid follows the headings' height", { timeout: 180_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  withDatabase(household.dataDirectory, (database) => database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+    VALUES ('7d8e9f00-0001-4f60-8a9b-1c2d3e4f5a90', 'all-day', '2026-09-30', '2026-10-01', 'Away day', '', '', NULL)`));
+  const wall = await replaceWithNewPage(household.wall);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  // Opens the week of a date with each of its dates marked as today, and measures each heading and the grid under them.
+  const weekAsToday = async (date: string) => {
+    await wall.goto(`${household.origin}/wall/calendar?view=week&date=${date}`);
+    await wall.locator(".week h2").first().waitFor();
+    await wall.locator(".week h2 time").evaluateAll((times) => { for (const time of times) time.setAttribute("aria-current", "date"); });
+    // The page's script measures the headings again once they change size, before the next frame is drawn.
+    await wall.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return wall.locator(".week-view").evaluate((week) => {
+      const pixels = (value: string) => {
+        const probe = week.appendChild(document.createElement("div"));
+        probe.style.height = value;
+        const height = probe.getBoundingClientRect().height;
+        probe.remove();
+        return height;
+      };
+      const least = pixels("var(--week-date-heading)");
+      const lane = pixels("var(--week-lane)");
+      const lanes = Number(week.getAttribute("data-lanes"));
+      const band = parseFloat(getComputedStyle(week, "::before").height);
+      const headings = [...week.querySelectorAll<HTMLElement>(".week h2")].map((heading) => {
+        const time = heading.querySelector("time")!;
+        const full = heading.querySelector<HTMLElement>(".full-date")!;
+        const link = heading.querySelector("a")!;
+        const box = heading.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(full);
+        const text = range.getBoundingClientRect();
+        const ring = link.getBoundingClientRect();
+        // The focus outline: 3 px wide, 3 px outside the link.
+        const inside = (inner: DOMRect, grow: number) => inner.left - grow >= box.left - 0.5 && inner.right + grow <= box.right + 0.5
+          && inner.top - grow >= box.top - 0.5 && inner.bottom + grow <= box.bottom + 0.5;
+        const style = getComputedStyle(time);
+        const blocks = heading.parentElement!.querySelector(".blocks")!.getBoundingClientRect();
+        const firstLane = heading.parentElement!.querySelector(".lanes > li")?.getBoundingClientRect();
+        return {
+          date: time.dateTime, says: full.checkVisibility() ? full.textContent ?? "" : "",
+          lines: new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size,
+          height: box.height,
+          whole: inside(text, 0) && inside(ring, 6),
+          // Today is told by more than its colour: a fill and heavier type.
+          marked: style.fontWeight === "700" && style.backgroundColor !== "rgba(0, 0, 0, 0)",
+          // The timed region starts under the headings and the lanes, and the first lane's bar lies in its row under the headings.
+          aligned: Math.abs(blocks.top - (box.bottom + lanes * lane)) <= 1
+            && (!firstLane || (firstLane.top >= box.bottom - 0.5 && firstLane.bottom <= box.bottom + lane + 0.5)),
+        };
+      });
+      return { least, band, lane, lanes, headings };
+    });
+  };
+  let tallest = 0;
+  const assertWhole = (week: Awaited<ReturnType<typeof weekAsToday>>, dates: (date: string) => boolean) => {
+    const { least, band, lane, lanes, headings } = week;
+    const shown = headings.filter(({ date }) => dates(date));
+    assert.deepEqual(shown.filter(({ says, whole, marked, aligned }) => !says || !whole || !marked || !aligned), [],
+      "Expected each date marked as today in full, whole with its focus outline, filled in heavier type, with the grid aligned under it");
+    const heights = headings.map(({ height }) => height);
+    assert.ok(Math.max(...heights) - Math.min(...heights) <= 0.5, `Expected the week's headings one height, got ${heights.join(", ")}`);
+    assert.ok(Math.abs(band - (heights[0] + lanes * lane)) <= 1, `Expected the band under the headings ${heights[0]} + ${lanes} lanes tall, got ${band}`);
+    // The row is its least height while every heading holds its date in two lines, and grows only when one takes three.
+    if (headings.every(({ lines }) => lines <= 2)) assert.ok(Math.abs(heights[0] - least) <= 0.5, `Expected ${least} px, got ${heights[0]}`);
+    else assert.ok(heights[0] > least);
+    tallest = Math.max(tallest, heights[0]);
+  };
+
+  const september = await weekAsToday("2026-09-30");
+  const thirtieth = september.headings.find(({ date }) => date === "2026-09-30");
+  assert.ok(thirtieth);
+  t.diagnostic(`September 30: "${thirtieth.says}", ${thirtieth.lines} lines, heading ${thirtieth.height} px, ${september.lanes} lane`);
+  assert.equal(thirtieth.says, "Wednesday, September 30");
+  assert.equal(september.lanes, 1);
+  assertWhole(september, (date) => date === "2026-09-30");
+
+  // Every week of 2026, from the week of January 1 to the week of December 31: every date of every month as today.
+  for (let first = Date.UTC(2025, 11, 28); first <= Date.UTC(2026, 11, 27); first += 7 * 86_400_000) {
+    assertWhole(await weekAsToday(new Date(first).toISOString().slice(0, 10)), (date) => date.startsWith("2026"));
+  }
+  t.diagnostic(`The tallest row of week date headings: ${tallest} px`);
+});

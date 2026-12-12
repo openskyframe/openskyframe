@@ -152,6 +152,13 @@ export const wallHooks = {
 
 /** The custom property in which the script gives a calendar view's centre its toolbar's height, in px. */
 export const toolbarHeightProperty = "--toolbar-height";
+/**
+ * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
+ * the row of headings is the larger of this and its least height.
+ */
+export const weekHeadingProperty = "--week-date-heading-needed";
+/** The room a focus outline takes on each side of what it surrounds: 3 px wide, 3 px from it. */
+export const focusOutlineRoom = 6;
 
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
 

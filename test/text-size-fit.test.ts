@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fitClock, keepToolbarClear } from "../src/browser/text-size-fit.ts";
+import { fitClock, keepToolbarClear, keepWeekHeadingsWhole } from "../src/browser/text-size-fit.ts";
 
 // A size change the browser would report, which the test makes happen.
 function resizes() {
@@ -46,4 +46,21 @@ test("a clock shows its time and date while its widget holds both, and its time 
   sizes.height = 400;
   resize();
   assert.equal(attributes.get("data-clock-shows"), "time-and-date");
+});
+
+test("the week view is given the height its tallest date heading needs, with room for a focus outline about it, at once and again each time a heading changes size", () => {
+  const headings = [{ height: 72.8 }, { height: 105.2 }, { height: 48 }];
+  const properties = new Map<string, string>();
+  const { whenResized, resize } = resizes();
+  keepWeekHeadingsWhole({
+    headings: headings.map((heading) => ({ getBoundingClientRect: () => ({ height: heading.height }) })),
+    week: { style: { setProperty: (name, value) => { properties.set(name, value); } } },
+    property: "--week-date-heading-needed",
+    outline: 6,
+    whenResized,
+  });
+  assert.equal(properties.get("--week-date-heading-needed"), "117.2px");
+  headings[1].height = 72.8;
+  resize();
+  assert.equal(properties.get("--week-date-heading-needed"), "84.8px");
 });

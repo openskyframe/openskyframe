@@ -151,7 +151,7 @@ function openDisconnectedPage(
       textContent: "",
       innerHTML: "",
       hidden: true,
-      querySelector: (inner: string) => element(selector + " " + inner),
+      querySelector: (inner: string) => absent.some((start) => inner.startsWith(start)) ? null : element(selector + " " + inner),
       querySelectorAll: () => [],
       attributes: {},
       listeners: {},
@@ -165,7 +165,8 @@ function openDisconnectedPage(
     elements.set(selector, found);
     return found;
   };
-  const absent = ["[data-paired", "[data-event", "[data-pairing", "[data-clear", "input"];
+  // What the pages run here do not hold: the month view's snapshot holds no week view, for one.
+  const absent = ["[data-paired", "[data-event", "[data-pairing", "[data-clear", "input", ".week-view"];
   const root = { dataset: {}, ...element("html") };
   const page = createContext({
     Date: class extends Date { static now() { return clock.now; } },

@@ -2,7 +2,7 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
+import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
@@ -44,16 +44,20 @@ const timedRegionPlaces = [
 // The week view's grid: the hour axis, then a column for each date; a row for the dates' headings, one for each lane
 // its all-day region draws, then one for the dates' timed regions. The headings and the lanes stay in place while the
 // timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
+// The row of the week's date headings: its least height, or taller when a heading needs more, as the page's script
+// measures it (text-size-fit.ts), so that a date of three lines and its focus outline stay whole. One row for all seven
+// dates; the lanes, the timed regions and the band under the headings follow it.
+const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
 const weekDates = weekLimits.daysInAWeek;
 const weekPlaces = [
-  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: var(--week-date-heading) ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}auto; }
-.week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(var(--week-date-heading) + ${lanes} * var(--week-lane)); }
-.week-view${hook(wallHooks.lanes, lanes)}::before { height: calc(var(--week-date-heading) + ${lanes} * var(--week-lane)); }`),
+  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}auto; }
+.week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }
+.week-view${hook(wallHooks.lanes, lanes)}::before { height: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }`),
   ...weekViewHookValues[wallHooks.dayOfWeek].map((day) => {
     const date = hook(wallHooks.dayOfWeek, day);
     return `${date} > h2, ${date} > .blocks, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
   }),
-  ...weekViewHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(var(--week-date-heading) + ${lane} * var(--week-lane)); }`),
+  ...weekViewHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(${weekDateRow} + ${lane} * var(--week-lane)); }`),
   ...weekViewHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
 ].join("\n");
 const weekend = [0, weekDates - 1].map((day) => hook(wallHooks.dayOfWeek, day));
@@ -392,7 +396,7 @@ ${timedRegionPlaces}
   border-bottom: 2px solid var(--color-border); background: var(--color-surface-calendar); }
 .week, .week > li, .lanes { display: contents; }
 .week h2 { position: sticky; top: 0; z-index: 3; grid-row: 1 / -1; align-self: start; display: flex; align-items: center;
-  height: var(--week-date-heading); min-width: 0; padding: 0 var(--space-8); overflow: hidden; background: var(--color-surface-calendar);
+  height: ${weekDateRow}; min-width: 0; padding: 0 var(--space-8); overflow: hidden; background: var(--color-surface-calendar);
   font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
 .week h2:has(time[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
 /* A date's heading shows its weekday and date in full, on two lines, where its column has room for its longest weekday
@@ -406,10 +410,11 @@ ${timedRegionPlaces}
   .week h2 .full-date { display: none; }
   .week h2 .short-date { display: inline; }
 }
-/* Today's date in the agenda, the day view and the week view: filled, in heavier type, narrower in a week's column. */
+/* Today's date in the agenda, the day view and the week view: filled, in heavier type, and in a week's column slim at
+   its sides, so that a long date such as "September 30" keeps to the heading's two lines. */
 .agenda h2 time[aria-current], .day-view h2 time[aria-current], .week h2 time[aria-current] { padding: var(--space-4) var(--space-16);
   border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
-.week h2 time[aria-current] { padding-inline: var(--space-12); }
+.week h2 time[aria-current] { padding-inline: var(--space-4); }
 ${weekend.map((date) => `${date} > h2`).join(", ")} { background: var(--fill-weekend); color: var(--color-text-secondary); font-weight: 400; }
 ${weekend.map((date) => `${date} > .blocks`).join(", ")} { background: var(--fill-weekend); }
 .week .blocks { grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--color-border);

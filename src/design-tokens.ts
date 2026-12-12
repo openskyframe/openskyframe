@@ -4,7 +4,7 @@
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
 // a page for a paired wall display in the theme of the display's appearance.
 
-import { toolbarHeightProperty, wallHooks } from "./browser/wall-markup.ts";
+import { toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -311,8 +311,8 @@ export const sizes = {
   // The timed region of the day view: the height of one hour, at least the touch size so that every block, drawn at
   // least one hour tall, can be pressed, and the width of the column that labels the hours. Proposed values.
   timedRegion: { hour: 64, hourAxis: 88 },
-  // The week view: the height of a date's heading, which holds its full date ("Wednesday, / June 23") on two lines at
-  // the heading size with its link's focus outline whole (88, raised from 80 for F12 of the accessibility record), and
+  // The week view: the least height of a date's heading, which holds its full date ("Wednesday, / June 23") on two lines at
+  // the heading size with its link's focus outline whole (88, raised from 80 for F12 of the accessibility record; the row grows where a font needs a third line), and
   // of a lane of its all-day region, each at least the touch size, and the least width of a date's column,
   // in which two blocks side by side are each wider than the touch size at the calendar's least width (1120 less the
   // hour axis and the padding, over seven dates). Proposed values.
@@ -398,6 +398,9 @@ export function tokenDeclarations() {
     // A calendar view's toolbar, about as tall as it is drawn at the default text size and scaled with the text: what
     // a scrolling centre keeps clear of it until the wall page's script gives the centre its measured height.
     `${toolbarHeightProperty}: ${rootRem(toolbarHeightBeforeMeasured)};`,
+    // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
+    // row of headings is its least height, --week-date-heading, until then.
+    `${weekHeadingProperty}: 0px;`,
   ];
   const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
   // A page for a paired wall display states its appearance's theme on its root element, which wins over the
