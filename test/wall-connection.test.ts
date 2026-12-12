@@ -2027,6 +2027,42 @@ test("a disconnected calendar page stays in its appearance while it reconnects, 
   assert.equal(page.instructions.at(-1), "go to /wall/calendar?month=2027-06");
 });
 
+// The agenda, day and week views keep and draw the appearance as the month view does: what a live view keeps as it
+// opens carries the appearance it states, and the disconnected page of that view is drawn in it.
+for (const [shows, title] of [
+  [{ kind: "agenda", date: "2027-06-10" }, "June 10 – July 7, 2027"],
+  [{ kind: "day", date: "2027-06-10" }, "Thursday, June 10, 2027"],
+  [{ kind: "week", date: "2027-06-10" }, "June 6 – 12, 2027"],
+] as const) {
+  const calendarHtml = `<div class="${shows.kind}">${title}</div>`;
+
+  test(`an opened ${shows.kind} view has kept the appearance it states by the time it is revealed`, async () => {
+    const { moment } = wallDisplay().openMonthView({ shows, title, calendarHtml }, {}, darkAndReduced);
+    await settled();
+
+    const [revealed] = moment("reveal");
+    assert.equal(revealed.kept?.view, shows.kind);
+    assert.deepEqual(revealed.kept?.appearance, darkAndReduced);
+  });
+
+  test(`the disconnected ${shows.kind} view is drawn in the kept appearance from its opening, and shows its kept calendar in it`, async () => {
+    const display = wallDisplay();
+    const reply = {
+      version: 1, title, view: shows.kind, date: shows.date, calendarHtml,
+      refreshedAt: noon, expiresAt: noon + day, canEdit: true, revision: "revision-1", appearance: darkAndReduced,
+    };
+    assert.equal(await display.snapshots.keep(reply, noon), true);
+
+    const { moments, page } = display.openDisconnectedPage(shows);
+    assert.deepEqual(page.appearance(), darkAndReduced);
+    await settled();
+
+    assert.equal(moments[0].screen?.calendar?.html, calendarHtml);
+    assert.deepEqual(moments[0].appearance, darkAndReduced);
+    assert.deepEqual(page.appearance(), darkAndReduced);
+  });
+}
+
 for (const { view } of livePages) {
   const kind = (view as { kind: string }).kind;
 
