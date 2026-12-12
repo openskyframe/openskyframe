@@ -228,16 +228,32 @@ test("after the server restarts during a refusal period at sign-in, the correct 
   await household.assertSignsIn(await household.signIn(password), "after the restart");
 });
 
-test("sign-ins that carry a forwarded-address header, each naming a different address, are counted with all the others: the fifth wrong one starts the refusal period", async (t) => {
+test("a refusal period at sign-in is never told or kept longer than its own length, even after the clock steps back", async (t) => {
+  const { fail, signIn, pass, assertRefused, assertSignsIn } = await signInHousehold(t);
+  await fail(5);
+
+  pass(-60 * minute);
+
+  await assertRefused(await signIn(password), "60", "1", "after the clock stepped back an hour");
+  pass(minute);
+  await assertSignsIn(await signIn(password), "a minute after the step");
+});
+
+test("sign-ins that carry a forwarded-address header, Cloudflare's CF-Connecting-IP included, each naming a different address, are counted with all the others: the fifth wrong one starts the refusal period", async (t) => {
   const { signIn, assertRefused } = await signInHousehold(t);
 
   for (let count = 1; count <= 5; count++) {
     const address = `203.0.113.${count}`;
-    const refused = await signIn(wrongPassword, { "X-Forwarded-For": address, Forwarded: `for=${address}`, "X-Real-IP": address });
+    const refused = await signIn(wrongPassword, {
+      "X-Forwarded-For": address, Forwarded: `for=${address}`, "X-Real-IP": address, "CF-Connecting-IP": address,
+    });
     assert.equal(refused.status, 401, `wrong password ${count}`);
   }
 
-  await assertRefused(await signIn(password, { "X-Forwarded-For": "198.51.100.7", Forwarded: "for=198.51.100.7", "X-Real-IP": "198.51.100.7" }), "60", "1", "from yet another address");
+  const another = "198.51.100.7";
+  await assertRefused(await signIn(password, {
+    "X-Forwarded-For": another, Forwarded: `for=${another}`, "X-Real-IP": another, "CF-Connecting-IP": another,
+  }), "60", "1", "from yet another address");
   await assertRefused(await signIn(password), "60", "1", "with no forwarded address");
 });
 
