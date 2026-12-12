@@ -46,7 +46,7 @@ import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
-import { recognitionDays } from "./recognized-browsers.ts";
+import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
 import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
@@ -118,10 +118,14 @@ function digest(value: string) {
   return createHash("sha256").update(value).digest();
 }
 
+/** The value of a cookie a request carries under a name. */
+function cookieValue(request: Request, name: string) {
+  return request.headers.get("cookie")?.split(";")
+    .map((part) => part.trim()).find((part) => part.startsWith(name + "="))?.slice(name.length + 1);
+}
+
 function credentialHash(request: Request, name: string) {
-  const value = request.headers.get("cookie")?.split(";")
-    .map((part) => part.trim()).find((part) => part.startsWith(name + "="));
-  const token = value?.slice(name.length + 1);
+  const token = cookieValue(request, name);
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? digest(token).toString("hex") : undefined;
 }
 
@@ -311,12 +315,13 @@ export function openAdministration({
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display, under the hash of its token. Those at sign-in
-  // are counted for the recognized browser whose token the request presents, under the hash of that token, and
-  // otherwise in the one count all other browsers share: both under names no wall display's hash can have. Held in
-  // memory, as sessions are: a restart clears the counts.
+  // are counted for the recognized browser whose valid token the request presents, under the lineage that token
+  // shares with every token issued to that browser before and after it, and otherwise in the one count all other
+  // browsers share: both under names no wall display's hash can have. Held in memory, as sessions are: a restart
+  // clears the counts.
   const wrongPasswords = wrongPasswordLimit(now);
   const sharedSignInCount = "sign-in:shared";
-  const recognizedSignInCount = (tokenHash: string) => `sign-in:${tokenHash}`;
+  const recognizedSignInCount = (lineage: string) => `sign-in:${lineage}`;
   const sessions = new Map<string, number>();
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind }>();
   const sessionCookie = "__Host-openskyframe-admin";
@@ -334,6 +339,18 @@ export function openAdministration({
 
   function activeSession(request: Request) {
     return sessionOf(request) !== undefined;
+  }
+
+  /**
+   * The valid token of a recognized browser that a request presents, if it presents one. A token issued in place of
+   * another proves, once presented, that the browser holds it, so the token it replaced is withdrawn then, unless
+   * nothing may be written.
+   */
+  function presentedRecognizedBrowser(request: Request) {
+    const token = readRecognizedBrowserToken(cookieValue(request, browserCookie));
+    if (token === undefined || !store.recognizesBrowser(token.hash)) return undefined;
+    if (token.replaces !== undefined && !store.writesPaused()) store.withdrawReplacedBrowserToken(token.replaces);
+    return token;
   }
 
   // Backups, retention, the archive listing and the recovery key check all use this one backup destination.
@@ -578,24 +595,24 @@ export function openAdministration({
    *
    * Wrong passwords at sign-in are counted apart from every wall display's: for a recognized browser, one that
    * presents the valid token an earlier sign-in gave it, in a count of its own, and for all other browsers in one
-   * count they share. A token that is made up, replaced or expired is treated as none. The fifth consecutive one
+   * count they share. A token that is made up, withdrawn or expired is treated as none. The fifth consecutive one
    * starts a refusal period, and each one after it the next, longer period. During a period a sign-in is refused
    * before its password or the turn is looked at, and neither counts nor extends the period: it is told how long is
    * left. An empty password and one of a length no administrator password has count as wrong without a check. A
    * correct one clears the count. Nothing about the connection is read, the client's address and any
    * forwarded-address header included.
    *
-   * A successful sign-in makes the browser recognized, with a new token in place of the one it presented. That is
-   * stored, so during a write pause the sign-in succeeds without it, and a recognized browser keeps the token it has.
+   * A successful sign-in makes the browser recognized, with a new token in the lineage of the one it presented, which
+   * stays valid until the new one is first presented. That is stored, so during a write pause the sign-in succeeds
+   * without it, and a recognized browser keeps the token it has.
    */
   async function signIn(request: Request) {
     if (!store.household()) return redirect("/setup");
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
     // Asked after the form is read and with nothing awaited before the turn is taken, so that a period that began
     // while the form was read refuses this sign-in.
-    const presented = credentialHash(request, browserCookie);
-    const recognized = presented !== undefined && store.recognizesBrowser(presented) ? presented : undefined;
-    const count = recognized === undefined ? sharedSignInCount : recognizedSignInCount(recognized);
+    const recognized = presentedRecognizedBrowser(request);
+    const count = recognized === undefined ? sharedSignInCount : recognizedSignInCount(recognized.lineage);
     const remaining = wrongPasswords.refusalPeriodLeft(count);
     if (remaining > 0) {
       const minutes = Math.ceil(remaining / 60_000);
@@ -622,9 +639,9 @@ export function openAdministration({
     wrongPasswords.clear(count);
     const cookies: string[] = [];
     if (!store.writesPaused()) {
-      const browserToken = randomBytes(32).toString("base64url");
-      store.recognizeBrowser(digest(browserToken).toString("hex"), recognized);
-      cookies.push(cookie(browserCookie, browserToken, browserCookieDuration));
+      const browserToken = newRecognizedBrowserToken(recognized);
+      store.recognizeBrowser(browserToken.hash);
+      cookies.push(cookie(browserCookie, browserToken.value, browserCookieDuration));
     }
     const signedInAt = now();
     for (const [id, expiry] of sessions) {
@@ -1410,6 +1427,8 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === "/admin") {
         const household = store.household();
         if (!household) return redirect("/setup");
+        // Every successful sign-in leads here, so this is where a browser first presents the token it was given.
+        presentedRecognizedBrowser(request);
         const backupNotice = readBackupNotice(url.searchParams);
         return activeSession(request)
           ? administrationPage(household, {
