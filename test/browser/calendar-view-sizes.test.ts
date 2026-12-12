@@ -233,6 +233,7 @@ test("today's week date heading shows its full date, with its link and focus out
         return height;
       };
       const least = pixels("var(--week-date-heading)");
+      const needed = pixels("var(--week-date-heading-needed)");
       const lane = pixels("var(--week-lane)");
       const lanes = Number(week.getAttribute("data-lanes"));
       const band = parseFloat(getComputedStyle(week, "::before").height);
@@ -263,13 +264,34 @@ test("today's week date heading shows its full date, with its link and focus out
             && (!firstLane || (firstLane.top >= box.bottom - 0.5 && firstLane.bottom <= box.bottom + lane + 0.5)),
         };
       });
-      return { least, band, lane, lanes, headings };
+      return { least, needed, band, lane, lanes, headings };
     });
   };
+  // The default fonts: any but DejaVu Sans, with which "Wednesday, September 30" takes a third line (F12 of the
+  // accessibility record), as on the CI runners. Told by the width the heading's font gives a date against the width
+  // DejaVu Sans gives it; where DejaVu Sans is missing, the heading's font is named in its place, and this is not checked.
+  await wall.goto(`${household.origin}/wall/calendar?view=week&date=2026-09-30`);
+  const defaultFonts = await wall.locator(".week h2").first().evaluate((heading) => {
+    const context = document.createElement("canvas").getContext("2d")!;
+    const width = (family: string) => {
+      context.font = `700 20px ${family}`;
+      return context.measureText("Wednesday, September 30").width;
+    };
+    return width(getComputedStyle(heading).fontFamily) !== width('"DejaVu Sans"');
+  });
+  t.diagnostic(defaultFonts ? "The default fonts: every date's heading is held to two lines in the least row" : "DejaVu Sans: a heading may take a third line");
   let tallest = 0;
   const assertWhole = (week: Awaited<ReturnType<typeof weekAsToday>>, dates: (date: string) => boolean) => {
-    const { least, band, lane, lanes, headings } = week;
+    const { least, needed, band, lane, lanes, headings } = week;
     const shown = headings.filter(({ date }) => dates(date));
+    // With the default fonts, every date as today takes at most two lines, and it and its link's focus outline lie in
+    // the row at its least height, 88 px, which the script did not need to grow: what the page draws without its
+    // script (F12, the owner's choice).
+    if (defaultFonts) {
+      assert.deepEqual(shown.filter(({ lines, height, whole }) => lines > 2 || Math.abs(height - least) > 0.5 || !whole)
+        .map(({ date, lines, height }) => `${date}: ${lines} lines, ${height} px`), [], `Expected every date in two lines in ${least} px`);
+      assert.ok(needed <= least + 0.5, `Expected the headings to need no more than ${least} px, got ${needed}`);
+    }
     assert.deepEqual(shown.filter(({ says, whole, marked, aligned }) => !says || !whole || !marked || !aligned), [],
       "Expected each date marked as today in full, whole with its focus outline, filled in heavier type, with the grid aligned under it");
     const heights = headings.map(({ height }) => height);

@@ -46,7 +46,10 @@ const timedRegionPlaces = [
 // timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
 // The row of the week's date headings: its least height, or taller when a heading needs more, as the page's script
 // measures it (text-size-fit.ts), so that a date of three lines and its focus outline stay whole. One row for all seven
-// dates; the lanes, the timed regions and the band under the headings follow it.
+// dates; the lanes, the timed regions and the band under the headings follow it. Without the script the row stays at
+// its least height, 88 px, and a date that takes a third line, as with DejaVu Sans, runs past it: a case accepted in
+// F12 of the accessibility record, as a wall page always runs its script and keeps its centre hidden until
+// the script has run; with the default fonts every date takes at most two lines and fits (calendar-view-sizes.test.ts).
 const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
 const weekDates = weekLimits.daysInAWeek;
 const weekPlaces = [
