@@ -23,6 +23,6 @@ This was built by spec #80 (#123, #124).
 
 ## Consequences
 
-- Migration 7 is one-way (ADR-0015): a server without it refuses a household database it has opened. Later specs number their migrations above it.
+- The wall display appearance migration is one-way (ADR-0015): a server without it refuses a household database it has opened. Its number follows the order in which specs land on main, so a spec that lands earlier takes a lower number.
 - A colour added without a dark value leaves a display set to dark in the light colour, so the profile palette of household profiles must be declared through the theme declarations when it arrives.
 - A later spec that builds or keeps snapshot replies keeps the `appearance` key, and a page that replaces the month view carries its stated appearance into what it keeps.
