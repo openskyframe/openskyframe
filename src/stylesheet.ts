@@ -141,7 +141,9 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
-/* Whether the display may edit, last in the bar: quiet text, which no one presses, kept on one line. */
+/* Whether the display may edit, last in the bar: quiet text, which no one presses, kept on one line. In a window too
+   narrow for the bar's one row, as the lists' pages reflow to 320 CSS px, the bar wraps it onto a row of its own. */
+.navigation-bar { flex-wrap: wrap; }
 .navigation-bar .access { margin-left: var(--space-8); white-space: nowrap; }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
    calendar is shown with and leads nowhere. */
@@ -260,6 +262,9 @@ a.entry:active { background: var(--fill-accent-pressed); }
    word fits the line (design-tokens.ts), and only a word longer than the line, such as a long list name, breaks. */
 .wall-calendar h1 { overflow-wrap: anywhere; }
 @media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar h1 { font-size: var(--type-display-narrow); } }
+/* In such a window a calendar view's heading wraps between words too, rather than ending in an ellipsis: the toolbar
+   keeps its fixed two rows on the wall display's own screen, which is far wider. */
+@media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar ${hookSelector(wallHooks.toolbar)} h1 { white-space: normal; } }
 .lists h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
 .shared-lists, .list-items { margin: 0; padding: 0; list-style: none; }
 .shared-lists li + li, .list-items li + li { border-top: 1px solid var(--color-border); }
