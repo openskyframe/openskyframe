@@ -1,7 +1,7 @@
 // Where the blocks of a household date's timed occurrences are drawn in the timed region: each part's drawn extent in
-// steps of a quarter of an hour, the columns of blocks that overlap, and the hours the region shows. Pure: it reads no
-// clock and no store, and knows nothing of what a block says.
-import { timedRegion } from "./browser/wall-markup.ts";
+// steps of a quarter of an hour, the columns of blocks that overlap, the hours the region shows, and the markup hooks that
+// carry a block's place. Pure: it reads no clock and no store, and knows nothing of what a block says.
+import { timedRegion, wallHooks } from "./browser/wall-markup.ts";
 import type { ClockPart } from "./event-timing.ts";
 
 const { stepMinutes, steps, leastSteps, usualHours } = timedRegion;
@@ -92,4 +92,19 @@ export function hoursShown(extents: readonly Extent[]) {
     first: Math.min(usualHours.first, ...extents.map(({ start }) => Math.floor(start / stepsInAnHour))),
     last: Math.max(usualHours.last, ...extents.map(({ end }) => Math.ceil(end / stepsInAnHour))),
   };
+}
+
+/** The markup hooks that place a block, or a "N more" entry, on the timed region's grid. */
+export function placed({ start, end }: Extent, column: number, columns: number) {
+  return ` ${wallHooks.startStep}="${start}" ${wallHooks.endStep}="${end}" ${wallHooks.column}="${column}" ${wallHooks.columns}="${columns}"`;
+}
+
+const clockTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+
+/**
+ * The clock time a step starts at, as the household reads its clock: "9:15 AM". A "N more" entry is named by the
+ * step its group is drawn from, so that two groups on one date, which never start on the same step, differ.
+ */
+export function stepTime(step: number) {
+  return clockTime.format(step * stepMinutes * 60_000);
 }

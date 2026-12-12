@@ -87,6 +87,14 @@ _Avoid_: Range (for a view period), window (for a view period), page (for a view
 The **Calendar view** that lists **Occurrences** in order under date headings.
 _Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
 
+**All-day region**
+The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+_Avoid_: Region on its own, which belongs to the **Layout**; all-day row, all-day strip
+
+**Timed region**
+The part of the week view and the day view in which each **Timed event** occurrence shorter than 24 hours is a block placed against the hours of the day in the **Household timezone**. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+_Avoid_: Region on its own, which belongs to the **Layout**; hour grid, time grid
+
 **Return view**
 The **Calendar view** and date a person opened an event page from, to which that page leads back.
 _Avoid_: Back link (for a return view), referrer (for a return view), origin (for a return view)
@@ -103,7 +111,7 @@ The one bar, at the top or the bottom of a main screen of the **Wall display**, 
 _Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
 
 **Region**
-One of the four areas of the **Layout** around the calendar (top, right, bottom, left) that can hold widgets. A region is on or off, has one of three sizes, and is one track of equal units that its widgets are packed into in order.
+One of the four areas of the **Layout** around the calendar (top, right, bottom, left) that can hold widgets. A region is on or off, has one of three sizes, and is one track of equal units that its widgets are packed into in order. The **All-day region** and the **Timed region** of a **Calendar view** are not regions.
 _Avoid_: Rail (but for the name of the "Right rail" layout preset), strip, sidebar, panel (which is what a widget or the review of a change is drawn on), zone
 
 **Widget**

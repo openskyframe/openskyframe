@@ -1,9 +1,10 @@
 // The month view: the calendar view whose view period is one calendar month, drawn as a grid of its weeks.
-import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { monthCell, wallHooks } from "./browser/wall-markup.ts";
+import { dateWithWeekday } from "./calendar-date.ts";
+import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
@@ -12,7 +13,6 @@ import type { WallCalendar } from "./native-calendar.ts";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
-const dateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
 /**
  * The "+N more" entry of a date's cell, for `count` occurrences the cell does not draw. With `linksBackTo` it links to
@@ -20,10 +20,11 @@ const dateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "lo
  * the name differs from the date's own link's. It says nothing about the occurrences it counts.
  */
 function moreOnDate(date: string, count: number, linksBackTo?: CalendarViewAddress) {
-  const text = `+${count} more`;
+  // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes.
+  const words = `<span>+${count} more</span>`;
   return linksBackTo
-    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateLabel.format(new Date(date))}">${text}</a></li>`
-    : `<li ${wallHooks.moreOnDate}><span>${text}</span></li>`;
+    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateWithWeekday(date)}">${words}</a></li>`
+    : `<li ${wallHooks.moreOnDate}>${words}</li>`;
 }
 
 /**
@@ -45,9 +46,10 @@ export function monthPeriod(month: string, householdTimezone: string) {
 /**
  * The month view of a calendar that was read for the same period, which is one calendar month. Today is the
  * household date the request read when it chose the month, so that the month, the date marked as today and the
- * revision all come from one reading of the clock. With `linksBackTo` each date's number links to its day view.
- * A date's cell lists its occurrences as the agenda lists a date, and draws at most `monthCell.mostEntries` entries:
- * a date with more draws its first two and "+N more" for the rest.
+ * revision all come from one reading of the clock. With `linksBackTo` each date's number and "+N more" link to its
+ * day view, and the full-detail occurrences to their details. A date's cell lists its occurrences as the agenda
+ * lists a date and draws at most `monthCell.mostEntries` entries: a date with more occurrences than that draws as
+ * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest.
  */
 export function wallMonth(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const timezone = period.householdTimezone;
@@ -82,10 +84,10 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
         <tbody>${weeks.join("")}</tbody>
       </table>
       ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
-  const calendarRevision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = calendarRevisionOf({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
-  })).digest("hex");
-  return { title, calendarHtml, calendarRevision };
+  });
+  return { heading: title, calendarHtml, calendarRevision };
 }
 
 /** The month that is `months` months from the anchor date's, as a month view anchored on its first date. */
@@ -97,10 +99,7 @@ function monthsFrom({ date }: CalendarViewAddress, months: number): CalendarView
 
 export const monthView: CalendarViewKind = {
   period: ({ date }, householdTimezone) => monthPeriod(date.slice(0, 7), householdTimezone),
-  calendar(period, today, calendar, linksBackTo) {
-    const { title, calendarHtml, calendarRevision } = wallMonth(period, today, calendar, linksBackTo);
-    return { heading: title, calendarHtml, calendarRevision };
-  },
+  calendar: wallMonth,
   previous: (view) => ({ view: monthsFrom(view, -1), name: "Previous month" }),
   next: (view) => ({ view: monthsFrom(view, 1), name: "Next month" }),
   showing: (date) => ({ kind: "month", date: date.slice(0, 7) + "-01" }),

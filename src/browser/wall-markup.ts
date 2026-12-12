@@ -71,7 +71,7 @@ export const wallHooks = {
   endStep: "data-end-step",
   column: "data-column",
   columns: "data-columns",
-  // The week view, which the one stylesheet lays out as a grid of its dates (weekRegionHookValues below) and no script
+  // The week view, which the one stylesheet lays out as a grid of its dates (weekViewHookValues below) and no script
   // reads. On the week: how many lanes its all-day region draws. On a date: its place in the week, counted from 0 on
   // the week's first day. On an entry of the all-day region, and on its "N more" entry: its lane, and how many of
   // the week's dates it spans.
@@ -115,9 +115,10 @@ export const toolbarHeightProperty = "--toolbar-height";
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
 
 /**
- * The grid of the timed region: a household date's clock cut into steps of a quarter of an hour, numbered from 0 at
- * midnight to 96 at the next. A block is drawn at least one hour, four steps, tall, and in at most six columns, the
- * day view's limit. The hours shown run from 7:00 to 21:00, widened in whole hours to hold every block.
+ * The grid of the timed region (GLOSSARY.md), in the day view and in each date of the week view: a household date's
+ * clock cut into steps of a quarter of an hour, numbered from 0 at midnight to 96 at the next. A block is drawn at
+ * least one hour, four steps, tall, and in at most six columns, which is the day view's limit and the most any view
+ * draws. The hours shown run from 7:00 to 21:00, widened in whole hours to hold every block.
  */
 export const timedRegion = { stepMinutes: 15, steps: 96, leastSteps: 4, mostColumns: 6, usualHours: { first: 7, last: 21 } } as const;
 
@@ -135,10 +136,11 @@ export const timedRegionHookValues = {
 } as const;
 
 /**
- * The week view: at most two columns of blocks in a date, and at most three lanes in its all-day region, the last
- * of which holds a date's "N more" entry when the date has more entries than that.
+ * The limits of the week view: at most two columns of blocks in a date's timed region, at most three lanes in its
+ * all-day region, the last of which holds a date's "N more" entry when the date has more entries than that, and
+ * the seven dates of a week.
  */
-export const weekRegion = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as const;
+export const weekLimits = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as const;
 
 /**
  * A day's cell in the month view: at most three entries. A date with more occurrences draws its first two and, as
@@ -147,11 +149,11 @@ export const weekRegion = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as co
 export const monthCell = { mostEntries: 3 } as const;
 
 /** Every value the week view's hooks can carry, for each of them. The stylesheet has a rule for each one. */
-export const weekRegionHookValues = {
-  [wallHooks.lanes]: fromTo(0, weekRegion.mostLanes),
-  [wallHooks.dayOfWeek]: fromTo(0, weekRegion.daysInAWeek - 1),
-  [wallHooks.lane]: fromTo(0, weekRegion.mostLanes - 1),
-  [wallHooks.days]: fromTo(1, weekRegion.daysInAWeek),
+export const weekViewHookValues = {
+  [wallHooks.lanes]: fromTo(0, weekLimits.mostLanes),
+  [wallHooks.dayOfWeek]: fromTo(0, weekLimits.daysInAWeek - 1),
+  [wallHooks.lane]: fromTo(0, weekLimits.mostLanes - 1),
+  [wallHooks.days]: fromTo(1, weekLimits.daysInAWeek),
 } as const;
 
 /**

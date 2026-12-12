@@ -185,6 +185,6 @@ test("the control is a declared markup hook that the one stylesheet draws, with 
 
   const more = cellOf(await household.monthView(), "2027-06-16").more;
 
-  assert.match(more?.markup ?? "", new RegExp(`^<li ${wallHooks.moreOnDate}><a [^>]*>\\+2 more</a></li>$`));
+  assert.match(more?.markup ?? "", new RegExp(`^<li ${wallHooks.moreOnDate}><a [^>]*><span>\\+2 more</span></a></li>$`));
   assert.ok(stylesheet.includes(`[${wallHooks.moreOnDate}]`));
 });

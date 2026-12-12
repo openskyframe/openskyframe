@@ -123,7 +123,10 @@ function browserNetwork(browser: BrowserWindow): WallNetwork {
   };
 }
 
-/** A disconnected calendar snapshot is read-only, so its events do not link anywhere. */
+/**
+ * A disconnected calendar snapshot is read-only, so its events do not link anywhere. Unwrapping a link leaves what the
+ * snapshot writes: the live views put a link's words in the same element the snapshot puts them in.
+ */
 function unwrapLinks(calendar: PageElement) {
   for (const link of calendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
 }

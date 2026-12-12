@@ -1,20 +1,17 @@
 // The day view: the calendar view of one household date, with an all-day region above a timed region in which each
 // timed occurrence is a block placed against the hours of the day in the household timezone.
-import { createHash } from "node:crypto";
 import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { timedRegion, wallHooks } from "./browser/wall-markup.ts";
+import { dateWithWeekday, dateWithWeekdayAndYear } from "./calendar-date.ts";
+import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
-import { eventCard } from "./event-card.ts";
-import { clockParts, hourLabels, householdPeriod, inDayOrder, minutesInADay, occurrencesIn, type Period } from "./event-timing.ts";
+import { continuesText, eventCard } from "./event-card.ts";
+import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
 import type { WallCalendar } from "./native-calendar.ts";
-import { arrangedBlocks, drawnExtent, hoursShown, type Extent } from "./timed-region.ts";
+import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
-const dayHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-const dateHeading = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
-// A timed occurrence this long or longer is listed in the all-day region and has no block.
-const longestBlock = 24 * 60 * 60 * 1000;
 const stepsInAnHour = 60 / timedRegion.stepMinutes;
 
 /**
@@ -23,21 +20,7 @@ const stepsInAnHour = 60 / timedRegion.stepMinutes;
  * which shows today's date without it and leads elsewhere.
  */
 export function dayViewLink(date: string, shown: string) {
-  return `<a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${dayHeading.format(new Date(date))}">${shown}</a>`;
-}
-
-/** The markup hooks that place a block, or a "N more" entry, on the timed region's grid. */
-export function placed({ start, end }: Extent, column: number, columns: number) {
-  return ` ${wallHooks.startStep}="${start}" ${wallHooks.endStep}="${end}" ${wallHooks.column}="${column}" ${wallHooks.columns}="${columns}"`;
-}
-
-/** What a part that continues from the day before, or into the next, says in words. */
-export function continuesText({ start, end }: { start: number; end: number }, startsBefore: boolean, endsAfter: boolean) {
-  const before = startsBefore && start === 0;
-  const after = endsAfter && end === minutesInADay;
-  if (before && after) return "Continues from the day before and into the next day";
-  if (before) return "Continues from the day before";
-  return after ? "Continues into the next day" : undefined;
+  return `<a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${dateWithWeekdayAndYear(date)}">${shown}</a>`;
 }
 
 /**
@@ -49,21 +32,20 @@ export function continuesText({ start, end }: { start: number; end: number }, st
 export function wallDay(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const date = period.firstDate;
   const timezone = period.householdTimezone;
-  const shownDate = dateHeading.format(new Date(date));
+  const shownDate = dateWithWeekday(date);
   const occurrences = occurrencesIn(calendar.events, period);
-  const long = (occurrence: (typeof occurrences)[number]) =>
-    occurrence.event.kind === "all-day" || Date.parse(occurrence.endsAt) - Date.parse(occurrence.startsAt) >= longestBlock;
   const shown = { date, returnView: linksBackTo };
-  const allDay = inDayOrder(occurrences.filter(long)).map((occurrence) => eventCard(occurrence, shown, { allDayDates: true }));
-  const timed = inDayOrder(occurrences.filter((occurrence) => !long(occurrence)));
+  const allDayRegion = inDayOrder(occurrences.filter(inAllDayRegion)).map((occurrence) => eventCard(occurrence, shown, { allDayDates: true }));
+  const timed = inDayOrder(occurrences.filter((occurrence) => !inAllDayRegion(occurrence)));
   const parts = timed.map((occurrence) => clockParts(occurrence, timezone)[0]);
-  const entries = arrangedBlocks(parts, timedRegion.mostColumns).map((entry) => {
+  const timedRegionEntries = arrangedBlocks(parts, timedRegion.mostColumns).map((entry) => {
     const hooks = placed(entry, entry.column, entry.columns);
     if ("more" in entry) {
       const text = `${entry.more} more`;
-      const name = `${text}, ${shownDate}`;
+      const name = `${text} from ${stepTime(entry.start)}, ${shownDate}`;
+      // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes.
       return linksBackTo
-        ? `<li class="more"${hooks}><a href="${escapeHtml(calendarViewUrl({ kind: "agenda", date }))}" aria-label="${name}">${text}</a></li>`
+        ? `<li class="more"${hooks}><a href="${escapeHtml(calendarViewUrl({ kind: "agenda", date }))}" aria-label="${name}"><span>${text}</span></a></li>`
         : `<li class="more"${hooks}><span>${text}</span></li>`;
     }
     const occurrence = timed[entry.part];
@@ -78,17 +60,17 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   const calendarHtml = `
       <div class="day-view">
         <h2><time datetime="${date}"${current}>${shownDate}</time></h2>
-        <div class="all-day-region"><h3>All day</h3>${allDay.length ? `<ul class="events">${allDay.join("")}</ul>` : ""}</div>
+        <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}</div>
         <div class="timed-region" ${wallHooks.firstHour}="${hours.first}">
-          ${entries.length ? `<ol class="blocks" aria-label="Timed events, ${shownDate}">${entries.join("")}</ol>` : ""}
+          ${timedRegionEntries.length ? `<ol class="blocks" aria-label="Timed events, ${shownDate}">${timedRegionEntries.join("")}</ol>` : ""}
           <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
         </div>
         ${occurrences.length ? "" : '<p class="empty">No events on this day.</p>'}
       </div>`;
-  const calendarRevision = createHash("sha256").update(JSON.stringify({
+  const calendarRevision = calendarRevisionOf({
     view: "day", period: [date, date], today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
-  })).digest("hex");
-  return { heading: dayHeading.format(new Date(date)), calendarHtml, calendarRevision };
+  });
+  return { heading: dateWithWeekdayAndYear(date), calendarHtml, calendarRevision };
 }
 
 /** The day `days` days from the anchor date, which may lie outside the dates a wall display can show. */

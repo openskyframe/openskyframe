@@ -167,7 +167,7 @@ export interface Occurrence<Event extends EventTiming = EventTiming> {
   replacement?: ReplacementOf<Event>;
   /** Each household date in the period on which the occurrence is shown, in order. */
   dates: string[];
-  /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight. */
+  /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight or lasts 24 hours or longer. */
   clock?: { start: string; end: string };
 }
 
@@ -534,8 +534,9 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
       if (kind === "all-day") return [{ event, ...happening, dates }];
       const start = Date.parse(startsAt);
       const end = Date.parse(endsAt);
-      // An end at midnight is written with its date, although the occurrence is not shown on that date.
-      const written = first === zoneDayAt(end, household)
+      // An end at midnight is written with its date, although the occurrence is not shown on that date. An occurrence
+      // of 24 hours or longer, which the all-day region shows, is written with its dates even within one 25-hour date.
+      const written = first === zoneDayAt(end, household) && end - start < longestBlock
         ? { start: clockTime(start), end: clockTime(end) }
         : { start: dateAndClock.format(start), end: dateAndClock.format(end) };
       return [{ event, ...happening, dates, clock: written }];
@@ -543,9 +544,23 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
   });
 }
 
-/** The order of a date's entries: all-day occurrences first, then timed ones by start, ties in the order given. */
+/** How long a timed occurrence lasts, at the least, to be shown in the all-day region rather than as a block. */
+const longestBlock = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a calendar view shows an occurrence in its all-day region: an all-day occurrence, or a timed one of 24
+ * hours or longer, which has no block in the timed region.
+ */
+export function inAllDayRegion({ event, startsAt, endsAt }: Pick<Occurrence, "event" | "startsAt" | "endsAt">) {
+  return event.kind === "all-day" || Date.parse(endsAt) - Date.parse(startsAt) >= longestBlock;
+}
+
+/**
+ * The order of a date's entries: those of the all-day region first (all-day occurrences and timed ones of 24 hours
+ * or longer), then the other timed ones by start, ties in the order given.
+ */
 export function inDayOrder<Event extends EventTiming>(occurrences: readonly Occurrence<Event>[]) {
-  const startOf = ({ event, startsAt }: Occurrence<Event>) => event.kind === "all-day" ? -Infinity : Date.parse(startsAt);
+  const startOf = (occurrence: Occurrence<Event>) => inAllDayRegion(occurrence) ? -Infinity : Date.parse(occurrence.startsAt);
   return [...occurrences].sort((one, other) => {
     const [a, b] = [startOf(one), startOf(other)];
     return a === b ? 0 : a < b ? -1 : 1;

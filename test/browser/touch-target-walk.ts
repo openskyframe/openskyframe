@@ -325,6 +325,17 @@ async function cancelTo(wall: Page, heading: string) {
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("heading", { name: heading }).waitFor();
 }
+// The wall display's connection lost, until its disconnected calendar page shows the kept snapshot; and found again,
+// until it shows the live view of that snapshot, headed `heading`, with its Add event.
+async function disconnect(wall: Page, display: Walk["display"]) {
+  await display.setOffline(true);
+  await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+}
+async function reconnect(wall: Page, display: Walk["display"], heading: string) {
+  await display.setOffline(false);
+  await wall.getByRole("link", { name: "Add event" }).waitFor({ timeout: 25_000 });
+  await wall.getByRole("heading", { name: heading }).waitFor();
+}
 // The status line a form shows while its change is unconfirmed, revealed to be measured, then hidden again.
 const revealStatus = (wall: Page, reveal: boolean) => wall.evaluate((reveal) => {
   for (const element of document.querySelectorAll<HTMLElement>("[role=status], [role=status] a")) element.hidden = !reveal;
@@ -594,7 +605,7 @@ const entries: Entry[] = [
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?view=day&date=2027-07-01");
     const { wall } = walk;
     await wall.getByRole("heading", { name: "Thursday, July 1, 2027" }).waitFor();
-    await wall.getByRole("link", { name: "3 more, Thursday, July 1", exact: true }).waitFor();
+    await wall.getByRole("link", { name: "3 more from 9:00 AM, Thursday, July 1", exact: true }).waitFor();
     await wall.getByText("Continues into the next day", { exact: true }).waitFor();
     return wall;
   } },
@@ -709,6 +720,49 @@ const entries: Entry[] = [
     await wall.getByText("Riverside park", { exact: true }).waitFor();
     return wall;
   } },
+
+  // The other calendar views disconnected. Each is the view the wall display last showed live, kept as its snapshot
+  // and shown read-only when the connection is lost: the agenda with the picnic's disclosure closed and then open,
+  // then the crowded day and week of July 1. Each is reached live again once the connection is back.
+  { screen: "disconnected agenda view", sizes: { h1: 36, h2: 24, ".events summary": 16, ".event-timing": 14, ".retry": 16 },
+    async arrive({ wall, display }) {
+      await reconnect(wall, display, "June 2027");
+      await wall.getByRole("link", { name: "Agenda", exact: true }).click();
+      await wall.getByRole("heading", { name: "June 1 – 28, 2027" }).waitFor();
+      await disconnect(wall, display);
+      await wall.getByText("Picnic", { exact: true }).waitFor();
+      assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
+      assert.equal(await notes(wall).isVisible(), false);
+      return wall;
+    } },
+  { screen: "disconnected agenda view with an event's details open", sizes: { ".events summary": 16 }, async arrive({ wall }) {
+    await disclosure(wall).press("Enter");
+    await notes(wall).waitFor();
+    await wall.getByText("Riverside park", { exact: true }).waitFor();
+    return wall;
+  } },
+  { screen: "disconnected day view of a crowded date", sizes: { h1: 36, h2: 24, ".blocks strong": 16, ".blocks .event-timing": 14, ".retry": 16 },
+    async arrive({ wall, display }) {
+      await reconnect(wall, display, "June 1 – 28, 2027");
+      await wall.getByRole("link", { name: "Next four weeks", exact: true }).click();
+      await wall.getByRole("heading", { name: "June 29 – July 26, 2027" }).waitFor();
+      await wall.getByRole("link", { name: "Thursday, July 1, 2027", exact: true }).click();
+      await wall.getByRole("heading", { name: "Thursday, July 1, 2027" }).waitFor();
+      await disconnect(wall, display);
+      await wall.getByText("3 more", { exact: true }).waitFor();
+      assert.equal(await wall.getByRole("link", { name: /more/ }).count(), 0);
+      return wall;
+    } },
+  { screen: "disconnected week view with a crowded date", sizes: { h1: 36, ".week h2": 24, ".blocks strong": 16, ".lanes strong": 16, ".retry": 16 },
+    async arrive({ wall, display }) {
+      await reconnect(wall, display, "Thursday, July 1, 2027");
+      await wall.getByRole("link", { name: "Week", exact: true }).click();
+      await wall.getByRole("heading", { name: "June 27 – July 3, 2027" }).waitFor();
+      await disconnect(wall, display);
+      await wall.getByText("7 more", { exact: true }).waitFor();
+      assert.equal(await wall.getByRole("link", { name: /more/ }).count(), 0);
+      return wall;
+    } },
 
   // A browser that is not a paired wall display: the administrator's.
   { screen: "display access required", async arrive(walk) {

@@ -3,8 +3,8 @@
 // view writes an occurrence with this card, so that what a card shows is added once and appears in every view.
 import { escapeHtml } from "./admin-view.ts";
 import { wallEventDetailsPath, wallEventUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
-import { dateRangeText } from "./calendar-date.ts";
-import { allDayLastDate, type Occurrence } from "./event-timing.ts";
+import { dateRangeText, dateWithWeekday } from "./calendar-date.ts";
+import { allDayLastDate, minutesInADay, type Occurrence } from "./event-timing.ts";
 import type { WallCalendarEvent } from "./native-calendar.ts";
 
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
@@ -21,12 +21,18 @@ export interface Block {
   withoutLocation?: true;
 }
 
+/** What a part that continues from the day before, or into the next, says in words. */
+export function continuesText({ start, end }: { start: number; end: number }, startsBefore: boolean, endsAfter: boolean) {
+  const before = startsBefore && start === 0;
+  const after = endsAfter && end === minutesInADay;
+  if (before && after) return "Continues from the day before and into the next day";
+  if (before) return "Continues from the day before";
+  return after ? "Continues into the next day" : undefined;
+}
+
 function continues({ continues }: Block) {
   return continues ? `<p class="continues">${continues}</p>` : "";
 }
-
-// The date an entry is shown on, in the words a screen reader says it in.
-const dayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
 /**
  * One occurrence's card, as a list item, on the date `shown.date`. A card is rendered once for each date its
@@ -57,7 +63,7 @@ export function eventCard(
   const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
   // A changed occurrence is a complete replacement: the card shows its own title, location and notes, not its series'.
   const { title: shownTitle, location, notes } = replacement && "title" in replacement ? replacement : event;
-  const shownOn = `${dayLabel.format(new Date(`${shown.date}T00:00:00Z`))}${clock ? `, starting ${clock.start}` : ""}`;
+  const shownOn = `${dateWithWeekday(shown.date)}${clock ? `, starting ${clock.start}` : ""}`;
   // The name is given whole as a label: Firefox reads a space into a name between a title and text hidden after it.
   const name = escapeHtml(`${shownTitle}, ${shownOn}`);
   const title = `<span class="event-title">${escapeHtml(shownTitle)}</span>`;

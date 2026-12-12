@@ -2,7 +2,7 @@
 // one shared set of hours, with an all-day region across the top in which an all-day event over several dates is one entry.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { wallHooks, weekRegionHookValues } from "../src/browser/wall-markup.ts";
+import { wallHooks, weekViewHookValues } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
 import { lesson as lessonId, linksOf, postedBy, recital, seriesHousehold, type SeriesHousehold } from "./series-fixture.ts";
 
@@ -40,7 +40,7 @@ function shownDatesOf(page: string) {
   return Array.from(calendarOf(page).matchAll(/<h2 [^>]*>(?:<a [^>]*>)?<time [^>]*>([^<]+)<\/time>(?:<\/a>)?<\/h2>/g), ([, shown]) => shown);
 }
 
-test("a week view with a Wednesday date holds the seven dates from the Sunday before to the Saturday after and is headed by that range; a week across New Year names both years", async (t) => {
+test("a week view with a Wednesday date holds the seven dates from the Sunday before to the Saturday after and is headed by that view period in words; a week across New Year names both years", async (t) => {
   const household = await seriesHousehold(t);
 
   const page = await weekPage(household, "2027-06-16");
@@ -221,10 +221,10 @@ test("a week with no occurrence says so, the week view carries no style attribut
   const withoutScript = page.replace(/<script>[\s\S]*?<\/script>|<noscript>[\s\S]*?<\/noscript>/g, "");
   assert.doesNotMatch(withoutScript, /\sstyle=|<style/);
   const range = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
-  assert.deepEqual(weekRegionHookValues, {
+  assert.deepEqual(weekViewHookValues, {
     [wallHooks.lanes]: range(0, 3), [wallHooks.dayOfWeek]: range(0, 6), [wallHooks.lane]: range(0, 2), [wallHooks.days]: range(1, 7),
   });
-  for (const [name, values] of Object.entries(weekRegionHookValues)) {
+  for (const [name, values] of Object.entries(weekViewHookValues)) {
     for (const value of values) assert.ok(stylesheet.includes(`[${name}="${value}"]`), `${name}="${value}"`);
   }
 });
