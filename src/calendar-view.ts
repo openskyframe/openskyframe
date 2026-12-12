@@ -27,8 +27,8 @@ export type CalendarViewKind = {
   /**
    * The view's heading, its calendar and the calendar's revision, from the wall calendar as it was read for the
    * view period. `today` is the household date the request read; with `linksBackTo` the full-detail occurrences
-   * link to their details, which lead back to that view. With `meals`, the meal overlay is drawn where the kind
-   * draws it. Reads no clock and no store.
+   * link to their details, which lead back to that view. With `meals`, which only the month view is given, the
+   * meal overlay is drawn. Reads no clock and no store.
    */
   calendar(period: Period, today: string, calendar: WallCalendar, linksBackTo: CalendarViewAddress | undefined, meals?: readonly ShownMeal[]): {
     heading: string;
@@ -90,12 +90,12 @@ export function calendarViewPeriod(view: CalendarViewAddress, householdTimezone:
 /**
  * A calendar view's heading, its calendar without links, as the disconnected calendar snapshot keeps it, and the
  * calendar's revision, with the parameters that name the view in a snapshot reply. With `meals`, the meal overlay is
- * drawn.
+ * drawn on the month view, and on no other.
  */
 export function calendarViewSnapshot(
   view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, meals?: readonly ShownMeal[],
 ) {
-  const { heading, calendarHtml, calendarRevision } = kinds[view.kind].calendar(period, today, calendar, undefined, meals);
+  const { heading, calendarHtml, calendarRevision } = kinds[view.kind].calendar(period, today, calendar, undefined, monthOnly(view, meals));
   return { title: heading, parameters: calendarViewParameters(view), calendarHtml, calendarRevision };
 }
 
@@ -119,9 +119,18 @@ function viewSelector(view: CalendarViewAddress, period: Period, today: string) 
 }
 
 /**
+ * The meals a view draws: the month view's, and none for the week, day and agenda views, which carry no meal overlay
+ * and no control to show or hide it until #179 decides how they show meals, as decided in the spec #86 flow-down.
+ * Their pages and snapshots are drawn as if the overlay were hidden.
+ */
+function monthOnly(view: CalendarViewAddress, meals: readonly ShownMeal[] | undefined) {
+  return view.kind === "month" ? meals : undefined;
+}
+
+/**
  * The live page of a calendar view, drawn in the wall frame, arranged as the layout says, with the navigation bar and
- * the regions given. Its toolbar holds the meal overlay's control, which returns to `returnTo`, this page's own
- * address, and with `meals` the overlay is shown.
+ * the regions given. The month view's toolbar holds the meal overlay's control, which returns to `returnTo`, this
+ * page's own address, and with `meals` the overlay is shown; the week, day and agenda views have neither (monthOnly).
  */
 export function calendarViewPage(
   view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, refreshedAt: number,
@@ -137,7 +146,7 @@ export function calendarViewPage(
   },
 ) {
   const kind = kinds[view.kind];
-  const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view, meals);
+  const { heading, calendarHtml, calendarRevision } = kind.calendar(period, today, calendar, view, monthOnly(view, meals));
   const revision = calendarPageRevision(calendarRevision, layout, regions, offersEditLayout);
   const addEventUrl = escapeHtml(newWallEventUrl(view));
   return wallFramePage({ title: heading, guardLiveView: true, navigation, regions, centre: `
@@ -154,7 +163,7 @@ export function calendarViewPage(
         <a href="${escapeHtml(calendarViewTodayUrl(view.kind))}">Today</a>
         ${stepLink(kind.next(view))}
         </span>
-        ${mealOverlaySwitch(meals !== undefined, returnTo ?? calendarViewUrl(view))}
+        ${view.kind === "month" ? mealOverlaySwitch(meals !== undefined, returnTo ?? calendarViewUrl(view)) : ""}
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}
       </nav>
     </header>

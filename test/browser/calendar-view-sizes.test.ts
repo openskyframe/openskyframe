@@ -317,3 +317,43 @@ test("today's week date heading shows its full date, with its link and focus out
   }
   t.diagnostic(`The tallest row of week date headings: ${tallest} px`);
 });
+
+// The meal overlay on a crowded date of a six-week month at the reference screen (owner's ruling on the spec #86
+// flow-down): a date's meal lines sit outside its capped entries, so that they count neither toward the three entries
+// it draws nor in its "+N more", and every one of them is shown, a touch target each. Its week row is taller for them:
+// at 1920 by 1080 with the default regions, seven events and four meals make it 542 px against 252 px with the overlay
+// hidden, and the centre scrolls by that much more (reported on PR #304 for the owner's decision).
+test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay shows every meal, each a touch target, outside the date's three entries, whose \"+N more\" counts its events alone", { timeout: 60_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  // October 2027 starts on a Friday and has 31 days: six weeks. Wednesday October 20 holds seven events from 8:00 AM
+  // in America/Chicago (UTC-5) and all four meal slots, with the overlay shown.
+  storeTimedEvents(household.dataDirectory, Array.from({ length: 7 }, (_, index): [string, string, string] =>
+    [`Errand ${index + 1}`, `2027-10-20T${13 + index}:00:00.000Z`, `2027-10-20T${13 + index}:30:00.000Z`]));
+  const meals = [["breakfast", "Pancakes and fruit"], ["lunch", "Leftover soup"], ["dinner", "Tacos, rice and salad"], ["snack", "Apples and peanut butter"]];
+  withDatabase(household.dataDirectory, (database) => {
+    const insert = database.prepare("INSERT INTO meal_slots (date, slot, entry, revision) VALUES (?, ?, ?, ?)");
+    for (const [index, [slot, entry]] of meals.entries()) insert.run("2027-10-20", slot, entry, `9a8b7c6d-000${index}-4e5f-8a9b-0c1d2e3f4a5b`);
+    database.prepare("INSERT INTO meal_overlay (singleton, shown) VALUES (1, 1)").run();
+  });
+  const wall = await replaceWithNewPage(household.wall);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(household.origin + "/wall/calendar?month=2027-10");
+  await wall.getByRole("heading", { name: "October 2027" }).waitFor();
+  assert.equal(await wall.locator("tbody tr").count(), 6);
+
+  const cell = wall.getByRole("cell").filter({ has: wall.locator('time.day-number[datetime="2027-10-20"]') });
+  assert.equal(await cell.locator(".events > li").count(), 3);
+  assert.equal(await cell.getByRole("link", { name: "5 more events, Wednesday, October 20", exact: true }).innerText(), "+5 more");
+  const shown = cell.getByRole("list", { name: "Meals" }).getByRole("link");
+  assert.deepEqual(await shown.allInnerTexts().then((texts) => texts.map((text) => text.replace(/\s+/g, " "))),
+    ["Breakfast Pancakes and fruit", "Lunch Leftover soup", "Dinner Tacos, rice and salad", "Snack Apples and peanut butter"]);
+  for (const meal of await shown.all()) {
+    await meal.scrollIntoViewIfNeeded();
+    const box = await meal.boundingBox();
+    assert.ok(box && box.width >= minimumTarget && box.height >= minimumTarget, `${await meal.innerText()} is ${box?.width} x ${box?.height}`);
+  }
+  // Nothing scrolls sideways; the centre scrolls down to the rows below the crowded date's.
+  assert.equal(await wall.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+  const row = await wall.getByRole("row").filter({ has: wall.locator('time.day-number[datetime="2027-10-20"]') }).boundingBox();
+  t.diagnostic(`the crowded date's week row is ${row?.height} px high with four meals shown`);
+});

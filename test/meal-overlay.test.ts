@@ -448,3 +448,51 @@ test("the recorded database at the schema version of the meal overlay shows its 
   assert.deepEqual(Object.keys(mealsByDate(page)), ["2027-06-06", "2027-06-10"]);
   assert.equal(overlayControl(page)?.button, "Hide meals");
 });
+
+// --- The meal overlay beside spec #81's calendar views (owner's ruling on the spec #86 flow-down: month view only) ---
+
+test("with the overlay shown, the week, day and agenda views draw no meal and no control to show or hide them, and their snapshot replies carry no meal, until #179", async (t) => {
+  const home = await overlayHousehold(t);
+  await home.plan("2027-06-10", "dinner", "Tacos");
+  await home.switchOverlay("shown");
+  assert.equal(mealsByDate(await home.page())["2027-06-10"]?.[0].entry, "Tacos");
+
+  for (const view of ["week", "day", "agenda"]) {
+    for (const query of [`view=${view}&date=2027-06-10`, `view=${view}`]) {
+      const page = await home.page(`/wall/calendar?${query}`);
+      assert.equal(overlayControl(page), undefined, query);
+      assert.doesNotMatch(page, /class="meals"|Tacos/, query);
+      const reply = await (await home.send(`/wall/snapshot?${query}`, home.wall)).json() as { calendarHtml: string };
+      assert.doesNotMatch(reply.calendarHtml, /class="meals"|Tacos/, query);
+    }
+  }
+});
+
+test("the overlay's control posted with the address of a week, day or agenda view returns there, with or without its date", async (t) => {
+  const home = await overlayHousehold(t);
+  for (const returnTo of [
+    "/wall/calendar?view=week&date=2027-06-23", "/wall/calendar?view=day&date=2027-06-23", "/wall/calendar?view=agenda&date=2027-06-23",
+    "/wall/calendar?view=week", "/wall/calendar?view=day", "/wall/calendar?view=agenda",
+  ]) {
+    const response = await home.switchOverlay("shown", returnTo);
+    assert.equal(response.status, 303, returnTo);
+    assert.equal(response.headers.get("location"), returnTo);
+  }
+});
+
+test("a crowded date's meals sit outside its capped entries: they count neither toward the three entries it draws nor in its \"+N more\", and every meal is shown (#135)", async (t) => {
+  const home = await overlayHousehold(t);
+  for (let hour = 8; hour < 15; hour++) {
+    await home.addEvent(`Errand ${hour - 7}`, `2027-06-23T${String(hour).padStart(2, "0")}:00`, `2027-06-23T${String(hour).padStart(2, "0")}:30`);
+  }
+  for (const slot of ["breakfast", "lunch", "dinner", "snack"]) await home.plan("2027-06-23", slot, `${slot} entry`);
+  await home.switchOverlay("shown");
+
+  const page = await home.page();
+  const cell = page.match(/datetime="2027-06-23">23<\/time><\/a>((?:(?!<\/td>)[\s\S])*)<\/td>/)?.[1] ?? "";
+  const entries = cell.match(/<ul class="events">(.*?)<\/ul>/s)?.[1] ?? "";
+  assert.equal(entries.match(/<li\b/g)?.length, 3);
+  assert.match(entries, /\+5 more/);
+  assert.doesNotMatch(entries, /entry/);
+  assert.deepEqual(daysShown(page)["2027-06-23"].meals.map(({ slot }) => slot), ["Breakfast", "Lunch", "Dinner", "Snack"]);
+});
