@@ -133,7 +133,7 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
 .sheet { display: grid; justify-items: center; align-content: center; }
-.sheet main { width: min(100%, 760px); }
+.sheet main { width: min(100%, 760px); min-width: 0; }
 .brand { width: fit-content; margin-bottom: var(--space-16); padding: var(--space-8) var(--space-24);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-pill);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low);
