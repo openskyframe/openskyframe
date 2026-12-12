@@ -56,7 +56,9 @@ export type LogEntry =
   | { step: "roll-back-update"; outcome: "rolled-back"; reason: UpdateRolledBackReason; version: string; schemaVersion: number }
   /** A restore, with the schema version of the archive restored and the one the household is at now. */
   | { step: "restore"; outcome: "restored"; archiveSchemaVersion: number; schemaVersion: number }
-  | { step: "restore"; outcome: "refused"; reason: RestoreFailureReason };
+  | { step: "restore"; outcome: "refused"; reason: RestoreFailureReason }
+  /** A widget whose rendering failed, by its registered type, and nothing of its content. */
+  | { step: "widget"; outcome: "failed"; type: string };
 
 /** Writes one line of the operational log. */
 export type OperationalLog = (entry: LogEntry) => void;

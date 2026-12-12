@@ -4,19 +4,30 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { firefox, type BrowserContext, type Page } from "playwright-core";
+import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
+import type { Appearance } from "../../src/browser/appearance.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
 
 export { testCertificates };
 
-export function launchTrustedFirefox(profile: string, caPath: string) {
+/**
+ * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
+ * runs scripts, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * text alone and not the page.
+ */
+export type BrowserPreferences =
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch"> & { textSize?: number };
+
+export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
   execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
-  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false });
+  // The system text size, applied to text only, as Firefox's "Zoom text only" does.
+  const firefoxUserPrefs: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };
+  return firefox.launchPersistentContext(profile, { ignoreHTTPSErrors: false, firefoxUserPrefs, ...preferences });
 }
 
 /**
@@ -43,6 +54,19 @@ export async function replaceWithNewPage(page: Page, url?: string) {
   await page.close();
   if (url !== undefined) await opened.goto(url);
   return opened;
+}
+
+/**
+ * Presses Tab until `control` has focus, as a person with a keyboard does, from wherever focus is. Fails when Tab
+ * goes round the whole page without reaching it.
+ */
+export async function tabTo(page: Page, control: Locator) {
+  await control.waitFor();
+  for (let step = 0; step < 120; step++) {
+    if (await control.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  assert.fail(`Tab did not reach ${control}`);
 }
 
 export const testAdministratorPassword = "window garden night lamp";
@@ -76,8 +100,11 @@ export async function pairWall(admin: Page, wall: Page, origin: string) {
   await wall.locator("[data-paired-calendar]").waitFor();
 }
 
-// A server with a claimed household and one approved wall display that is allowed to edit the native calendar.
-export async function pairedEditingWall(t: TestContext) {
+/**
+ * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
+ * set up with `preferences`. Everything is closed and removed after the test.
+ */
+export async function unclaimedHousehold(t: TestContext, preferences: BrowserPreferences = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
@@ -93,23 +120,41 @@ export async function pairedEditingWall(t: TestContext) {
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   for (const role of ["admin", "wall"]) {
-    contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath));
+    contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath, preferences));
   }
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
-  await claimAndPairWall(admin, wall, origin, setupCode);
-  await admin.getByRole("checkbox", { name: "Allow wall editing" }).check();
-  await admin.getByRole("button", { name: "Save calendar settings" }).click();
-  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
   return {
-    admin, wall, origin, display: contexts[1],
+    admin, wall, origin, setupCode, display: contexts[1],
+    /** The running server's data directory, for a test that stores something directly in the household database. */
+    dataDirectory: configuration.directory,
     /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */
     async pairAnotherWall() {
-      const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath);
+      const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath, preferences);
       contexts.push(context);
       const other = await context.newPage();
       await pairWall(admin, other, origin);
       return other;
+    },
+    /** Signs the administrator in again, in a browser of its own that runs no script. */
+    async adminWithoutJavaScript() {
+      const context = await launchTrustedFirefox(join(directory, `admin-${contexts.length}`), certificates.caPath, { javaScriptEnabled: false });
+      contexts.push(context);
+      const page = await context.newPage();
+      await page.goto(origin + "/sign-in");
+      await signInTestAdministrator(page);
+      return page;
+    },
+    /** Stops the server, which then answers nothing, as a wall display that lost it sees. */
+    async stopServer() {
+      await server?.close();
+      server = undefined;
+    },
+    /** Closes the wall display's browser and starts it again on the same profile, and returns a new page of it. */
+    async restartWallBrowser() {
+      await contexts[1].close();
+      contexts[1] = await firefox.launchPersistentContext(join(directory, "wall"), { ignoreHTTPSErrors: false });
+      return contexts[1].newPage();
     },
     async restartServer() {
       await server?.close();
@@ -117,4 +162,38 @@ export async function pairedEditingWall(t: TestContext) {
       server = await startAdministrationServer({ ...configuration, port: Number(new URL(origin).port) });
     },
   };
+}
+
+/** Lets the paired wall displays edit the native calendar, from Household administration, where the administrator is signed in. */
+export async function allowWallEditing(admin: Page) {
+  await admin.getByRole("checkbox", { name: "Allow wall editing" }).check();
+  await admin.getByRole("button", { name: "Save calendar settings" }).click();
+  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+}
+
+/**
+ * Saves the appearance of a paired wall display, by its number, in Household administration, where the administrator
+ * is signed in: what `appearance` leaves out stays as it is.
+ */
+export async function setWallAppearance(admin: Page, display: number, appearance: Partial<Appearance>) {
+  const which = `wall display ${display}`;
+  if (appearance.theme) await admin.getByRole("combobox", { name: `Theme of ${which}`, exact: true }).selectOption(appearance.theme);
+  if (appearance.effects) await admin.getByRole("combobox", { name: `Effects of ${which}`, exact: true }).selectOption(appearance.effects);
+  await admin.getByRole("button", { name: `Save appearance of ${which}`, exact: true }).click();
+  // The page it was saved from may show the status message of an earlier save, so the message is waited for by what it says.
+  const chosen = Object.entries(appearance).map(([part, value]) => `${value} ${part}`).join(", ");
+  await admin.getByRole("status").filter({ hasText: new RegExp(`Appearance of ${which} saved:.*${chosen}`) }).waitFor();
+}
+
+// A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in
+// browsers set up with `preferences`. A wall display is drawn in its appearance, light unless the administrator
+// chooses dark, whatever its browser prefers: in browsers that prefer dark, its appearance is set to dark, so that its
+// pages are drawn in the theme the browsers ask for.
+export async function pairedEditingWall(t: TestContext, preferences: BrowserPreferences = {}) {
+  const household = await unclaimedHousehold(t, preferences);
+  const { admin, wall, origin, setupCode } = household;
+  await claimAndPairWall(admin, wall, origin, setupCode);
+  await allowWallEditing(admin);
+  if (preferences.colorScheme === "dark") await setWallAppearance(admin, 1, { theme: "dark" });
+  return household;
 }

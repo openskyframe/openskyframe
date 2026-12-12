@@ -100,6 +100,11 @@ function occupiedDays({ kind, startsAt, endsAt }: EventTiming, household: ZoneCl
     : { first: zoneDayAt(Date.parse(startsAt), household), last: zoneDayAt(lastMoment(endsAt).getTime(), household) };
 }
 
+/** The last calendar date an all-day event or occurrence occupies, wherever a view period cuts it short. */
+export function allDayLastDate({ endsAt }: Pick<EventTiming, "endsAt">) {
+  return lastMoment(endsAt).toISOString().slice(0, 10);
+}
+
 /**
  * A run of whole calendar dates in the household timezone. The dates are compared with all-day events and the
  * instants with timed events, each written as that kind of event is stored.
@@ -162,7 +167,7 @@ export interface Occurrence<Event extends EventTiming = EventTiming> {
   replacement?: ReplacementOf<Event>;
   /** Each household date in the period on which the occurrence is shown, in order. */
   dates: string[];
-  /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight. */
+  /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight or lasts 24 hours or longer. */
   clock?: { start: string; end: string };
 }
 
@@ -529,12 +534,81 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
       if (kind === "all-day") return [{ event, ...happening, dates }];
       const start = Date.parse(startsAt);
       const end = Date.parse(endsAt);
-      // An end at midnight is written with its date, although the occurrence is not shown on that date.
-      const written = first === zoneDayAt(end, household)
+      // An end at midnight is written with its date, although the occurrence is not shown on that date. An occurrence
+      // of 24 hours or longer, which the all-day region shows, is written with its dates even within one 25-hour date.
+      const written = first === zoneDayAt(end, household) && end - start < longestBlock
         ? { start: clockTime(start), end: clockTime(end) }
         : { start: dateAndClock.format(start), end: dateAndClock.format(end) };
       return [{ event, ...happening, dates, clock: written }];
     });
+  });
+}
+
+/** How long a timed occurrence lasts, at the least, to be shown in the all-day region rather than as a block. */
+const longestBlock = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a calendar view shows an occurrence in its all-day region: an all-day occurrence, or a timed one of 24
+ * hours or longer, which has no block in the timed region.
+ */
+export function inAllDayRegion({ event, startsAt, endsAt }: Pick<Occurrence, "event" | "startsAt" | "endsAt">) {
+  return event.kind === "all-day" || Date.parse(endsAt) - Date.parse(startsAt) >= longestBlock;
+}
+
+/**
+ * The order of a date's entries: those of the all-day region first (all-day occurrences and timed ones of 24 hours
+ * or longer), then the other timed ones by start, ties in the order given.
+ */
+export function inDayOrder<Event extends EventTiming>(occurrences: readonly Occurrence<Event>[]) {
+  const startOf = (occurrence: Occurrence<Event>) => inAllDayRegion(occurrence) ? -Infinity : Date.parse(occurrence.startsAt);
+  return [...occurrences].sort((one, other) => {
+    const [a, b] = [startOf(one), startOf(other)];
+    return a === b ? 0 : a < b ? -1 : 1;
+  });
+}
+
+const minute = 60 * 1000;
+/** The minutes of a household date's clock, from its midnight to the next. */
+export const minutesInADay = 24 * 60;
+
+/**
+ * A timed occurrence's part on one household date it is shown on: the clock time at which it starts there and the
+ * one at which it ends there, in minutes from that date's midnight as the household's clock reads them. A part that
+ * continues from the day before starts at 0, midnight, and one that continues into the next ends at 1440, the next
+ * midnight. On a date the clocks change, the clock times are those the clock shows: a part through the hour the
+ * clocks skip spans it, and a part in the hour the clocks show twice can end at or before the time it starts.
+ */
+export interface ClockPart {
+  date: string;
+  start: number;
+  end: number;
+}
+
+/** The parts of a timed occurrence, one on each household date it is shown on, in the order of its dates. */
+export function clockParts({ startsAt, endsAt, dates }: Pick<Occurrence, "startsAt" | "endsAt" | "dates">, householdTimezone: string): ClockPart[] {
+  const household = zoneClock(householdTimezone);
+  const [start, end] = [startsAt, endsAt].map((instant) => localTimeAt(Date.parse(instant), household));
+  return dates.map((date) => {
+    const midnight = dayOf(date) * day;
+    return {
+      date,
+      start: start >= midnight ? (start - midnight) / minute : 0,
+      end: end < midnight + day ? (end - midnight) / minute : minutesInADay,
+    };
+  });
+}
+
+/**
+ * The labels of a household date's hours, as the household reads its clock: for each of the 24 clock hours from
+ * midnight, the hour as it is written ("7 AM"), or nothing for an hour whose start the clocks skip on that date.
+ * An hour the clocks show twice is labelled once.
+ */
+export function hourLabels(date: string, householdTimezone: string): (string | undefined)[] {
+  const household = zoneClock(householdTimezone);
+  const written = new Intl.DateTimeFormat("en-US", { timeZone: householdTimezone, hour: "numeric" });
+  return Array.from({ length: 24 }, (_, clockHour) => {
+    const instant = instantAt(dayOf(date) * day + clockHour * hour, household);
+    return instant === undefined ? undefined : written.format(instant);
   });
 }
 

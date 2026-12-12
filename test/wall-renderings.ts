@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { openAdministration } from "../src/administration.ts";
-import { disconnectedMonthPage } from "../src/month-view.ts";
+import { disconnectedCalendarPage } from "../src/calendar-view.ts";
 import { updateHoldFile } from "../src/updates.ts";
+import { pressed } from "./layout-editor-form.ts";
 
 const origin = "https://192.168.50.20:8443";
 const password = "window garden night lamp";
@@ -21,20 +22,23 @@ const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
  * script nor a styling change touches a recorded page, and the values the server draws at random, which
- * are an add form's request id, a pairing code, and the revision of an event that was changed through the server.
+ * are an add form's request id, a pairing code, and the revision of an event or a list that was changed through the server.
  */
 export function comparable(page: string) {
   return page
     .replace(/(<script(?![^>]*\ssrc=)[^>]*>)[\s\S]*?(<\/script>)/g, "$1$2")
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
-    .replace(/(data-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
+    .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 
-/** Removes from a change reply the one value the server draws at random: the token of the receipt an applied change is given. */
+/**
+ * Removes from a change reply the values the server draws at random: the token of the receipt an applied change is
+ * given, and the revision of a list that was changed through the server.
+ */
 export function comparableChangeReply(reply: string) {
-  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"');
+  return reply.replace(/(&saved=)[0-9a-f-]{36}"/, '$1random"').replace(/("revision":")[0-9a-f-]{36}"/, '$1random"');
 }
 
 /**
@@ -99,6 +103,25 @@ export async function wallRenderings() {
         VALUES ('${dentist}', 'timed', '2027-06-10T19:00:00.000Z', '2027-06-10T20:00:00.000Z',
                 'Dentist & "checkup"', 'Bring <forms>', 'Main Street', 'America/Chicago'),
                ('${holiday}', 'all-day', '2027-06-21', '2027-06-22', 'School holiday', '', '', NULL);
+        -- Thursday August 12, 2027, for the day view: three timed events that chain, a night shift that continues
+        -- from the day before, stargazing that continues into the next day, a fair all day and a camping trip of 30 hours.
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('1a2b3c4d-0001-4e5f-8a9b-0c1d2e3f4a51', 'timed', '2027-08-12T14:00:00.000Z', '2027-08-12T15:30:00.000Z', 'Swimming', 'Bring goggles', '', 'America/Chicago'),
+               ('1a2b3c4d-0002-4e5f-8a9b-0c1d2e3f4a52', 'timed', '2027-08-12T15:00:00.000Z', '2027-08-12T16:00:00.000Z', 'Optician', '', 'Main Street', 'America/Chicago'),
+               ('1a2b3c4d-0003-4e5f-8a9b-0c1d2e3f4a53', 'timed', '2027-08-12T15:15:00.000Z', '2027-08-12T15:45:00.000Z', 'Call with school', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0004-4e5f-8a9b-0c1d2e3f4a54', 'timed', '2027-08-12T03:00:00.000Z', '2027-08-12T06:00:00.000Z', 'Night shift', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0005-4e5f-8a9b-0c1d2e3f4a55', 'timed', '2027-08-13T04:00:00.000Z', '2027-08-13T06:00:00.000Z', 'Stargazing', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0006-4e5f-8a9b-0c1d2e3f4a56', 'all-day', '2027-08-12', '2027-08-13', 'Summer fair', '', '', NULL),
+               ('1a2b3c4d-0007-4e5f-8a9b-0c1d2e3f4a57', 'timed', '2027-08-12T13:00:00.000Z', '2027-08-13T19:00:00.000Z', 'Camping trip', '', 'Lake', 'America/Chicago');
+        -- The rest of the week of August 8, 2027, for the week view: a beach holiday that began the week before, a
+        -- visit from Monday to Wednesday, and four more all-day events on Tuesday, which has five.
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('1a2b3c4d-0008-4e5f-8a9b-0c1d2e3f4a58', 'all-day', '2027-08-06', '2027-08-10', 'Beach holiday', '', '', NULL),
+               ('1a2b3c4d-0009-4e5f-8a9b-0c1d2e3f4a59', 'all-day', '2027-08-09', '2027-08-12', 'Grandparents visit', '', '', NULL),
+               ('1a2b3c4d-0010-4e5f-8a9b-0c1d2e3f4a60', 'all-day', '2027-08-10', '2027-08-11', 'Bin day', '', '', NULL),
+               ('1a2b3c4d-0011-4e5f-8a9b-0c1d2e3f4a61', 'all-day', '2027-08-10', '2027-08-11', 'Library books due', '', '', NULL),
+               ('1a2b3c4d-0012-4e5f-8a9b-0c1d2e3f4a62', 'all-day', '2027-08-10', '2027-08-11', 'Plant sale', '', '', NULL),
+               ('1a2b3c4d-0013-4e5f-8a9b-0c1d2e3f4a63', 'all-day', '2027-08-10', '2027-08-11', 'Street party', '', '', NULL);
         -- Two series, both from July 2027 so that June shows single events only: a lesson on Mondays and Wednesdays
         -- from 4:00 PM to 5:00 PM in America/Chicago until July 21, and a birthday every year.
         INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
@@ -113,6 +136,103 @@ export async function wallRenderings() {
     }
 
     await page("month-view", send("/wall/calendar?month=2027-06", wall));
+    // The same month in calendar-only mode, stored directly under a fixed revision so that the page's revision is
+    // the same on every run; then the household has stored no layout again, as before.
+    const layoutTable = (statements: string) => {
+      const opened = new DatabaseSync(join(directory, "household.sqlite3"));
+      try {
+        opened.exec(statements);
+      } finally {
+        opened.close();
+      }
+    };
+    layoutTable("INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 1, 'calendar-only')");
+    await page("month-view-calendar-only", send("/wall/calendar?month=2027-06", wall));
+    layoutTable("DELETE FROM wall_layout");
+    // Lists: the index with none, then with two, one of which has items in the order they were added and one checked.
+    await page("lists-index-empty", send("/wall/lists", wall));
+    const groceries = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d";
+    for (const [requestId, name] of [[groceries, "Groceries & \"essentials\""], ["1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b", "Packing"]]) {
+      assert.equal((await post("/wall/lists", { requestId, name }, wall)).status, 303, name);
+    }
+    const eggs = "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f";
+    for (const [requestId, text] of [["3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d", "Milk"], ["4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e", "Bread <wholemeal>"],
+      [eggs, "Eggs & \"free range\""]]) {
+      assert.equal((await post("/wall/lists/items", { list: groceries, requestId, text }, wall)).status, 303, text);
+    }
+    // One item checked off, so that the list page shows both of its sections.
+    assert.equal((await post("/wall/lists/items/check", { list: groceries, item: eggs }, wall)).status, 303);
+    await page("lists-index", send("/wall/lists", wall));
+    await page("list-page", send(`/wall/lists/view?list=${groceries}`, wall));
+    // The lists widget, stored directly under a fixed revision: in the left region, one for Groceries, one for Packing,
+    // which has no items, and one for a list that was deleted; and the snapshot reply, which holds nothing of them
+    // but their title. Then the household has stored no layout again, as before.
+    layoutTable(`
+      INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 0, 'lists-widget');
+      INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medium'), ('right', 0, 'medium'), ('bottom', 0, 'medium'), ('left', 1, 'medium');
+      INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES
+        ('left', 0, 'lists', 'medium', '{"list":"${groceries}"}'),
+        ('left', 1, 'lists', 'small', '{"list":"1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b"}'),
+        ('left', 2, 'lists', 'small', '{"list":"${noEvent}"}');`);
+    await page("month-view-with-lists-widgets", send("/wall/calendar?month=2027-06", wall));
+    await reply("lists-widgets", "month=2027-06");
+    layoutTable("DELETE FROM wall_widget_placement; DELETE FROM wall_layout_region; DELETE FROM wall_layout");
+    // The forms that rename a list and edit an item, then each after a save from a page that held an older revision.
+    const milk = "3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d";
+    await page("rename-list-form", send(`/wall/lists/rename?list=${groceries}`, wall));
+    await page("item-form", send(`/wall/lists/items/edit?list=${groceries}&item=${milk}`, wall));
+    await page("rename-list-form-after-stale-save",
+      post("/wall/lists/rename", { list: groceries, revision: "out-of-date", name: "Saturday <market>" }, wall), 409);
+    await page("item-form-after-stale-save",
+      post("/wall/lists/items/edit", { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" }, wall), 409);
+    // The rename and item forms as the wall display's script sends them: refused because the list changed, refused
+    // as invalid, and about an item that is not there; and the rename form's request for the list as it is now.
+    const renaming = { list: groceries, revision: "out-of-date", name: "Saturday <market>" };
+    const editing = { list: groceries, item: milk, revision: "out-of-date", text: "2 litres of \"milk\"" };
+    await change("rename-list-form-stale", "/wall/lists/rename?list=" + groceries, renaming, 409);
+    await change("item-form-stale", `/wall/lists/items/edit?list=${groceries}&item=${milk}`, editing, 409);
+    await askForCurrentEvent("rename-list-form-current-list", "/wall/lists/rename?list=" + groceries);
+    // The list's revision as the rename form's request for the list as it is now gives it.
+    const listRevisionNow = async () => (await (await app.handle(new Request(origin + "/wall/lists/rename?list=" + groceries, {
+      headers: { Cookie: wall, Accept: "application/json" },
+    }))).json()).revision as string;
+    const listRevision = await listRevisionNow();
+    await change("rename-list-form-invalid", "/wall/lists/rename?list=" + groceries, { ...renaming, revision: listRevision, name: " " }, 400);
+    await change("item-form-invalid", `/wall/lists/items/edit?list=${groceries}&item=${milk}`, { ...editing, revision: listRevision, text: "" }, 400);
+    await change("rename-list-form-missing", "/wall/lists/rename?list=" + noEvent, { ...renaming, list: noEvent }, 404);
+    await change("item-form-missing", `/wall/lists/items/edit?list=${groceries}&item=${noEvent}`, { ...editing, item: noEvent }, 404);
+    // The list page after a move from a page that held an older revision, and the confirmation that removes the checked items.
+    await page("list-page-after-stale-move", post("/wall/lists/items/move-down", { list: groceries, item: milk, revision: "out-of-date" }, wall), 409);
+    await page("remove-checked-confirmation", send(`/wall/lists/remove-checked?list=${groceries}`, wall));
+    // The confirmation that deletes the list, then after a post from a confirmation drawn before the list changed,
+    // and after a wrong password, which is the wall display's first. After too many wrong passwords is below, once
+    // the series pages have added theirs to the same count.
+    await page("list-deletion-confirmation", send(`/wall/lists/delete?list=${groceries}`, wall));
+    await page("list-deletion-confirmation-after-stale-deletion",
+      post("/wall/lists/delete", { list: groceries, revision: "out-of-date", password: "" }, wall), 409);
+    await page("list-deletion-confirmation-after-wrong-password",
+      post("/wall/lists/delete", { list: groceries, revision: listRevision, password: "" }, wall), 401);
+    // The layout editor in administration, as opened, and answered to a Save whose right region would need more
+    // units than the top and bottom regions leave it.
+    const editor = await send("/admin/layout", admin);
+    const opened = await editor.clone().text();
+    await page("layout-editor", editor);
+    await page("layout-editor-after-refused-save", post("/admin/layout", pressed(opened, "Save wall layout", { "top.on": "on", "bottom.on": "on" }), admin), 400);
+    // The layout editor at the wall display: with no wall PIN set; then, with one set, the month view that offers
+    // "Edit layout", the editor as opened, after a wrong PIN, and in the refusal period the fifth wrong PIN starts.
+    // The wall PIN is removed again after, so that no other page offers "Edit layout".
+    await page("wall-layout-editor-without-wall-pin", send("/wall/layout", wall));
+    assert.equal((await post("/admin/wall-pin", { pin: "2468" }, admin)).status, 303);
+    await page("month-view-with-wall-pin", send("/wall/calendar?month=2027-06", wall));
+    const wallEditor = await send("/wall/layout", wall);
+    const wallOpened = await wallEditor.clone().text();
+    await page("wall-layout-editor", wallEditor);
+    const withoutClock = await (await post("/wall/layout", pressed(wallOpened, "Remove Clock from the right region"), wall)).text();
+    const saveWithoutClock = (pin: string) => post("/wall/layout", pressed(withoutClock, "Save wall layout", { pin }), wall);
+    await page("wall-layout-editor-after-wrong-pin", saveWithoutClock("1357"), 401);
+    for (const failure of [2, 3, 4, 5]) assert.equal((await saveWithoutClock("1357")).status, 401, `wrong PIN ${failure}`);
+    await page("wall-layout-editor-in-refusal-period", saveWithoutClock("2468"), 429);
+    assert.equal((await post("/admin/wall-pin/remove", {}, admin)).status, 303);
     await page("add-form", send("/wall/events/new?month=2027-06", wall));
     await page("edit-form", send("/wall/events/edit?" + eventQuery, wall));
     const moved = {
@@ -140,7 +260,7 @@ export async function wallRenderings() {
       timezone: "America/Chicago", startsAt: "2027-07-31T09:00", endsAt: "2027-07-31T09:30",
       repeats: "monthly", weekdays: "friday", ends: "after-count", endDate: "", count: "1000",
     }, wall), 400);
-    pages["disconnected-calendar"] = comparable(disconnectedMonthPage("the page's script", "the stylesheet"));
+    pages["disconnected-calendar"] = comparable(disconnectedCalendarPage("the page's script", "the stylesheet"));
 
     await reply("no-event", "month=2027-06");
     await reply("event-current", eventQuery + "&revision=initial");
@@ -202,6 +322,27 @@ export async function wallRenderings() {
     }, wall);
     assert.equal(cancellation.status, 303, "the cancelled occurrence");
     await page("month-view-with-recurrence-exceptions", send("/wall/calendar?month=2027-07", wall));
+    // The agenda of the four weeks from June 20: the holiday, the lesson's occurrences with the recital in place of
+    // July 7's, and the birthday. The lesson cancelled on July 19 is outside them.
+    await page("agenda-view", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
+    // The snapshot reply for that agenda, which names it by its view and date.
+    await reply("agenda", "view=agenda&date=2027-06-20");
+    // An occurrence's details and the holiday's edit form, each opened from that agenda: they lead back to it.
+    const fromAgenda = "month=2027-06&view=agenda&date=2027-06-20";
+    await page("occurrence-details-from-agenda", send(`/wall/events/view?event=${lesson}&${fromAgenda}&occurrence=2027-07-05`, wall));
+    await page("edit-form-from-agenda", send(`/wall/events/edit?event=${holiday}&${fromAgenda}`, wall));
+    // The day view of August 12: overlapping blocks, parts that cross midnight, and an all-day region holding the
+    // fair and the camping trip; and its snapshot reply, which contains no link.
+    await page("day-view", send("/wall/calendar?view=day&date=2027-08-12", wall));
+    await reply("day", "view=day&date=2027-08-12");
+    // The week of August 8: a spanning all-day entry, one from the week before, Tuesday's "3 more", and on Thursday
+    // three overlapping blocks drawn as one and "2 more"; and its snapshot reply, which contains no link.
+    await page("week-view", send("/wall/calendar?view=week&date=2027-08-11", wall));
+    await reply("week", "view=week&date=2027-08-11");
+    // The month of August: Tuesday the 10th has six all-day events and Thursday the 12th eight occurrences, each
+    // drawn as its first two and "+N more"; and its snapshot reply, in which "+N more" is text.
+    await page("month-view-with-crowded-dates", send("/wall/calendar?month=2027-08", wall));
+    await reply("month-with-crowded-dates", "month=2027-08");
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence
@@ -222,17 +363,23 @@ export async function wallRenderings() {
     // Cancel on the review: the series form again, holding the draft.
     await page("series-form-after-review-cancel", post("/wall/events/edit?" + seriesChange, { ...tuesdays, back: "form" }, wall));
     // A series edit that needs no review, and a series deletion, each posted without the password. With the review
-    // above, the second of these is the wall display's fifth wrong password, which starts a refusal period.
+    // and the list deletion above, the third of these is the wall display's fifth wrong password, which starts a
+    // refusal period.
     const renamed = { ...tuesdays, title: "Cello lesson", startsAt: "2027-07-05T16:00", endsAt: "2027-07-05T17:00", weekdays: "wednesday", password: "" };
     await page("series-form-after-wrong-password", post("/wall/events/edit?" + seriesChange, renamed, wall), 401);
     await page("series-deletion-confirmation-after-wrong-password", post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall), 401);
-    for (const failure of [4, 5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
+    for (const failure of [5]) assert.equal((await post("/wall/events/delete?" + seriesChange, { ...series, password: "" }, wall)).status, 401, `failure ${failure}`);
     await page("series-form-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...renamed, password }, wall), 429);
     await page("series-review-after-too-many-wrong-passwords", post("/wall/events/edit?" + seriesChange, { ...reviewed, password }, wall), 429);
     await page("series-deletion-confirmation-after-too-many-wrong-passwords",
       post("/wall/events/delete?" + seriesChange, { ...series, password }, wall), 429);
+    await page("list-deletion-confirmation-after-too-many-wrong-passwords",
+      post("/wall/lists/delete", { list: groceries, revision: await listRevisionNow(), password }, wall), 429);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
+    await page("agenda-view-busy-only", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
+    await page("day-view-busy-only", send("/wall/calendar?view=day&date=2027-08-12", wall));
+    await page("week-view-busy-only", send("/wall/calendar?view=week&date=2027-08-11", wall));
     // The four changes the wall display's script sends, each refused because event details are restricted now, and
     // then each applied once the calendar may be edited again. They are sent last: every page and every other reply
     // above was rendered before any of them changed the calendar.
@@ -251,8 +398,17 @@ export async function wallRenderings() {
     // Each refused again while an update hold is in place, as one is between preparing and ending an update.
     writeFileSync(join(directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
     await changes("paused", 503);
+    const listChanges = async (outcome: string, status: number) => {
+      await change(`rename-list-form-${outcome}`, "/wall/lists/rename?list=" + groceries,
+        { list: groceries, revision: await listRevisionNow(), name: "Saturday market" }, status);
+      // Each applied change replaces the list's revision, so each change holds the revision as it is now.
+      await change(`item-form-${outcome}`, `/wall/lists/items/edit?list=${groceries}&item=${milk}`,
+        { list: groceries, item: milk, revision: await listRevisionNow(), text: "Oat milk" }, status);
+    };
+    await listChanges("paused", 503);
     rmSync(join(directory, updateHoldFile));
     await changes("applied", 200);
+    await listChanges("applied", 200);
     return { pages, replies, changeReplies };
   } finally {
     app.close();

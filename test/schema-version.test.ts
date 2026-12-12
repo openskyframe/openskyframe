@@ -5,7 +5,9 @@ import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "../src/household-migrations.ts";
 import { requireOnlineBackup } from "../src/household-store.ts";
-import { databaseDump, newDatabaseDump, recordedDatabase, recordedDatabases, recordedSchema } from "./database-recording.ts";
+import {
+  databaseDump, newDatabaseDump, recordedDatabase, recordedDatabases, recordedSchema, versionRecording,
+} from "./database-recording.ts";
 import {
   databaseFile, earlierShapes, privateDataDirectory, recordedPasswordCost, retryDeletedEvent, servedFrom, withDatabase,
   writeDatabase, writeEarlierShape,
@@ -122,7 +124,7 @@ for (const shape of earlierShapes) {
     writeEarlierShape(directory, shape);
     const held = () => withDatabase(directory, (database) => [
       `SELECT ${shape.eventColumns} FROM native_calendar_events ORDER BY id`,
-      "SELECT * FROM household", "SELECT * FROM wall_display ORDER BY id", "SELECT * FROM native_calendar",
+      "SELECT * FROM household", "SELECT id, credential_hash, pairing_code, pairing_expires_at FROM wall_display ORDER BY id", "SELECT * FROM native_calendar",
       ...(shape.absent.some((table) => table === "native_calendar_deleted_events") ? [] : ["SELECT * FROM native_calendar_deleted_events"]),
     ].map((query) => database.prepare(query).all().map((row) => ({ ...row }))));
     const before = held();
@@ -353,6 +355,11 @@ test("a database is recorded at every schema version from 1 to the current one, 
     assert.equal(header(directory).schemaVersion, currentSchemaVersion);
     assert.deepEqual(await retryDeletedEvent(app), deletedEventStaysDeleted);
   }
+});
+
+test("the recorded database at the current schema version is what the recording command builds from the one before, by the migration to it", () => {
+  assert.equal(recordedDatabase(`schema-version-${currentSchemaVersion}`), versionRecording(currentSchemaVersion),
+    `Record the database at schema version ${currentSchemaVersion} with: ${recordCommand}`);
 });
 
 test("the recorded database at schema version 1 is the recorded database from before schema versions as the first migration adopts it", () => {

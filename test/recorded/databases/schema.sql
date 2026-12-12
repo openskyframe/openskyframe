@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 6;
+PRAGMA user_version = 14;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -12,7 +12,7 @@ CREATE TABLE wall_display (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       credential_hash TEXT NOT NULL UNIQUE,
       pairing_code TEXT UNIQUE,
-      pairing_expires_at INTEGER,
+      pairing_expires_at INTEGER, theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')), effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced')),
       CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
     ) STRICT;
 
@@ -143,5 +143,62 @@ CREATE TABLE restored_household (
       settings_put_back_at INTEGER,
       dismissed_at INTEGER
     ) STRICT;
+
+CREATE TABLE household_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      colour TEXT NOT NULL CHECK (colour IN ('sky', 'teal', 'violet', 'rose', 'indigo', 'moss', 'clay', 'slate')),
+      position INTEGER NOT NULL UNIQUE
+    ) STRICT;
+
+CREATE TABLE integration_secrets (
+      name TEXT PRIMARY KEY,
+      live_credential TEXT,
+      setting_to_keep TEXT,
+      CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
+    ) STRICT;
+
+CREATE TABLE wall_layout (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
+      revision TEXT NOT NULL
+    , calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))) STRICT;
+
+CREATE TABLE wall_layout_region (
+      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
+      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
+      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
+    ) STRICT;
+
+CREATE TABLE wall_widget_placement (
+      region TEXT NOT NULL REFERENCES wall_layout_region (region),
+      position INTEGER NOT NULL CHECK (position >= 0),
+      type TEXT NOT NULL,
+      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
+      options TEXT NOT NULL,
+      PRIMARY KEY (region, position)
+    ) STRICT;
+
+CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
+    ) STRICT;
+
+CREATE TABLE shared_lists (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      revision TEXT NOT NULL
+    ) STRICT;
+
+CREATE TABLE shared_list_items (
+      id TEXT PRIMARY KEY,
+      list_id TEXT NOT NULL REFERENCES shared_lists (id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      checked_at INTEGER
+    ) STRICT;
+
+CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

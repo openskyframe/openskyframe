@@ -58,7 +58,7 @@ Benchmark column: `Basic`, `Plus`, `Skylight` (documented but tier not asserted)
 | TASK-03 | Task history and parental approval | OSF | MVP / Later | History includes assignee, completion time, and skipped status where applicable. Parental approval is deferred. |
 | TASK-04 | Stars/points, rewards and redemption | Plus | Later | Free first-party feature. |
 | TASK-05 | Celebrations, avatars and reward animations | Plus | Later / Alternative | Original art; no Disney or licensed content. |
-| LIST-01 | Shared to-do, grocery and custom lists | Basic | MVP | Create and rename lists at the wall. Add, edit, reorder, complete, and remove items. Deleting an entire list requires administrator sign-in. |
+| LIST-01 | Shared to-do, grocery and custom lists | Basic | MVP | Create and rename lists at the wall. Add, edit, reorder, complete, and remove items. An entire shared list is deleted at a wall display with the administrator password, which authorizes that one deletion and signs no one in. |
 | LIST-02 | Grocery categories and meal-to-list conversion | OSF | Next | Not necessary for basic meal planning and lists; ingredient normalization later. |
 | LIST-03 | External grocery ordering | Skylight | Research | Optional; no mandatory vendor partnership. |
 | MEAL-01 | Weekly meal plan | Plus | MVP | One text entry per breakfast, lunch, dinner, or snack slot. |

@@ -8,7 +8,15 @@
  * A test refuses any of these names written anywhere else under src/.
  */
 export const wallHooks = {
-  // Month view. The calendar element: its value is the month, and its content is the snapshot's calendar.
+  // Every page rendered for a paired wall display, on its root element: the display's appearance, its theme ("light"
+  // or "dark") and its effects ("full" or "reduced"). The stylesheet draws the page by them; a page without them
+  // follows the browser's preferences. The wall scripts set them again from a snapshot reply, and on the disconnected
+  // calendar page from the kept snapshot.
+  appearanceTheme: "data-theme",
+  appearanceEffects: "data-effects",
+
+  // A calendar view. The calendar element: its value names the view (calendarViewMark in wall-addresses.ts), which for
+  // the month view is its month and for another view its kind and anchor date, and its content is the snapshot's calendar.
   pairedCalendar: "data-paired-calendar",
   // On the calendar element: the server's clock when the page was rendered.
   refreshedAt: "data-refreshed-at",
@@ -35,16 +43,115 @@ export const wallHooks = {
   reviewedEvent: "data-reviewed-event",
   // The status line, holding a `span` for its message.
   mutationStatus: "data-mutation-status",
-  // The link inside the status line that is offered when the event no longer exists.
+  // The link inside the status line that is offered when what the form is about no longer exists: back to the
+  // calendar from an event's form, and back to Lists from a list's page.
   returnToCalendar: "data-return-to-calendar",
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
+
+  // The lists forms with a draft: create a list, add an item, rename a list and edit an item. The form: its value is
+  // what its messages call what it changes ("List", "Item"). They share the status line, the error line and the
+  // panel of what is reviewed with the calendar's forms. With storedContent, the shared hooks of a form about
+  // anything the server stores other than the calendar, which the forms of meals and chores are meant to use too.
+  storedForm: "data-stored-form",
+  // On the form of the index or of a list's page: the revision of what the page shows, as the lists reply gives it.
+  listsRevision: "data-lists-revision",
+  // An element that shows a list, or the lists, beside a form's draft: replaced by "Unavailable while disconnected"
+  // while the server is lost, and asked for afresh when it answers again. Shared, as storedForm is: meals and chores
+  // are meant to mark what their pages show beside a draft with it too.
+  storedContent: "data-stored-content",
+  // The form of a confirmation about a shared list, which holds no draft: the one that removes the checked items and
+  // the one that deletes the list. Such a page leaves for the disconnected calendar page when the server is lost.
+  listsConfirmation: "data-lists-confirmation",
+
+  // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
+  // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
+  region: "data-region",
+  regionSize: "data-region-size",
+  // A widget in a region: its value is the widget's type. Its units, a whole number, and the state it was rendered in.
+  widget: "data-widget",
+  // On a widget whose type keeps its content in the disconnected calendar snapshot (kept-regions.ts). Any other widget
+  // is kept as its title and "Unavailable while disconnected".
+  widgetKept: "data-widget-kept",
+  // On a widget whose type keeps no content: its value is the type's title, which is all the disconnected calendar
+  // shows of its title, since the title on the page may name what it shows, such as a shared list's name.
+  widgetTitle: "data-widget-title",
+  widgetUnits: "data-widget-units",
+  widgetState: "data-widget-state",
+  // The clock widget: its value is the household timezone it shows. Inside it, the time, empty and hidden until the
+  // script shows it, and the date, which the server writes.
+  clock: "data-clock",
+  clockTime: "data-clock-time",
+  clockDate: "data-clock-date",
+  // On the clock, what it shows: `date` as the server writes it, with no time; then, from the script, `time-and-date`,
+  // or `time` when its widget cannot hold the two together, as at a large text size in a widget of one unit, and the
+  // date is then said to a screen reader alone.
+  clockShows: "data-clock-shows",
+  // A calendar widget's list of entries that move with the clock (widget-entries.ts): its value is the household
+  // timezone. The number of days it looks ahead, and how many entries it shows.
+  entries: "data-entries",
+  entriesLookAhead: "data-entries-look-ahead",
+  entriesShown: "data-entries-shown",
+  // An entry, which is hidden when not shown: its start and end instants in milliseconds and its first household
+  // date. Inside it, the label of its day and, but for an all-day entry, the "Now" mark, hidden unless it is in progress.
+  entry: "data-entry",
+  entryStartsAt: "data-entry-starts-at",
+  entryEndsAt: "data-entry-ends-at",
+  entryDate: "data-entry-date",
+  entryDay: "data-entry-day",
+  entryNow: "data-entry-now",
+  // Beside the list: the widget's empty state, hidden while an entry is shown, and the agenda's last line, which says
+  // how many more of today's entries remain and is hidden when none do.
+  entriesEmpty: "data-entries-empty",
+  entriesMore: "data-entries-more",
+
+  // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps its
+  // height in toolbarHeightProperty on the toolbar's scrolling centre, which the stylesheet keeps clear of it.
+  toolbar: "data-toolbar",
+
+  // The timed region of the day view and of each date of the week view, which the one stylesheet lays out as a grid
+  // of steps (timedRegion below) and no script reads. On the region: the first clock hour it shows. On a block, and on a "N more" entry: the step it
+  // starts on, the step it ends on, its column and its group's column count. On an hour's label: the step it starts on.
+  firstHour: "data-first-hour",
+  startStep: "data-start-step",
+  endStep: "data-end-step",
+  column: "data-column",
+  columns: "data-columns",
+  // The week view, which the one stylesheet lays out as a grid of its dates (weekViewHookValues below) and no script
+  // reads. On the week: how many lanes its all-day region draws. On a date: its place in the week, counted from 0 on
+  // the week's first day. On an entry of the all-day region, and on its "N more" entry: its lane, and how many of
+  // the week's dates it spans.
+  lanes: "data-lanes",
+  dayOfWeek: "data-day-of-week",
+  lane: "data-lane",
+  days: "data-days",
+  // The month view's "+N more", the last entry of a day's cell that has more occurrences than the cell draws
+  // (monthCell below), which the one stylesheet draws and no script reads.
+  moreOnDate: "data-more-on-date",
+  // The layout editor, whose script adds a drag handle to each widget of the draft. A region's fieldset: its value is
+  // the region's name. A widget of the draft, in order: its value is its name as the editor lists it, and beside it the
+  // names of the other regions it can be moved to, separated by spaces.
+  layoutRegion: "data-layout-region",
+  layoutWidget: "data-layout-widget",
+  layoutMovesTo: "data-layout-moves-to",
+  // The layout editor at the wall display. Its form: its value is the household's current month (YYYY-MM), which the
+  // editor asks the server about and leaves for when the connection is lost. On it, whether the draft it holds
+  // differs from the stored layout ("true" or "false"). The status line that says saving is paused, and why.
+  wallLayoutEditor: "data-wall-layout-editor",
+  layoutDraftChanged: "data-layout-draft-changed",
+  layoutEditorStatus: "data-layout-editor-status",
+  // Its Save button, which the script disables while saving is paused.
+  layoutSave: "data-layout-save",
 
   // Event details. The details element, then what it says about the event it shows.
   eventDetails: "data-event-details",
   detailsEvent: "data-event",
   detailsRevision: "data-revision",
   detailsMonth: "data-month",
+  // Only on the details reached from a calendar view other than the month view: the return view's kind and anchor
+  // date, as an event page's address names them in `view` and `date`.
+  detailsView: "data-view",
+  detailsViewDate: "data-view-date",
   detailsCanEdit: "data-can-edit",
   // Only on the details of an occurrence of a series: the date that identifies the occurrence.
   detailsOccurrence: "data-occurrence",
@@ -62,7 +169,59 @@ export const wallHooks = {
   snapshotCalendar: "data-snapshot-calendar",
 } as const;
 
+/** The custom property in which the script gives a calendar view's centre its toolbar's height, in px. */
+export const toolbarHeightProperty = "--toolbar-height";
+/**
+ * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
+ * the row of headings is the larger of this and its least height.
+ */
+export const weekHeadingProperty = "--week-date-heading-needed";
+/** The room a focus outline takes on each side of what it surrounds: 3 px wide, 3 px from it. */
+export const focusOutlineRoom = 6;
+
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
+
+/**
+ * The grid of the timed region (GLOSSARY.md), in the day view and in each date of the week view: a household date's
+ * clock cut into steps of a quarter of an hour, numbered from 0 at midnight to 96 at the next. A block is drawn at
+ * least one hour, four steps, tall, and in at most six columns, which is the day view's limit and the most any view
+ * draws. The hours shown run from 7:00 to 21:00, widened in whole hours to hold every block.
+ */
+export const timedRegion = { stepMinutes: 15, steps: 96, leastSteps: 4, mostColumns: 6, usualHours: { first: 7, last: 21 } } as const;
+
+function fromTo(first: number, last: number) {
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
+/** Every value the timed region's hooks can carry, for each of them. The stylesheet has a rule for each one. */
+export const timedRegionHookValues = {
+  [wallHooks.firstHour]: fromTo(0, timedRegion.usualHours.first),
+  [wallHooks.startStep]: fromTo(0, timedRegion.steps - 1),
+  [wallHooks.endStep]: fromTo(1, timedRegion.steps),
+  [wallHooks.column]: fromTo(0, timedRegion.mostColumns - 1),
+  [wallHooks.columns]: fromTo(1, timedRegion.mostColumns),
+} as const;
+
+/**
+ * The limits of the week view: at most two columns of blocks in a date's timed region, at most three lanes in its
+ * all-day region, the last of which holds a date's "N more" entry when the date has more entries than that, and
+ * the seven dates of a week.
+ */
+export const weekLimits = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as const;
+
+/**
+ * A day's cell in the month view: at most three entries. A date with more occurrences draws its first two and, as
+ * its third entry, "+N more" for the rest.
+ */
+export const monthCell = { mostEntries: 3 } as const;
+
+/** Every value the week view's hooks can carry, for each of them. The stylesheet has a rule for each one. */
+export const weekViewHookValues = {
+  [wallHooks.lanes]: fromTo(0, weekLimits.mostLanes),
+  [wallHooks.dayOfWeek]: fromTo(0, weekLimits.daysInAWeek - 1),
+  [wallHooks.lane]: fromTo(0, weekLimits.mostLanes - 1),
+  [wallHooks.days]: fromTo(1, weekLimits.daysInAWeek),
+} as const;
 
 /**
  * The form fields that the wall scripts find by name and the server reads back under the same name.
@@ -72,6 +231,11 @@ export const wallFormFields = {
   // Hidden fields of the add, edit and delete forms. `event` and `revision` exist only for a saved event; the
   // scripts tell the add form by the absence of `event`.
   month: "month",
+  // Hidden fields of every form reached from a calendar view other than the month view: the return view's kind
+  // (`view`, as in an event page's address) and its anchor date. The anchor date is not called `date`, as it is in
+  // the address, because `date` is already the field of an all-day event's first day.
+  view: "view",
+  viewDate: "viewDate",
   event: "event",
   revision: "revision",
   // Hidden fields of the pages about a series: the date that identifies the occurrence the page was reached from,
@@ -99,6 +263,12 @@ export const wallFormFields = {
   count: "count",
   // The connect page's server address field, which is offered the address the wall display last used.
   serverUrl: "serverUrl",
+  // The calendar-only switch: the state it asks for, `on` or `off`, and on the wall display the calendar address it
+  // was pressed on, which the answer returns to.
+  calendarOnly: "calendarOnly",
+  returnTo: "returnTo",
+  // The layout editor's action: the step of the draft that a button, or a drag that its script posts, asks for (layout-drag.ts).
+  layoutAction: "action",
 } as const;
 
 /**
@@ -114,6 +284,24 @@ export const seriesFormFields = {
   // Hidden, in the form that the review page's Cancel sends: says that the post asks for the series form again,
   // holding the draft the post carries, and saves nothing. That form has no password field.
   back: "back",
+} as const;
+
+/**
+ * The form fields of the lists pages: the list a form is about, hidden, which the wall scripts read on a list's page
+ * to ask the lists reply about it; the item a one-press action or an item's form is about, hidden; the request identifier chosen when a create or add form was rendered, hidden, which makes a second post of the same
+ * form store nothing more; the revision of the list that a rename or item form was rendered from, hidden, which is
+ * the calendar forms' field of that name; a list's name; an item's text, which the wall scripts read to tell
+ * whether a draft is in progress; and the administrator password typed into the confirmation that deletes a list,
+ * which is the series pages' field of that name and is sent with that one deletion.
+ */
+export const listFormFields = {
+  list: "list",
+  item: "item",
+  requestId: "requestId",
+  revision: "revision",
+  name: "name",
+  text: "text",
+  password: "password",
 } as const;
 
 /** The selector that finds the element carrying a hook. */

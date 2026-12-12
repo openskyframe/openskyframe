@@ -8,10 +8,15 @@
 // The behaviour of each kind of view is in the wall-connection-*.ts file named after it, and what the live pages
 // share is in wall-connection-live-page.ts.
 import { snapshotStore } from "./calendar-snapshot.ts";
+import type { ListsContent } from "./lists-reply.ts";
 import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
-import { connectMonthView } from "./wall-connection-month.ts";
+import { connectCalendarView } from "./wall-connection-calendar.ts";
+import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
+import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
+import type { Appearance } from "./appearance.ts";
+import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -59,14 +64,25 @@ export type WallNetwork = {
   onConnectivity(listener: (online: boolean) => void): void;
 };
 
-/** The live month view as the server rendered it. */
-export type MonthView = {
-  kind: "month";
-  /** YYYY-MM. */
-  month: string;
+/** A live calendar view as the server rendered it, of whichever kind. */
+export type CalendarView = {
+  kind: "calendar";
+  /** The view's kind and anchor date. */
+  shows: CalendarViewAddress;
+  /**
+   * Whether the page's address names no date, so that it is the calendar's default view of today of its kind: it
+   * drops to the disconnected page of its kind with no date, which returns to the view of today, so that the wall
+   * follows today. Left out, the page drops to the view it shows, at its date.
+   */
+  followsToday?: boolean;
   title: string;
-  /** The month's calendar without its event links: a snapshot is read-only. */
+  /** The view's calendar without its event links: a snapshot is read-only. */
   calendarHtml: string;
+  /**
+   * The regions around the calendar as the disconnected calendar page shows them (kept-regions.ts): kept widgets
+   * without links or forms, every other widget's title and "Unavailable while disconnected". Empty with no region.
+   */
+  perimeterHtml: string;
   /** The server's clock when it rendered the page. */
   refreshedAt: number;
   /** What the server calls this state of the calendar. A snapshot reply that names another means the view is stale. */
@@ -80,6 +96,8 @@ export type EventDetailsView = {
   kind: "event details";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the page leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   event: string;
   /** The revision of the event the page shows. */
   revision: string;
@@ -90,18 +108,23 @@ export type EventDetailsView = {
 };
 
 /**
- * An open form that changes the calendar, as the server rendered it, and what only a form can do: the add form,
- * the edit form, or the delete confirmation, which has no draft and shows the event it deletes in the
- * "Current event" panel. The occurrence form and the occurrence cancellation are the edit form and the delete
- * confirmation of one occurrence of a series; the series form, the review of the recurrence exceptions its edit
- * leaves unmatched and the series deletion confirmation are those of an entire series.
+ * What a form changes, as the form states it. The module builds the form's snapshot requests and the words of its
+ * messages from this, and from nothing else about the form.
  */
-export type FormView = {
-  kind: "form";
-  /** The word its status messages use for what it does: "Saving", "Deleting". */
-  action: string;
+export type FormSubject = EventFormSubject | StoredFormSubject;
+
+/**
+ * An event of the calendar: the add form, the edit form, or the delete confirmation, which has no draft and shows
+ * the event it deletes in the "Current event" panel. The occurrence form and the occurrence cancellation are the
+ * edit form and the delete confirmation of one occurrence of a series; the series form, the review of the
+ * recurrence exceptions its edit leaves unmatched and the series deletion confirmation are those of an entire series.
+ */
+export type EventFormSubject = {
+  about: "event";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the form leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
   event: string | undefined;
   /** On a form about a series: the date that identifies the occurrence the form was reached from (YYYY-MM-DD). */
@@ -112,13 +135,59 @@ export type FormView = {
    * it carries the administrator password, so of its fields the module reads `revision` alone.
    */
   scope?: string;
-  /** Where its change is posted, and where the current event it changes is asked for. */
+};
+
+/**
+ * Anything else the server stores, such as a shared list. The snapshot reply says nothing about it and the
+ * calendar's permissions play no part in it: its snapshot requests name no month and no event, and tell only
+ * whether the server answers, so that saving pauses while it does not. Its change is always sent by this module,
+ * and the change reply alone says what became of it. It is the one way a form keeps a draft of something the server
+ * stores other than the calendar: shared lists now, and the forms of meals and chores are meant to use it too.
+ */
+export type StoredFormSubject = {
+  about: "stored";
+  /** What its messages call it at the start of a sentence: "List", "Item". */
+  name: string;
+  /**
+   * The calendar view the page's address carries: the view the wall last showed, with or without its date. The page
+   * asks for that view's snapshot and drops to its disconnected page. Undefined carries the month of today, as the
+   * address that names nothing does.
+   */
+  returnView?: CarriedCalendarView;
+  /**
+   * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as the rename
+   * and item forms: without one it leaves for the disconnected calendar, as the index and a list's page do. Left out,
+   * a form of its own stays whatever it holds.
+   */
+  staysOnlyWithDraft?: boolean;
+  /**
+   * On the index and a list's page, whose form creates a list or adds an item around what the page shows: the list
+   * the page is about (undefined on the index) and the revision of what it shows, as the lists reply gives it. Such a
+   * form adds something new, so the browser sends it once the server answers, as it sends the calendar's add form.
+   * With no draft in progress the page is replaced when what it shows has changed, and leaves for the disconnected
+   * calendar when the server is lost. Undefined on a form of its own, which the module sends.
+   */
+  page?: { list: string | undefined; revision: string };
+};
+
+/** An open form, as the server rendered it, and what only a form can do. */
+export type FormView = {
+  kind: "form";
+  /** The word its status messages use for what it does: "Saving", "Deleting". */
+  action: string;
+  subject: FormSubject;
+  /** Where its change is posted, and where the current state of what it changes is asked for. */
   address: string;
   /**
    * The error line as the server rendered it: what it said when it refused the change that led to this page, such
    * as a wrong administrator password on a form the browser sends. Empty when it rendered none.
    */
   renderedError: string;
+  /**
+   * Whether the server rendered the current panel with something in it, as it does on a form refused because what
+   * it changes changed, and on the delete confirmation.
+   */
+  renderedCurrent: boolean;
   /** Shows the form in this state. The draft's fields are never touched. */
   show(state: FormState): void;
   /**
@@ -132,11 +201,22 @@ export type FormView = {
    */
   read(): string;
   /**
-   * Puts the event as it is now into the "Current event" panel, as the content the server rendered for that panel
-   * (`html`), and its revision into the form, which the next press then carries. Both come from a stale change
-   * reply, to a change or to a request for the current event. Whether the panel is shown is left to the module.
+   * Puts what the form changes as it is now, the event or the list or item, into the panel of what is reviewed, as
+   * the content the server rendered for that panel (`html`), and its revision into the form, which the next press
+   * then carries. Both come from a stale change reply, to a change or to a request for the current state; the reply's
+   * wire key for the content stays `currentEventHtml`. Whether the panel is shown is left to the module.
    */
-  putCurrentEvent(current: { html: string; revision: string }): void;
+  putCurrent(current: { html: string; revision: string }): void;
+  /**
+   * Whether the household has typed a draft: a field it types into holds more than white space, or, on a form that
+   * stays only with a draft open, as the rename and item forms, something other than what the form was rendered with.
+   */
+  hasDraft(): boolean;
+  /**
+   * Puts what the page shows around the form, its draft aside, as the lists reply gives it now: each part of the page
+   * by its name, and the tab's title. Only a form on the index or a list's page is told this.
+   */
+  putPage(content: ListsContent): void;
   /** From now on the listener is called when the household presses the form's button, and the browser does not send the form. */
   onSubmit(listener: () => void): void;
   /** Has the browser send the form its own way, as if the button had been pressed. That replaces the page. */
@@ -153,20 +233,52 @@ export type FormState = {
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */
   checksRequiredFields: boolean;
-  /** Whether the link back to the calendar is offered. */
+  /** Whether the link back is offered: to the calendar on a form about an event, to Lists on a list's page. */
   offersReturn: boolean;
   showsDraft: boolean;
   /** The "Current event" panel, which the page shows only when it has an event to put in it. */
   showsCurrentEvent: boolean;
   /** The error line: what the server said when it refused the form's last change. Empty shows none. */
   error: string;
+  /**
+   * What the page shows in place of everything of the form's subject other than the draft: what the page shows
+   * around the form and the current panel. Empty shows the subject. Only a form about something else the server
+   * stores is ever shown with words here.
+   */
+  subjectReplacedBy: string;
+};
+
+/**
+ * The layout editor at the wall display, as the server rendered it, and what only it can do. Its draft travels in its
+ * form, which the browser sends: this module never reads a field of it, the wall PIN least of all.
+ */
+export type LayoutEditorView = {
+  kind: "layout editor";
+  /** YYYY-MM: the household's current month, which the editor asks the server about and leaves for. */
+  month: string;
+  /** Whether the draft the editor holds differs from the stored layout, which is when a draft is open on it. */
+  draftChanged: boolean;
+  /** Shows the editor in this state. The draft's fields are never touched. */
+  show(state: LayoutEditorState): void;
+};
+
+/** What the layout editor shows about the connection, all of it decided by this module. */
+export type LayoutEditorState = {
+  /** The status line. Empty shows none. */
+  message: string;
+  /** Whether Save can be pressed. */
+  canSave: boolean;
 };
 
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
-  /** The month in the page's address, as written there. Null when the address names none. */
-  month: string | null;
+  /**
+   * The calendar view the page's address names, which it returns to when the server answers again
+   * (`disconnectedPageReturnView`): a view at its date, or a kind of view with no date, which returns to that kind's
+   * view of the household's date then. Undefined when it names neither, and the page returns to the view it kept.
+   */
+  shows: CarriedCalendarView | undefined;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -177,10 +289,26 @@ export type DisconnectedScreen = {
   /** The browser tab's title. Undefined leaves it as it is. */
   tabTitle: string | undefined;
   message: string;
-  /** The snapshot's calendar and the server's clock at its last refresh. Undefined shows no calendar and no refresh time. */
-  calendar: { refreshedAt: number; html: string } | undefined;
+  /**
+   * The snapshot's calendar and the regions around it, which are empty for a snapshot kept without them, and the
+   * server's clock at its last refresh with the wall display's clock at that refresh: the clock and the calendar
+   * widgets' entries follow the server's clock by the difference last learned between the two. Undefined shows no
+   * calendar, no region and no refresh time.
+   */
+  calendar: { refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string } | undefined;
   /** Whether "Try again" can be pressed. */
   canRetry: boolean;
+};
+
+/**
+ * A confirmation about a shared list: the one that removes the checked items and the one that deletes the list with
+ * the administrator password. It holds no draft, and a typed password is none, so it leaves for the disconnected
+ * calendar page when the server is lost, and nothing of the list stays on screen or in storage.
+ */
+export type ListsConfirmationView = {
+  kind: "lists confirmation";
+  /** The calendar view the page's address carries, as a lists form's subject has it. */
+  returnView?: CarriedCalendarView;
 };
 
 /**
@@ -190,12 +318,17 @@ export type DisconnectedScreen = {
 export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
-export type WallView = MonthView | EventDetailsView | FormView | DisconnectedView | WithoutAccessView;
+export type WallView =
+  CalendarView | EventDetailsView | FormView | LayoutEditorView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
   /** What the page is, read once. Undefined on a page the module has no part in. */
   view: WallView | undefined;
+  /** The wall display's appearance as the page states it now. Undefined on a page that states none. */
+  appearance(): Appearance | undefined;
+  /** Draws the page in this appearance from now on. Undefined: in none, as the browser prefers. */
+  applyAppearance(appearance: Appearance | undefined): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
@@ -234,9 +367,11 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
     now: () => clock.now(),
   });
 
-  if (view.kind === "month") connectMonthView(adapters, snapshots, view);
+  if (view.kind === "calendar") connectCalendarView(adapters, snapshots, view);
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
+  else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
+  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);
