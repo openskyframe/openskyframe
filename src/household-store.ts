@@ -6,9 +6,11 @@ import { backupTables, prepareBackups } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.ts";
 import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
-import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
+import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf, transaction as inTransaction } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
+import { householdProfileTables, prepareHouseholdProfiles, type ProfileDeletionCheck } from "./household-profiles.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
+import { prepareProfileFilters, profileFilterTables, profileNamedBy, type ProfileFilterChange } from "./profile-filter.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
 import {
@@ -58,6 +60,8 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...recoveryKeyCheckTables,
   ...backupDestinationTables,
   ...restoredHouseholdTables,
+  ...householdProfileTables,
+  ...profileFilterTables,
 ];
 
 /**
@@ -80,8 +84,10 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
  */
 export function openHouseholdStore(
   directory: string,
-  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now }: {
+  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now, profileDeletionChecks = [] }: {
     migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
+    /** The checks asked before a household profile is deleted, each of which may refuse with a reason. */
+    profileDeletionChecks?: readonly ProfileDeletionCheck[];
     /** The clock that pairing codes expire by and a restore's settings are recorded as put back at. */
     now?: () => number;
   } = {},
@@ -125,19 +131,11 @@ export function openHouseholdStore(
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
+    const profiles = prepareHouseholdProfiles(database, profileDeletionChecks);
+    const profileFilters = prepareProfileFilters(database);
     restored.putSettingsBack(credentials, now());
 
-    function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
-      database.exec(`BEGIN ${mode}`);
-      try {
-        const result = operation();
-        database.exec("COMMIT");
-        return result;
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    }
+    const transaction = <Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result) => inTransaction(database, mode, operation);
 
     /**
      * The event as a paired wall display may see it. The caller has found the display paired, in the same
@@ -152,21 +150,25 @@ export function openHouseholdStore(
       if (!stored) return { status: "missing", canEdit } as const;
       const exception = stored.recurrence && occurrenceDate ? nativeCalendar.findException(id, occurrenceDate) : undefined;
       const event: SavedNativeEvent = exception ? { ...stored, exceptions: [exception] } : stored;
-      return { status: "visible", event, canEdit } as const;
+      return { status: "visible", event, canEdit, profiles: profiles.list() } as const;
     }
 
     function readWallEvent(display: string, id: string, occurrenceDate?: string | null) {
       return displays.paired(display) ? readEventForPairedDisplay(id, occurrenceDate) : { status: "unpaired" } as const;
     }
 
-    function changeWallEvent(display: string, id: string, applyChange: () => boolean) {
-      // Pairing, permissions and the revision check stay in the same transaction as the change.
+    function changeWallEvent(display: string, id: string, applyChange: () => boolean, assigns: readonly string[] = []) {
+      // Pairing, permissions, the revision check and the profiles the change assigns stay in the same transaction as
+      // the change.
       return transaction("IMMEDIATE", () => {
         const access = readWallEvent(display, id);
         if (access.status === "unpaired" || access.status === "restricted" || !access.canEdit) {
           return { status: "denied" } as const;
         }
         if (access.status === "missing") return access;
+        if (!assigns.every((profile) => access.profiles.some((stored) => stored.id === profile))) {
+          return { status: "removed profile", profiles: access.profiles } as const;
+        }
         return applyChange() ? { status: "applied" } as const : { status: "stale", event: access.event } as const;
       });
     }
@@ -178,6 +180,8 @@ export function openHouseholdStore(
       updates,
       recoveryKeyChecks,
       backupDestinations,
+      /** The household profiles, which administration keeps. */
+      profiles,
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
@@ -199,13 +203,41 @@ export function openHouseholdStore(
       copyDatabase(to: string) {
         return sqlite.backup(database, to);
       },
+      /**
+       * The calendar of a period as a paired wall display sees it, and the event asked about. Only a calendar that
+       * shows full details is handed the household's profiles, and with them the display's profile filter, which a
+       * household without profiles has no bar to change: no other calendar shows any profile or obeys the filter.
+       */
       readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => {
-          if (!displays.paired(display)) return undefined;
+          const id = displays.pairedId(display);
+          if (id === undefined) return undefined;
+          const calendar = nativeCalendar.wallView(period);
+          const showsDetails = nativeCalendar.settings().visibility === "public";
+          const listed = showsDetails ? profiles.list() : [];
           return {
-            calendar: nativeCalendar.wallView(period),
+            calendar: listed.length ? { ...calendar, profiles: listed, filter: profileFilters.read(id) } : calendar,
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
+        });
+      },
+      /**
+       * Changes a paired wall display's profile filter. A change that names a profile the household does not have, or
+       * any change while the household has no profiles, stores nothing. Neither wall editing permission nor the calendar's visibility is asked: the filter is what one
+       * display shows, not the calendar.
+       */
+      changeWallProfileFilter(display: string, change: ProfileFilterChange) {
+        return transaction("IMMEDIATE", () => {
+          const id = displays.pairedId(display);
+          if (id === undefined) return { status: "unpaired" } as const;
+          // A household with no profiles has no filter bar, so nothing it could store would be seen or undone.
+          const stored = profiles.list();
+          const named = profileNamedBy(change);
+          if (!stored.length || (named !== undefined && !stored.some(({ id: profile }) => profile === named))) {
+            return { status: "refused" } as const;
+          }
+          profileFilters.change(id, change);
+          return { status: "changed" } as const;
         });
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
@@ -236,10 +268,34 @@ export function openHouseholdStore(
       /**
        * Stores a series edit of an event that is at the revision given, and removes the recurrence exceptions on
        * the dates the edit left unmatched. The caller found them at that revision, and a series has one revision
-       * for itself and every occurrence, so they are still what the edit leaves unmatched when the revision is.
+       * for itself and every occurrence, so they are still what the edit leaves unmatched when the revision is. The
+       * caller found the profiles the edit assigns too, but waited for the administrator password since, so they
+       * are looked for again here: a profile deleted meanwhile is answered with the profiles there are now.
        */
       editWallSeries(display: string, event: NativeEvent, revision: string, unmatchedDates: readonly string[]) {
-        return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates));
+        return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates), event.profiles);
+      },
+      /**
+       * Deletes a profile unless a check refuses, in one transaction. When it was the last profile, every wall
+       * display's hidden "No profile" goes with it: with no profiles there is no filter bar to show those events
+       * again, and a profile added later would bring the bar back with them still hidden.
+       */
+      deleteProfile(id: string) {
+        return transaction("IMMEDIATE", () => {
+          const deleted = profiles.delete(id);
+          if (deleted.status === "deleted" && !profiles.list().length) profileFilters.showNoProfileEverywhere();
+          return deleted;
+        });
+      },
+      /**
+       * A profile as its deletion confirmation shows it: how many single events, series and changed occurrences it
+       * is assigned to, and the reasons the checks give for not deleting it now. Nothing when it is not there.
+       */
+      readProfileDeletion(id: string) {
+        return transaction("DEFERRED", () => {
+          const profile = profiles.find(id);
+          return profile && { profile, assigned: nativeCalendar.profileAssignments(id), refusals: profiles.deletionRefusals(profile) };
+        });
       },
       /**
        * The schema version, read from the database file now and given only when the database passes its quick

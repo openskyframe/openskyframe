@@ -7,6 +7,7 @@ import { applicationVersion } from "./application-version.ts";
 import { nodeVersionRefusal } from "./node-runtime.ts";
 import { systemBackupScheduleTimer } from "./backup-schedule.ts";
 import type { Migration } from "./household-migrations.ts";
+import type { ProfileDeletionCheck } from "./household-profiles.ts";
 import { standardOutputLog, type OperationalLog } from "./operational-log.ts";
 import { listenerOrigin, readServerSettings } from "./server-settings.ts";
 
@@ -27,6 +28,8 @@ interface ServerOptions {
   log?: OperationalLog;
   /** The version this build reports. A test brings its own to stand in for another build. */
   version?: string;
+  /** The checks asked before a household profile is deleted. A test brings its own to stand in for a component that refuses. */
+  profileDeletionChecks?: readonly ProfileDeletionCheck[];
 }
 
 const maxFormBytes = 8 * 1024;
@@ -78,7 +81,7 @@ export async function startAdministrationServer(options: ServerOptions) {
     const application = openAdministration({
       directory: options.directory, origin, buildIdentity: options.buildIdentity, migrations: options.migrations,
       version: options.version, backupScheduleTimer: systemBackupScheduleTimer, backupDestination: options.backupDestination,
-      log: options.log,
+      log: options.log, profileDeletionChecks: options.profileDeletionChecks,
     });
 
     async function serve(request: IncomingMessage, response: ServerResponse) {
