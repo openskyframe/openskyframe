@@ -265,7 +265,7 @@ fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px
 .refusals { margin: 0 0 var(--space-24); padding-left: var(--space-24); }
 fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
-input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
+.palette-option input { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
 
 /* What a browser asks for is honoured: no motion, opaque surfaces, and boundaries that survive forced colours. */
 @media (prefers-reduced-motion: reduce) {

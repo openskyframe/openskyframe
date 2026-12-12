@@ -109,14 +109,14 @@ test("opening, expanding, editing and deleting an event are separate touch targe
   await admin.setViewportSize({ width: 1920, height: 1080 });
   const profileOrder = () => admin.locator(".profiles .profile-label").allInnerTexts();
   await assertEveryControlIsTouchSized(admin, "profiles page");
-  await assertKeyboardFocusIsVisible(admin.getByRole("button", { name: "Move Teen earlier" }));
+  await assertKeyboardFocusIsVisible(admin.getByRole("button", { name: "Move earlier: Teen" }));
   await admin.keyboard.press("Enter");
-  await admin.getByRole("button", { name: "Move Parent earlier" }).waitFor();
+  await admin.getByRole("button", { name: "Move earlier: Parent" }).waitFor();
   assert.deepEqual(await profileOrder(), ["Teen", "Parent"]);
   await assertEveryControlIsTouchSized(admin, "profiles page");
-  await admin.getByRole("button", { name: "Move Teen later" }).focus();
+  await admin.getByRole("button", { name: "Move later: Teen" }).focus();
   await admin.keyboard.press("Space");
-  await admin.getByRole("button", { name: "Move Teen earlier" }).waitFor();
+  await admin.getByRole("button", { name: "Move earlier: Teen" }).waitFor();
   assert.deepEqual(await profileOrder(), ["Parent", "Teen"]);
   // A deletion confirmation, and one a check refuses, each left by its way back.
   await admin.getByRole("link", { name: "Delete Parent" }).click();

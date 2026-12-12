@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { paletteKeys, type PaletteKey } from "./design-tokens.ts";
+import { transaction } from "./household-database.ts";
 
 /** Where administration keeps the profiles: the page with the list and the add form, and the edit form. */
 export const profilesPaths = {
@@ -97,18 +98,6 @@ export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks:
     });
   }
 
-  function transaction<Result>(operation: () => Result): Result {
-    database.exec("BEGIN IMMEDIATE");
-    try {
-      const result = operation();
-      database.exec("COMMIT");
-      return result;
-    } catch (error) {
-      database.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
   /** Why the name and colour cannot be stored for the profile given, or for a new one, among the profiles there are. */
   function refusal(stored: readonly HouseholdProfile[], name: string, colour: unknown, id?: string): ProfileRefusal | undefined {
     const length = [...name].length;
@@ -133,7 +122,7 @@ export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks:
     /** Adds a profile last, with an identity drawn here, unless the name or colour is refused or the household has the most profiles. */
     add(typedName: string, colour: unknown) {
       const name = normalisedProfileName(typedName);
-      return transaction(() => {
+      return transaction(database, "IMMEDIATE", () => {
         const stored = profiles();
         if (stored.length >= largestProfileCount) return { status: "refused", refusal: { reason: "largest-count" } } as const;
         const refused = refusal(stored, name, colour);
@@ -145,7 +134,7 @@ export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks:
     /** Changes a profile's name and colour, keeping its identity and position. The last save wins. */
     change(id: string, typedName: string, colour: unknown) {
       const name = normalisedProfileName(typedName);
-      return transaction(() => {
+      return transaction(database, "IMMEDIATE", () => {
         const stored = profiles();
         if (!stored.some((profile) => profile.id === id)) return { status: "missing" } as const;
         const refused = refusal(stored, name, colour, id);
@@ -159,7 +148,7 @@ export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks:
      * and the last moved later stay where they are.
      */
     move(id: string, direction: ProfileMove) {
-      return transaction(() => {
+      return transaction(database, "IMMEDIATE", () => {
         const own = position.get(id)?.position;
         if (typeof own !== "number") return { status: "missing" } as const;
         const neighbour = neighbours[direction].get(own);
@@ -173,18 +162,18 @@ export function prepareHouseholdProfiles(database: DatabaseSync, deletionChecks:
     },
     deletionRefusals,
     /**
-     * Deletes a profile unless a check handed to this module refuses, asking every check in the same transaction.
-     * What it was assigned to, and every wall display's filter, lose it by their foreign keys and keep the rest.
+     * Deletes a profile unless a check handed to this module refuses. The caller holds the transaction, so that every
+     * check is asked in the one that deletes, beside whatever else the deletion changes. What the profile was
+     * assigned to, and every wall display's filter, lose it by their foreign keys and keep the rest.
      */
     delete(id: string) {
-      return transaction(() => {
-        const profile = profiles().find((stored) => stored.id === id);
-        if (!profile) return { status: "missing" } as const;
-        const refusals = deletionRefusals(profile);
-        if (refusals.length) return { status: "refused", profile, refusals } as const;
-        remove.run(id);
-        return { status: "deleted", profile } as const;
-      });
+      if (!database.isTransaction) throw new Error("A profile is deleted inside a transaction.");
+      const profile = profiles().find((stored) => stored.id === id);
+      if (!profile) return { status: "missing" } as const;
+      const refusals = deletionRefusals(profile);
+      if (refusals.length) return { status: "refused", profile, refusals } as const;
+      remove.run(id);
+      return { status: "deleted", profile } as const;
     },
   };
 }

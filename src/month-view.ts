@@ -7,10 +7,10 @@ import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { isCalendarMonth } from "./calendar-date.ts";
 import { householdPeriod, occurrencesIn, type Occurrence, type Period } from "./event-timing.ts";
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
-import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
+import { shownVersion, type WallCalendar, type WallCalendarEvent } from "./native-calendar.ts";
 import { pageDocument, revealedWithoutScripts } from "./page-shell.ts";
 import {
-  hiddenProfilesOf, hidesAnything, profileFilterFields, profileFilterValues, shownUnderFilter, showsEveryone, wallProfileFilterPath,
+  hidesAnything, profileFilterFields, profileFilterValues, shownUnderFilter, showsEveryone, wallProfileFilterPath,
   type ProfileFilter,
 } from "./profile-filter.ts";
 import { profileLabel, profileLabels } from "./profiles-view.ts";
@@ -28,12 +28,12 @@ const receipts = {
 export type EventReceiptKind = keyof typeof receipts;
 
 /** What the receipt of a save adds when the wall display's profile filter hides what was saved. */
-const hiddenByFilter = "It is hidden by this wall display&#39;s profile filter.";
+const hiddenByFilterNote = "It is hidden by this wall display&#39;s profile filter.";
 
 /** A receipt shown on the month view: what was done, and whether the display's filter hides what was saved. */
 export interface ShownReceipt {
   kind: EventReceiptKind;
-  hiddenByFilter: boolean;
+  savedIsHidden: boolean;
 }
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -62,7 +62,7 @@ function eventCard(
   // The repeat marker: an occurrence of a series carries it, and a single event's card does not.
   const timing = occurrenceDate === undefined ? clockTimes : `${clockTimes} ${repeatMarker}`;
   // A changed occurrence is a complete replacement: the card shows its own title, location and notes, not its series'.
-  const shown = replacement && "title" in replacement ? replacement : event;
+  const shown = shownVersion(event, replacement);
   const title = escapeHtml(shown.title);
   const details = [shown.location, shown.notes].filter(Boolean).map((value) => `<p>${escapeHtml(value)}</p>`).join("");
   // Who it is for, after its timing: a changed occurrence is for its own profiles, not its series'.
@@ -136,11 +136,13 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
       </table>
       ${occurrences.length ? "" : inPeriod.length ? '<p class="empty">No events shown this month.</p>' : '<p class="empty">No events this month.</p>'}`;
   // The profiles are covered whole, so that a rename, a new colour or another order brings an open month view up to
-  // date, and so is what the filter hides, when it hides anything.
+  // date, and so is what the filter hides, when it hides anything, with whether the month has any event at all,
+  // which decides which empty message a month the filter empties shows.
   const calendarRevision = createHash("sha256").update(JSON.stringify({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
     ...(profiles.length ? { profiles } : {}),
-    ...(hidesAnything(filter) ? { hidden: { profiles: filter.hiddenProfiles, noProfile: filter.hidesNoProfile } } : {}),
+    ...(hidesAnything(filter)
+      ? { hidden: { profiles: filter.hiddenProfiles, noProfile: filter.hidesNoProfile, anyInPeriod: inPeriod.length > 0 } } : {}),
   })).digest("hex");
   return { title, shownMonth, year, month, calendarHtml, calendarRevision };
 }
@@ -151,7 +153,8 @@ export function wallMonth(period: Period, today: string, calendar: WallCalendar,
  */
 function hiddenWords(profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
   const hidden = [
-    ...hiddenProfilesOf(profiles, filter).map(({ name }) => `events for ${escapeHtml(name)}`),
+    // In the household's order, with a profile the household no longer has left out.
+    ...profilesNamed(profiles, filter.hiddenProfiles).map(({ name }) => `events for ${escapeHtml(name)}`),
     ...(filter.hidesNoProfile ? ["events with no profile"] : []),
   ];
   return hidden.length ? `Hidden: ${hidden.join("; ")}.` : "";
@@ -160,19 +163,25 @@ function hiddenWords(profiles: readonly HouseholdProfile[], filter: ProfileFilte
 /**
  * The filter bar: one button for each profile in the household's order, one for events with no profile and, while
  * anything is hidden, Show everyone. Each button posts one change with the month it was pressed in. Its pressed state
- * says whether those events are shown, its name what pressing it does and for whom, and its text the profile's name
- * and, when hidden, the word hidden, so that nothing is told by colour alone. Nothing without profiles.
+ * says whether those events are shown, and its name holds the words it shows and says what pressing it does and for
+ * whom. Its text is the profile's name and, when hidden, the word hidden, so that nothing is told by colour alone.
+ * Nothing without profiles.
  */
 function filterBar(month: string, profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
   if (!profiles.length) return "";
-  const button = (shown: boolean, value: string, whom: string, text: string) => {
+  // A hidden button's name begins with the words it shows, "Teen hidden", so that it can be spoken as it is read.
+  const button = (shown: boolean, value: string, whom: string, shownName: string, text: string) => {
     const action = shown ? profileFilterFields.hide : profileFilterFields.show;
+    const label = shown ? `Hide events ${whom}` : `${shownName} hidden, show events ${whom}`;
     return `
-      <button type="submit" name="${action}" value="${escapeHtml(value)}" aria-pressed="${shown}" aria-label="${shown ? "Hide" : "Show"} events ${whom}">${text}${shown ? "" : ' <span class="profile-filter-hidden">hidden</span>'}</button>`;
+      <button type="submit" name="${action}" value="${escapeHtml(value)}" aria-pressed="${shown}" aria-label="${label}">${text}${shown ? "" : ' <span class="profile-filter-hidden">hidden</span>'}</button>`;
   };
   const buttons = [
-    ...profiles.map((profile) => button(!filter.hiddenProfiles.includes(profile.id), profile.id, `for ${escapeHtml(profile.name)}`, profileLabel(profile))),
-    button(!filter.hidesNoProfile, profileFilterValues.noProfile, "with no profile", "No profile"),
+    ...profiles.map((profile) => {
+      const name = escapeHtml(profile.name);
+      return button(!filter.hiddenProfiles.includes(profile.id), profile.id, `for ${name}`, name, profileLabel(profile));
+    }),
+    button(!filter.hidesNoProfile, profileFilterValues.noProfile, "with no profile", "No profile", "No profile"),
   ];
   const showEveryone = hidesAnything(filter) ? `
       <button type="submit" name="${profileFilterFields.show}" value="${profileFilterValues.everyone}">Show everyone</button>` : "";
@@ -202,7 +211,7 @@ export function monthPage(
       <div>
         <h1>${title}</h1>
         <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
-        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}${receipt.hiddenByFilter ? ` ${hiddenByFilter}` : ""}</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}${receipt.savedIsHidden ? ` ${hiddenByFilterNote}` : ""}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         <span class="month-steps">

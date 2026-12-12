@@ -108,11 +108,23 @@ test("each filter button's accessible name says whether it hides or shows and fo
 
   assert.deepEqual(filterButtons(await home.monthView()), [
     { action: "hide", value: home.id("Parent"), pressed: true, name: "Hide events for Parent", text: "Parent" },
-    { action: "show", value: home.id("Teen"), pressed: false, name: "Show events for Teen", text: "Teen hidden" },
+    { action: "show", value: home.id("Teen"), pressed: false, name: "Teen hidden, show events for Teen", text: "Teen hidden" },
     { action: "hide", value: home.id("Grandparent"), pressed: true, name: "Hide events for Grandparent", text: "Grandparent" },
-    { action: "show", value: "none", pressed: false, name: "Show events with no profile", text: "No profile hidden" },
+    { action: "show", value: "none", pressed: false, name: "No profile hidden, show events with no profile", text: "No profile hidden" },
     { action: "show", value: "all", pressed: undefined, name: "Show everyone", text: "Show everyone" },
   ]);
+});
+
+test("each filter button's accessible name contains the words it shows, whether its events are shown or hidden", async (t) => {
+  const home = await filteredHousehold(t);
+  const unfiltered = filterButtons(await home.monthView());
+  await filtered(home, { hide: home.id("Teen") });
+  await filtered(home, { hide: "none" });
+  const hiding = filterButtons(await home.monthView());
+
+  for (const { name, text } of [...unfiltered, ...hiding]) {
+    assert.ok(name.toLowerCase().includes(text.toLowerCase()), `${name} contains ${text}`);
+  }
 });
 
 test("hiding events with no profile leaves out their cards and says so; showing everyone brings back every card and removes the line", async (t) => {
@@ -280,6 +292,19 @@ test("the calendar revision of a filtered display changes when the filter change
   assert.equal(hiddenLine(renamed.calendarHtml), "Hidden: events for Teenager; events with no profile.");
 });
 
+test("the calendar revision of a filtered display changes when an event its filter hides is added to a month that had none, which then says no events are shown", async (t) => {
+  const home = await householdWith(t, "Parent", "Teen");
+  await filtered(home, { hide: home.id("Teen") });
+  const empty = await snapshot(home, "2027-09");
+  assert.match(empty.calendarHtml, /<p class="empty">No events this month\.<\/p>/);
+
+  await saved(home.add({ title: "September choir", profiles: home.id("Teen"), date: "2027-09-02", startsAt: "2027-09-02T10:00", endsAt: "2027-09-02T11:00", month: "2027-09" }));
+
+  const hidden = await snapshot(home, "2027-09");
+  assert.match(hidden.calendarHtml, /<p class="empty">No events shown this month\.<\/p>/);
+  assert.notEqual(hidden.revision, empty.revision);
+});
+
 test("saving an event whose profiles are all hidden by the display's filter is answered with a month view whose receipt says it is hidden by the filter, and the filter is as it was", async (t) => {
   const home = await filteredHousehold(t);
   await filtered(home, { hide: home.id("Teen") });
@@ -347,6 +372,24 @@ test("a filter post that names a profile the household does not have, or no chan
 
   assert.equal((await snapshot(home)).revision, before);
   assert.equal(hiddenLine(await home.monthView()), undefined);
+});
+
+test("a filter post while the household has no profiles stores nothing and is answered with the same redirect, so a profile added afterwards hides nothing", async (t) => {
+  const home = await householdWith(t);
+  await saved(home.add({ title: "Bins out" }));
+
+  const posts: Record<string, string>[] = [{ show: "all" }, { show: "none" }, { hide: "none" }];
+  for (const fields of posts) {
+    const answer = await postFilter(home, { month: "2027-06", ...fields });
+    assert.equal(answer.status, 303, JSON.stringify(fields));
+    assert.equal(answer.headers.get("location"), "/wall/calendar?month=2027-06");
+  }
+  assert.equal((await home.post("/admin/profiles", { name: "Parent", colour: "teal" }, home.admin)).status, 303);
+
+  const june = await home.monthView();
+  assert.equal(hiddenLine(june), undefined);
+  assert.deepEqual(titlesShown(june, ["Bins out"]), ["Bins out"]);
+  assert.deepEqual(filterButtons(june).map(({ name }) => name), ["Hide events for Parent", "Hide events with no profile"]);
 });
 
 test("after a wall display is revoked and a display is paired again, its month view is unfiltered", async (t) => {

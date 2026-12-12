@@ -55,6 +55,18 @@ export type WallCalendarEvent = EventTiming & (
   | ({ visibility: "public"; id: string; exceptions?: readonly NativeRecurrenceException[] } & EventDetails & EventProfiles)
 );
 
+/**
+ * What an occurrence shows of itself: its replacement's details and profiles when it was changed, and its event's
+ * otherwise. A replacement without details, as a busy-only calendar hands it, shows its event's.
+ */
+export function shownVersion<Event, Replacement extends object>(event: Event, replacement: Replacement | undefined) {
+  return replacement && hasDetails(replacement) ? replacement : event;
+}
+
+function hasDetails<Replacement extends object>(replacement: Replacement): replacement is Extract<Replacement, EventDetails> {
+  return "title" in replacement;
+}
+
 export interface WallCalendar {
   canEdit: boolean;
   events: WallCalendarEvent[];

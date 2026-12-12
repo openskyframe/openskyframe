@@ -1178,8 +1178,9 @@ export function openAdministration({
 
   /**
    * One change to a paired wall display's profile filter, posted by a button of the filter bar, answered with the
-   * month it was pressed in. A post that names no change, or a profile the household does not have, stores nothing
-   * and is answered the same way. Neither wall editing permission nor a password is asked for.
+   * month it was pressed in. A post that names no change, or a profile the household does not have, or any post while
+   * the household has no profiles, stores nothing and is answered the same way. Neither wall editing permission nor a
+   * password is asked for.
    */
   async function changeProfileFilter(request: Request, display: string, timezone: string) {
     const form = new URLSearchParams(await request.text());
@@ -1189,7 +1190,7 @@ export function openAdministration({
       const paused = refusedWhilePaused({ wall: true, page: (error) => adminPage("Profile filter unchanged", `${errorMessage(error)}
     <p><a href="${wallCalendarUrl(month)}">Return to calendar</a></p>`) });
       if (paused) return paused;
-      if (store.changeWallProfileFilter(display, change) === "unpaired") return redirect(wallPairingPath);
+      if (store.changeWallProfileFilter(display, change).status === "unpaired") return redirect(wallPairingPath);
     }
     return redirect(wallCalendarUrl(month));
   }
@@ -1279,7 +1280,7 @@ export function openAdministration({
       if (matches) eventReceipts.delete(token);
       const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? {
         kind: receipt.kind,
-        hiddenByFilter: receipt.profiles !== undefined && !profilesShown(receipt.profiles, calendar.filter ?? showsEveryone),
+        savedIsHidden: receipt.profiles !== undefined && !profilesShown(receipt.profiles, calendar.filter ?? showsEveryone),
       } : undefined;
       return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
     }
@@ -1324,9 +1325,14 @@ export function openAdministration({
     return redirect("/admin");
   }
 
-  function showProfiles(options: { draft?: ProfileDraft; error?: string } = {}, status = 200) {
+  /** The profiles page with the household's profiles as they are now, read once. */
+  function profilesPageNow(options: { draft?: ProfileDraft; error?: string } = {}) {
     const profiles = store.profiles.list();
-    return html(profilesPage(profiles, { offered: firstUnusedPaletteKey(profiles), ...options }), status);
+    return profilesPage(profiles, { offered: firstUnusedPaletteKey(profiles), ...options });
+  }
+
+  function showProfiles(options: { draft?: ProfileDraft; error?: string } = {}, status = 200) {
+    return html(profilesPageNow(options), status);
   }
 
   /**
@@ -1354,7 +1360,7 @@ export function openAdministration({
     const form = new URLSearchParams(await request.text());
     const draft = { name: form.get("name") ?? "", colour: form.get("colour") ?? "" };
     if (url.pathname === profilesPaths.page) {
-      const paused = refusedWhilePaused({ page: (error) => profilesPage(store.profiles.list(), { offered: firstUnusedPaletteKey(store.profiles.list()), draft, error }) });
+      const paused = refusedWhilePaused({ page: (error) => profilesPageNow({ draft, error }) });
       if (paused) return paused;
       const added = store.profiles.add(draft.name, draft.colour);
       if (added.status === "refused") return showProfiles({ draft, error: profileRefusalMessage(added.refusal) }, 400);
@@ -1365,7 +1371,7 @@ export function openAdministration({
       const direction = form.get("direction");
       if (!isProfileMove(direction)) return html(adminPage("Invalid move", "<p>Move a profile earlier or later.</p>"), 400);
       if (!store.profiles.find(id)) return missing();
-      const paused = refusedWhilePaused({ page: (error) => profilesPage(store.profiles.list(), { offered: firstUnusedPaletteKey(store.profiles.list()), error }) });
+      const paused = refusedWhilePaused({ page: (error) => profilesPageNow({ error }) });
       if (paused) return paused;
       return store.profiles.move(id, direction).status === "missing" ? missing() : redirect(profilesPaths.page);
     }
@@ -1376,7 +1382,7 @@ export function openAdministration({
       if (paused) return paused;
       // The checks are asked again in the transaction that deletes: a reason that arose since the confirmation was
       // shown refuses the deletion too.
-      const deleted = store.profiles.delete(id);
+      const deleted = store.deleteProfile(id);
       if (deleted.status === "missing") return missing();
       if (deleted.status === "refused") {
         const refused = store.readProfileDeletion(id) ?? shown;

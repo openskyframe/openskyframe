@@ -55,15 +55,16 @@ function checkedIn(draft: ProfileDraft | undefined, fallback: PaletteKey): Palet
 }
 
 /**
- * One profile on the profiles page: its label, its colour's name, and its controls, each named after it. The first
- * profile has no Move earlier and the last no Move later. Both moves are one form, posted as a browser posts it.
+ * One profile on the profiles page: its label, its colour's name, and its controls. Each control's name begins with
+ * the words it shows and ends with the profile's name. The first profile has no Move earlier and the last no Move
+ * later. Both moves are one form, posted as a browser posts it.
  */
 function profileItem(profile: HouseholdProfile, index: number, count: number) {
   const name = escapeHtml(profile.name);
   const about = `profile=${encodeURIComponent(profile.id)}`;
   const moves = [
-    index > 0 ? `<button type="submit" name="direction" value="earlier" aria-label="Move ${name} earlier">Move earlier</button>` : "",
-    index < count - 1 ? `<button type="submit" name="direction" value="later" aria-label="Move ${name} later">Move later</button>` : "",
+    index > 0 ? `<button type="submit" name="direction" value="earlier" aria-label="Move earlier: ${name}">Move earlier</button>` : "",
+    index < count - 1 ? `<button type="submit" name="direction" value="later" aria-label="Move later: ${name}">Move later</button>` : "",
   ].join("");
   return `
       <li>${profileLabel(profile)} <span class="profile-colour">${profilePalette[profile.colour].name}</span>

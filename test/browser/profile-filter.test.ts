@@ -59,13 +59,13 @@ test("a profile is hidden by a tap on its button and shown again from the keyboa
   await wall.getByText("Hidden: events for Teen.", { exact: true }).waitFor();
 
   assert.deepEqual(await pressedStates(wall), [
-    ["Hide events for Parent", "true"], ["Show events for Teen", "false"], ["Hide events with no profile", "true"], ["Show everyone", null],
+    ["Hide events for Parent", "true"], ["Teen hidden, show events for Teen", "false"], ["Hide events with no profile", "true"], ["Show everyone", null],
   ]);
-  assert.match(await wall.getByRole("button", { name: "Show events for Teen" }).innerText(), /^Teen\s+hidden$/);
+  assert.match(await wall.getByRole("button", { name: "Teen hidden, show events for Teen" }).innerText(), /^Teen\s+hidden$/);
   assert.deepEqual((await cardTitles(wall)).sort(), ["Bin day", "Dentist"]);
 
   // From the keyboard: Tab reaches the button, and Space presses it.
-  const showTeen = wall.getByRole("button", { name: "Show events for Teen" });
+  const showTeen = wall.getByRole("button", { name: "Teen hidden, show events for Teen" });
   await wall.getByRole("button", { name: "Hide events for Parent" }).focus();
   await wall.keyboard.press("Tab");
   assert.equal(await showTeen.evaluate((button) => button === document.activeElement), true);

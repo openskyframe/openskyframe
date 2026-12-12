@@ -13,7 +13,9 @@ import { administratorPasswordLength, householdTimezones } from "./household.ts"
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
 import { revealedWithoutScripts } from "./page-shell.ts";
 import { profileLabel, profileLabels } from "./profiles-view.ts";
-import type { NativeEvent, NativeRecurrenceException, OccurrenceReplacement, SavedNativeEvent } from "./native-calendar.ts";
+import {
+  shownVersion, type NativeEvent, type NativeRecurrenceException, type OccurrenceReplacement, type SavedNativeEvent,
+} from "./native-calendar.ts";
 
 const titleLimit = 120;
 const locationLimit = 160;
@@ -197,7 +199,7 @@ export type SeriesView = Omit<EventView, "occurrence"> & { occurrence?: { date: 
 
 /** The title, notes, location and profiles that are shown: a changed occurrence's own, and otherwise its event's. */
 function shownDetails({ event, occurrence }: EventView) {
-  return occurrence?.replacement ?? event;
+  return shownVersion(event, occurrence?.replacement);
 }
 
 function eventDetails(view: EventView) {
