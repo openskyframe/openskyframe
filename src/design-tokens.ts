@@ -252,6 +252,9 @@ export const sizes = {
   // Body and event text 16-18, secondary labels 14-16, headings 24-32 (a day's number is one), and the 36-48 clock
   // size, which the month's name and the pairing code take: each is what its page is read for from across the room.
   type: { secondary: 15, label: 16, event: 17, body: 18, heading: 24, numeral: 28, title: 32, display: 44 },
+  // A narrow window, at most this wide in px at the default text size, as at 400% zoom of a 1280 px window: the wall
+  // pages' display headings step down to the title size there, at which a whole word of a heading fits the line.
+  narrow: { width: 480, display: 32 },
   touch: 48,
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
@@ -319,6 +322,7 @@ export function tokenDeclarations() {
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
     ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value / 16}rem;`),
+    `--type-display-narrow: ${sizes.narrow.display / 16}rem;`,
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,

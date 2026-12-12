@@ -158,6 +158,8 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   assert.ok(sizes.type.secondary >= 14 && sizes.type.label <= 16);
   assert.ok(sizes.type.heading >= 24 && sizes.type.title <= 32 && sizes.type.numeral >= 24 && sizes.type.numeral <= 32);
   assert.ok(sizes.type.display >= 36 && sizes.type.display <= 48);
+  // The display type's step in a narrow window is no smaller than a heading and leaves a window 600 px wide as it is.
+  assert.ok(sizes.narrow.display >= sizes.type.heading && sizes.narrow.display < sizes.type.display && sizes.narrow.width < 600);
   assert.ok(sizes.touch >= 48 && sizes.control >= sizes.touch);
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
   assert.deepEqual(sizes.frame, {

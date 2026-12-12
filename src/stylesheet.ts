@@ -208,7 +208,10 @@ a.entry:active { background: var(--fill-accent-pressed); }
 /* The parts of the panel that show the lists, which the wall display's script replaces while the server is lost, are
    laid out as if what they hold stood in the panel itself. */
 .lists > ${storedContent} { display: contents; }
+/* A wall page's heading wraps between words: in a narrow window its display type steps down to a size at which a whole
+   word fits the line (design-tokens.ts), and only a word longer than the line, such as a long list name, breaks. */
 .wall-calendar h1 { overflow-wrap: anywhere; }
+@media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar h1 { font-size: var(--type-display-narrow); } }
 .lists h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
 .shared-lists, .list-items { margin: 0; padding: 0; list-style: none; }
 .shared-lists li + li, .list-items li + li { border-top: 1px solid var(--color-border); }
