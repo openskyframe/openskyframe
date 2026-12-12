@@ -1343,7 +1343,7 @@ export function openAdministration({
     return wallHtml(calendarViewPage(calendarView, period, today, calendar, refreshedAt, shownReceipt, {
       layout, regions, offersEditLayout, navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
         calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
-      }, { editLayout: offersEditLayout }),
+      }, { editLayout: offersEditLayout, canEdit: calendar.canEdit }),
     }));
   }
 

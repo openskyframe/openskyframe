@@ -140,6 +140,8 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* Whether the display may edit, last in the bar: quiet text, which no one presses, kept on one line. */
+.navigation-bar .access { margin-left: var(--space-8); white-space: nowrap; }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
    calendar is shown with and leads nowhere. */
 .navigation-bar form { display: flex; margin: 0; }
@@ -215,7 +217,7 @@ a.entry:active { background: var(--fill-accent-pressed); }
 /* Reaching to the widget's edge, they draw their focus outline inside themselves, where the widget does not cut it off. */
 .widget-title > a:focus-visible, .entries-more:focus-visible { outline-offset: -3px; }
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-16);
   padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }

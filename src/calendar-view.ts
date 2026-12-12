@@ -130,7 +130,6 @@ export function calendarViewPage(
     <header ${wallHooks.toolbar}>
       <div>
         <h1>${heading}</h1>
-        <p class="access">${calendar.canEdit ? "Wall editing permitted" : "Read-only"}</p>
         ${receipt ? `<p class="receipt" role="status">${receipts[receipt]}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
