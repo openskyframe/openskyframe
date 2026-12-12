@@ -10,7 +10,7 @@ import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { rememberServerAddress } from "./server-address.ts";
 import { keepToolbarClear } from "./text-size-fit.ts";
-import { connectBrowserWallDisplay, installDisconnectedCalendarPage, resizeWatcher } from "./wall-connection-browser.ts";
+import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, resizeWatcher } from "./wall-connection-browser.ts";
 import { hookDataKey, hookSelector, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 
@@ -58,6 +58,9 @@ export function startWallPage(browser: WallPageWindow) {
   if (toolbar && centre) {
     keepToolbarClear({ toolbar, centre, property: toolbarHeightProperty, whenResized: whenResized([toolbar]) });
   }
+  // A week view's row of date headings grows when a heading needs a third line.
+  const centreOfPage = find("main");
+  if (centreOfPage) fitWeekHeadings(browser, centreOfPage);
 
   rememberServerAddress({
     origin: browser.location.origin,

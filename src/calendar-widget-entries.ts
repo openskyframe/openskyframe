@@ -2,7 +2,7 @@
 // of the wall display's authorized view as a candidate entry with its instants, and as the list item each widget
 // renders, which applies Calendar visibility as the month view does.
 import { escapeHtml } from "./page-shell.ts";
-import { wallEventDetailsPath, wallEventUrl } from "./browser/wall-addresses.ts";
+import { calendarViewInQuery, wallEventDetailsPath, wallEventUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { dayOf, dateOf } from "./browser/calendar-date.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import type { EntryChoice, WidgetEntry } from "./browser/widget-entries.ts";
@@ -21,9 +21,12 @@ export function entryOf(occurrence: Occurrence<WallCalendarEvent>, period: Perio
 
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
-/** The month a calendar address shows, which an event's details return to; the entry's own month when it names none. */
-function returnMonth(returnTo: string, date: string) {
-  return new URLSearchParams(returnTo.split("?")[1] ?? "").get("month") ?? date.slice(0, 7);
+/**
+ * The calendar view a calendar address shows, which an event's details return to; the month view of the entry's own
+ * month when it names none.
+ */
+function returnView(returnTo: string, date: string): CalendarViewAddress {
+  return calendarViewInQuery(returnTo.split("?")[1] ?? "") ?? { kind: "month", date: date.slice(0, 7) + "-01" };
 }
 
 /**
@@ -50,7 +53,7 @@ export function entryItem(occurrence: Occurrence<WallCalendarEvent>, entry: Widg
   } else {
     // A changed occurrence is a complete replacement: its own title, not its series'.
     const title = escapeHtml(replacement && "title" in replacement ? replacement.title : event.title);
-    const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, returnMonth(returnTo, entry.date), occurrenceDate));
+    const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, returnView(returnTo, entry.date), occurrenceDate));
     body = `<a class="entry" href="${href}">${when} <span class="entry-title">${title}${occurrenceDate === undefined ? "" : ` ${repeatMarker}`}</span></a>`;
   }
   return `<li ${wallHooks.entry} ${wallHooks.entryStartsAt}="${entry.startsAt}" ${wallHooks.entryEndsAt}="${entry.endsAt}" `

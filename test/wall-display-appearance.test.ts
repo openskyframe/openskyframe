@@ -238,6 +238,20 @@ test("the claim, sign-in and Household administration pages, and the wall pages 
   }
 });
 
+test("every calendar view, its page and its snapshot reply, carries the wall display's appearance", async (t) => {
+  const household = await pairedHousehold(t);
+  await household.post("/admin/displays/appearance", { displayId: "1", theme: "dark", effects: "reduced" }, household.admin);
+  const darkAndReduced = { theme: "dark", effects: "reduced" };
+
+  for (const query of ["month=2027-06", "view=week&date=2027-06-10", "view=day&date=2027-06-10", "view=agenda&date=2027-06-10"]) {
+    const page = await household.send("/wall/calendar?" + query, household.wall);
+    assert.equal(page.status, 200, query);
+    assert.deepEqual(statedAppearance(await page.text()), darkAndReduced, query);
+    const reply = JSON.parse(await (await household.send("/wall/snapshot?" + query, household.wall)).text());
+    assert.deepEqual(reply.appearance, darkAndReduced, query);
+  }
+});
+
 test("the snapshot reply carries the wall display's appearance, the default until the administrator chooses another, with its version unchanged, and each wall display is told its own", async (t) => {
   const household = await pairedHousehold(t);
   const second = await household.pair();

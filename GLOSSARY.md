@@ -87,6 +87,30 @@ The level of detail a calendar exposes to an authorized **Wall display**. Public
 **Wall editing permission**
 An **Administrator**'s explicit opt-in to editing a calendar from the **Wall display**. Editing also requires public **Calendar visibility** and a writable calendar.
 
+**Calendar view**
+One of the four ways a **Wall display** shows the calendar: the month view, the week view, the day view or the agenda view.
+_Avoid_: Mode (for a calendar view), tab (for a calendar view), screen (for a calendar view)
+
+**View period**
+The run of whole dates in the **Household timezone** that a **Calendar view** shows at once.
+_Avoid_: Range (for a view period), window (for a view period), page (for a view period)
+
+**Agenda view**
+The **Calendar view** that lists **Occurrences** in order under date headings.
+_Avoid_: List view (for the agenda view); schedule, which belongs to chores; day agenda, which is the day view
+
+**All-day region**
+The part of the week view and the day view, above the **Timed region**, that holds each **All-day event**'s **Occurrences** and each **Timed event** occurrence of 24 hours or longer. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+_Avoid_: Region on its own, which belongs to the **Layout**; all-day row, all-day strip
+
+**Timed region**
+The part of the week view and the day view in which each **Timed event** occurrence shorter than 24 hours is a block placed against the hours of the day in the **Household timezone**. It is part of a **Calendar view**, not a **Region** of the **Layout**.
+_Avoid_: Region on its own, which belongs to the **Layout**; hour grid, time grid
+
+**Return view**
+The **Calendar view** and date a person opened an event page from, to which that page leads back.
+_Avoid_: Back link (for a return view), referrer (for a return view), origin (for a return view)
+
 **Disconnected calendar snapshot**
 The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
 
@@ -103,7 +127,7 @@ The one bar, at the top or the bottom of a main screen of the **Wall display**, 
 _Avoid_: Dock, menu, tabs, toolbar (the calendar's own controls)
 
 **Region**
-One of the four areas of the **Layout** around the calendar (top, right, bottom, left) that can hold widgets. A region is on or off, has one of three sizes, and is one track of equal units that its widgets are packed into in order.
+One of the four areas of the **Layout** around the calendar (top, right, bottom, left) that can hold widgets. A region is on or off, has one of three sizes, and is one track of equal units that its widgets are packed into in order. The **All-day region** and the **Timed region** of a **Calendar view** are not regions.
 _Avoid_: Rail (but for the name of the "Right rail" layout preset), strip (but for the name of the "Top strip" layout preset), sidebar, panel (which is what a widget or the review of a change is drawn on), zone
 
 **Widget**

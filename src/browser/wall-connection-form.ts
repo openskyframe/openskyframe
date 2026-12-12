@@ -1,14 +1,16 @@
 // A form's part in the connection behaviour: what the form shows about the connection and what it changes, whether
 // its button can be pressed, and how its change is sent. The draft stays as the household typed it throughout.
 // What the form changes is its subject (FormSubject in wall-connection.ts): an event of the calendar, as on the add
-// form, the edit form and the delete confirmation, or anything else the server stores.
+// form, the edit form and the delete confirmation, or anything else the server stores. A form about an event reached
+// from a calendar view other than the month view leaves for that view's disconnected page when the connection is lost.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readChangeReply } from "./change-reply.ts";
 // The words a page shows in place of everything of a list beside a draft while the server is lost, as a widget whose
 // content is not kept shows them on the disconnected calendar page.
 import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
-  changeScopes, disconnectedCalendarUrl, occurrenceParameter, scopeParameter, wallCalendarUrl, wallListsReplyUrl,
+  calendarViewParameters, calendarViewUrl, changeScopes, disconnectedCalendarViewUrl, occurrenceParameter, returnViewOf,
+  scopeParameter, wallListsReplyUrl,
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
@@ -44,6 +46,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   const { network } = adapters;
   // Undefined on a form about anything else the server stores.
   const event = view.subject.about === "event" ? view.subject : undefined;
+  // On a form about an event, the snapshot the form keeps, and the view it leaves for, are those of the view it leads
+  // back to.
+  const returnView = event && returnViewOf(event);
   // On the index and a list's page: what the page shows around its form, and what its messages call what it changes.
   // Undefined on every other form.
   const page = view.subject.about === "stored" && view.subject.page ? { ...view.subject.page, name: view.subject.name } : undefined;
@@ -157,13 +162,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   const live = keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery(): Record<string, string> {
       // A form about anything else the server stores asks only whether the server answers.
-      if (event === undefined) return {};
-      if (event.event === undefined) return { month: event.month };
+      if (event === undefined || returnView === undefined) return {};
+      if (event.event === undefined) return calendarViewParameters(returnView);
       // The form holds a newer revision once the household has reviewed a stale change. A form about one
       // occurrence of a series asks about that occurrence: the series' one revision changes with any of them.
       // A form about an entire series says that it is: its series is there whatever became of that occurrence.
       return {
-        month: event.month, event: event.event, revision: String(view.revision()),
+        ...calendarViewParameters(returnView), event: event.event, revision: String(view.revision()),
         ...(event.occurrence === undefined ? {} : { [occurrenceParameter]: event.occurrence }),
         ...(event.scope === changeScopes.series ? { [scopeParameter]: event.scope } : {}),
       };
@@ -183,7 +188,7 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       }
       const names = eventNamesOf(event);
       const panels = { showsDraft: reply.eventState !== "missing", showsCurrentEvent: reply.eventState === "current" };
-      if (reply.eventState === "restricted") return { goTo: wallCalendarUrl(event.month) };
+      if (reply.eventState === "restricted") return { goTo: calendarViewUrl(returnViewOf(event)) };
       if (reply.eventState === "missing") {
         show(names.missing + " no longer available.", { ...panels, offersReturn: true });
       } else if (reply.canEdit !== true) {
@@ -198,18 +203,20 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       return "stay";
     },
     /**
-     * The draft stays as visible as it was: the household can read it and go on typing through an outage. Of anything
-     * else the server stores nothing else stays: the index, a list's page, and the rename and item forms with no draft
-     * in progress leave for the disconnected calendar, and every other page says "Unavailable while disconnected" in
-     * place of its subject.
+     * The draft stays as visible as it was: the household can read it and go on typing through an outage. A form about
+     * an event reached from a calendar view other than the month view leaves for that view's disconnected page, as the
+     * details it was reached through do. Of anything else the server stores nothing else stays: the index, a list's
+     * page, and the rename and item forms with no draft in progress leave for the disconnected calendar, and every
+     * other page says "Unavailable while disconnected" in place of its subject.
      */
     afterConnectionLoss() {
       losses++;
       if (event !== undefined) {
+        if (event.returnView !== undefined) return { goTo: disconnectedCalendarViewUrl(event.returnView) };
         show(words.connectionLost, { showsDraft, showsCurrentEvent: false });
         return "stay";
       }
-      if (leavesWithoutDraft && !view.hasDraft()) return { goTo: disconnectedCalendarUrl() };
+      if (leavesWithoutDraft && !view.hasDraft()) return { goTo: disconnectedCalendarViewUrl() };
       show(words.connectionLost, { showsDraft, showsCurrentEvent: true, subjectReplacedBy: unavailableWhileDisconnected });
       return "stay";
     },

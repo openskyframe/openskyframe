@@ -4,9 +4,8 @@
 import type { Appearance } from "./appearance.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, ListsConfirmationView,
-  MonthView, WallClock,
-  WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView,
+  ListsConfirmationView, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -200,12 +199,12 @@ type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
-  | MonthView
+  | CalendarView
   | EventDetailsView
   | RenderedForm
   | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
   | ListsConfirmationView
-  | Pick<DisconnectedView, "kind" | "month">
+  | Pick<DisconnectedView, "kind" | "shows">
   | WithoutAccessView;
 
 /**
@@ -277,6 +276,8 @@ export function inMemoryPage(
           if (form.revision !== undefined) fields.revision = form.revision;
         } else {
           fields.month = subject.month;
+          // A form reached from a view other than the month view posts that view's kind and anchor date too.
+          if (subject.returnView !== undefined) Object.assign(fields, { view: subject.returnView.kind, viewDate: subject.returnView.date });
           if (subject.event !== undefined) Object.assign(fields, { revision: form.revision, event: subject.event });
           // A form about a series posts the occurrence it was reached from and the scope of its change.
           if (subject.occurrence !== undefined) Object.assign(fields, { occurrence: subject.occurrence });
@@ -316,7 +317,7 @@ export function inMemoryPage(
     return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "month">): DisconnectedView {
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows">): DisconnectedView {
     return {
       ...view,
       show(shown) {

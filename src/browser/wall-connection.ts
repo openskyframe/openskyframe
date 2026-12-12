@@ -12,10 +12,11 @@ import type { ListsContent } from "./lists-reply.ts";
 import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
+import { connectCalendarView } from "./wall-connection-calendar.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
-import { connectMonthView } from "./wall-connection-month.ts";
 import type { Appearance } from "./appearance.ts";
+import type { CalendarViewAddress } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -63,13 +64,13 @@ export type WallNetwork = {
   onConnectivity(listener: (online: boolean) => void): void;
 };
 
-/** The live month view as the server rendered it. */
-export type MonthView = {
-  kind: "month";
-  /** YYYY-MM. */
-  month: string;
+/** A live calendar view as the server rendered it, of whichever kind. */
+export type CalendarView = {
+  kind: "calendar";
+  /** The view's kind and anchor date. */
+  shows: CalendarViewAddress;
   title: string;
-  /** The month's calendar without its event links: a snapshot is read-only. */
+  /** The view's calendar without its event links: a snapshot is read-only. */
   calendarHtml: string;
   /**
    * The regions around the calendar as the disconnected calendar page shows them (kept-regions.ts): kept widgets
@@ -89,6 +90,8 @@ export type EventDetailsView = {
   kind: "event details";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the page leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   event: string;
   /** The revision of the event the page shows. */
   revision: string;
@@ -114,6 +117,8 @@ export type EventFormSubject = {
   about: "event";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the form leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
   event: string | undefined;
   /** On a form about a series: the date that identifies the occurrence the form was reached from (YYYY-MM-DD). */
@@ -256,8 +261,8 @@ export type LayoutEditorState = {
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
-  /** The month in the page's address, as written there. Null when the address names none. */
-  month: string | null;
+  /** The calendar view the page's address names. Undefined when it names none that a wall display can show. */
+  shows: CalendarViewAddress | undefined;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -294,7 +299,7 @@ export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
 export type WallView =
-  MonthView | EventDetailsView | FormView | LayoutEditorView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
+  CalendarView | EventDetailsView | FormView | LayoutEditorView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
@@ -342,7 +347,7 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
     now: () => clock.now(),
   });
 
-  if (view.kind === "month") connectMonthView(adapters, snapshots, view);
+  if (view.kind === "calendar") connectCalendarView(adapters, snapshots, view);
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);

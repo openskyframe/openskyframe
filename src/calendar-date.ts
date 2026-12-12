@@ -1,3 +1,4 @@
+import { dayOf } from "./browser/calendar-date.ts";
 import { calendarMonthPattern } from "./browser/calendar-month.ts";
 
 export { calendarMonthPattern };
@@ -12,4 +13,37 @@ export function isCalendarMonth(value: string | null): value is string {
 
 export function calendarMonth(value: string | null, today: string) {
   return isCalendarMonth(value) ? value : today.slice(0, 7);
+}
+
+const monthAndDay = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+
+/** The first and last day counts of the dates a wall display can show: those of the years 1000 to 9999. */
+export const firstShownDay = dayOf("1000-01-01");
+export const lastShownDay = dayOf("9999-12-31");
+
+const withWeekday = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+const withWeekdayAndYear = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** A calendar date (YYYY-MM-DD) with its weekday, as the calendar views head and name a date: "Tuesday, June 8". */
+export function dateWithWeekday(date: string) {
+  return withWeekday.format(new Date(date));
+}
+
+/** A calendar date with its weekday and its year, as the day view is headed: "Tuesday, June 8, 2027". */
+export function dateWithWeekdayAndYear(date: string) {
+  return withWeekdayAndYear.format(new Date(date));
+}
+
+/**
+ * A run of calendar dates (YYYY-MM-DD, the last no earlier than the first) in words: "June 1 – 28, 2027",
+ * "June 20 – July 17, 2027", "December 20, 2027 – January 16, 2028". Both months, or both years, are named only
+ * when they differ.
+ */
+export function dateRangeText(firstDate: string, lastDate: string) {
+  const [first, last] = [new Date(firstDate), new Date(lastDate)];
+  const [firstYear, lastYear] = [firstDate.slice(0, 4), lastDate.slice(0, 4)];
+  if (firstYear !== lastYear) return `${monthAndDay.format(first)}, ${firstYear} – ${monthAndDay.format(last)}, ${lastYear}`;
+  if (firstDate === lastDate) return `${monthAndDay.format(first)}, ${firstYear}`;
+  const end = firstDate.slice(0, 7) === lastDate.slice(0, 7) ? String(last.getUTCDate()) : monthAndDay.format(last);
+  return `${monthAndDay.format(first)} – ${end}, ${firstYear}`;
 }

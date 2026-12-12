@@ -231,7 +231,7 @@ test("a list's page with an empty add field leaves for the disconnected calendar
 
   // The disconnected calendar page the browser opens there: the server answers its next look.
   const network = inMemoryNetwork(display.clock);
-  const disconnected = inMemoryPage({ kind: "disconnected", month: null });
+  const disconnected = inMemoryPage({ kind: "disconnected", shows: undefined });
   connectWallDisplay({ storage: display.storage, clock: display.clock, network, page: disconnected });
   await settled();
   assert.match(disconnected.screen()?.calendar?.html ?? "", /Dentist/);

@@ -4,7 +4,7 @@
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
 // a page for a paired wall display in the theme of the display's appearance.
 
-import { toolbarHeightProperty, wallHooks } from "./browser/wall-markup.ts";
+import { toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -178,11 +178,62 @@ const text = 4.5;
 // Large text, control boundaries, focus indicators and meaningful graphics.
 const graphic = 3;
 
+/** What is drawn, on what, and the WCAG contrast it must reach. */
+type Pairing = { what: string; colour: Opaque; on: Opaque | Material; atLeast: number };
+
+// What a block of the timed region draws, whether or not it gives the event's details.
+const block: Pairing[] = [
+  { what: "the title of a block", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+  { what: "the time and the location of a block", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  { what: "the bar and the focus outline of a block", colour: "color.accent", on: "fill.accent", atLeast: graphic },
+];
+// The words on a block or on a bar that its event continues past what the view shows.
+const continues: Pairing[] = [
+  { what: "a continues mark on a block", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  { what: "a continues mark on the bar of an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+  { what: "a continues mark on the bar of a long timed event", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+];
+
+/**
+ * The roles the week, day and agenda views and their selector are drawn in: the pairings of each, which are the same
+ * roles and mixes in every theme, and what tells it apart besides its colour.
+ */
+export const viewRoles = {
+  "full-detail block": { toldBy: "its event's title", draws: block },
+  "busy-only block": { toldBy: "the word Busy in place of a title", draws: block },
+  "all-day entry": { toldBy: "its place in the all-day region, and having no clock time", draws: [
+    { what: "the title, the dates and the focus outline of an all-day entry", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the title of a long timed entry", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+    { what: "the time of a long timed entry", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  ] },
+  "N more entry": { toldBy: "its words and its outline", draws: [
+    { what: "the link of an N more entry", colour: "color.accent", on: "color.surface.calendar", atLeast: text },
+    { what: "the link of a hovered N more entry", colour: "color.accent", on: "fill.accent", atLeast: text },
+    { what: "the words of an N more entry in a snapshot", colour: "color.text.primary", on: "color.surface.calendar", atLeast: text },
+    { what: "the outline of an N more entry", colour: "color.text.secondary", on: "color.surface.calendar", atLeast: graphic },
+  ] },
+  "continues-before mark": { toldBy: "its words", draws: continues },
+  "continues-after mark": { toldBy: "its words", draws: continues },
+  "current date": { toldBy: "a bar beside its date, and heavier type", draws: [
+    { what: "the date of the current date", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the bar of the current date", colour: "color.accent", on: "color.surface.calendar", atLeast: graphic },
+    { what: "the bar of the current date at a weekend", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
+  ] },
+  weekend: { toldBy: "its place in the week, and lighter type", draws: [
+    { what: "the heading of a weekend date", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
+  ] },
+  "selected view": { toldBy: "an underline, and heavier type", draws: [
+    { what: "the selected view", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the selected view, hovered", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
+    { what: "the selected view, pressed", colour: "color.surface.calendar", on: "accent.pressed", atLeast: text },
+  ] },
+} as const satisfies Record<string, { toldBy: string; draws: readonly Pairing[] }>;
+
 /**
  * Every pairing the stylesheet uses: what is drawn, on what, and the WCAG contrast it must reach. A fast test
  * computes each one; a translucent material is checked over its lightest and darkest backdrops.
  */
-export const pairings: { what: string; colour: Opaque; on: Opaque | Material; atLeast: number }[] = [
+export const pairings: Pairing[] = [
   { what: "text on the page", colour: "color.text.primary", on: "color.background", atLeast: text },
   { what: "secondary text on the page", colour: "color.text.secondary", on: "color.background", atLeast: text },
   { what: "a link on the page", colour: "color.accent", on: "color.background", atLeast: text },
@@ -195,7 +246,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the focus outline in a weekend column", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
   { what: "the focus outline on the glass toolbar", colour: "color.accent", on: "glass", atLeast: graphic },
   { what: "a day number in a weekend column", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
-  { what: "the label of a primary control, today's day number, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+  { what: "the label of a primary control, today's day number or date, the selected view, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
   { what: "the label of a hovered primary control", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
   { what: "the label of a pressed primary control", colour: "color.surface.calendar", on: "accent.pressed", atLeast: text },
   { what: "the label of a destructive control", colour: "color.surface.calendar", on: "color.error", atLeast: text },
@@ -234,6 +285,7 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "secondary text on glass", colour: "color.text.secondary", on: "glass", atLeast: text },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
+  ...new Set<Pairing>(Object.values(viewRoles).flatMap(({ draws }): readonly Pairing[] => draws)),
   // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page or on a timed event.
   ...paletteKeys.flatMap((key) => (["color.surface.calendar", "color.background", "fill.accent", "fill.weekend"] as const).map((on) =>
     ({ what: `a profile label in ${profilePalette[key].name}`, colour: `profile.${key}` as const, on, atLeast: text }))),
@@ -259,6 +311,15 @@ export const sizes = {
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
   motion: 140,
+  // The timed region of the day view: the height of one hour, at least the touch size so that every block, drawn at
+  // least one hour tall, can be pressed, and the width of the column that labels the hours. Proposed values.
+  timedRegion: { hour: 64, hourAxis: 88 },
+  // The week view: the least height of a date's heading, which holds its full date ("Wednesday, / June 23") on two lines at
+  // the heading size with its link's focus outline whole (88, raised from 80 for F12 of the accessibility record; the row grows where a font needs a third line), and
+  // of a lane of its all-day region, each at least the touch size, and the least width of a date's column,
+  // in which two blocks side by side are each wider than the touch size at the calendar's least width (1120 less the
+  // hour axis and the padding, over seven dates). Proposed values.
+  weekView: { dateHeading: 88, lane: 56, dateColumn: 136 },
   // The reference frame of DESIGN.md §3, which a layout's fit is decided against: its outer margin and gaps, the
   // navigation bar's height, the calendar's least size, a side region's three widths and a top or bottom region's three
   // heights, a side region's unit (a top or bottom region has 12 across its width). All are proposed values, to be
@@ -326,6 +387,11 @@ export function tokenDeclarations() {
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,
+    `--hour-height: ${rootRem(sizes.timedRegion.hour)};`,
+    `--hour-axis: ${rootRem(sizes.timedRegion.hourAxis)};`,
+    `--week-date-heading: ${rootRem(sizes.weekView.dateHeading)};`,
+    `--week-lane: ${rootRem(sizes.weekView.lane)};`,
+    `--week-date-column: ${rootRem(sizes.weekView.dateColumn)};`,
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
     `--navigation-bar: ${sizes.frame.navigationBar}px;`,
@@ -336,6 +402,9 @@ export function tokenDeclarations() {
     // A calendar view's toolbar, about as tall as it is drawn at the default text size and scaled with the text: what
     // a scrolling centre keeps clear of it until the wall page's script gives the centre its measured height.
     `${toolbarHeightProperty}: ${rootRem(toolbarHeightBeforeMeasured)};`,
+    // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
+    // row of headings is its least height, --week-date-heading, until then.
+    `${weekHeadingProperty}: 0px;`,
   ];
   const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
   // A page for a paired wall display states its appearance's theme on its root element, which wins over the

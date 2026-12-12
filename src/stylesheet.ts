@@ -2,7 +2,7 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { toolbarHeightProperty, wallHooks } from "./browser/wall-markup.ts";
+import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
@@ -21,11 +21,50 @@ const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
 const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
 const storedContent = `[${wallHooks.storedContent}]`;
+const moreOnDate = `[${wallHooks.moreOnDate}]`;
 const region = (name?: string, size?: string) =>
   `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
 const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
 const frame = sizes.frame;
 
+// The timed region's grid: the hour axis, then as many tracks as every column count divides, and a row for each step.
+// Each value a hook can carry has its rule (timedRegionHookValues), so that no place is written as a style: markup
+// carries no style attribute, and a script sets only a sizing custom property through the CSSOM (ADR-0020).
+const stepsInAnHour = 60 / timedRegion.stepMinutes;
+const columnCounts = timedRegionHookValues[wallHooks.columns];
+const tracks = columnCounts.reduce((lcm, count) => { let [a, b] = [lcm, count]; while (b) [a, b] = [b, a % b]; return lcm / a * count; }, 1);
+const hook = (name: string, value: number) => `[${name}="${value}"]`;
+const timedRegionPlaces = [
+  ...timedRegionHookValues[wallHooks.firstHour].map((hour) => `${hook(wallHooks.firstHour, hour)} { grid-template-rows: ${hour ? `repeat(${hour * stepsInAnHour}, 0)` : "none"}; }`),
+  ...timedRegionHookValues[wallHooks.startStep].map((step) => `${hook(wallHooks.startStep, step)} { grid-row-start: ${step + 1}; }`),
+  ...timedRegionHookValues[wallHooks.endStep].map((step) => `${hook(wallHooks.endStep, step)} { grid-row-end: ${step + 1}; }`),
+  ...columnCounts.flatMap((count) => timedRegionHookValues[wallHooks.column].filter((column) => column < count).map((column) =>
+    `${hook(wallHooks.columns, count)}${hook(wallHooks.column, column)} { grid-column: ${2 + column * tracks / count} / span ${tracks / count}; }`)),
+].join("\n");
+
+// The week view's grid: the hour axis, then a column for each date; a row for the dates' headings, one for each lane
+// its all-day region draws, then one for the dates' timed regions. The headings and the lanes stay in place while the
+// timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
+// The row of the week's date headings: its least height, or taller when a heading needs more, as the page's script
+// measures it (text-size-fit.ts), so that a date of three lines and its focus outline stay whole. One row for all seven
+// dates; the lanes, the timed regions and the band under the headings follow it. Without the script the row stays at
+// its least height, 88 px, and a date that takes a third line, as with DejaVu Sans, runs past it: a case accepted in
+// F12 of the accessibility record, as a wall page always runs its script and keeps its centre hidden until
+// the script has run; with the default fonts every date takes at most two lines and fits (calendar-view-sizes.test.ts).
+const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
+const weekDates = weekLimits.daysInAWeek;
+const weekPlaces = [
+  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}auto; }
+.week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }
+.week-view${hook(wallHooks.lanes, lanes)}::before { height: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }`),
+  ...weekViewHookValues[wallHooks.dayOfWeek].map((day) => {
+    const date = hook(wallHooks.dayOfWeek, day);
+    return `${date} > h2, ${date} > .blocks, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
+  }),
+  ...weekViewHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(${weekDateRow} + ${lane} * var(--week-lane)); }`),
+  ...weekViewHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
+].join("\n");
+const weekend = [0, weekDates - 1].map((day) => hook(wallHooks.dayOfWeek, day));
 // The layout editor's schematic draws the reference frame at the width of its figure: a length in the frame is that
 // share of the figure's inline size. A row's unit is the frame's width, less its margins and the 11 gaps, over 12.
 const inSchematic = (px: number) => `calc(${px} / ${frame.width} * 100cqi)`;
@@ -237,16 +276,22 @@ nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with
    regions beside it at a larger text size. */
 .wall-calendar header nav { flex-wrap: wrap; }
-.month-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+/* Previous, Today and Next, and the view selector: each a segmented control. In the selector the open view is told
+   by a filled segment, heavier type and an underline. */
+.month-steps, .view-selector { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
   min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-24);
   border: 1.5px solid var(--color-text-secondary); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.month-steps a { margin-left: -1.5px; background: var(--color-surface-calendar); }
-.month-steps a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
-.month-steps a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
-.month-steps a:hover { background: var(--fill-accent); }
-.month-steps a:active { background: var(--fill-accent-pressed); }
-.month-steps a:focus-visible { position: relative; z-index: 1; }
+.month-steps a, .view-selector a { margin-left: -1.5px; background: var(--color-surface-calendar); }
+.month-steps a:first-child, .view-selector a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+.month-steps a:last-child, .view-selector a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+.month-steps a:hover, .view-selector a:hover { background: var(--fill-accent); }
+.month-steps a:active, .view-selector a:active { background: var(--fill-accent-pressed); }
+.month-steps a:focus-visible, .view-selector a:focus-visible { position: relative; z-index: 1; }
+.view-selector a[aria-current] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar);
+  font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.view-selector a[aria-current]:hover { background: var(--accent-hover); }
+.view-selector a[aria-current]:active { background: var(--accent-pressed); }
 /* A header's links outside the month steps sit on the calendar's surface as the month steps do, so that their text
    keeps its contrast over the glass toolbar. */
 .wall-calendar header nav > a:not(.add-event) { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
@@ -259,9 +304,9 @@ nav .add-event:active, .retry:active { background: var(--accent-pressed); }
 .retry[aria-disabled="true"] { background: var(--fill-disabled); color: var(--color-text-secondary); }
 
 /* The calendar cuts off what lies outside its rounded corners. It clips without becoming a scroll container, so it is
-   never shorter than what it holds: in a frame with regions, whose centre has a fixed height, a month taller than the
-   centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as before, so that
-   a month fits the centre's width. */
+   never shorter than what it holds: in a frame with regions, whose centre has a fixed height, a month or an agenda
+   taller than the centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as
+   before, so that a month fits the centre's width. The day view scrolls its own timed region (below). */
 .calendar { display: flex; flex-direction: column; overflow: clip; min-width: 0;
   border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface-calendar); }
 table { flex: 1; width: 100%; table-layout: fixed; border-collapse: collapse; }
@@ -273,12 +318,18 @@ th + th, td + td { border-left: 1px solid var(--color-border); }
 th:first-child, th:last-child, td:first-child, td:last-child { background: var(--fill-weekend); }
 th:first-child, th:last-child { font-weight: 400; }
 td.outside { background: var(--color-background); }
-.day-number { display: inline-grid; place-items: center; min-width: 44px; height: 44px; padding: 0 var(--space-8);
+.day-number { display: inline-grid; place-items: center; min-width: var(--touch); height: var(--touch); padding: 0 var(--space-8);
   border-radius: var(--radius-pill); font-size: var(--type-numeral); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 td:first-child .day-number, td:last-child .day-number { color: var(--color-text-secondary); font-weight: 400; }
 /* Today is told by a filled figure, heavier type and a bar across the top of its day. */
-td:has(> .day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
+td:has(.day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
 td .day-number[aria-current] { border: 2px solid transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* A date's number, a date's heading in the week and in the agenda each open the date's day view: they look as they
+   would without the link, are touch sized, and are underlined under the pointer. */
+td > a, .week h2 a, .agenda h2 a { border-radius: var(--radius-pill); color: inherit; text-decoration: none; }
+td > a { display: inline-block; vertical-align: top; }
+.week h2 a, .agenda h2 a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); max-width: 100%; }
+td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration: underline; }
 
 /* An event's entry: its time above its title. A timed event is a tinted entry with a bar. An all-day event, whose
    entry gives no clock time, is filled. The time is the entry's first row and the title its second; the title, and
@@ -298,7 +349,7 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 .events li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
   margin: 0 calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16)); padding: inherit;
   border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
-.event-title { grid-row: 2; padding-top: 3.5px; }
+.events .event-title { grid-row: 2; padding-top: 3.5px; }
 .events li > details { grid-row: 3; }
 .events li > strong > a:hover, .events summary:hover { text-decoration: underline; }
 /* A pressed title or disclosure darkens its part of the entry; a timed event keeps its bar. */
@@ -317,7 +368,135 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
 .events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+/* A date's "+N more" in the month view: an outlined entry, as the week's "N more" is, no taller than a card, which
+   opens the date's day view. It is told from a card by its outline, its centred words and having no time. */
+.events > li${moreOnDate} { display: block; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
+  color: var(--color-text-primary); font-weight: 600; }
+.events > li${moreOnDate} > a, .events > li${moreOnDate} > span { display: flex; align-items: center; justify-content: center; min-height: var(--touch);
+  padding: 0 var(--space-16); border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.events > li${moreOnDate} > a:hover { background: var(--fill-accent); text-decoration: underline; }
+.events > li${moreOnDate} > a:active { background: var(--fill-accent-pressed); }
+.events > li${moreOnDate} > a:focus-visible { outline-color: var(--color-accent); outline-offset: 2px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
+
+/* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
+   down its side, and says so in words when nothing is on it. */
+.agenda { margin: 0; padding: 0; list-style: none; }
+.agenda > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); align-items: start; gap: var(--space-8) var(--space-24);
+  padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); }
+.agenda > li:first-child { border-top: 0; }
+.agenda h2 { font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.agenda h2 time { display: inline-block; padding: var(--space-4) 0; }
+.agenda > li:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
+.agenda .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
+.nothing-scheduled { padding: var(--space-8) 0; color: var(--color-text-secondary); }
+
+/* The day view: its date, its all-day region, and its timed region, which scrolls under them when it is taller than
+   its space and opens at its first hour. Today's date is filled and heavier, with a bar down its side, as in the agenda. */
+.calendar:has(> .day-view) { min-height: 0; }
+.day-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.day-view h2 { padding: var(--space-16) var(--space-24) var(--space-8); font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.day-view h2 time { display: inline-block; padding: var(--space-4) 0; }
+.day-view h2:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
+.all-day-region { display: grid; grid-template-columns: var(--hour-axis) minmax(0, 1fr); align-items: start; gap: var(--space-8);
+  padding: var(--space-8) var(--space-24) var(--space-16) var(--space-24); border-bottom: 2px solid var(--color-border); }
+.all-day-region h3 { margin: 0; padding: var(--space-12) 0; color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.all-day-region .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
+.timed-region { flex: 1; min-height: 0; overflow-y: auto; display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
+  grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
+/* The timed region is a keyboard stop of its own: its outline is drawn inside it, where nothing around it cuts it off. */
+.timed-region:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
+.timed-region > ol { display: contents; }
+.timed-region li { display: block; }
+/* An hour: its label in the axis and a line across the region. A skipped hour is an empty band. */
+.hours > li { grid-column: 1 / -1; grid-row-end: span ${stepsInAnHour}; padding: 0 var(--space-8); border-top: 1px solid var(--color-border);
+  color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* A block: a timed event's tinted entry with its bar, cut short visibly when it is narrow; and a group's "N more". */
+.blocks > li { position: relative; z-index: 1; min-width: 0; margin: 1px 2px; overflow: hidden; padding: var(--space-4) var(--space-8) var(--space-4) var(--space-16);
+  border-radius: var(--radius-compact); background: var(--fill-accent); box-shadow: inset 4px 0 0 var(--color-accent);
+  font-size: var(--type-event); line-height: 1.25; }
+/* A block's or a bar's text that its width cannot hold is cut short with an ellipsis; its link's name and its event's
+   details still give it whole. */
+.blocks .event-title, .blocks .event-timing, .blocks p, .lanes .event-title, .lanes .event-timing, .lanes p {
+  display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.blocks .event-timing { position: static; color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.blocks p { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.blocks .continues { font-style: italic; }
+/* A block's link is its title, laid over the whole block so that the whole block is pressed to follow it. */
+.blocks > li > strong, .lanes > li > strong { display: block; height: 1.25em; }
+.blocks > li > strong > a { position: absolute; inset: 0; overflow: hidden; padding: var(--space-4) var(--space-8) var(--space-4) var(--space-16); border-radius: var(--radius-compact);
+  color: inherit; text-decoration: none; text-overflow: ellipsis; }
+.blocks > li > strong > a:hover { text-decoration: underline; }
+.blocks > li > strong > a:focus-visible { outline-offset: -3px; }
+.blocks > li.more { display: flex; align-items: center; justify-content: center; padding: 0; background: var(--color-surface-calendar);
+  box-shadow: inset 0 0 0 1.5px var(--color-text-secondary); font-weight: 600; }
+.blocks > li.more > a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; text-decoration: none; }
+.blocks > li.more > a:hover { background: var(--fill-accent); }
+.blocks > li.more > a:focus-visible, .lanes > li.more > a:focus-visible { outline-offset: -3px; }
+${timedRegionPlaces}
+
+/* The week view: its seven columns share the calendar's width, each as wide as the least a date's column is given or,
+   where the text is so large that seven of those do not fit, a seventh of what there is, so it never scrolls sideways.
+   The dates' headings and the all-day region's lanes stay in place on a solid sheet while the dates' timed regions
+   scroll under them, and it opens at its first hour. What is focused there is scrolled clear of them. Each date's
+   timed region is the day view's grid of steps, and the hours are labelled once across the week. A weekend is told
+   by its tint and its lighter heading, and today by a filled date, heavier type and a bar across the top of its
+   heading, as in the month. */
+.calendar:has(> .week-view) { min-height: 0; }
+.week-view { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-bottom: var(--space-16); display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
+  grid-template-columns: var(--hour-axis) repeat(${weekDates}, minmax(min(var(--week-date-column), calc((100% - var(--hour-axis)) / ${weekDates})), 1fr)); }
+.week-view::before { content: ""; position: sticky; top: 0; z-index: 2; grid-column: 1 / -1; grid-row: 1 / -1; align-self: start;
+  border-bottom: 2px solid var(--color-border); background: var(--color-surface-calendar); }
+.week, .week > li, .lanes { display: contents; }
+.week h2 { position: sticky; top: 0; z-index: 3; grid-row: 1 / -1; align-self: start; display: flex; align-items: center;
+  height: ${weekDateRow}; min-width: 0; padding: 0 var(--space-8); overflow: hidden; background: var(--color-surface-calendar);
+  font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.week h2:has(time[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
+/* A date's heading shows its weekday and date in full, on two lines, where its column has room for its longest weekday
+   ("Wednesday," in heavier type with today's mark): the heading is the container its width is queried on, in its own
+   type size, so that larger text asks for a wider column. In a narrower column it shows the short form, "Wed 9", which
+   wraps its weekday above its day where even that does not fit. */
+.week h2 { container-type: inline-size; }
+.week h2 time { padding: var(--space-4) 0; }
+.week h2 .short-date { display: none; }
+@container (max-width: 6.9em) {
+  .week h2 .full-date { display: none; }
+  .week h2 .short-date { display: inline; }
+}
+/* Today's date in the agenda, the day view and the week view: filled, in heavier type, and in a week's column slim at
+   its sides, so that a long date such as "September 30" keeps to the heading's two lines. */
+.agenda h2 time[aria-current], .day-view h2 time[aria-current], .week h2 time[aria-current] { padding: var(--space-4) var(--space-16);
+  border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+.week h2 time[aria-current] { padding-inline: var(--space-4); }
+${weekend.map((date) => `${date} > h2`).join(", ")} { background: var(--fill-weekend); color: var(--color-text-secondary); font-weight: 400; }
+${weekend.map((date) => `${date} > .blocks`).join(", ")} { background: var(--fill-weekend); }
+.week .blocks { grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--color-border);
+  grid-template-columns: 0 repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
+.week-view > .hours { grid-column: 1 / -1; grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none;
+  grid-template-columns: minmax(0, 1fr); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
+/* An entry of the all-day region: a bar across its dates, filled for an all-day event and tinted with a bar for a long
+   timed one, its title, timing and words side by side as far as they fit; and a date's "N more". */
+.lanes > li { position: sticky; z-index: 3; align-self: start; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-content: center; column-gap: var(--space-8); min-width: 0; height: calc(var(--week-lane) - 4px); margin: 2px;
+  padding: 0 var(--space-8) 0 var(--space-16); overflow: hidden; border-radius: var(--radius-compact); background: var(--fill-accent);
+  box-shadow: inset 4px 0 0 var(--color-accent); font-size: var(--type-event); line-height: 1.25; }
+.lanes > li > strong { grid-area: 1 / 1 / 2 / -1; }
+.lanes > li > :not(strong) { grid-row: 2; }
+.lanes > li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
+.lanes .event-timing { position: static; color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.lanes > li:not(:has(time)) .event-timing { color: inherit; }
+.lanes .continues { font-size: var(--type-secondary); font-style: italic; }
+.lanes > li > strong > a { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; overflow: hidden;
+  padding: 0 var(--space-8) 0 var(--space-16); border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.lanes > li > strong > a::after { content: ""; height: calc(var(--type-secondary) * 1.25); }
+.lanes > li > strong > a:hover { text-decoration: underline; }
+.lanes > li > strong > a:focus-visible { outline-offset: -3px; }
+.lanes > li:not(:has(time)) > strong > a:focus-visible { outline-color: var(--color-surface-calendar); }
+.lanes > li.more { display: flex; justify-content: center; padding: 0; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
+  color: var(--color-text-primary); font-weight: 600; }
+.lanes > li.more > a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; text-decoration: none; }
+.lanes > li.more > a:hover { background: var(--fill-accent); }
+${weekPlaces}
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
 .sheet { display: grid; justify-items: center; align-content: center; }
@@ -547,8 +726,10 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
    control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
   .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, .layout-problems li, ${reviewed}, output,
-  .lists p${mutationStatus}, td:has(> .day-number[aria-current]) { border: 1px solid; }
-  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
+  .lists p${mutationStatus}, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
+  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
+  td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
+  .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check { border: 1px solid; }
 }

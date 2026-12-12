@@ -1,6 +1,8 @@
 // Every address of the wall display, declared once.
 // Browser source (ADR-0013): the wall scripts are linked with it, and the server's pages and request handling take
 // the addresses from here too, so neither side spells one of its own.
+import { calendarMonthPattern } from "./calendar-month.ts";
+import { isCalendarDate } from "./calendar-date.ts";
 
 /** The root every address of the wall display is under. */
 export const wallRootPath = "/wall";
@@ -89,9 +91,129 @@ export const wallCalendarOnlyPath = wallRootPath + "/calendar-only";
  */
 export const wallLayoutEditorPath = wallRootPath + "/layout";
 
-/** The live month view of one month (YYYY-MM). */
-export function wallCalendarUrl(month: string) {
-  return wallCalendarPath + "?month=" + month;
+/**
+ * A calendar view as the wall display and the server name it: its kind and its anchor date (YYYY-MM-DD), from which
+ * its view period follows. The month view's anchor date is the first of its month; the week view's is any date of
+ * its week; the day view's is its one date; the agenda view's is the first date it lists.
+ */
+export type CalendarViewAddress = { kind: "month" | "week" | "day" | "agenda"; date: string };
+
+/** The value of `view` that names each calendar view other than the month view, which is named by its month alone. */
+export const calendarViewKinds = { week: "week", day: "day", agenda: "agenda" } as const;
+type NamedKind = keyof typeof calendarViewKinds;
+
+/**
+ * How a calendar view is named in the calendar's address, in a snapshot request, in the snapshot reply and the kept
+ * snapshot: the month view by its month alone, as before there were other kinds, and every other view by `view`
+ * and `date`, its anchor date.
+ */
+export type CalendarViewParameters = { month: string } | { view: NamedKind; date: string };
+
+export function calendarViewParameters(view: CalendarViewAddress): CalendarViewParameters {
+  return view.kind === "month" ? { month: view.date.slice(0, 7) } : { view: view.kind, date: view.date };
+}
+
+type NamingParameters = { month?: string | null; view?: string | null; date?: string | null };
+
+function namedKind(view: string | null | undefined): NamedKind | undefined {
+  return Object.hasOwn(calendarViewKinds, view ?? "") ? view as NamedKind : undefined;
+}
+
+/**
+ * The calendar view those parameters name, or undefined when they name none that a wall display can show. A `view`
+ * no wall display knows is no view, and the month view is then named by `month` as before there were other kinds.
+ */
+export function calendarViewNamed(parameters: NamingParameters): CalendarViewAddress | undefined {
+  const { month, date } = parameters;
+  const kind = namedKind(parameters.view);
+  if (kind) return typeof date === "string" && isCalendarDate(date) ? { kind, date } : undefined;
+  return typeof month === "string" && calendarMonthPattern.test(month) ? { kind: "month", date: month + "-01" } : undefined;
+}
+
+function namingParameters(query: string): NamingParameters {
+  const parameters = new URLSearchParams(query);
+  return { month: parameters.get("month"), view: parameters.get("view"), date: parameters.get("date") };
+}
+
+/**
+ * The calendar view an address's query (`?...`) names, or undefined when it names none. With `today`, a query that
+ * names a kind of view and no date it can show names that view at `today`.
+ */
+export function calendarViewInQuery(query: string, today?: string) {
+  const parameters = namingParameters(query);
+  const kind = namedKind(parameters.view);
+  return calendarViewNamed(parameters) ?? (kind && today !== undefined ? { kind, date: today } : undefined);
+}
+
+// The value of the calendar's markup hook separates a view's kind from its anchor date with this.
+const markSeparator = ":";
+
+/** The value of the calendar's markup hook (`wallHooks.pairedCalendar`) that names the calendar view a live page shows. */
+export function calendarViewMark(view: CalendarViewAddress) {
+  return view.kind === "month" ? view.date.slice(0, 7) : view.kind + markSeparator + view.date;
+}
+
+/** The calendar view a live page's markup hook names. The server writes it, always naming a view a wall display can show. */
+export function calendarViewMarked(mark: string): CalendarViewAddress {
+  const [kind, date] = mark.split(markSeparator);
+  return date === undefined ? { kind: "month", date: mark + "-01" } : { kind: kind as NamedKind, date };
+}
+
+function calendarViewQuery(view: CalendarViewAddress) {
+  return new URLSearchParams(calendarViewParameters(view)).toString();
+}
+
+/** The live calendar view. */
+export function calendarViewUrl(view: CalendarViewAddress) {
+  return wallCalendarPath + "?" + calendarViewQuery(view);
+}
+
+/**
+ * The live calendar view of a kind at the household's current date, whatever that is when it is opened: the
+ * calendar's own address for the month view, which the wall display opens at startup.
+ */
+export function calendarViewTodayUrl(kind: CalendarViewAddress["kind"]) {
+  return kind === "month" ? wallCalendarPath : wallCalendarPath + "?" + new URLSearchParams({ view: kind });
+}
+
+/**
+ * How the address of an event page, and of the add form, names its return view: the calendar view it leads back to.
+ * `month` is always there, the month that contains the view's anchor date, so that a reader of `month` alone keeps
+ * working; a view other than the month view adds its `view` and `date`.
+ */
+export function returnViewParameters(view: CalendarViewAddress): Record<string, string> {
+  return { month: view.date.slice(0, 7), ...calendarViewParameters(view) };
+}
+
+/**
+ * The return view an event page's address, or an add form's fields, name: the view `view` and `date` name, or the
+ * month view of `month` when they name none that a wall display can show, as before there were other views.
+ * `month` is a month the caller has already read (YYYY-MM).
+ */
+export function returnViewNamed(month: string, { view, date }: { view?: string | null; date?: string | null }): CalendarViewAddress {
+  return calendarViewNamed({ view, date }) ?? { kind: "month", date: month + "-01" };
+}
+
+/**
+ * The return view of an event page as the wall display's script reads it: the view the page names, or else the
+ * month view of the month it names.
+ */
+export function returnViewOf({ month, returnView }: { month: string; returnView?: CalendarViewAddress }): CalendarViewAddress {
+  return returnView ?? { kind: "month", date: month + "-01" };
+}
+
+/** The add form opened from a calendar view, which it returns to and whose anchor date it starts on. */
+export function newWallEventUrl(view: CalendarViewAddress) {
+  return newWallEventPath + "?" + new URLSearchParams(returnViewParameters(view));
+}
+
+/**
+ * The disconnected calendar page that a calendar view drops to. Without a view, the page shows the view of the
+ * snapshot the wall display keeps.
+ */
+export function disconnectedCalendarViewUrl(view?: CalendarViewAddress) {
+  const address = wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value;
+  return view === undefined ? address : address + "&" + calendarViewQuery(view);
 }
 
 /**
@@ -115,22 +237,14 @@ export function wallCalendarReturnAddress(named: string | null) {
 export const disconnectedCalendarMark = { parameter: "disconnected", value: "1" };
 
 /**
- * The disconnected calendar page for one month (YYYY-MM). Without a month, the page shows the month of the snapshot
- * the wall display keeps.
+ * A page about one saved event, reached from a calendar view, its return view. A page about an occurrence of a
+ * series also carries the date that identifies the occurrence (YYYY-MM-DD): its original start date in the event
+ * timezone, wherever the occurrence has since been moved. A page that changes or deletes carries the scope of the
+ * change too.
  */
-export function disconnectedCalendarUrl(month?: string) {
-  const address = wallCalendarPath + "?" + disconnectedCalendarMark.parameter + "=" + disconnectedCalendarMark.value;
-  return month === undefined ? address : address + "&month=" + month;
-}
-
-/**
- * A page about one saved event, reached from one month (YYYY-MM). A page about an occurrence of a series also
- * carries the date that identifies the occurrence (YYYY-MM-DD): its original start date in the event timezone,
- * wherever the occurrence has since been moved. A page that changes or deletes carries the scope of the change too.
- */
-export function wallEventUrl(path: string, id: string, month: string, occurrence?: string, scope?: ChangeScope) {
+export function wallEventUrl(path: string, id: string, returnView: CalendarViewAddress, occurrence?: string, scope?: ChangeScope) {
   return path + "?" + new URLSearchParams({
-    event: id, month,
+    event: id, ...returnViewParameters(returnView),
     ...(occurrence === undefined ? {} : { [occurrenceParameter]: occurrence }),
     ...(scope === undefined ? {} : { [scopeParameter]: scope }),
   });

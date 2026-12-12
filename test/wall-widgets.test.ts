@@ -4,7 +4,8 @@
 // it reads its component's data, by an instance here that reads data of its own.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { monthPage, monthPeriod } from "../src/month-view.ts";
+import { calendarViewPage } from "../src/calendar-view.ts";
+import { monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
 import { listsWidget, type ListsWidgetSource } from "../src/lists-widget.ts";
@@ -23,7 +24,7 @@ function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, 
   const rendered = wallRegions(layout, [type], { householdTimezone: timezone, now, canEdit: false, returnTo: "/wall/calendar?month=2027-06",
     calendarOf: () => calendar?.(now) ?? { canEdit: false, events: [] },
   });
-  const page = monthPage(monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, now, undefined, {
+  const page = calendarViewPage({ kind: "month", date: "2027-06-01" }, monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, now, undefined, {
     layout, regions: rendered, navigation: navigationBar([], calendarDestination.name, layout.navigation),
   });
   return { page, region: rendered[region] ?? "" };

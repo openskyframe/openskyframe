@@ -6,7 +6,8 @@ import { runInNewContext } from "node:vm";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import type { Appearance } from "../src/browser/appearance.ts";
 import { invalidationKey, snapshotKey, snapshotStore, type KeptSnapshot } from "../src/browser/calendar-snapshot.ts";
-import { connectWallDisplay, type DisconnectedScreen, type MonthView, type WallClock } from "../src/browser/wall-connection.ts";
+import { calendarViewNamed, type CalendarViewAddress } from "../src/browser/wall-addresses.ts";
+import { connectWallDisplay, type CalendarView, type DisconnectedScreen, type WallClock } from "../src/browser/wall-connection.ts";
 import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 
 const day = 24 * 60 * 60 * 1000;
@@ -45,15 +46,15 @@ function wallDisplay(now = noon) {
 
   /** Opens the June 2027 month view the server rendered a moment ago, unless the test says otherwise. */
   function openMonthView(
-    rendered: Partial<MonthView> = {},
+    rendered: Partial<CalendarView> = {},
     browser: { disconnectedPage?: "ready" | "installing" | "unsupported" } = {},
     appearance?: Appearance,
   ) {
     const network = inMemoryNetwork(clock, browser);
     const moments: Moment[] = [];
     const page = inMemoryPage({
-      kind: "month",
-      month: "2027-06",
+      kind: "calendar",
+      shows: { kind: "month", date: "2027-06-01" },
       title: "June 2027",
       calendarHtml: june,
       refreshedAt: clock.now() - 20,
@@ -74,11 +75,15 @@ function wallDisplay(now = noon) {
   }
 
   // #34: the disconnected calendar page.
-  /** Opens the disconnected calendar page at the address for `month`, with the server not answering until the test says so. */
-  function openDisconnectedPage(month: string | null = "2027-06", clock: WallClock = displayClock) {
+  /**
+   * Opens the disconnected calendar page at the address for `month`, or for the calendar view `address` names, with
+   * the server not answering until the test says so.
+   */
+  function openDisconnectedPage(address: string | null | CalendarViewAddress = "2027-06", clock: WallClock = displayClock) {
     const network = inMemoryNetwork(clock);
     const moments: (Moment & { screen: DisconnectedScreen | undefined; appearance: Appearance | undefined })[] = [];
-    const page = inMemoryPage({ kind: "disconnected", month }, (told) => moments.push({
+    const shows = typeof address === "object" && address !== null ? address : calendarViewNamed({ month: address });
+    const page = inMemoryPage({ kind: "disconnected", shows }, (told) => moments.push({
       told,
       at: clock.now(),
       kept: snapshots.lastKept(),
@@ -125,6 +130,55 @@ test("an opened month view has kept its own calendar, without links, by the time
   assert.equal(revealed.kept.requestedAt, noon - 30);
   assert.equal(revealed.kept.expiresAt, noon - 20 + day);
   assert.equal(page.revealed(), true);
+});
+
+test("a live calendar view of kind month keeps itself as the snapshot, reloads on a changed revision, and goes to the disconnected page of its month", async () => {
+  const march = "<table><tr><td>Recital</td></tr></table>";
+  const marchReply = (revision: string) => ({ ...snapshotReply(march, noon, revision), title: "March 2027", month: "2027-03" });
+
+  const reloading = wallDisplay();
+  const shown = reloading.openMonthView({ shows: { kind: "month", date: "2027-03-01" }, title: "March 2027", calendarHtml: march });
+  await settled();
+  const [revealed] = shown.moment("reveal");
+  assert.deepEqual([revealed.kept?.month, revealed.kept?.title, revealed.kept?.calendarHtml], ["2027-03", "March 2027", march]);
+  assert.equal(shown.network.requests[0].url, "/wall/snapshot?month=2027-03");
+  shown.network.requests[0].reply(200, marchReply("revision-1"));
+  await settled();
+  reloading.clock.advance(15_000);
+  await settled();
+  assert.equal(shown.network.requests[1].url, "/wall/snapshot?month=2027-03");
+  shown.network.requests[1].reply(200, marchReply("revision-2"));
+  await settled();
+  assert.deepEqual(shown.moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+
+  const disconnecting = wallDisplay();
+  const lost = disconnecting.openMonthView({ shows: { kind: "month", date: "2027-03-01" }, title: "March 2027", calendarHtml: march });
+  await settled();
+  lost.network.requests[0].fail();
+  await settled();
+  assert.deepEqual(lost.moments.map((each) => each.told), ["reveal", "hide", "go to /wall/calendar?disconnected=1&month=2027-03"]);
+  assert.equal(disconnecting.snapshots.lastKept()?.month, "2027-03");
+});
+
+test("a live agenda view sends its view and date with its snapshot request, stays on a reply with its own revision and reloads on another", async () => {
+  const agenda = "<ol class=\"agenda\"><li><h2>Thursday, June 10</h2></li></ol>";
+  const agendaReply = (revision: string) => ({
+    version: 1, title: "June 10 – July 7, 2027", view: "agenda", date: "2027-06-10", calendarHtml: agenda,
+    refreshedAt: noon, expiresAt: noon + day, canEdit: true, revision,
+  });
+  const display = wallDisplay();
+  const shown = display.openMonthView({ shows: { kind: "agenda", date: "2027-06-10" }, title: "June 10 – July 7, 2027", calendarHtml: agenda });
+  await settled();
+  assert.equal(shown.network.requests[0].url, "/wall/snapshot?view=agenda&date=2027-06-10");
+  shown.network.requests[0].reply(200, agendaReply("revision-1"));
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  assert.deepEqual(shown.moments.map((each) => each.told), ["reveal"]);
+  assert.equal(shown.network.requests[1].url, "/wall/snapshot?view=agenda&date=2027-06-10");
+  shown.network.requests[1].reply(200, agendaReply("revision-2"));
+  await settled();
+  assert.deepEqual(shown.moments.map((each) => each.told), ["reveal", "hide", "reload"]);
 });
 
 test("a month view newer than the disconnection replaces the old snapshot and the disconnected mark before it is revealed", async () => {
@@ -266,7 +320,7 @@ test("a snapshot reply whose revision differs only because the navigation bar mo
 test("a month view of a month other than the current one reloads its own month's address when the reply's revision differs because the layout changed", async () => {
   const display = wallDisplay();
   const september = "<table><tr><td>School starts</td></tr></table>";
-  const { network, moments } = display.openMonthView({ month: "2027-09", title: "September 2027", calendarHtml: september });
+  const { network, moments } = display.openMonthView({ shows: { kind: "month", date: "2027-09-01" }, title: "September 2027", calendarHtml: september });
   await settled();
   network.requests[0].reply(200, { ...snapshotReply(september, display.clock.now()), month: "2027-09", title: "September 2027" });
   await settled();
@@ -968,6 +1022,162 @@ test("a paired wall display whose snapshot is gone reconnects to the month in th
   assert.equal(unnamed.moments.at(-1)?.told, "go to /wall/calendar");
 });
 
+// #129: the disconnected calendar snapshot of whichever calendar view the wall display last showed.
+
+const agenda = "<ol class=\"agenda\"><li><h2><time datetime=\"2027-06-10\">Thursday, June 10</time></h2></li></ol>";
+const agendaShown = { kind: "agenda", date: "2027-06-10" } as const;
+const agendaTitle = "June 10 – July 7, 2027";
+const disconnectedAgenda = "go to /wall/calendar?disconnected=1&view=agenda&date=2027-06-10";
+const showAgenda = `show ${agendaTitle}: Disconnected · Read-only`;
+
+/** What the server answers a snapshot request for the agenda of the 28 dates from June 10 with. */
+function agendaReply(refreshedAt: number, revision = "revision-1") {
+  return {
+    version: 1, title: agendaTitle, view: "agenda", date: "2027-06-10", calendarHtml: agenda,
+    refreshedAt, expiresAt: refreshedAt + day, canEdit: true, revision,
+  };
+}
+
+/** A wall display that kept the agenda's snapshot, requested 6 seconds before `now` and refreshed 5 seconds before it. */
+async function displayWithAgenda(now = noon) {
+  const display = wallDisplay(now);
+  assert.equal(await display.snapshots.keep(agendaReply(now - 5_000), now - 6_000), true);
+  return display;
+}
+
+test("a live agenda view has kept its own calendar, without links, with its view and date by the time it is revealed, and a lost connection sends the display to the disconnected page of that agenda", async () => {
+  const display = wallDisplay();
+  const { moments, moment, network } = display.openMonthView({ shows: agendaShown, title: agendaTitle, calendarHtml: agenda });
+  await settled();
+
+  const [revealed] = moment("reveal");
+  assert.equal(revealed.kept?.view, "agenda");
+  assert.equal(revealed.kept?.date, "2027-06-10");
+  assert.equal(revealed.kept?.month, undefined);
+  assert.equal(revealed.kept?.title, agendaTitle);
+  assert.equal(revealed.kept?.calendarHtml, agenda);
+  assert.doesNotMatch(revealed.kept.calendarHtml, /<a\b/);
+
+  network.requests[0].fail();
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedAgenda]);
+  assert.equal(moment(disconnectedAgenda)[0].markedDisconnected, true);
+  assert.equal(moment(disconnectedAgenda)[0].kept?.view, "agenda");
+});
+
+test("a disconnected calendar page shows the kept agenda with its title, refresh time and \"Disconnected · Read-only\", until 24 hours after the request that fetched it", async () => {
+  const display = await displayWithAgenda();
+  const { moments, page } = display.openDisconnectedPage(agendaShown);
+  await settled();
+
+  const agendaScreen = {
+    title: agendaTitle,
+    tabTitle: agendaTitle + " · OpenSkyframe",
+    message: "Disconnected · Read-only",
+    calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: agenda, perimeterHtml: "" },
+    canRetry: true,
+  };
+  assert.deepEqual(moments.map((each) => each.told), [showAgenda]);
+  assert.deepEqual(page.screen(), agendaScreen);
+
+  // Requested 6 seconds before the page opened.
+  for (let passed = 0; passed < day - 6_001; passed += 60_000) {
+    display.clock.advance(Math.min(60_000, day - 6_001 - passed));
+    await settled();
+  }
+  assert.deepEqual(page.screen(), agendaScreen);
+
+  display.clock.advance(1);
+  await settled();
+
+  assert.deepEqual(page.screen(), connectionLost);
+  assert.deepEqual(moments.map((each) => each.told), [showAgenda, showConnectionLost]);
+  assert.equal(moments[1].at, noon - 6_000 + day);
+  assert.equal(display.storage.entries.has(snapshotKey), false);
+});
+
+test("when the server answers that the wall display is paired, the snapshot of the agenda is cleared and the display goes to the live agenda at the kept date", async () => {
+  // The page's own address names another view: the kept snapshot decides where the display goes.
+  for (const address of [agendaShown, "2027-03"] as const) {
+    const display = await displayWithAgenda();
+    const { moments, network } = display.openDisconnectedPage(address);
+    await settled();
+
+    network.requests[0].reply(200);
+    await settled();
+
+    const toAgenda = "go to /wall/calendar?view=agenda&date=2027-06-10";
+    assert.deepEqual(moments.map((each) => each.told), [showAgenda, showReconnecting, toAgenda], String(address));
+    assert.equal(moments[1].kept?.calendarHtml, agenda);
+    assert.equal(moments[2].kept, undefined);
+    assert.equal(moments[2].markedDisconnected, false);
+    assert.equal(display.storage.entries.has(snapshotKey), false);
+  }
+});
+
+for (const [answer, status] of [
+  ["that pairing is still pending", 204], ["that the display is not paired", 410], ["that the display has no access", 403],
+] as const) {
+  test(`when the server answers ${answer}, the snapshot of the agenda is cleared and the display goes to pairing`, async () => {
+    const display = await displayWithAgenda();
+    const { moments, network } = display.openDisconnectedPage(agendaShown);
+    await settled();
+
+    network.requests[0].reply(status);
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), [showAgenda, showReconnecting, "go to /wall"]);
+    assert.equal(moments[2].kept, undefined);
+    assert.equal(display.storage.entries.has(snapshotKey), false);
+  });
+}
+
+/** A snapshot as a wall display stores it, requested 6 seconds before noon, with `naming` in place of `month`. */
+function storedSnapshot(naming: Record<string, unknown>) {
+  const { month: _, ...rest } = snapshotReply(june, noon - 5_000);
+  const { canEdit: _canEdit, revision: _revision, ...kept } = rest;
+  return JSON.stringify({ ...kept, ...naming, requestedAt: noon - 6_000, checkedAt: noon - 6_000 });
+}
+
+test("a snapshot kept before calendar views were named, with a month and no view, is shown and reconnected as that month's view", async () => {
+  const display = wallDisplay();
+  display.storage.setItem(snapshotKey, storedSnapshot({ month: "2027-06" }));
+  const { moments, network, page } = display.openDisconnectedPage(agendaShown);
+  await settled();
+
+  assert.deepEqual(page.screen(), juneScreen);
+  network.requests[0].reply(200);
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), [showJune, showReconnecting, "go to /wall/calendar?month=2027-06"]);
+});
+
+for (const [kept, naming] of [
+  ["whose view is no known kind", { view: "fortnight", date: "2027-06-10" }],
+  ["whose view is not text", { view: ["agenda"], date: "2027-06-10" }],
+  ["whose date is no calendar date", { view: "agenda", date: "2027-06-31" }],
+  ["whose date is written another way", { view: "agenda", date: "2027-6-10" }],
+  ["whose date lies outside the years a wall display can show", { view: "agenda", date: "0999-12-31" }],
+  ["with a view and no date", { view: "agenda" }],
+  ["with a date and no view", { date: "2027-06-10" }],
+  ["with a view and a month", { view: "agenda", date: "2027-06-10", month: "2027-06" }],
+] as const) {
+  test(`a kept snapshot ${kept} is not shown: the disconnected calendar page shows the connection-loss screen`, async () => {
+    const display = wallDisplay();
+    display.storage.setItem(snapshotKey, storedSnapshot(naming));
+    const { moments, page } = display.openDisconnectedPage(agendaShown);
+    await settled();
+
+    assert.deepEqual(moments.map((each) => each.told), [showConnectionLost]);
+    assert.deepEqual(page.screen(), connectionLost);
+    assert.equal(display.storage.entries.has(snapshotKey), false);
+    // Nor is a reply that names a view so kept.
+    const { view: _view, date: _date, ...unnamed } = agendaReply(noon);
+    assert.equal(await wallDisplay().snapshots.keep({ ...unnamed, ...naming }, noon - 1), false);
+  });
+}
+
 // #48: a 403 means the wall display has no access, as a 410 does.
 for (const [answer, status] of [
   ["that pairing is still pending", 204], ["that the display is not paired", 410], ["that the display has no access", 403],
@@ -1611,7 +1821,7 @@ test("a disconnected calendar page put away while it clears the snapshot for a s
 // first request is answered and the one 15 seconds later is not.
 const everyView: { view: object; told: string[]; requests: string[] }[] = [
   {
-    view: { kind: "month", month: "2027-06", title: "June 2027", calendarHtml: june, refreshedAt: noon - 20, revision: "revision-1", requestedAt: noon - 30 },
+    view: { kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: june, refreshedAt: noon - 20, revision: "revision-1", requestedAt: noon - 30 },
     told: ["reveal", "hide", disconnectedJune],
     requests: ["/wall/snapshot?month=2027-06", "/wall/snapshot?month=2027-06"],
   },
@@ -1626,7 +1836,7 @@ const everyView: { view: object; told: string[]; requests: string[] }[] = [
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
   {
-    view: { kind: "disconnected", month: "2027-06" },
+    view: { kind: "disconnected", shows: { kind: "month", date: "2027-06-01" } },
     told: [showConnectionLost, showReconnecting, "go to /wall/calendar?month=2027-06"],
     requests: ["/wall/pairing-status"],
   },
@@ -1908,6 +2118,42 @@ test("a disconnected calendar page stays in its appearance while it reconnects, 
   assert.equal(page.instructions.at(-1), "go to /wall/calendar?month=2027-06");
 });
 
+// The agenda, day and week views keep and draw the appearance as the month view does: what a live view keeps as it
+// opens carries the appearance it states, and the disconnected page of that view is drawn in it.
+for (const [shows, title] of [
+  [{ kind: "agenda", date: "2027-06-10" }, "June 10 – July 7, 2027"],
+  [{ kind: "day", date: "2027-06-10" }, "Thursday, June 10, 2027"],
+  [{ kind: "week", date: "2027-06-10" }, "June 6 – 12, 2027"],
+] as const) {
+  const calendarHtml = `<div class="${shows.kind}">${title}</div>`;
+
+  test(`an opened ${shows.kind} view has kept the appearance it states by the time it is revealed`, async () => {
+    const { moment } = wallDisplay().openMonthView({ shows, title, calendarHtml }, {}, darkAndReduced);
+    await settled();
+
+    const [revealed] = moment("reveal");
+    assert.equal(revealed.kept?.view, shows.kind);
+    assert.deepEqual(revealed.kept?.appearance, darkAndReduced);
+  });
+
+  test(`the disconnected ${shows.kind} view is drawn in the kept appearance from its opening, and shows its kept calendar in it`, async () => {
+    const display = wallDisplay();
+    const reply = {
+      version: 1, title, view: shows.kind, date: shows.date, calendarHtml,
+      refreshedAt: noon, expiresAt: noon + day, canEdit: true, revision: "revision-1", appearance: darkAndReduced,
+    };
+    assert.equal(await display.snapshots.keep(reply, noon), true);
+
+    const { moments, page } = display.openDisconnectedPage(shows);
+    assert.deepEqual(page.appearance(), darkAndReduced);
+    await settled();
+
+    assert.equal(moments[0].screen?.calendar?.html, calendarHtml);
+    assert.deepEqual(moments[0].appearance, darkAndReduced);
+    assert.deepEqual(page.appearance(), darkAndReduced);
+  });
+}
+
 for (const { view } of livePages) {
   const kind = (view as { kind: string }).kind;
 
@@ -1994,6 +2240,69 @@ for (const [name, action, address] of [
     assert.deepEqual(network.requests.map((request) => request.sentAt), [noon, noon + 8_000, noon + 11_000, noon + 26_000]);
   });
 }
+
+// #131: the day view keeps itself, drops to its own disconnected page and returns to itself, as every calendar view does.
+
+test("a live day view keeps its own calendar, goes to its own disconnected address when the connection is lost, and reconnects to its own live address", async () => {
+  const dayHtml = "<div class=\"day-view\"><h2><time datetime=\"2027-06-14\">Monday, June 14</time></h2></div>";
+  const dayShown = { kind: "day", date: "2027-06-14" } as const;
+  const dayTitle = "Monday, June 14, 2027";
+  const live = wallDisplay();
+  const { moments, moment, network } = live.openMonthView({ shows: dayShown, title: dayTitle, calendarHtml: dayHtml });
+  await settled();
+
+  const [revealed] = moment("reveal");
+  assert.deepEqual([revealed.kept?.view, revealed.kept?.date, revealed.kept?.month, revealed.kept?.calendarHtml], ["day", "2027-06-14", undefined, dayHtml]);
+  assert.equal(network.requests[0].url, "/wall/snapshot?view=day&date=2027-06-14");
+  network.requests[0].fail();
+  await settled();
+  const disconnectedDay = "go to /wall/calendar?disconnected=1&view=day&date=2027-06-14";
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", disconnectedDay]);
+
+  const display = wallDisplay();
+  const reply = { version: 1, title: dayTitle, view: "day", date: "2027-06-14", calendarHtml: dayHtml, refreshedAt: noon - 5_000, expiresAt: noon - 5_000 + day, canEdit: true, revision: "revision-1" };
+  assert.equal(await display.snapshots.keep(reply, noon - 6_000), true);
+  const disconnected = display.openDisconnectedPage(dayShown);
+  await settled();
+  assert.deepEqual(disconnected.moments.map((each) => each.told), [`show ${dayTitle}: Disconnected · Read-only`]);
+
+  disconnected.network.requests[0].reply(200);
+  await settled();
+
+  assert.deepEqual(disconnected.moments.map((each) => each.told),
+    [`show ${dayTitle}: Disconnected · Read-only`, showReconnecting, "go to /wall/calendar?view=day&date=2027-06-14"]);
+});
+
+// #132: the week view keeps itself, drops to its own disconnected page and returns to itself, as every calendar view does.
+
+test("a live week view keeps its own calendar, goes to its own disconnected address when the connection is lost, and reconnects to its own live address", async () => {
+  const weekHtml = "<div class=\"week-view\" data-lanes=\"0\"><ol class=\"week\"><li><h2><time datetime=\"2027-06-13\">Sunday, June 13</time></h2></li></ol></div>";
+  const weekShown = { kind: "week", date: "2027-06-16" } as const;
+  const weekTitle = "June 13 – 19, 2027";
+  const live = wallDisplay();
+  const { moments, moment, network } = live.openMonthView({ shows: weekShown, title: weekTitle, calendarHtml: weekHtml });
+  await settled();
+
+  const [revealed] = moment("reveal");
+  assert.deepEqual([revealed.kept?.view, revealed.kept?.date, revealed.kept?.month, revealed.kept?.calendarHtml], ["week", "2027-06-16", undefined, weekHtml]);
+  assert.equal(network.requests[0].url, "/wall/snapshot?view=week&date=2027-06-16");
+  network.requests[0].fail();
+  await settled();
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "go to /wall/calendar?disconnected=1&view=week&date=2027-06-16"]);
+
+  const display = wallDisplay();
+  const reply = { version: 1, title: weekTitle, view: "week", date: "2027-06-16", calendarHtml: weekHtml, refreshedAt: noon - 5_000, expiresAt: noon - 5_000 + day, canEdit: true, revision: "revision-1" };
+  assert.equal(await display.snapshots.keep(reply, noon - 6_000), true);
+  const disconnected = display.openDisconnectedPage(weekShown);
+  await settled();
+  assert.deepEqual(disconnected.moments.map((each) => each.told), [`show ${weekTitle}: Disconnected · Read-only`]);
+
+  disconnected.network.requests[0].reply(200);
+  await settled();
+
+  assert.deepEqual(disconnected.moments.map((each) => each.told),
+    [`show ${weekTitle}: Disconnected · Read-only`, showReconnecting, "go to /wall/calendar?view=week&date=2027-06-16"]);
+});
 
 // #142: the regions in the disconnected calendar snapshot.
 

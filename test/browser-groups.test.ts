@@ -40,6 +40,12 @@ test("the walk of every page in a dark colour scheme is a group of its own, so t
   assert.deepEqual(filesOf(dark), ["test/browser/touch-targets-dark.test.ts"]);
 });
 
+test("the walk of every page in a light colour scheme is a group of its own, so the other page tests stay well under the limit", () => {
+  const light = groups.find((group) => filesOf(group).includes("test/browser/touch-targets.test.ts"));
+  assert.ok(light);
+  assert.deepEqual(filesOf(light), ["test/browser/touch-targets.test.ts"]);
+});
+
 test("the navigation bar, the regions and the layout editor are a group of their own, apart from the walk of every page in a light colour scheme, so that group stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const layout = groupOf("test/browser/layout-editor.test.ts");
