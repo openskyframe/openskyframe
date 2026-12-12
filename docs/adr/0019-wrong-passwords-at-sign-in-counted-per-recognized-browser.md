@@ -16,7 +16,7 @@ The client's address is not used, and no forwarded-address header is read. The r
 
 Anyone who can reach the sign-in page can keep the shared count in a refusal period, and so keep out every browser the **Administrator** has not signed in from. Their wrong passwords cannot refuse a recognized browser or a wall display. An administrator with no recognized browser restarts the server, which clears the counts, and signs in. That needs access to the server, which a stranger does not have.
 
-Recognition makes a sign-in write to the household database. If that write fails, the sign-in fails. During an update's **Write pause** nothing is written: a sign-in still succeeds, but does not make the browser recognized, and a browser that already was keeps the token it has.
+Recognition makes a sign-in write to the household database. If that write fails, the sign-in still succeeds: the browser is sent no new token and keeps the one it has, and the operational log gets one line, `step=recognized-browser outcome=not-recognized`, that holds no token or hash. A correct password is never refused for the sake of recognition. During an update's **Write pause** nothing is written: a sign-in still succeeds, but does not make the browser recognized, and a browser that already was keeps the token it has.
 
 ## The setup claim has no limit
 

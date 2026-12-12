@@ -1,5 +1,5 @@
 // The operational log: one line on standard output for each start, stop, migration, backup run, recovery key check,
-// backup destination confirmation, restore and update step. Every line is written through `operationalLog`, which takes named
+// backup destination confirmation, restore and update step, and for each failed write to the recognized browsers. Every line is written through `operationalLog`, which takes named
 // fields whose values come from fixed lists, numbers and versions, so that no free text from the household, and no
 // key, password, credential or pairing code, can reach the log. Collecting and rotating the output is the service
 // manager's or the container runtime's job.
@@ -56,7 +56,13 @@ export type LogEntry =
   | { step: "roll-back-update"; outcome: "rolled-back"; reason: UpdateRolledBackReason; version: string; schemaVersion: number }
   /** A restore, with the schema version of the archive restored and the one the household is at now. */
   | { step: "restore"; outcome: "restored"; archiveSchemaVersion: number; schemaVersion: number }
-  | { step: "restore"; outcome: "refused"; reason: RestoreFailureReason };
+  | { step: "restore"; outcome: "refused"; reason: RestoreFailureReason }
+  /**
+   * A write to the recognized browsers failed: a sign-in succeeded without making the browser recognized, or the
+   * token a presented one replaced was not withdrawn and stays valid until it expires or a later presentation
+   * withdraws it.
+   */
+  | { step: "recognized-browser"; outcome: "not-recognized" | "replaced-token-not-withdrawn" };
 
 /** Writes one line of the operational log. */
 export type OperationalLog = (entry: LogEntry) => void;

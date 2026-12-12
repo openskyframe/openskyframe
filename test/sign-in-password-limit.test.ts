@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { request } from "node:https";
 import { test, type TestContext } from "node:test";
+import { operationalLog, type OperationalLog } from "../src/operational-log.ts";
 import { startAdministrationServer } from "../src/server.ts";
 import { privateDataDirectory, withDatabase } from "./recorded-household.ts";
 import { lesson, minute, origin, password, seriesHousehold, storedEvents, withFields, wrongPassword } from "./series-fixture.ts";
@@ -24,8 +25,8 @@ function cookieSet(reply: Response, name: string) {
 }
 
 /** A household with a paired wall display that may edit its native calendar, and a sign-in page to post to. */
-async function signInHousehold(t: TestContext) {
-  const household = await seriesHousehold(t);
+async function signInHousehold(t: TestContext, log?: OperationalLog) {
+  const household = await seriesHousehold(t, { log });
   /** Posts a sign-in with a password, or with no password field at all (null), and with any headers given. */
   const signIn = (typed: string | null, headers: Record<string, string> = {}) => household.app.handle(new Request(`${origin}/sign-in`, {
     method: "POST", headers: { Origin: origin, ...headers }, body: new URLSearchParams(typed === null ? {} : { password: typed }),
@@ -588,6 +589,49 @@ test("the household's data holds no recognized browser's token, only a hash of e
   pass(365 * day);
   await recognizedBrowser();
   assert.equal(stored().length, 1);
+});
+
+/** A sign-in household whose operational log is kept, and a way to make the household database refuse one kind of write to recognized browsers. */
+async function loggedSignInHousehold(t: TestContext) {
+  const lines: string[] = [];
+  const household = await signInHousehold(t, operationalLog((line) => lines.push(line)));
+  /** Makes every insert or every delete of a recognized browser's token fail, as a full disk or a damaged database would. */
+  const refuse = (change: "INSERT" | "DELETE") => withDatabase(household.directory, (database) => database.exec(
+    `CREATE TRIGGER refused_${change.toLowerCase()} BEFORE ${change} ON recognized_browser BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+  ));
+  return { ...household, lines, refuse };
+}
+
+test("when the household database cannot store a new recognized browser's token, the sign-in still succeeds, sets no recognized-browser cookie, leaves the token presented valid, and writes one log line that holds no secret", async (t) => {
+  const { fail, signIn, recognizedBrowser, assertSignsIn, assertRefused, lines, refuse } = await loggedSignInHousehold(t);
+  const browser = await recognizedBrowser();
+  refuse("INSERT");
+  const before = lines.length;
+
+  const reply = await signIn(password, browser);
+
+  assert.deepEqual(reply.headers.getSetCookie().map((cookie) => cookie.split("=")[0]), ["__Host-openskyframe-admin"]);
+  await assertSignsIn(reply, "while the token cannot be stored");
+  const written = lines.slice(before);
+  assert.deepEqual(written.map((line) => line.replace(/^\S+ /, "")), ["step=recognized-browser outcome=not-recognized"]);
+  await fail(5);
+  await assertRefused(await signIn(password), "60", "1", "without a token");
+  assert.equal((await signIn(password, browser)).status, 303, "the token presented is still valid");
+});
+
+test("when the household database cannot withdraw a replaced token, the administration page still opens, and one log line that holds no secret says so", async (t) => {
+  const { signIn, send, recognizedBrowser, lines, refuse } = await loggedSignInHousehold(t);
+  const presented = await recognizedBrowser();
+  const reply = await signIn(password, presented);
+  const given = cookieSet(reply, browserCookie)?.split(";")[0] ?? "";
+  const session = cookieSet(reply, "__Host-openskyframe-admin")?.split(";")[0] ?? "";
+  refuse("DELETE");
+  const before = lines.length;
+
+  const page = await send("/admin", `${session}; ${given}`);
+
+  assert.equal(page.status, 200);
+  assert.deepEqual(lines.slice(before).map((line) => line.replace(/^\S+ /, "")), ["step=recognized-browser outcome=replaced-token-not-withdrawn"]);
 });
 
 test("the server sends both cookies of a successful sign-in, each in a header of its own", async (t) => {

@@ -349,7 +349,13 @@ export function openAdministration({
   function presentedRecognizedBrowser(request: Request) {
     const token = readRecognizedBrowserToken(cookieValue(request, browserCookie));
     if (token === undefined || !store.recognizesBrowser(token.hash)) return undefined;
-    if (token.replaces !== undefined && !store.writesPaused()) store.withdrawReplacedBrowserToken(token.replaces);
+    if (token.replaces !== undefined && !store.writesPaused()) {
+      try {
+        store.withdrawReplacedBrowserToken(token.replaces);
+      } catch {
+        log({ step: "recognized-browser", outcome: "replaced-token-not-withdrawn" });
+      }
+    }
     return token;
   }
 
@@ -603,8 +609,8 @@ export function openAdministration({
    * forwarded-address header included.
    *
    * A successful sign-in makes the browser recognized, with a new token in the lineage of the one it presented, which
-   * stays valid until the new one is first presented. That is stored, so during a write pause the sign-in succeeds
-   * without it, and a recognized browser keeps the token it has.
+   * stays valid until the new one is first presented. That is stored, so during a write pause, or when the write
+   * fails, the sign-in succeeds without it, and a recognized browser keeps the token it has.
    */
   async function signIn(request: Request) {
     if (!store.household()) return redirect("/setup");
@@ -640,8 +646,14 @@ export function openAdministration({
     const cookies: string[] = [];
     if (!store.writesPaused()) {
       const browserToken = newRecognizedBrowserToken(recognized);
-      store.recognizeBrowser(browserToken.hash);
-      cookies.push(cookie(browserCookie, browserToken.value, browserCookieDuration));
+      // Recognition is never worth refusing a correct password for: when the token cannot be stored, the browser is
+      // sent none and keeps the one it has.
+      try {
+        store.recognizeBrowser(browserToken.hash);
+        cookies.push(cookie(browserCookie, browserToken.value, browserCookieDuration));
+      } catch {
+        log({ step: "recognized-browser", outcome: "not-recognized" });
+      }
     }
     const signedInAt = now();
     for (const [id, expiry] of sessions) {
