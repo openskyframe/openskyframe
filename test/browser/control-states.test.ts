@@ -1,22 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { contrast } from "../../src/design-tokens.ts";
+import { textContrast } from "./rendered-contrast.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 // How a control looks in one state, read from what Firefox computed: its colours, what it looks like apart from its
-// colours (border style and width, underline, outline, weight, shadow geometry), its size, and the colour of its text
-// with the opaque colour that is painted behind it.
-type Look = { colours: string; shape: string; size: string; text: string; behind: string[] };
+// colours (border style and width, underline, outline, weight, shadow geometry), its size, and the contrast its text
+// reaches against what is painted behind it, measured as the walk measures every text (rendered-contrast.ts).
+type Look = { colours: string; shape: string; size: string; textContrast: number };
 
-function look(control: Locator): Promise<Look> {
-  return control.evaluate((element) => {
+async function look(control: Locator): Promise<Look> {
+  const seen = await control.evaluate((element) => {
     const style = getComputedStyle(element);
     const tick = getComputedStyle(element, "::before");
     const withoutColours = (value: string) => value.replace(/rgba?\([^)]*\)/g, "");
     const { width, height } = element.getBoundingClientRect();
-    const behind: string[] = [];
-    for (let at: Element | null = element; at; at = at.parentElement) behind.push(getComputedStyle(at).backgroundColor);
     return {
       colours: [style.color, style.backgroundColor, style.borderTopColor, style.borderLeftColor, style.textDecorationColor,
         style.boxShadow, style.outlineColor, tick.borderBottomColor].join(" | "),
@@ -24,28 +22,9 @@ function look(control: Locator): Promise<Look> {
         style.textDecorationThickness, style.outlineStyle, style.outlineWidth, style.fontWeight, withoutColours(style.boxShadow),
         tick.borderBottomStyle].join(" | "),
       size: `${Math.round(width * 100) / 100} x ${Math.round(height * 100) / 100}`,
-      text: style.color,
-      behind,
     };
   });
-}
-
-function channels(colour: string) {
-  const [r, g, b, a = 1] = (colour.match(/[\d.]+/g) ?? []).map(Number);
-  return { rgb: [r, g, b], alpha: a };
-}
-
-const hex = (rgb: number[]) => "#" + rgb.map((channel) => Math.round(channel).toString(16).padStart(2, "0")).join("");
-
-// The contrast of a look's text against what is painted behind it: each background from the control outwards, laid
-// over the next until one is opaque.
-function textContrast({ text, behind }: Look) {
-  const layers = behind.map(channels);
-  const opaque = layers.findIndex(({ alpha }) => alpha === 1);
-  assert.ok(opaque >= 0, "Expected an opaque background behind the control");
-  let painted = layers[opaque].rgb;
-  for (const { rgb, alpha } of layers.slice(0, opaque).reverse()) painted = rgb.map((channel, index) => channel * alpha + painted[index] * (1 - alpha));
-  return contrast(hex(channels(text).rgb), hex(painted));
+  return { ...seen, textContrast: await textContrast(control) };
 }
 
 type State = "ready" | "hover" | "pressed" | "focused" | "disabled" | "read-only";
@@ -114,7 +93,7 @@ function assertStates(kind: string, looks: Partial<Record<State, Look>>, { check
   for (const [state, seen] of Object.entries(looks) as [State, Look][]) {
     assert.equal(seen.size, ready.size, `${kind}: ${state} changes its size`);
     if (checkText) {
-      const ratio = textContrast(seen);
+      const ratio = seen.textContrast;
       assert.ok(ratio >= 4.5, `${kind}: ${state} text is ${ratio.toFixed(2)}:1 against what is behind it`);
     }
     if (state === "ready") continue;

@@ -71,7 +71,9 @@ export async function assertAuditedInEveryAppearance(page: Page, screen: string)
     if (stated === null) document.documentElement.removeAttribute(hook);
     else document.documentElement.setAttribute(hook, stated);
   }, { hook: wallHooks.appearanceTheme, stated });
+  // The caller's reduced-motion setting is put back afterwards, whichever it was.
+  const reducedBefore = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await check(`${screen} in reduced-effects mode`);
-  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.emulateMedia({ reducedMotion: reducedBefore ? "reduce" : "no-preference" });
 }
