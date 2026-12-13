@@ -8,6 +8,9 @@
 // A launch also opens the setup screen once when a setup request was left in the client's configuration, as
 // openskyframe-client-kiosk-setup leaves one for the kiosk account, whose client the kiosk session starts.
 //
+// In the kiosk session, which sets OPENSKYFRAME_CLIENT_KIOSK_SESSION, Firefox keeps its --kiosk lockdown inside its window,
+// which labwc maximizes, rather than asking labwc for full screen, behind which labwc would keep the on-screen keyboard.
+//
 // Firefox opens the client's own start page, which sends it on to the saved server's wall page. Any other option
 // starting with "-" is passed to Firefox, such as --headless. A --profile option and its value are
 // left out: the client always runs on its own profile. The install check starts the client the way it starts a
@@ -85,7 +88,7 @@ export async function runClient(args: readonly string[], {
     return asked ? 0 : 2;
   }
   const { configuration, profile } = clientDirectories(environment);
-  await prepareClientProfile(profile, certificateTool);
+  await prepareClientProfile(profile, certificateTool, { kioskSession: environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION === "1" });
   const certificateAuthority = savedCertificateAuthority(configuration);
   if (certificateAuthority) await trustCertificateAuthority(profile, certificateAuthority, certificateTool);
   const firefoxArgs = (page: string) => ["--kiosk", "--profile", profile, ...asked.firefox, page];

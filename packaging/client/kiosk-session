@@ -22,4 +22,7 @@ export GSETTINGS_BACKEND=keyfile
 mkdir -p "$HOME/.config/glib-2.0/settings"
 printf '[org/gnome/desktop/a11y/applications]\nscreen-keyboard-enabled=true\n' >"$HOME/.config/glib-2.0/settings/keyfile"
 export XDG_CURRENT_DESKTOP=labwc:wlroots
+# The client's Firefox then keeps its --kiosk lockdown inside its window, which labwc maximizes, and does not ask labwc
+# for full screen, behind which labwc would keep the on-screen keyboard (#90).
+export OPENSKYFRAME_CLIENT_KIOSK_SESSION=1
 exec labwc --config-dir "$lib/kiosk" --startup "$lib/kiosk-client $*"

@@ -13,6 +13,13 @@
 //     tab and the address bar, and asserts that each opens nothing. After each, a letter typed must still reach the
 //     page the kiosk shows, and the kiosk must show the same pages at the same addresses.
 //
+//   node test/client-package/kiosk-session.ts keyboard <port> <command that runs a program in the kiosk session>
+//     The on-screen keyboard test: asserts that labwc lists the kiosk's window as maximized and not full-screen, and
+//     that the page fills the screen, with no window decoration and no toolbar; then focuses a text field in the page
+//     the kiosk shows and asserts that the window shrinks to the space squeekboard's keyboard leaves above it, and that
+//     the strip at the bottom of the screen, a screenshot taken with grim, shows something other than before and other
+//     than one colour: the keyboard, drawn above the window. The field removed, the window fills the screen again.
+//
 //   node test/client-package/kiosk-session.ts attach <port>
 //     Stands in for Firefox when the install check starts its wall display: it says where the kiosk's Firefox listens,
 //     as a Firefox started over WebDriver BiDi does, and exits once that Firefox has exited, so that the install
@@ -207,6 +214,84 @@ export async function shortcutsOpenNothing(port: number, keyboard: KioskKeyboard
   }
 }
 
+/** Runs a program in the kiosk session, with the arguments given, and resolves with what it printed. */
+export type KioskProgram = (args: string[]) => Promise<Buffer>;
+
+/** The distinct colours of a binary PPM (P6) image with 8 bits a channel, as grim writes it. */
+export function ppmColours(image: Buffer) {
+  const header = /^P6\s+(\d+)\s+(\d+)\s+255\s/.exec(image.subarray(0, 64).toString("latin1"));
+  if (!header) throw new Error("the screenshot is not a binary PPM image with 8 bits a channel");
+  const pixels = image.subarray(header[0].length);
+  const colours = new Set<number>();
+  for (let at = 0; at + 2 < pixels.length; at += 3) colours.add(((pixels[at] as number) << 16) | ((pixels[at + 1] as number) << 8) | (pixels[at + 2] as number));
+  return colours;
+}
+
+/**
+ * The on-screen keyboard test (#90): rejects saying what it found when the kiosk's window is full-screen, decorated or
+ * smaller than the screen, or when a focused text field does not bring squeekboard's keyboard up above the window.
+ */
+export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram, report: (line: string) => void = console.log) {
+  const session = await BiDiSession.open(port);
+  try {
+    const shown = (await session.pages()).find(({ url }) => url !== "about:blank");
+    if (!shown) throw new Error("the kiosk's Firefox shows no page");
+    await session.send("browsingContext.activate", { context: shown.context });
+    const found = (...match: string[]) => run(["wlrctl", "toplevel", "find", "app_id:firefox-esr", ...match]).then(() => true, () => false);
+    if (await found("state:fullscreen")) throw new Error("labwc lists the kiosk's window as full-screen, which hides its top layer, where squeekboard draws the keyboard");
+    if (!await found("state:maximized")) throw new Error("labwc does not list the kiosk's window as maximized");
+    const sizes = async () => JSON.parse(await session.evaluate(shown.context,
+      `JSON.stringify({ screenWidth: screen.width, screenHeight: screen.height, width: innerWidth, height: innerHeight })`)) as
+      { screenWidth: number; screenHeight: number; width: number; height: number };
+    const before = await sizes();
+    if (before.width !== before.screenWidth || before.height !== before.screenHeight) {
+      throw new Error(`the page is ${before.width}x${before.height} on a ${before.screenWidth}x${before.screenHeight} screen: the window has a decoration or a toolbar, or does not cover the screen`);
+    }
+    report(`The kiosk's window is maximized, not full-screen, and its page fills the ${before.screenWidth}x${before.screenHeight} screen.`);
+    // The bottom strip of the screen, where squeekboard anchors its keyboard.
+    const strip = 24;
+    const bottom = () => run(["grim", "-t", "ppm", "-g", `0,${before.screenHeight - strip} ${before.screenWidth}x${strip}`, "-"]);
+    const pageStrip = await bottom();
+    // A text field of the check's own, so that the check does not depend on which of the wall's pages is shown.
+    const focus = await session.evaluate(shown.context, `(() => {
+      const field = document.createElement("input");
+      field.id = "kiosk-keyboard-check";
+      field.type = "text";
+      document.body.prepend(field);
+      field.focus();
+      return document.activeElement === field && document.hasFocus() ? "focused" : "not focused";
+    })()`);
+    if (focus !== "focused") throw new Error("the check's text field did not get the focus, or the page's window has not the keyboard focus");
+    const deadline = Date.now() + 60_000;
+    let during = await sizes();
+    while (during.height >= before.screenHeight && Date.now() < deadline) {
+      await pause(500);
+      during = await sizes();
+    }
+    if (during.height >= before.screenHeight) {
+      throw new Error(`a focused text field left the page ${during.width}x${during.height} for 60 seconds: squeekboard's keyboard did not come up, or the window was not shrunk to the space it leaves`);
+    }
+    if (!await found("state:maximized") || await found("state:fullscreen")) throw new Error("the kiosk's window is no longer maximized, or is full-screen, while the keyboard shows");
+    await pause(1_000);
+    const keyboardStrip = await bottom();
+    const colours = ppmColours(keyboardStrip);
+    if (keyboardStrip.equals(pageStrip)) throw new Error("the bottom of the screen shows what it showed before the keyboard came up");
+    if (colours.size < 2) throw new Error("the bottom of the screen is one colour while the keyboard is up: nothing is drawn there");
+    report(`Passed: a focused text field brings squeekboard's keyboard up above the wall, ${before.screenHeight - during.height} pixels high, and the page is ${during.width}x${during.height} above it (${colours.size} colours in the bottom strip).`);
+    await session.evaluate(shown.context, `document.getElementById("kiosk-keyboard-check")?.remove(); "removed"`);
+    const hideDeadline = Date.now() + 30_000;
+    let after = await sizes();
+    while (after.height !== before.screenHeight && Date.now() < hideDeadline) {
+      await pause(500);
+      after = await sizes();
+    }
+    if (after.height !== before.screenHeight) throw new Error(`with the text field gone, the page stayed ${after.width}x${after.height}: the keyboard did not go away`);
+    report("Passed: with the text field gone, the keyboard goes away and the page fills the screen again.");
+  } finally {
+    await session.end();
+  }
+}
+
 /** Says where the kiosk's Firefox listens once it does, and resolves once it no longer does. */
 export async function attach(port: number, say: (line: string) => void = (line) => process.stderr.write(`${line}\n`)) {
   while (!await answers(port)) await pause(500);
@@ -230,8 +315,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const [program, ...args] = (rest[0] as string).split(/\s+/).filter(Boolean);
       await shortcutsOpenNothing(port, async (keys) => { await runProgram(program as string, [...args, ...keys], { timeout: 30_000 }); });
       console.log("The keyboard shortcuts for a new window, a new tab and the address bar open nothing in the kiosk session.");
+    } else if (action === "keyboard" && Number.isInteger(port) && rest.length === 1) {
+      const [program, ...args] = (rest[0] as string).split(/\s+/).filter(Boolean);
+      await keyboardShowsAboveTheWall(port, async (programArgs) => (await runProgram(program as string, [...args, ...programArgs],
+        { timeout: 30_000, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 })).stdout);
+      console.log("The on-screen keyboard comes up above the wall display when a text field is focused, and goes away after.");
     } else {
-      console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading] | shortcuts <port> <wtype command> | attach <port>");
+      console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading] | shortcuts <port> <wtype command> | keyboard <port> <session command> | attach <port>");
       process.exitCode = 2;
     }
   } catch (error) {

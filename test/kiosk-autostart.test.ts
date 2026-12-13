@@ -350,3 +350,48 @@ test("the kiosk session leaves the wall display's window listed for the session'
   assert.match(configuration, /<windowRule /);
   assert.doesNotMatch(configuration, /skipTaskbar/i);
 });
+
+// The on-screen keyboard over the wall display (#90). labwc 0.8.3 hides its top layer, where squeekboard draws its
+// keyboard, on an output whose topmost window is full-screen (desktop_update_top_layer_visibility in labwc's
+// src/desktop.c), so the kiosk's window covers the screen as a maximized window instead: the session tells the client
+// it runs in the kiosk session, whose Firefox then keeps its --kiosk lockdown inside its window, and labwc maximizes that
+// window, which it shrinks to the space the keyboard leaves while the keyboard shows. In the booted session this is
+// checked in CI by check-kiosk-in-systemd.sh.
+const kioskConfiguration = () => readFileSync(join(dirname(command), "kiosk", "rc.xml"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+
+test("the kiosk session's labwc maximizes the client's Firefox window, and gives no window full screen", () => {
+  const rules = [...kioskConfiguration().matchAll(/<windowRule ([^>]*?)(?:\/>|>([\s\S]*?)<\/windowRule>)/g)];
+  const firefox = rules.filter(([, attributes]) => /\bidentifier="firefox-esr"/.test(attributes as string));
+  assert.ok(firefox.some(([, , actions]) => /<action name="Maximize"\s*\/>/.test(actions ?? "")), "no window rule maximizes firefox-esr");
+  assert.doesNotMatch(kioskConfiguration(), /Fullscreen/i);
+  assert.doesNotMatch(kioskConfiguration(), /fixedPosition="yes"/, "a fixed window is not shrunk to the space the keyboard leaves");
+});
+
+test("the kiosk session tells the client it runs in the kiosk session, and starts labwc with the kiosk configuration", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-session-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  mkdirSync(join(directory, "home"));
+  standIn(bin, "labwc", `echo "$OPENSKYFRAME_CLIENT_KIOSK_SESSION $*" >"$MACHINE/labwc"`);
+  const run = spawnSync("sh", [join(dirname(command), "kiosk-session"), "--remote-debugging-port=9222"], {
+    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: join(directory, "home") }, encoding: "utf8", timeout: 30_000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readFileSync(join(directory, "labwc"), "utf8").trim(),
+    "1 --config-dir /usr/lib/openskyframe-client/kiosk --startup /usr/lib/openskyframe-client/kiosk-client --remote-debugging-port=9222");
+});
+
+test("the kiosk session's on-screen keyboard prints what it reports where labwc's own output goes, the session's journal", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-autostart-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  standIn(bin, "squeekboard", `echo "squeekboard says"; echo "squeekboard warns" >&2`);
+  // labwc runs its autostart file with sh; the idle watcher it also starts is not installed here, and its error is ignored.
+  const run = spawnSync("sh", ["-c", `. "$1"; wait`, "sh", join(dirname(command), "kiosk", "autostart")], {
+    env: { PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8", timeout: 30_000,
+  });
+  assert.match(run.stdout, /^squeekboard says$/m);
+  assert.match(run.stderr, /^squeekboard warns$/m);
+});

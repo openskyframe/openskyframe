@@ -1,5 +1,5 @@
 # The kiosk session of kiosk autostart (spec #90, ADR-0017): at boot, the unprivileged kiosk account is logged in on
-# the first console with no login, into labwc running the packaged client full-screen. openskyframe-client-kiosk-autostart
+# the first console with no login, into labwc running the packaged client covering the screen. openskyframe-client-kiosk-autostart
 # enables it in place of the display manager, and gives the display manager back when turned off. The session starts
 # again if it ends, and the session itself starts the client again whenever the client exits.
 [Unit]

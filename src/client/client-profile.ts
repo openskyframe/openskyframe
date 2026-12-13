@@ -49,13 +49,25 @@ export const certutil: CertificateTool = async (args) => {
 };
 
 /**
+ * The preferences that depend on where the client runs. In the kiosk session, Firefox's full-screen mode, which
+ * --kiosk enters with every toolbar hidden, fills Firefox's window and does not ask the compositor for full screen:
+ * labwc hides its top layer, where the on-screen keyboard is drawn, behind a full-screen window, and maximizes the
+ * window instead (#90). Elsewhere Firefox asks for full screen as it does by default. The preference is written either
+ * way, as Firefox keeps in its own preferences what user.js once set.
+ */
+function placePreferences({ kioskSession }: { kioskSession: boolean }): Readonly<Record<string, boolean>> {
+  return { "full-screen-api.ignore-widgets": kioskSession };
+}
+
+/**
  * Creates the profile when it does not exist yet, with its own empty certificate store, and writes its preferences
  * on every start, so a profile the household changed by hand returns to what the client needs.
  */
-export async function prepareClientProfile(profile: string, tool: CertificateTool = certutil) {
+export async function prepareClientProfile(profile: string, tool: CertificateTool = certutil, { kioskSession = false } = {}) {
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   if (!existsSync(join(profile, "cert9.db"))) await tool(["-N", "--empty-password", "-d", `sql:${profile}`]);
-  const lines = Object.entries(clientProfilePreferences).map(([name, value]) => `user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});`);
+  const preferences = { ...clientProfilePreferences, ...placePreferences({ kioskSession }) };
+  const lines = Object.entries(preferences).map(([name, value]) => `user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});`);
   writeFileSync(join(profile, "user.js"), `// Written by the OpenSkyframe client on every start.\n${lines.join("\n")}\n`, { mode: 0o600 });
 }
 

@@ -67,7 +67,7 @@ async function serverForAnotherAddress(t: TestContext) {
 function clientAccount() {
   const home = join(scratch, `home-${made += 1}`);
   mkdirSync(home);
-  const environment = { HOME: home, OPENSKYFRAME_CLIENT_PORT: "0" };
+  const environment: Record<string, string> = { HOME: home, OPENSKYFRAME_CLIENT_PORT: "0" };
   const certificateTool: string[][] = [];
   const opened: string[][] = [];
   return {
@@ -167,6 +167,21 @@ test("the first launch opens the setup screen full-screen in the client's own pr
   const preferences = readFileSync(join(client.directories.profile, "user.js"), "utf8");
   assert.match(preferences, /^user_pref\("signon\.rememberSignons", false\);$/m);
   assert.equal(clientProfilePreferences["security.certerror.hideAddException"], true);
+});
+
+test("in the kiosk session, the client's Firefox keeps its --kiosk lockdown inside its window rather than asking the compositor for full screen, which would hide the on-screen keyboard; elsewhere it asks for full screen", async () => {
+  const client = clientAccount();
+  const preference = () => readFileSync(join(client.directories.profile, "user.js"), "utf8").match(/^user_pref\("full-screen-api\.ignore-widgets", (\w+)\);$/m)?.[1];
+  await client.launch(["--headless"]);
+  assert.equal(preference(), "false");
+  client.environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION = "1";
+  await client.launch(["--headless"]);
+  assert.equal(preference(), "true");
+  assert.deepEqual(client.opened.at(-1)?.slice(0, 1), ["--kiosk"]);
+  // Firefox keeps in its own preferences what user.js set, so a profile used in the kiosk session is set back.
+  delete client.environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION;
+  await client.launch(["--headless"]);
+  assert.equal(preference(), "false");
 });
 
 test("the setup screen saves nothing for an address that cannot be reached, nor for one whose certificate cannot be verified", async (t) => {
