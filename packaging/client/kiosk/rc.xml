@@ -6,7 +6,9 @@
   window is full-screen, so a full-screen window would keep the keyboard behind it (#90). A maximized window is shrunk
   to the space the keyboard leaves while it shows, so the page above it is laid out again and the field typed in stays
   in sight. Firefox in its kiosk mode asks for full screen as it creates each window, before the window is first shown,
-  so the rule below takes full screen back from the window as it is first shown and maximizes it. Firefox keeps the
+  so the rule below takes full screen back from the window as it is first shown and maximizes it. Firefox then sets the
+  window to the size it saved, or to a size of its own, which on a screen of 1280x1040 or more is not maximized, so the
+  session's window keeper (kiosk-window) maximizes it again whenever it is not. Firefox keeps the
   lockdown of its kiosk mode, with no toolbar, inside the window, and asks for full screen no more (the launcher's
   kiosk session preference). No comment in this file may hold two hyphens in a row: labwc reads none of a file that is
   not well-formed XML.

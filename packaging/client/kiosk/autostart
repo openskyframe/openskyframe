@@ -1,5 +1,7 @@
 # Run by labwc when the kiosk session starts: the on-screen keyboard, which shows itself when a text field is focused,
-# and the idle watcher, which blanks the display after the idle time saved on the setup screen. Both print where labwc
-# prints, the kiosk session's journal.
+# the idle watcher, which blanks the display after the idle time saved on the setup screen, and the window keeper,
+# which maximizes the wall display's window whenever Firefox leaves it not maximized. All print where labwc prints, the
+# kiosk session's journal.
 squeekboard &
 /usr/lib/openskyframe-client/kiosk-idle &
+/usr/lib/openskyframe-client/kiosk-window &

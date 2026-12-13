@@ -132,7 +132,7 @@ export async function buildClientPackage({ source, output, architecture, version
       file(join(root, "usr", "sbin", command), readFileSync(join(kioskFiles, command)), 0o755);
     }
     file(join(root, "usr", "lib", "systemd", "system", "openskyframe-client-kiosk.service"), readFileSync(join(kioskFiles, "openskyframe-client-kiosk.service")));
-    for (const program of ["kiosk-session", "kiosk-client", "kiosk-idle", "display-power"]) file(join(installed, program), readFileSync(join(kioskFiles, program)), 0o755);
+    for (const program of ["kiosk-session", "kiosk-client", "kiosk-idle", "kiosk-window", "display-power"]) file(join(installed, program), readFileSync(join(kioskFiles, program)), 0o755);
     for (const configuration of ["rc.xml", "menu.xml", "autostart"]) file(join(installed, "kiosk", configuration), readFileSync(join(kioskFiles, "kiosk", configuration)));
     for (const script of ["postinst", "prerm", "postrm"]) file(join(root, "DEBIAN", script), readFileSync(join(kioskFiles, script)), 0o755);
     const notices = `${readFileSync(join(installed, "app", "NOTICES"), "utf8")}\nThis package carries Node.js ${nodeVersion}, whose licence is in ${clientInstallDirectory}/node/LICENSE.\n`;

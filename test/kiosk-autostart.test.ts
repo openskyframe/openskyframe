@@ -191,6 +191,72 @@ test("when the kiosk session's compositor has ended, the restart loop starts no 
   assert.equal(clients().length, 1, "the restart loop started a client after its compositor had ended");
 });
 
+// The kiosk window keeper (packaging/client/kiosk-window), started by labwc's autostart: Firefox sizes a window it has
+// no saved size for to at most 1280x1040, and leaves it maximized only on a screen smaller than that, so on a 1920x1080
+// screen it ends the maximized state labwc's window rule gives the window as it is first shown (#90). Run under a
+// stand-in compositor against a stand-in wlrctl that keeps one Firefox window's maximized and minimized states. The real
+// session at 1920x1080 is checked in CI by check-kiosk-in-systemd.sh.
+const windowKeeper = join(dirname(command), "kiosk-window");
+
+function firefoxWindowIn(t: TestContext, { maximized = false, minimized = false } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-window-"));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  const state = (name: string, value?: boolean) => {
+    if (value !== undefined) writeFileSync(join(directory, name), value ? "1" : "0");
+    return readFileSync(join(directory, name), "utf8").trim() === "1";
+  };
+  state("maximized", maximized);
+  state("minimized", minimized);
+  standIn(bin, "wlrctl", `echo "wlrctl $*" >>"$MACHINE/asked"
+case "$*" in
+  "toplevel waitfor app_id:firefox-esr state:unmaximized")
+    while [ "$(cat "$MACHINE/maximized")" = 1 ]; do sleep 0.05; done ;;
+  "toplevel find app_id:firefox-esr state:minimized")
+    [ "$(cat "$MACHINE/minimized")" = 1 ] ;;
+  "toplevel maximize app_id:firefox-esr")
+    echo 1 >"$MACHINE/maximized" ;;
+  *) exit 1 ;;
+esac`);
+  const compositor = spawn("sleep", ["1000"], { stdio: "ignore" });
+  const keeper = spawn("sh", [windowKeeper], {
+    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
+  });
+  t.after(() => {
+    try { process.kill(-keeper.pid!, "SIGKILL"); } catch { /* already ended */ }
+    compositor.kill("SIGKILL");
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const asked = () => existsSync(join(directory, "asked")) ? readFileSync(join(directory, "asked"), "utf8").trim().split("\n") : [];
+  return { state, asked, compositor, keeper };
+}
+
+test("in the kiosk session, the wall display's window is maximized whenever it is not, as when Firefox gives a window it has no saved size for its own size on a large screen, so that it covers the screen and is shrunk to the space the on-screen keyboard leaves", async (t) => {
+  const window = firefoxWindowIn(t);
+  await until("the window being maximized", () => window.state("maximized") ? true : undefined);
+  assert.ok(window.asked().includes("wlrctl toplevel maximize app_id:firefox-esr"));
+  // Firefox ends the maximized state again, as it does once more as it shows the window.
+  window.state("maximized", false);
+  await until("the window being maximized again", () => window.state("maximized") ? true : undefined);
+});
+
+test("a window that blanking minimized is left minimized, and maximized once it is shown again", async (t) => {
+  const window = firefoxWindowIn(t, { minimized: true });
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  assert.equal(window.state("maximized"), false, "the minimized window was maximized");
+  assert.ok(!window.asked().includes("wlrctl toplevel maximize app_id:firefox-esr"));
+  window.state("minimized", false);
+  await until("the shown window being maximized", () => window.state("maximized") ? true : undefined);
+});
+
+test("when the kiosk session's compositor has ended, the window keeper ends", async (t) => {
+  const window = firefoxWindowIn(t, { maximized: true });
+  window.compositor.kill("SIGKILL");
+  // wlrctl loses its display with the compositor, and its wait ends.
+  window.state("maximized", false);
+  await until("the window keeper ending", () => window.keeper.exitCode !== null || window.keeper.signalCode !== null ? true : undefined);
+});
+
 // Blank after idle (#237): the kiosk session's idle watcher (packaging/client/kiosk-idle), started by labwc's autostart,
 // and what it runs on a blank and on a wake (packaging/client/display-power), run from a copy of the package's layout
 // with the Node running this test, against stand-ins for swayidle and the compositor's tools that record what they are
