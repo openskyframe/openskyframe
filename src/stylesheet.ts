@@ -236,37 +236,39 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
    needs, at any text size, pushing the title down rather than running under it. */
 .events { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: 0; list-style: none;
   font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
-.events li { position: relative; display: grid; grid-template-rows: auto auto; border-radius: var(--radius-compact);
+.events > li { position: relative; display: grid; grid-template-rows: auto auto; border-radius: var(--radius-compact);
   background: var(--fill-accent); box-shadow: inset 4px 0 0 var(--color-accent); }
-.events li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
+.events > li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
 .event-timing { grid-area: 1 / 1; padding: 7px var(--space-8) 0 var(--space-16);
   color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums;
   pointer-events: none; }
-.events li:not(:has(time)) .event-timing { color: inherit; }
-.events li > strong { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: subgrid; min-height: var(--touch);
+.events > li:not(:has(time)) .event-timing { color: inherit; }
+.events > li > strong { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: subgrid; min-height: var(--touch);
   padding: 0 var(--space-8) 6px var(--space-16); font-weight: 600; }
-.events li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
+.events > li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
   margin: 0 calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16)); padding: inherit;
   border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
 .event-title { grid-row: 2; padding-top: 3.5px; }
-.events li > details { grid-row: 3; }
-.events li > strong > a:hover, .events summary:hover { text-decoration: underline; }
+/* Who the event is for comes under its title, and its details after that. */
+.events > li > .profile-labels { grid-row: 3; }
+.events > li > details { grid-row: 4; }
+.events > li > strong > a:hover, .events summary:hover { text-decoration: underline; }
 /* A pressed title or disclosure darkens its part of the entry; a timed event keeps its bar. */
-.events li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
-.events li > strong > a:active { box-shadow: inset 4px 0 0 var(--color-accent); }
-.events li:not(:has(time)) > strong > a:active, .events li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
+.events > li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
+.events > li > strong > a:active { box-shadow: inset 4px 0 0 var(--color-accent); }
+.events > li:not(:has(time)) > strong > a:active, .events > li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
 .events summary { position: relative; cursor: pointer; list-style: none; }
 .events summary::-webkit-details-marker { display: none; }
 .events summary::after { content: ""; position: absolute; right: var(--space-16); top: 50%; width: 9px; height: 9px; margin-top: -7px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion); }
 .events details[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
-.events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
+.events > li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
 /* On a filled entry the disclosure takes the entry's own text colour, over the accent the rule above gives it. */
-.events li:not(:has(time)) details summary { color: inherit; }
+.events > li:not(:has(time)) details summary { color: inherit; }
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
-.events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+.events > li:not(:has(time)) a:focus-visible, .events > li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
@@ -298,13 +300,13 @@ ${reviewed} { margin-bottom: var(--space-24); padding: var(--space-24); border-r
 ${reviewed} > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
 ${reviewed} > :last-child { margin-bottom: 0; }
 
-.error, .sheet p[role="status"]:not(.help), .unmatched li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
+.error, .sheet p[role="status"]:not(.help), .unmatched > li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
 .error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
 .sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
 .sheet p[role="status"]${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
 .unmatched, .layout-problems { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
-.unmatched li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
+.unmatched > li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
 .help { color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 400; }
 
 /* Forms. */
@@ -365,9 +367,9 @@ button, .cancel, .event-actions a, section > a, .actions a { display: inline-fle
 button { background: var(--color-accent); color: var(--color-surface-calendar); }
 button:hover { background: var(--accent-hover); }
 button:active { background: var(--accent-pressed); }
-button.delete-event { background: var(--color-error); }
-button.delete-event:hover { background: var(--error-hover); }
-button.delete-event:active { background: var(--error-pressed); }
+button.delete-event, button.delete-profile { background: var(--color-error); }
+button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
+button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
 button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, .layout-editor fieldset button {
   border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
 button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover,
@@ -420,14 +422,44 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 .profile-label { display: inline-flex; align-items: center; gap: var(--space-8); font-weight: 600; overflow-wrap: anywhere; }
 .profile-label::before, .profile-swatch { content: ""; flex: none; width: 16px; height: 16px; border-radius: var(--radius-pill); background: currentColor; }
 ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).join("\n")}
+/* Who an event is for. On an entry of the month each label has a surface of its own, so that its colour reads on the
+   fill of an all-day event as it does on a timed event's. */
+.profile-labels { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-16); margin: 0; padding: 0; list-style: none; }
+.sheet .profile-labels { margin-bottom: var(--space-16); }
+.unmatched .profile-labels { margin: var(--space-8) 0 0; }
+.events .profile-labels { gap: var(--space-4); padding: 0 var(--space-8) var(--space-8) var(--space-16); font-size: var(--type-secondary); }
+.events .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
+/* The profile filter above the month: a toggle for each profile and for events with no profile, outlined while its
+   events are shown and dashed on the page's own background while they are hidden, where its text also says hidden;
+   Show everyone is filled, as the one way out of the filter. The words that say what is hidden open the calendar. */
+.wall-calendar main:has(> .profile-filter) { grid-template-rows: auto auto 1fr; }
+/* The bar takes a row of the frame, so a day's least height gives way enough that six weeks still fit it whole; the
+   table still stretches its weeks to fill what is left. */
+.wall-calendar main:has(> .profile-filter) td { height: 120px; }
+form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
+.profile-filter > button { margin-top: 0; padding: 0 var(--space-24); }
+.profile-filter > button[aria-pressed] { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-text-primary); }
+.profile-filter > button[aria-pressed]:hover { background: var(--fill-accent); }
+.profile-filter > button[aria-pressed]:active { background: var(--fill-accent-pressed); }
+.profile-filter > button[aria-pressed="false"] { border-style: dashed; background: var(--color-background); }
+.profile-filter-hidden { margin-left: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.profile-filter-status { padding: var(--space-12) var(--space-24); border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .profiles li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); }
-.profiles li > a { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
-  padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
-  background: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
-.profiles li > a:hover { background: var(--fill-accent); }
-.profiles li > a:active { background: var(--fill-accent-pressed); }
+/* A profile's controls sit at the end of its line, outlined, with Delete in the error colour. */
+.profile-actions, .profile-actions form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.profile-actions { margin-left: auto; }
+.profile-actions a, .profile-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  margin: 0; padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); color: var(--color-accent); font-size: var(--type-body); font-weight: 600; text-decoration: none; }
+.profile-actions a:hover, .profile-actions button:hover { background: var(--fill-accent); }
+.profile-actions a:active, .profile-actions button:active { background: var(--fill-accent-pressed); }
+.profile-actions a.delete-profile { color: var(--color-error); }
+.profile-actions a.delete-profile:hover, .profile-actions a.delete-profile:active { background: var(--fill-error); }
+.refusals { margin: 0 0 var(--space-24); padding-left: var(--space-24); }
 fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
@@ -496,10 +528,11 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
 /* Forced colours draw no fills and no shadows: what a fill or a bar told apart keeps a boundary, and so does every
    control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, .layout-problems li, ${reviewed}, output,
+  .events > li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched > li, .layout-problems li, ${reviewed}, output,
   td:has(> .day-number[aria-current]) { border: 1px solid; }
-  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
+  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
+  .events .profile-label { border: 1px solid; }
   .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more { border: 1px solid; }
 }
 

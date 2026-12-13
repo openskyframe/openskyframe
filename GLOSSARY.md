@@ -8,7 +8,15 @@ OpenSkyframe helps a household coordinate schedules and daily activities on a sh
 The family or group served by one OpenSkyframe installation.
 
 **Household profile**
-A named person in the **Household** who can be associated with events or chores. A profile carries no access permissions by itself.
+A named person in the **Household** who can be associated with events or chores. A profile carries no access permissions by itself. When an **Event**, a **Series**, a changed **Occurrence** or a chore is assigned to a profile, OpenSkyframe records that it is for that profile; the record never leaves OpenSkyframe and grants nothing.
+
+**Profile label**
+The way a **Household profile** is shown: always its name in text, together with its colour.
+_Avoid_: Badge, chip, tag, avatar
+
+**Profile filter**
+One **Wall display**'s choice of which **Household profiles**' events its calendar hides.
+_Avoid_: Member filter, family filter, view (on its own, for the filter; a month view is a calendar view)
 
 **Wall display**
 The shared household interface for viewing the calendar and carrying out permitted everyday actions.

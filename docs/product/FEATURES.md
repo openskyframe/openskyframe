@@ -30,7 +30,7 @@ Benchmark column: `Basic`, `Plus`, `Skylight` (documented but tier not asserted)
 | CAL-09 | Calendar sharing and invitations | Skylight | Later | External invite semantics and privacy need definition. |
 | CAL-10 | Conflict detection and departure suggestions | OSF | Later | Travel estimates optional. |
 | ID-01 | Household member profiles | Basic | MVP | Profiles do not automatically grant privileges. |
-| ID-02 | Avatars, display names and colors | Basic | MVP | Original or user-owned assets. |
+| ID-02 | Avatars, display names and colors | Basic | MVP | v0.1 has no avatars, by the owner's ruling: a household profile is a display name and a colour from a fixed palette, as PRD R-04 asks, and nothing else. Any later avatar uses original or user-owned assets. |
 | ID-03 | Protected settings and parental controls | Basic | MVP / Later | Administrator password and optional protected-action PIN; parental approval and advanced roles deferred. |
 | ID-04 | Guest/privacy mode | OSF | Next | Dedicated guest mode later; per-calendar privacy is MVP under CAL-08. |
 | ID-05 | Multiple linked displays, one household | Skylight | Later | Server/display separation required from initial release. |

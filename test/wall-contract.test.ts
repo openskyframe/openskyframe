@@ -36,6 +36,9 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
     ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
+  // A display whose profile filter hides something is answered with the same keys and the same version.
+  assert.deepEqual(Object.keys(JSON.parse(replies["filtered-display"])), Object.keys(JSON.parse(replies["no-event"])));
+  assert.equal(JSON.parse(replies["filtered-display"]).version, JSON.parse(replies["no-event"]).version);
   // The regions come after every key the reply had before them, the event state among them (#142).
   for (const state of ["current", "changed", "missing", "restricted"]) {
     assert.deepEqual(Object.keys(JSON.parse(replies[`event-${state}`])).slice(-2), ["eventState", "perimeterHtml"], state);
@@ -181,6 +184,10 @@ test("each page shown to a wall display without access carries the hook that cle
   assert.deepEqual(others.sort(), ["connect", "display-access-required", "pairing-code"]);
 });
 
+test("no wall page has a style attribute", async () => {
+  for (const [name, page] of Object.entries((await rendered()).pages)) assert.doesNotMatch(page, /\sstyle=/i, name);
+});
+
 test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
@@ -191,6 +198,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
   assert.deepEqual(scripts, {
     "add-form": wallScriptAtItsAddress,
     "add-form-after-refused-series": wallScriptAtItsAddress,
+    "add-form-with-profiles": wallScriptAtItsAddress,
     "changed-occurrence-details": wallScriptAtItsAddress,
     "connect": wallScriptAtItsAddress,
     "delete-confirmation": wallScriptAtItsAddress,
@@ -200,11 +208,15 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
+    "event-details-with-profiles": wallScriptAtItsAddress,
     "layout-editor": layoutEditorScriptAtItsAddress,
     "layout-editor-after-refused-save": layoutEditorScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
     "month-view-calendar-only": ["<script>"],
+    "month-view-with-profile-filter": ["<script>"],
+    "month-view-with-profile-hidden": ["<script>"],
+    "month-view-with-profiles": ["<script>"],
     "month-view-with-wall-pin": ["<script>"],
     "month-view-with-recurrence-exceptions": ["<script>"],
     "month-view-with-series": ["<script>"],
@@ -213,6 +225,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "occurrence-details": wallScriptAtItsAddress,
     "occurrence-form": wallScriptAtItsAddress,
     "occurrence-form-after-stale-save": wallScriptAtItsAddress,
+    "occurrence-form-with-profiles": wallScriptAtItsAddress,
     "pairing-code": wallScriptAtItsAddress,
     "series-deletion-confirmation": wallScriptAtItsAddress,
     "series-deletion-confirmation-after-stale-deletion": wallScriptAtItsAddress,
@@ -224,9 +237,11 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "series-form-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-form-after-wrong-password": wallScriptAtItsAddress,
     "series-form-from-cancelled-occurrence": wallScriptAtItsAddress,
+    "series-form-with-profiles": wallScriptAtItsAddress,
     "series-review": wallScriptAtItsAddress,
     "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-review-after-wrong-password": wallScriptAtItsAddress,
+    "series-review-with-profiles": wallScriptAtItsAddress,
     "wall-layout-editor": bothAtTheirAddresses,
     "wall-layout-editor-after-wrong-pin": bothAtTheirAddresses,
     "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,
