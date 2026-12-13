@@ -248,7 +248,16 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
       { screenWidth: number; screenHeight: number; width: number; height: number };
     const described = async () => { const now = await sizes(); return `the page is ${now.width}x${now.height} on a ${now.screenWidth}x${now.screenHeight} screen`; };
     if (await found("state:fullscreen")) throw new Error(`labwc lists the kiosk's window as full-screen, which hides its top layer, where squeekboard draws the keyboard; ${await described()}`);
-    if (!await found("state:maximized")) throw new Error(`labwc does not list the kiosk's window as maximized; ${await described()}`);
+    if (!await found("state:maximized")) {
+      // DIAGNOSTIC (#90, to be removed): which states wlrctl finds the window in, and what it says when it finds none.
+      const states = [];
+      for (const match of [[], ["state:-maximized"], ["state:active"], ["state:-fullscreen"], ["state:minimized"]]) {
+        states.push(`${["app_id:firefox-esr", ...match].join(" ")}: ${await found(...match) ? "found" : "not found"}`);
+      }
+      const said = await run(["wlrctl", "toplevel", "find", "state:maximized"]).then(() => "found without the app id", (error: Error) => error.message);
+      const listed = await run(["wlrctl", "toplevel", "list"]).then((out) => out.toString().trim().split("\n").join("; "), (error: Error) => error.message);
+      throw new Error(`labwc does not list the kiosk's window as maximized; ${await described()}; ${states.join(", ")}; state:maximized alone: ${said}; listed: ${listed}`);
+    }
     const before = await sizes();
     if (before.width !== before.screenWidth || before.height !== before.screenHeight) {
       throw new Error(`the page is ${before.width}x${before.height} on a ${before.screenWidth}x${before.screenHeight} screen: the window has a decoration or a toolbar, or does not cover the screen`);
