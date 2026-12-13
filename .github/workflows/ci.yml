@@ -11,19 +11,14 @@ permissions:
 jobs:
   checks:
     runs-on: ${{ matrix.runner }}
-    # A run takes about 6 minutes. The steps that have stalled each have a limit of their own below, and the two
-    # test commands stop themselves (2 and 10 minutes), so this limit is reached only when something else hangs.
+    # The check stops itself after 5 minutes, so this limit is reached only when something else hangs.
     timeout-minutes: 30
-    env:
-      # A cache download that stalls is given up after 2 minutes rather than the default 10: the cache then counts
-      # as missed and Firefox is downloaded.
-      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
     strategy:
       fail-fast: false
       matrix:
         # "pinned" is the exact Node 24 version in .node-version, the one supported installations run (ADR-0016).
         # Node 22 is a development configuration: running from source on Node 22.18 or later stays possible. The fast
-        # suite and the Firefox suite run on the pinned Node on AMD64 and on a native ARM64 runner (spec #90).
+        # suite runs on the pinned Node on AMD64 and on a native ARM64 runner (spec #90), as the Firefox suite does below.
         include:
           - { node: "22", runner: ubuntu-24.04 }
           - { node: pinned, runner: ubuntu-24.04 }
@@ -40,6 +35,41 @@ jobs:
         run: npm ci
       - name: Typecheck and application tests
         run: npm run check
+
+  # The Firefox suite, one job for each group of its files and each Node of the checks job. Each group's command stops
+  # itself after 10 minutes, so a group runs alone where the whole suite would come near that limit.
+  firefox:
+    runs-on: ${{ matrix.runner }}
+    # A group takes about 1 to 4 minutes besides the setup. The steps that have stalled each have a limit of their own
+    # below, and the test command stops itself after 10 minutes, so this limit is reached only when something else hangs.
+    timeout-minutes: 30
+    env:
+      # A cache download that stalls is given up after 2 minutes rather than the default 10: the cache then counts
+      # as missed and Firefox is downloaded.
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "pinned"]
+        # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
+        # this list to them.
+        group: ["pages", "connection", "events"]
+        runner: [ubuntu-24.04]
+        # The pinned Node also runs each group on a native ARM64 runner (spec #90).
+        include:
+          - { node: pinned, group: pages, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: connection, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: events, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node != 'pinned' && matrix.node || '' }}
+          node-version-file: ${{ matrix.node == 'pinned' && '.node-version' || '' }}
+      - name: Install Node dependencies
+        run: npm ci
       # Playwright names a Firefox build for each of its versions and keeps it in ~/.cache/ms-playwright, so the
       # Playwright version is the whole key, with the architecture. The jobs on one architecture share the cache:
       # Firefox does not depend on Node.
@@ -70,12 +100,14 @@ jobs:
           npx --no-install playwright-core install-deps firefox
           sudo apt-get install -y --no-install-recommends libnss3-tools openssl
       - name: Browser tests without WAN access
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
           sudo unshare --net -- sh -c '
             ip link set lo up || exit
             ip address add 192.168.50.20/32 dev lo || exit
-            exec runuser -u "$SUDO_USER" -- env "PATH=$1" "HOME=$2" OPENSKYFRAME_TEST_LAN_HOST=192.168.50.20 npm run test:browser
-          ' _ "$PATH" "$HOME"
+            exec runuser -u "$SUDO_USER" -- env "PATH=$1" "HOME=$2" OPENSKYFRAME_TEST_LAN_HOST=192.168.50.20 npm run "test:browser:$3"
+          ' _ "$PATH" "$HOME" "$GROUP"
 
   # The fast suite on Node releases nobody has pinned yet: the newest Node 24 and the current release line, where a
   # change to an experimental feature the server relies on (ADR-0013, ADR-0016) is seen before the pin is raised. It
@@ -432,7 +464,7 @@ jobs:
       # The packaged client's Firefox tests run here, as a file group of their own, so that the Firefox suite of the
       # checks job stays within its limit.
       - name: The packaged client's setup screen in Firefox
-        run: npm run test:browser:packaged-client
+        run: npm run test:packaged-client
       - name: Build the runtime image
         timeout-minutes: 10
         run: |

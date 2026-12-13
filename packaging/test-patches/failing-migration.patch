@@ -1,8 +1,8 @@
 diff --git i/src/household-migrations.ts w/src/household-migrations.ts
-index 9b915c9..bf20e1f 100644
+index 20b78a5..61ac000 100644
 --- i/src/household-migrations.ts
 +++ w/src/household-migrations.ts
-@@ -339,7 +339,7 @@ function profileFilters(database: DatabaseSync) {
+@@ -354,7 +354,7 @@ function integrationSecrets(database: DatabaseSync) {
   * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
   * next free number when it merges.
   */
@@ -11,8 +11,8 @@ index 9b915c9..bf20e1f 100644
    { number: 1, name: "baseline", change: baseline },
    { number: 2, name: "backups", change: backups },
    { number: 3, name: "updates", change: updates },
-@@ -352,6 +352,15 @@ export const householdMigrations: readonly Migration[] = [
-   { number: 10, name: "profile filters", change: profileFilters },
+@@ -368,6 +368,15 @@ export const householdMigrations: readonly Migration[] = [
+   { number: 11, name: "integration secrets", change: integrationSecrets },
  ];
  
 +// A test build's injected fault (spec #90): one more migration, which fails, so that the build does not start.

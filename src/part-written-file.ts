@@ -19,6 +19,11 @@ import { besideDatabase } from "./household-database.ts";
 /** The part-written name of a file: its own name, a suffix made new for each writing, and `.partial`. */
 const partWrittenSuffix = /\.[0-9a-f]{16}\.partial$/;
 
+/** A part-written name, new for this writing, for the file at a path. */
+export function partWrittenName(path: string) {
+  return `${path}.${randomBytes(8).toString("hex")}.partial`;
+}
+
 /**
  * The name a part-written file was being written under, when a file name is a part-written file's, and nothing
  * otherwise. A part-written file is never what it would have become.
@@ -69,11 +74,6 @@ function leftoversOf(path: string, names: readonly string[]) {
 /** Removes the part-written files an interrupted writing of a replaced file left, with the files SQLite may keep beside one. */
 async function removeLeftoversOf(path: string) {
   for (const leftover of leftoversOf(path, await readdir(dirname(path)))) await rm(leftover, { force: true });
-}
-
-/** The part-written name of a file, new for this writing. */
-function partWrittenName(path: string) {
-  return `${path}.${randomBytes(8).toString("hex")}.partial`;
 }
 
 /**

@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 10;
+PRAGMA user_version = 11;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -178,5 +178,12 @@ CREATE TABLE wall_display_hidden_profiles (
 CREATE UNIQUE INDEX wall_display_hidden_profiles_once ON wall_display_hidden_profiles (display_id, IFNULL(profile_id, ''));
 
 CREATE INDEX wall_display_hidden_profiles_of_profile ON wall_display_hidden_profiles (profile_id);
+
+CREATE TABLE integration_secrets (
+      name TEXT PRIMARY KEY,
+      live_credential TEXT,
+      setting_to_keep TEXT,
+      CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
+    ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);
