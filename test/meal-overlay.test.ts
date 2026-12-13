@@ -359,7 +359,7 @@ test("with the overlay shown, meals are rendered when the native calendar's visi
   for (const visibility of ["hidden", "busy-only", "public"]) {
     assert.equal((await home.post("/admin/calendar", { visibility }, home.admin)).status, 303, visibility);
     const page = await home.page();
-    assert.match(page, /Read-only/, visibility);
+    assert.match(page, /Calendar read-only/, visibility);
     assert.deepEqual(mealsByDate(page)["2027-06-10"]?.map(({ slot, entry }) => [slot, entry]), [["Dinner", "Tacos"]], visibility);
     assert.equal(overlayControl(page)?.button, "Hide meals", visibility);
   }

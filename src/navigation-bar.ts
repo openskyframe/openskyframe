@@ -1,6 +1,6 @@
 // The navigation bar: the one bar, at the top or the bottom of a main screen of the wall display, that leads to the
-// calendar and the other turned-on parts of OpenSkyframe. It is distinct from the calendar's own controls, which stay
-// in the calendar's header, and it holds no link to administration (ADR-0005).
+// calendar and the other turned-on parts of OpenSkyframe, and says whether the display may edit. It is distinct from
+// the calendar's own controls, which stay in the calendar's header, and it holds no link to administration (ADR-0005).
 import { escapeHtml } from "./admin-view.ts";
 import {
   carriedCalendarUrl, carryingCalendarView, wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath, type CarriedCalendarView,
@@ -48,6 +48,12 @@ export function calendarOnlySwitch(action: string, calendarOnly: boolean, fields
     + `<button type="submit">${calendarOnly ? calendarOnlyButton.show : calendarOnlyButton.hide}</button></form>`;
 }
 
+/**
+ * What the bar says of wall editing, which holds for the whole display rather than for one screen: permitted while the
+ * administrator allows it on a public, writable calendar, and read-only otherwise.
+ */
+export const wallEditingState = { permitted: "Calendar editing permitted", readOnly: "Calendar read-only" } as const;
+
 /** What the bar's link to the layout editor at the wall display says. */
 export const editLayoutLink = "Edit layout";
 
@@ -56,7 +62,9 @@ export const editLayoutLink = "Edit layout";
  * then the registered destinations that are turned on, in their declared order. The calendar's own screen gives
  * `calendar`, and its bar ends with the calendar-only switch, which returns to the calendar address given. While a
  * wall PIN is set (`editLayout`), "Edit layout" comes after the destinations, beside the switch: it is no destination,
- * and is never marked current.
+ * and is never marked current. Last comes whether the display may edit (`canEdit`), as text that is no control: it
+ * holds for every screen, and is no live region, since it does not change while a page is shown (a change to it gives
+ * the page a new revision, and the page is loaded again).
  *
  * `view` is the calendar view the wall last showed, as the address of the screen names it: on the calendar's screen
  * the view its address names, and on another screen the view its address carries. A view at its date carries its
@@ -65,8 +73,8 @@ export const editLayoutLink = "Edit layout";
  */
 export function navigationBar(
   registered: readonly NavigationDestination[], current: string, position: NavigationPosition,
-  calendar?: { calendarOnly: boolean; returnTo: string },
-  { editLayout = false, view }: { editLayout?: boolean; view?: CarriedCalendarView } = {},
+  calendar: { calendarOnly: boolean; returnTo: string } | undefined,
+  { editLayout = false, view, canEdit }: { editLayout?: boolean; view?: CarriedCalendarView; canEdit: boolean },
 ): NonNullable<WallFrame["navigation"]> {
   const destinations = [
     calendarDestination,
@@ -80,6 +88,7 @@ export function navigationBar(
     position,
     markup: `<nav class="navigation-bar" aria-label="${navigationBarName}">${links.join("")}${editLayout
       ? `<a href="${wallLayoutEditorPath}">${editLayoutLink}</a>` : ""}${calendar
-      ? calendarOnlySwitch(wallCalendarOnlyPath, calendar.calendarOnly, { [wallFormFields.returnTo]: calendar.returnTo }) : ""}</nav>`,
+      ? calendarOnlySwitch(wallCalendarOnlyPath, calendar.calendarOnly, { [wallFormFields.returnTo]: calendar.returnTo }) : ""}<p class="access">${
+      canEdit ? wallEditingState.permitted : wallEditingState.readOnly}</p></nav>`,
   };
 }

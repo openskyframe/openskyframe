@@ -2,8 +2,11 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
-import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } from "./design-tokens.ts";
+import {
+  headingFormClasses, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits,
+  weekViewHookValues,
+} from "./browser/wall-markup.ts";
+import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
@@ -22,6 +25,7 @@ const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
 const storedContent = `[${wallHooks.storedContent}]`;
 const moreOnDate = `[${wallHooks.moreOnDate}]`;
+const toolbar = `[${wallHooks.toolbar}]`;
 const region = (name?: string, size?: string) =>
   `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
 const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
@@ -142,6 +146,10 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* Whether the display may edit, last in the bar: quiet text, which no one presses, kept on one line. In a window too
+   narrow for the bar's one row, as the lists' pages reflow to 320 CSS px, the bar wraps it onto a row of its own. */
+.navigation-bar { flex-wrap: wrap; }
+.navigation-bar .access { margin-left: var(--space-8); white-space: nowrap; }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
    calendar is shown with and leads nowhere. */
 .navigation-bar form { display: flex; margin: 0; }
@@ -242,13 +250,34 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 .widget .widget-check:focus-visible { outline-offset: -3px; }
 .widget-check-box { flex: none; width: var(--space-24); height: var(--space-24); border: 2px solid var(--color-accent); border-radius: var(--radius-compact); }
 .widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A calendar view's toolbar, and the "Connection lost" header: two rows of a fixed height (--toolbar, toolbarHeight in
+   design-tokens.ts), the heading's line over one row of controls, so that no heading, font or control moves the
+   calendar. The heading keeps to one line; one too long for its row ends in an ellipsis and is still read whole. Only
+   controls that do not fit their row, as at a larger text size, make it taller. The rows' content gives the height,
+   rather than a least height, which a grid row of the centre would hold the toolbar to when its controls wrap. */
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
-  padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
-  border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-${sizes.toolbar.rowGap});
+  padding: var(--space-${sizes.toolbar.padding}) var(--space-16) var(--space-${sizes.toolbar.padding}) var(--space-32);
+  border: ${sizes.toolbar.edge}px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
-.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); }
-.wall-calendar h1 { font-size: var(--type-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-24); max-width: 100%; }
+.wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${toolbarHeadingLineHeight}; letter-spacing: -0.02em; }
+/* A calendar view's heading takes the toolbar's top row beside any receipt and keeps to one line, showing the longest
+   of its forms that fits (toolbar-heading.ts): the heading is the container its width is queried on, in its own type
+   size, against the width each form needs, so that a larger text size asks for more room. Should even its shortest
+   form not fit, it ends in an ellipsis. */
+.wall-calendar ${toolbar} > div { align-self: stretch; flex-wrap: nowrap; }
+.wall-calendar ${toolbar} h1 { flex: 1 1 0; container-type: inline-size; white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
+.wall-calendar ${toolbar} .receipt { flex: none; }
+${toolbar} h1 > .${headingFormClasses[1]}, ${toolbar} h1 > .${headingFormClasses[2]} { display: none; }
+${toolbarHeadingHookValues[wallHooks.headingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
+  ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[0]} { display: none; }
+  ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[1]} { display: inline; }
+}`).join("\n")}
+${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
+  ${toolbar} h1${hook(wallHooks.shortHeadingNeeds, needs)} > .${headingFormClasses[1]} { display: none; }
+  ${toolbar} h1${hook(wallHooks.shortHeadingNeeds, needs)} > .${headingFormClasses[2]} { display: inline; }
+}`).join("\n")}
 .access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .connection time { font-variant-numeric: tabular-nums; }
 .receipt, .connection${connectionMessage} { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill); font-size: var(--type-label); font-weight: 600; }
@@ -266,6 +295,9 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
    word fits the line (design-tokens.ts), and only a word longer than the line, such as a long list name, breaks. */
 .wall-calendar h1 { overflow-wrap: anywhere; }
 @media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar h1 { font-size: var(--type-display-narrow); } }
+/* In such a window a calendar view's heading wraps between words too, rather than ending in an ellipsis: the toolbar
+   keeps its fixed two rows on the wall display's own screen, which is far wider. */
+@media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar ${toolbar} h1 { white-space: normal; } }
 .lists h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
 .shared-lists, .list-items { margin: 0; padding: 0; list-style: none; }
 .shared-lists li + li, .list-items li + li { border-top: 1px solid var(--color-border); }
@@ -309,7 +341,7 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with
    regions beside it at a larger text size. */
-.wall-calendar header nav { flex-wrap: wrap; }
+.wall-calendar header nav { flex-wrap: wrap; max-width: 100%; }
 /* Previous, Today and Next, the meal plan's week steps, and the view selector: each a segmented control. In the
    selector the open view is told by a filled segment, heavier type and an underline. */
 :is(.month-steps, .week-steps, .view-selector) { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }

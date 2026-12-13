@@ -5,7 +5,7 @@ import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { timedRegion, wallHooks, weekLimits } from "./browser/wall-markup.ts";
-import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay } from "./calendar-date.ts";
+import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay, numericDateRangeText, shortDateRangeText } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
@@ -191,6 +191,7 @@ function weeksFrom({ date }: CalendarViewAddress, weeks: number): CalendarViewAd
 export const weekView: CalendarViewKind = {
   period: weekPeriod,
   calendar: wallWeek,
+  shorterHeadings: ({ firstDate, lastDate }) => [shortDateRangeText(firstDate, lastDate), numericDateRangeText(firstDate, lastDate)],
   previous: (view) => ({ view: weeksFrom(view, -1), name: "Previous week" }),
   next: (view) => ({ view: weeksFrom(view, 1), name: "Next week" }),
   showing: (date) => ({ kind: "week", date }),

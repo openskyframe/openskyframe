@@ -62,7 +62,7 @@ test("at 320 CSS px the wall pages' headings, \"Connection lost\", a long month'
   // With its snapshot cleared, as by another of the display's pages.
   const other = await display.newPage();
   await other.goto(wall.url());
-  await other.getByText("Disconnected · Read-only").waitFor();
+  await other.getByText("Disconnected · Calendar read-only").waitFor();
   await other.evaluate(() => localStorage.clear());
   await look("disconnected calendar page with its snapshot cleared", "Connection lost");
   await other.close();

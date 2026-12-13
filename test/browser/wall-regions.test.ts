@@ -142,7 +142,7 @@ test("with the server stopped, the disconnected calendar page shows the right re
   await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar")?.includes("data-region"));
 
   await stopServer();
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
 
   const region = wall.getByRole("complementary", { name: "Right region" });
   await region.waitFor();

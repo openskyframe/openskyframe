@@ -158,7 +158,7 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
   const response = await send("/wall/calendar?month=2027-05", wall);
   const busy = await response.text();
-  assert.match(busy, /Read-only/);
+  assert.match(busy, /Calendar read-only/);
   // The month view's one layout check: a card sits in its day's cell and carries the occurrence's start and end.
   // Which dates and clock times an occurrence has is asserted as table rows in test/event-timing.test.ts.
   assert.match(busy, new RegExp([
@@ -179,7 +179,7 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
 
   await post("/admin/calendar", { visibility: "hidden", wallEditing: "on" }, admin);
   const hidden = await (await send("/wall/calendar?month=2027-05", wall)).text();
-  assert.match(hidden, /Read-only/);
+  assert.match(hidden, /Calendar read-only/);
   assert.doesNotMatch(hidden, /Busy|Private event|2027-05-15T04:00:00.000Z/);
 
   const concealed = await (await send(snapshotPath, wall)).json();
@@ -187,7 +187,7 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
 
   await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin);
   const full = await (await send("/wall/calendar?month=2027-05", wall)).text();
-  assert.match(full, /Wall editing permitted/);
+  assert.match(full, /Calendar editing permitted/);
   assert.match(full, /Private event/);
   assert.match(full, /Private notes/);
   assert.match(full, /Private place/);
@@ -284,11 +284,11 @@ test("a pairing code expires and the month view follows the household date acros
   assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
 
   const december = await send("/wall/calendar", cookie);
-  assert.match(december, /<h1>December 2025<\/h1>/);
+  assert.match(december, /<h1 aria-label="December 2025"/);
   assert.match(december, /aria-current="date"[^>]*datetime="2025-12-31"/);
   assert.match(december, /href="\/wall\/calendar\?month=2026-01"[^>]*>Next month/);
   const january = await send("/wall/calendar?month=2026-01", cookie);
-  assert.match(january, /<h1>January 2026<\/h1>/);
+  assert.match(january, /<h1 aria-label="January 2026"/);
   assert.match(january, /href="\/wall\/calendar\?month=2025-12"[^>]*>Previous month/);
   assert.match(january, /href="\/wall\/calendar"[^>]*>Today/);
 });
@@ -771,7 +771,7 @@ test("a request for the current month that straddles household midnight shows on
   const monthPage = async () => {
     const page = await (await send("/wall/calendar", wall)).text();
     return {
-      title: page.match(/<h1>([^<]+)<\/h1>/)?.[1],
+      title: page.match(/<h1 aria-label="([^"]+)"/)?.[1],
       revision: page.match(new RegExp(`${wallHooks.calendarRevision}="([^"]+)"`))?.[1],
       today: today(page),
     };

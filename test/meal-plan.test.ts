@@ -372,7 +372,7 @@ test("saving a slot succeeds when the native calendar's visibility is hidden and
     assert.equal(saved.status, 303, settings.visibility);
     assert.equal(entryShown(await home.page(), "2027-06-10", "lunch"), entry, settings.visibility);
   }
-  assert.match(await home.page("/wall/calendar"), /Read-only/);
+  assert.match(await home.page("/wall/calendar"), /Calendar read-only/);
 });
 
 test("a slot saved while writes are paused is refused with status 503, the draft kept, and nothing stored", async (t) => {
@@ -450,7 +450,8 @@ test("the month view links to Meals in its navigation bar, and the plan is a mai
   assert.match(bar(await home.page("/wall/calendar")),
     /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><form [^>]*action="\/wall\/calendar-only"/);
   assert.equal(bar(await home.page()),
-    '<a href="/wall/calendar">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>');
+    '<a href="/wall/calendar">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
+      + '<p class="access">Calendar read-only</p>');
 });
 
 test("while a wall PIN is set, the meal plan offers Edit layout in its navigation bar, and never the calendar-only switch", async (t) => {
@@ -460,7 +461,7 @@ test("while a wall PIN is set, the meal plan offers Edit layout in its navigatio
 
   assert.equal(bar(await home.page()),
     '<a href="/wall/calendar">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
-      + '<a href="/wall/layout">Edit layout</a>');
+      + '<a href="/wall/layout">Edit layout</a><p class="access">Calendar read-only</p>');
 });
 
 test("no meals page has a style element or a style attribute, and each is served with the policy of the wall display's other pages", async (t) => {

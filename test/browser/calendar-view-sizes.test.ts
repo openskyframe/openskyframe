@@ -154,7 +154,7 @@ test("the disconnected calendar page draws each block and bar of a week view's s
   await wall.waitForFunction(() => (localStorage.getItem("openskyframe.disconnectedCalendar") ?? "").includes("Parcel"));
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await household.stopServer();
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.getByText("Parcel", { exact: true }).waitFor();
   assert.deepEqual(await drawn(), live);
 });

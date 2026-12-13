@@ -297,7 +297,7 @@ test("the plan page leaves for the disconnected calendar when the server is lost
   await settled();
   calendar.network.requests[0].fail();
   await settled();
-  assert.equal(calendar.page.screen()?.message, "Disconnected · Read-only");
+  assert.equal(calendar.page.screen()?.message, "Disconnected · Calendar read-only");
   assert.match(calendar.page.screen()?.calendar?.html ?? "", /Tacos/);
   assertNoMealKeptOutsideCalendar(display);
 

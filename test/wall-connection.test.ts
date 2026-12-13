@@ -793,7 +793,7 @@ test("going offline before the browser can open the disconnected calendar page c
 const juneScreen = {
   title: "June 2027",
   tabTitle: "June 2027 \u00b7 OpenSkyframe",
-  message: "Disconnected \u00b7 Read-only",
+  message: "Disconnected \u00b7 Calendar read-only",
   calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: june, perimeterHtml: "" },
   canRetry: true,
 };
@@ -805,7 +805,7 @@ const connectionLost = {
   canRetry: true,
 };
 const reconnecting = { title: "Reconnecting", tabTitle: undefined, message: "Checking calendar access\u2026", calendar: undefined, canRetry: false };
-const showJune = "show June 2027: Disconnected \u00b7 Read-only";
+const showJune = "show June 2027: Disconnected \u00b7 Calendar read-only";
 const showConnectionLost = "show Connection lost: The local server is unreachable.";
 const showReconnecting = "show Reconnecting: Checking calendar access\u2026";
 
@@ -1028,7 +1028,7 @@ const agenda = "<ol class=\"agenda\"><li><h2><time datetime=\"2027-06-10\">Thurs
 const agendaShown = { kind: "agenda", date: "2027-06-10" } as const;
 const agendaTitle = "June 10 – July 7, 2027";
 const disconnectedAgenda = "go to /wall/calendar?disconnected=1&view=agenda&date=2027-06-10";
-const showAgenda = `show ${agendaTitle}: Disconnected · Read-only`;
+const showAgenda = `show ${agendaTitle}: Disconnected · Calendar read-only`;
 
 /** What the server answers a snapshot request for the agenda of the 28 dates from June 10 with. */
 function agendaReply(refreshedAt: number, revision = "revision-1") {
@@ -1066,7 +1066,7 @@ test("a live agenda view has kept its own calendar, without links, with its view
   assert.equal(moment(disconnectedAgenda)[0].kept?.view, "agenda");
 });
 
-test("a disconnected calendar page shows the kept agenda with its title, refresh time and \"Disconnected · Read-only\", until 24 hours after the request that fetched it", async () => {
+test("a disconnected calendar page shows the kept agenda with its title, refresh time and \"Disconnected · Calendar read-only\", until 24 hours after the request that fetched it", async () => {
   const display = await displayWithAgenda();
   const { moments, page } = display.openDisconnectedPage(agendaShown);
   await settled();
@@ -1074,7 +1074,7 @@ test("a disconnected calendar page shows the kept agenda with its title, refresh
   const agendaScreen = {
     title: agendaTitle,
     tabTitle: agendaTitle + " · OpenSkyframe",
-    message: "Disconnected · Read-only",
+    message: "Disconnected · Calendar read-only",
     calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: agenda, perimeterHtml: "" },
     canRetry: true,
   };
@@ -1336,7 +1336,7 @@ const connectionLostWhileAsked = { ...connectionLost, message: checkingAccess, c
 const showJuneWhileAsked = "show June 2027: Checking calendar access…";
 const showConnectionLostWhileAsked = "show Connection lost: Checking calendar access…";
 
-test("a disconnected calendar page whose first attempt is in flight, with no press, reads \"Disconnected · Read-only\" and \"Try again\" can be pressed", async () => {
+test("a disconnected calendar page whose first attempt is in flight, with no press, reads \"Disconnected · Calendar read-only\" and \"Try again\" can be pressed", async () => {
   const display = await displayWithSnapshot();
 
   const { moments, network, page } = display.openDisconnectedPage();
@@ -1344,7 +1344,7 @@ test("a disconnected calendar page whose first attempt is in flight, with no pre
 
   assert.equal(network.requests.length, 1);
   assert.deepEqual(moments.map((each) => each.told), [showJune]);
-  assert.equal(page.screen()?.message, "Disconnected · Read-only");
+  assert.equal(page.screen()?.message, "Disconnected · Calendar read-only");
   assert.equal(page.screen()?.canRetry, true);
 });
 
@@ -1418,7 +1418,7 @@ const keepsSnapshot: [string, (opened: { display: ReturnType<typeof wallDisplay>
 ];
 
 for (const [outcome, end] of keepsSnapshot) {
-  test(`when the attempt "Try again" asked for ${outcome}, at that moment the page reads "Disconnected · Read-only" with the calendar and its refresh time, "Try again" can be pressed, and the next attempt goes out 3 seconds later`, async () => {
+  test(`when the attempt "Try again" asked for ${outcome}, at that moment the page reads "Disconnected · Calendar read-only" with the calendar and its refresh time, "Try again" can be pressed, and the next attempt goes out 3 seconds later`, async () => {
     const display = await displayWithSnapshot();
     const { moments, network, page } = display.openDisconnectedPage();
     await settled();
@@ -2264,13 +2264,13 @@ test("a live day view keeps its own calendar, goes to its own disconnected addre
   assert.equal(await display.snapshots.keep(reply, noon - 6_000), true);
   const disconnected = display.openDisconnectedPage(dayShown);
   await settled();
-  assert.deepEqual(disconnected.moments.map((each) => each.told), [`show ${dayTitle}: Disconnected · Read-only`]);
+  assert.deepEqual(disconnected.moments.map((each) => each.told), [`show ${dayTitle}: Disconnected · Calendar read-only`]);
 
   disconnected.network.requests[0].reply(200);
   await settled();
 
   assert.deepEqual(disconnected.moments.map((each) => each.told),
-    [`show ${dayTitle}: Disconnected · Read-only`, showReconnecting, "go to /wall/calendar?view=day&date=2027-06-14"]);
+    [`show ${dayTitle}: Disconnected · Calendar read-only`, showReconnecting, "go to /wall/calendar?view=day&date=2027-06-14"]);
 });
 
 // #132: the week view keeps itself, drops to its own disconnected page and returns to itself, as every calendar view does.
@@ -2295,13 +2295,13 @@ test("a live week view keeps its own calendar, goes to its own disconnected addr
   assert.equal(await display.snapshots.keep(reply, noon - 6_000), true);
   const disconnected = display.openDisconnectedPage(weekShown);
   await settled();
-  assert.deepEqual(disconnected.moments.map((each) => each.told), [`show ${weekTitle}: Disconnected · Read-only`]);
+  assert.deepEqual(disconnected.moments.map((each) => each.told), [`show ${weekTitle}: Disconnected · Calendar read-only`]);
 
   disconnected.network.requests[0].reply(200);
   await settled();
 
   assert.deepEqual(disconnected.moments.map((each) => each.told),
-    [`show ${weekTitle}: Disconnected · Read-only`, showReconnecting, "go to /wall/calendar?view=week&date=2027-06-16"]);
+    [`show ${weekTitle}: Disconnected · Calendar read-only`, showReconnecting, "go to /wall/calendar?view=week&date=2027-06-16"]);
 });
 
 // #142: the regions in the disconnected calendar snapshot.

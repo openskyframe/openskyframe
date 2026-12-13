@@ -466,7 +466,7 @@ test("the script of the disconnected calendar page the service worker delivers s
   await settled();
 
   assert.equal(element("h1").textContent, "June 2027");
-  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Read-only");
+  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Calendar read-only");
   assert.equal(element("[data-refresh] time").dateTime, new Date(noon + 1_000).toISOString());
   assert.equal(element("[data-snapshot-calendar]").innerHTML, "<table>Dentist</table>");
   assert.equal(element("[data-snapshot-calendar]").hidden, false);
@@ -507,7 +507,7 @@ test("on the disconnected calendar page the \"Try again\" link carries aria-disa
   attempts[0].fail();
   await settled();
   assert.equal("aria-disabled" in link.attributes, false);
-  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Read-only");
+  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Calendar read-only");
   // The link never takes the wall display anywhere by itself.
   assert.equal(navigated, 0);
 });

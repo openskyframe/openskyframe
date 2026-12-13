@@ -2,7 +2,7 @@
 // dates from its anchor date.
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import type { CalendarViewAddress } from "./browser/wall-addresses.ts";
-import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay } from "./calendar-date.ts";
+import { dateRangeText, dateWithWeekday, firstShownDay, lastShownDay, numericDateRangeText, shortDateRangeText } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
@@ -69,6 +69,7 @@ function agendaFrom({ date }: CalendarViewAddress, dates: number): CalendarViewA
 export const agendaView: CalendarViewKind = {
   period: agendaPeriod,
   calendar: wallAgenda,
+  shorterHeadings: ({ firstDate, lastDate }) => [shortDateRangeText(firstDate, lastDate), numericDateRangeText(firstDate, lastDate)],
   previous: (view) => ({ view: agendaFrom(view, -agendaLength), name: "Previous four weeks" }),
   next: (view) => ({ view: agendaFrom(view, agendaLength), name: "Next four weeks" }),
   showing: (date) => ({ kind: "agenda", date }),

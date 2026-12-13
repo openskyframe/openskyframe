@@ -64,7 +64,7 @@ test("a day view with a date is headed by that date and its weekday and holds ex
   const household = await seriesHousehold(t);
 
   const june14 = await dayPage(household, "2027-06-14");
-  assert.match(june14, /<h1>Monday, June 14, 2027<\/h1>/);
+  assert.match(june14, /<h1 aria-label="Monday, June 14, 2027"/);
   assert.deepEqual(blocksOf(june14).map(({ text }) => text), ["Piano lesson 4:00 PM – 5:00 PM"]);
   assert.match(june14, /<title>Monday, June 14, 2027 · OpenSkyframe<\/title>/);
   // The lesson's occurrence of June 10 and the picnic of May 14 are on other dates.
@@ -73,7 +73,7 @@ test("a day view with a date is headed by that date and its weekday and holds ex
 
   // The household date is January 4, 2027.
   const current = await dayPage(household);
-  assert.match(current, /<h1>Monday, January 4, 2027<\/h1>/);
+  assert.match(current, /<h1 aria-label="Monday, January 4, 2027"/);
   assert.match(calendarOf(current), /<time datetime="2027-01-04" aria-current="date">Monday, January 4<\/time>/);
   assert.match(calendarOf(current), /<p class="empty">No events on this day\.<\/p>/);
   // The pages differ only in the address the calendar-only switch returns to, which is the one asked for.
@@ -199,7 +199,7 @@ test("a block links to its event's details with view=day and its date, and savin
   assert.match(landing, /^\/wall\/calendar\?view=day&date=2027-03-10&saved=[\w-]+$/);
   const page = await (await household.send(landing, household.wall)).text();
   assert.match(page, /<p class="receipt" role="status">Event saved\.<\/p>/);
-  assert.match(page, /<h1>Wednesday, March 10, 2027<\/h1>/);
+  assert.match(page, /<h1 aria-label="Wednesday, March 10, 2027"/);
   assert.match(calendarOf(page), /Dentist, moved/);
 });
 
@@ -280,7 +280,7 @@ test("Add event is on the day view only when wall editing is permitted, and the 
   await household.setAccess("public", false);
   const readOnly = await dayPage(household, "2027-06-20");
   assert.equal(linksOf(readOnly).some(({ name }) => name === "Add event"), false);
-  assert.match(readOnly, /Read-only/);
+  assert.match(readOnly, /Calendar read-only/);
 });
 
 test("on the dates the clocks change in America/Chicago, a 1:30 to 3:30 occurrence is present with those times, and one from the first 1:30 to the second is present at the minimum height", async (t) => {

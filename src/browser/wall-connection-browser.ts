@@ -7,7 +7,8 @@ import {
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
-  focusOutlineRoom, hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks, weekHeadingProperty,
+  focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks,
+  weekHeadingProperty,
 } from "./wall-markup.ts";
 import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
 import type {
@@ -179,7 +180,8 @@ function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarVi
     shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
     // An address that names no date is the calendar's default view of today of its kind, which the wall follows.
     followsToday: carriedCalendarView(browser.location.search).date === undefined,
-    title: browser.document.querySelector("h1")?.textContent ?? "",
+    // A calendar view's heading holds each of its forms (toolbar-heading.ts); the snapshot keeps the full one.
+    title: (browser.document.querySelector(`h1 .${headingFormClasses[0]}`) ?? browser.document.querySelector("h1"))?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
     perimeterHtml: keptRegions(browser),
     refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),

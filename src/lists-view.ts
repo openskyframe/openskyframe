@@ -93,6 +93,15 @@ export function listsIndexRevision(lists: readonly SharedListSummary[]) {
 }
 
 /**
+ * The revision of what a lists page shows, which the lists reply gives and the page is compared with: what its content
+ * shows (its list's revision, or the index's), and whether the display may edit the calendar, which its navigation bar
+ * says. An open page is out of date, and is replaced when it holds no draft, once either changes.
+ */
+export function listsPageRevision(contentRevision: string, canEdit: boolean) {
+  return `${contentRevision}.${canEdit ? "editable" : "read-only"}`;
+}
+
+/**
  * What the index shows of the lists, by the name of each part: every list by name, each a link to its page that says
  * how many of its items are unchecked. Each link carries the calendar view the index carries, as every address of the
  * lists pages does.
@@ -119,7 +128,7 @@ export function listsIndexContent(lists: readonly SharedListSummary[], view?: Ca
  */
 export function listsIndexPage(
   lists: readonly SharedListSummary[], navigation: Navigation,
-  { draft, error, view }: { draft: ListDraft; error?: string; view?: CarriedCalendarView },
+  { draft, error, view, canEdit }: { draft: ListDraft; error?: string; view?: CarriedCalendarView; canEdit: boolean },
 ) {
   return wallFramePage({ title: "Lists", navigation, centre: `
     <header>
@@ -131,7 +140,7 @@ export function listsIndexPage(
       ${contentPart("lists", indexParts(lists, view).lists)}
       <h2>Create a list</h2>
       ${draftLines(error)}
-      <form method="post" action="${escapeHtml(carryingCalendarView(wallListsPath, view))}" ${wallHooks.storedForm}="List" ${wallHooks.listsRevision}="${listsIndexRevision(lists)}">
+      <form method="post" action="${escapeHtml(carryingCalendarView(wallListsPath, view))}" ${wallHooks.storedForm}="List" ${wallHooks.listsRevision}="${listsPageRevision(listsIndexRevision(lists), canEdit)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
         <label>List name<input name="${listFormFields.name}" required autocomplete="off" aria-describedby="list-name-help" value="${escapeHtml(draft.typed)}"></label>
         <div id="list-name-help" class="help">Up to ${listNameLength.max} characters. Each list has its own name.</div>
@@ -269,7 +278,7 @@ export function listContent(list: SharedList, view?: CarriedCalendarView): Lists
  */
 export function listPage(
   list: SharedList, navigation: Navigation,
-  { draft, error, changed = false, view }: { draft: ListDraft; error?: string; changed?: boolean; view?: CarriedCalendarView },
+  { draft, error, changed = false, view, canEdit }: { draft: ListDraft; error?: string; changed?: boolean; view?: CarriedCalendarView; canEdit: boolean },
 ) {
   const parts = listParts(list, view);
   // The heading's text is a part of its own, so that the page keeps one main heading when the words "Unavailable
@@ -290,7 +299,7 @@ export function listPage(
       ${contentPart("items", parts.items)}
       <h2>Add an item</h2>
       ${draftLines(error, { offersLists: true, view })}
-      <form method="post" action="${escapeHtml(carryingCalendarView(wallListItemsPath, view))}" id="add-item" ${wallHooks.storedForm}="Item" ${wallHooks.listsRevision}="${escapeHtml(list.revision)}">
+      <form method="post" action="${escapeHtml(carryingCalendarView(wallListItemsPath, view))}" id="add-item" ${wallHooks.storedForm}="Item" ${wallHooks.listsRevision}="${listsPageRevision(list.revision, canEdit)}">
         <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
         <label>Item<input name="${listFormFields.text}" required autocomplete="off" aria-describedby="item-text-help" value="${escapeHtml(draft.typed)}"></label>

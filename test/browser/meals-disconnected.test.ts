@@ -52,7 +52,7 @@ test("when the server stops with text typed into a meal slot's form, the text st
   assert.equal(await wall.getByRole("button", { name: "Save meal" }).isDisabled(), true);
   assert.equal(new URL(wall.url()).pathname, "/wall/meals/slot");
   for (const left of [plan, untouched]) {
-    await left.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+    await left.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
     assert.equal(new URL(left.url()).pathname, "/wall/calendar");
   }
 });
@@ -83,7 +83,7 @@ test("when the server stops, a meal slot's form rendered with its saved meal ent
   await stopServer();
   // Each form asks the server again within 15 seconds, and finds it gone.
   await typed.page.getByRole("status").filter({ hasText: "Server connection lost. Saving is paused." }).waitFor({ timeout: 25_000 });
-  await untouched.page.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+  await untouched.page.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
 
   assert.equal(new URL(untouched.page.url()).pathname, "/wall/calendar");
   assert.equal(new URL(typed.page.url()).pathname, "/wall/meals/slot");
@@ -130,7 +130,7 @@ for (const [calendar, carried] of [
     await household.stopServer();
     // The plan asks the server again within 15 seconds, finds it gone, and leaves for the week it came from.
     await wall.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected") && carriesTheView(url), { timeout: 25_000 });
-    await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+    await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
     assert.equal(await wall.getByRole("heading", { level: 1 }).textContent(), shownWeek);
     assert.equal(await wall.getByText("Tacos").count(), 0);
   });

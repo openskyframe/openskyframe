@@ -82,7 +82,7 @@ import { mealsWidget } from "./meals-widget.ts";
 import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
 import {
   currentItemContent, currentNameContent, editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listContent, listPage,
-  listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
+  listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, listsPageRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
   renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft,
 } from "./lists-view.ts";
 import { isMealOverlayState, isMealSlot, weekRevision, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
@@ -1376,26 +1376,28 @@ export function openAdministration({
     const carried = carriedCalendarView(url.search);
     const view = store.readWallLists(display, listId);
     if (!view) return sentByScript ? changeReply({ outcome: "not-permitted" }) : form || replying ? displayAccessRequired() : redirect(wallPairingPath);
-    // The lists' main screen offers "Edit layout" while a wall PIN is set, as every main screen does. The
-    // calendar-only switch stays on the calendar page alone.
+    // The lists' main screen offers "Edit layout" while a wall PIN is set, as every main screen does, and says
+    // whether the display may edit the calendar, as every main screen's bar does. The calendar-only switch stays on
+    // the calendar page alone.
+    const canEdit = store.nativeCalendar.wallCanEdit();
     const navigation = navigationBar(navigationDestinations, listsDestination.name, view.layout.navigation, undefined, {
-      editLayout: store.wallPin.read() !== undefined, view: carried,
+      editLayout: store.wallPin.read() !== undefined, view: carried, canEdit,
     });
     const { lists, list } = view;
     if (replying) {
       if (aboutOneList && !list) return new Response(null, { status: 404, headers });
       const withContent = url.searchParams.has(contentParameter);
       const reply: ListsReply = list
-        ? { revision: list.revision, ...(withContent ? { content: listContent(list, carried) } : {}) }
-        : { revision: listsIndexRevision(lists), ...(withContent ? { content: listsIndexContent(lists, carried) } : {}) };
+        ? { revision: listsPageRevision(list.revision, canEdit), ...(withContent ? { content: listContent(list, carried) } : {}) }
+        : { revision: listsPageRevision(listsIndexRevision(lists), canEdit), ...(withContent ? { content: listsIndexContent(lists, carried) } : {}) };
       return Response.json(reply, { headers });
     }
     if (aboutOneList && !list) return sentByScript ? listGoneReply() : wallHtml(missingListPage(carried), 404);
     if (editing && list) return editListOrItem(form, url, display, list, renaming, sentByScript, carried);
-    if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation, carried);
+    if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation, carried, canEdit);
     if (deleting && list) return deleteList(form, display, list, carried);
     const page = (draft: ListDraft, error?: string) =>
-      list ? listPage(list, navigation, { draft, error, view: carried }) : listsIndexPage(lists, navigation, { draft, error, view: carried });
+      list ? listPage(list, navigation, { draft, error, view: carried, canEdit }) : listsIndexPage(lists, navigation, { draft, error, view: carried, canEdit });
     if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
     if (marking && list) {
       // Checking and unchecking say what is wanted and carry no revision: they apply to the list as it is now. An
@@ -1462,10 +1464,11 @@ export function openAdministration({
       // The reply is read by the wall display's script, which a redirect would not tell.
       if (!view) return replying ? displayAccessRequired() : redirect(wallPairingPath);
       if (replying) return Response.json({ revision: weekRevision(view.week) } satisfies MealPlanReply, { headers });
-      // The meal plan's main screen offers "Edit layout" while a wall PIN is set, as every main screen does. The
-      // calendar-only switch stays on the calendar page alone.
+      // The meal plan's main screen offers "Edit layout" while a wall PIN is set, as every main screen does, and says
+      // whether the display may edit the calendar, as every main screen's bar does. The calendar-only switch stays on
+      // the calendar page alone.
       const navigation = navigationBar(navigationDestinations, mealsDestination.name, view.layout.navigation, undefined, {
-        editLayout: store.wallPin.read() !== undefined, view: carried,
+        editLayout: store.wallPin.read() !== undefined, view: carried, canEdit: store.nativeCalendar.wallCanEdit(),
       });
       return wallHtml(mealPlanPage(view.week, today, navigation, carried));
     }
@@ -1627,14 +1630,14 @@ export function openAdministration({
    */
   function moveOrRemove(
     form: URLSearchParams | undefined, path: string, display: string, list: SharedList, navigation: WallFrame["navigation"],
-    carried: CarriedCalendarView,
+    carried: CarriedCalendarView, canEdit: boolean,
   ) {
     const removingChecked = path === wallListRemoveCheckedPath;
     if (!form) return removingChecked && list.checked.length ? wallHtml(removeCheckedPage(list, carried)) : redirect(wallListUrl(list.id, carried));
     const itemId = form.get(listFormFields.item) ?? "";
     const revision = form.get(listFormFields.revision) ?? "";
     const shown = (current: SharedList, options: { error?: string; changed?: boolean }) =>
-      listPage(current, navigation, { draft: { requestId: randomUUID(), typed: "" }, ...options, view: carried });
+      listPage(current, navigation, { draft: { requestId: randomUUID(), typed: "" }, ...options, view: carried, canEdit });
     if (!removingChecked && ![...list.unchecked, ...list.checked].some(({ id }) => id === itemId)) {
       return wallHtml(missingItemPage(list.id, carried), 404);
     }
@@ -1768,7 +1771,7 @@ export function openAdministration({
       navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
         calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
       // The other destinations carry the view this page's address names, as its widgets do: the wall returns to it.
-      }, { editLayout: offersEditLayout, view: addressed }),
+      }, { editLayout: offersEditLayout, view: addressed, canEdit: calendar.canEdit }),
     }));
   }
 

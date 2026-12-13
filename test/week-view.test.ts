@@ -45,7 +45,7 @@ test("a week view with a Wednesday date holds the seven dates from the Sunday be
   const household = await seriesHousehold(t);
 
   const page = await weekPage(household, "2027-06-16");
-  assert.match(page, /<h1>June 13 – 19, 2027<\/h1>/);
+  assert.match(page, /<h1 aria-label="June 13 – 19, 2027"/);
   assert.deepEqual(datesOf(page), [
     ["2027-06-13", "Sunday, June 13"], ["2027-06-14", "Monday, June 14"], ["2027-06-15", "Tuesday, June 15"],
     ["2027-06-16", "Wednesday, June 16"], ["2027-06-17", "Thursday, June 17"], ["2027-06-18", "Friday, June 18"],
@@ -57,7 +57,7 @@ test("a week view with a Wednesday date holds the seven dates from the Sunday be
   ]);
 
   const newYear = await weekPage(household, "2027-12-29");
-  assert.match(newYear, /<h1>December 26, 2027 – January 1, 2028<\/h1>/);
+  assert.match(newYear, /<h1 aria-label="December 26, 2027 – January 1, 2028"/);
   assert.deepEqual(datesOf(newYear).map(([date]) => date),
     ["2027-12-26", "2027-12-27", "2027-12-28", "2027-12-29", "2027-12-30", "2027-12-31", "2028-01-01"]);
 });
@@ -205,7 +205,7 @@ test("the markup reads in order: for each date its heading, its all-day entries,
 
   // The household date is Monday January 4, 2027.
   const page = await weekPage(household);
-  assert.match(page, /<h1>January 3 – 9, 2027<\/h1>/);
+  assert.match(page, /<h1 aria-label="January 3 – 9, 2027"/);
   const order = Array.from(calendarOf(page).matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})"[^>]*>|<span class="event-title">([^<]+)/g),
     ([, date, title]) => date ?? title);
   assert.deepEqual(order, ["2027-01-03", "2027-01-04", "Club", "2027-01-05", "Bin day", "Morning swim", "Afternoon walk", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]);
@@ -286,7 +286,7 @@ test("Previous week and Next week lead across a month and a year boundary, Today
   // January 1, 1000 is a Wednesday (in the calendar every date here is written in): its week is cut to the four
   // dates from it, and the week after leads back to them.
   const first = await weekPage(household, "1000-01-02");
-  assert.match(first, /<h1>January 1 – 4, 1000<\/h1>/);
+  assert.match(first, /<h1 aria-label="January 1 – 4, 1000"/);
   assert.deepEqual(datesOf(first).map(([date]) => date), ["1000-01-01", "1000-01-02", "1000-01-03", "1000-01-04"]);
   assert.deepEqual((await steps("1000-01-02")).map(({ name }) => name), ["Today", "Next week"]);
   assert.deepEqual((await steps("1000-01-08"))[0], { name: "Previous week", href: "/wall/calendar?view=week&date=1000-01-01" });
@@ -341,7 +341,7 @@ test("Add event is on the week view only when wall editing is permitted, and the
   await household.setAccess("public", false);
   const readOnly = await weekPage(household, "2027-06-23");
   assert.equal(linksOf(readOnly).some(({ name }) => name === "Add event"), false);
-  assert.match(readOnly, /Read-only/);
+  assert.match(readOnly, /Calendar read-only/);
 });
 
 test("a block links to its event's details with view=week and the week's anchor date, and deleting that event redirects to that week with its receipt", async (t) => {
@@ -362,7 +362,7 @@ test("a block links to its event's details with view=week and the week's anchor 
   assert.match(landing, /^\/wall\/calendar\?view=week&date=2027-03-12&saved=[\w-]+$/);
   const page = await (await household.send(landing, household.wall)).text();
   assert.match(page, /<p class="receipt" role="status">Event deleted\.<\/p>/);
-  assert.match(page, /<h1>March 7 – 13, 2027<\/h1>/);
+  assert.match(page, /<h1 aria-label="March 7 – 13, 2027"/);
   assert.doesNotMatch(calendarOf(page), /Dentist/);
 });
 
