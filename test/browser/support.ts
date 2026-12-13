@@ -77,11 +77,12 @@ export async function pairWall(admin: Page, wall: Page, origin: string) {
 }
 
 // A server with a claimed household and one approved wall display that is allowed to edit the native calendar.
-export async function pairedEditingWall(t: TestContext) {
+// A test may bring the checks asked before a household profile is deleted.
+export async function pairedEditingWall(t: TestContext, { profileDeletionChecks }: Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks"> = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates };
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
