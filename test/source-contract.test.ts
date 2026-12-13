@@ -1,6 +1,7 @@
 // Rules about how the source is written that a reviewer would otherwise have to catch by eye: how an error is
-// recognised, where the system clock is read, where the data directory's file names are spelled, and which words
-// the glossary says to avoid. Each test reads src/ and names the file and line of each breach.
+// recognised, where the system clock is read, where the data directory's file names are spelled, where a range of
+// dates or times is written, and which words the glossary says to avoid. Each test reads src/ and names the file and
+// line of each breach.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -200,6 +201,20 @@ test("a file written whole is given its part-written name only by the shared wri
   const inStrings = (file: string) => segments(read(file)).filter(({ kind }) => kind === "string").flatMap(({ start, text }) =>
     [...text.matchAll(ownPartName)].map((match) => `${file}:${lineAt(read(file), start + match.index)}: ${match[0]}`));
   const found = sourceFiles().filter((file) => file !== "part-written-file.ts").flatMap(inStrings);
+
+  assert.deepEqual(found, []);
+});
+
+// The runtime's range formatter changes its whitespace between Node versions, and a range reaches the recorded wall
+// pages byte for byte, so every range of dates or times is written through the one module that evens it out.
+const rangeFormatter = /\bformatRange(?:ToParts)?\b/g;
+const writesRanges = "date-range.ts";
+
+test("a range of dates or times is written only through rangeText, which writes it the same on every Node version", () => {
+  const uses = (file: string) => matches(file, ["comment", "string"], rangeFormatter);
+  assert.notDeepEqual(uses(writesRanges), [], `${writesRanges} was expected to call the range formatter`);
+
+  const found = sourceFiles().filter((file) => file !== writesRanges).flatMap(uses);
 
   assert.deepEqual(found, []);
 });
