@@ -3,7 +3,9 @@
 // patches that still apply to the source, so that CI can build them.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 const workflow = (name: string) => readFileSync(`.github/workflows/${name}`, "utf8");
@@ -95,5 +97,21 @@ test("each committed test patch applies to the source as it is, and changes only
     execFileSync("git", ["apply", "--check", "-C1", path]);
     const changed = execFileSync("git", ["apply", "--numstat", path], { encoding: "utf8" }).trim().split("\n").map((line) => line.split("\t")[2]);
     assert.ok(changed.every((file) => file.startsWith("src/")), `${patch} changes ${changed.join(", ")}`);
+  }
+});
+
+test("the failing migration test patch leaves the migration registry loadable, with every migration the source holds and one more, which fails, at the end", async () => {
+  const copy = mkdtempSync(join(tmpdir(), "openskyframe-failing-migration-"));
+  try {
+    cpSync("src", join(copy, "src"), { recursive: true });
+    execFileSync("git", ["apply", resolve("packaging/test-patches/failing-migration.patch")], { cwd: copy });
+    const { householdMigrations: released } = await import("../src/household-migrations.ts");
+    const { householdMigrations: patched } = await import(join(copy, "src/household-migrations.ts")) as typeof import("../src/household-migrations.ts");
+    assert.deepEqual(patched.slice(0, -1).map(({ number, name }) => ({ number, name })), released.map(({ number, name }) => ({ number, name })));
+    const injected = patched.at(-1);
+    assert.equal(injected?.number, released.length + 1);
+    assert.throws(() => injected?.change(undefined as never), /injected migration failed/);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
   }
 });
