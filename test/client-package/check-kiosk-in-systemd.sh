@@ -149,6 +149,8 @@ inside_reading sh -c "cat >/etc/systemd/system/$session.d/ci.conf" <<CONF
 Environment=WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 ExecStart=
 ExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=$bidi
+# DIAGNOSTIC (#90, to be removed): Firefox's window size mode requests and changes, in the journal.
+Environment=MOZ_LOG=Widget:4
 CONF
 inside systemctl daemon-reload
 # The kiosk account's idle time is 0 until part 5, so that a slow part before it cannot have the display blanked and
@@ -180,7 +182,11 @@ in_session="docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --e
 kiosk shortcuts "$bidi" "$in_session"
 # labwc hides its top layer, where squeekboard draws the keyboard, behind a full-screen window (#90).
 kiosk_runs squeekboard || fail "squeekboard does not run in the kiosk session"
-kiosk keyboard "$bidi" "$in_session"
+if ! kiosk keyboard "$bidi" "$in_session"; then
+  # DIAGNOSTIC (#90, to be removed): what Firefox asked of its window, and what it was told.
+  inside sh -c "journalctl _UID=\$(id -u $account) --no-pager | grep -E 'SetSizeMode|set maximized|set normal|set fullscreen|MakeFullScreen|OnWindowStateEvent|(Fullscreen|Maximized|Normal|Iconified)$|already set|Kiosk|kiosk' | tail -60" || true
+  fail "the on-screen keyboard check failed"
+fi
 
 log "4. the client killed: the kiosk shows the wall display again with no manual start"
 firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
