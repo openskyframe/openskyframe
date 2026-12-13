@@ -345,6 +345,20 @@ export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, 
   });
 }
 
+type Focused = { target: unknown };
+type Scrollable = { scrollIntoView(options: { block: "nearest" }): void };
+
+/**
+ * Brings what takes focus in the week view whole into view below its dates and all-day lanes. Firefox moves focus
+ * into the week's scrolling region heeding only the region's edges, not its scroll padding, which is as tall as the
+ * dates and lanes that stay over it: an entry already partly in view stays with its top under them. Scrolling the
+ * entry into view heeds the padding.
+ */
+export function keepWeekFocusClear(within: PageElement) {
+  const week = within.querySelector(".week-view") as (PageElement & { addEventListener(type: "focusin", listener: (event: Focused) => void): void }) | null;
+  week?.addEventListener("focusin", (event) => (event.target as Scrollable).scrollIntoView({ block: "nearest" }));
+}
+
 /** Puts a screen of the disconnected calendar page into its markup. */
 function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement, screen: DisconnectedScreen) {
   const title = browser.document.querySelector("h1");
