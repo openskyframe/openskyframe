@@ -100,7 +100,11 @@ for (const [calendar, carried] of [
     const household = await pairedEditingWall(t);
     const wall = await replaceWithNewPage(household.wall, household.origin + calendar);
     await wall.locator(".week-view").first().waitFor();
-    const shownWeek = await wall.getByRole("heading", { level: 1 }).textContent();
+    // The live week's heading holds each of its forms and is named by its full one; the disconnected page's holds that
+    // alone (spec #86's comparison of the lists pages).
+    const weekHeading = wall.getByRole("heading", { level: 1 });
+    const weekShown = async () => await weekHeading.getAttribute("aria-label") ?? await weekHeading.textContent();
+    const shownWeek = await weekShown();
     const navigationBar = wall.getByRole("navigation", { name: "Navigation bar" });
     const carriesTheView = (url: URL) => url.search.endsWith(carried) && (carried.includes("date=") || !url.searchParams.has("date")) && !url.searchParams.has("month");
 
@@ -122,7 +126,7 @@ for (const [calendar, carried] of [
     // Calendar leads back to the week, and Meals from there carries it again.
     await navigationBar.getByRole("link", { name: "Calendar" }).click();
     await wall.waitForURL((url) => url.pathname === "/wall/calendar" && carriesTheView(url));
-    assert.equal(await wall.getByRole("heading", { level: 1 }).textContent(), shownWeek);
+    assert.equal(await weekShown(), shownWeek);
     await navigationBar.getByRole("link", { name: "Meals" }).click();
     await wall.waitForURL((url) => url.pathname === "/wall/meals" && carriesTheView(url));
     await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
@@ -131,7 +135,7 @@ for (const [calendar, carried] of [
     // The plan asks the server again within 15 seconds, finds it gone, and leaves for the week it came from.
     await wall.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected") && carriesTheView(url), { timeout: 25_000 });
     await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
-    assert.equal(await wall.getByRole("heading", { level: 1 }).textContent(), shownWeek);
+    assert.equal(await weekShown(), shownWeek);
     assert.equal(await wall.getByText("Tacos").count(), 0);
   });
 }
