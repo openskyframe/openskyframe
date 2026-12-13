@@ -105,7 +105,9 @@ function overlayControl(page: string) {
     asks: form.match(/name="overlay" value="([^"]+)"/)?.[1],
     returnTo: form.match(/name="returnTo" value="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&"),
     button: form.match(/<button type="submit"[^>]*>([^<]+)<\/button>/)?.[1],
-    pressed: form.match(/<button type="submit" aria-pressed="([^"]+)">/)?.[1],
+    pressed: form.match(/<button type="submit" aria-pressed="([^"]+)"/)?.[1],
+    // Named apart from the navigation bar's Meals link, its name starting with the word it shows.
+    name: form.match(/<button type="submit"[^>]* aria-label="([^"]+)"/)?.[1],
   };
 }
 
@@ -127,7 +129,7 @@ test("a new household's month view shows no meals and a toggle button named Meal
 
   assert.deepEqual(mealsByDate(page), {});
   assert.doesNotMatch(page, /class="meals"/);
-  assert.deepEqual(overlayControl(page), { asks: "shown", returnTo: june, button: "Meals", pressed: "false" });
+  assert.deepEqual(overlayControl(page), { asks: "shown", returnTo: june, button: "Meals", pressed: "false", name: "Meals on the calendar" });
   assert.deepEqual(storedOverlay(home.directory), []);
 });
 
@@ -153,7 +155,7 @@ test("posting shown redirects to the same month, which shows each date's filled 
   assert.ok(days["2027-06-10"].mealsLast, "Expected the meals after the date's events");
   assert.match(page, /<ul class="events">(?:(?!<\/td>)[\s\S])*<\/ul><ul class="meals"/);
   assert.deepEqual(days["2027-06-21"].meals.map(({ slot, entry }) => [slot, entry]), [["Dinner", "Pizza"]]);
-  assert.deepEqual(overlayControl(page), { asks: "hidden", returnTo: june, button: "Meals", pressed: "true" });
+  assert.deepEqual(overlayControl(page), { asks: "hidden", returnTo: june, button: "Meals", pressed: "true", name: "Meals on the calendar" });
 });
 
 test("posting hidden redirects to the same month with no meals, and the plan page still shows every entry", async (t) => {
@@ -511,6 +513,6 @@ test("the overlay's control is a toggle button named Meals beside the view selec
     // The view selector's group, then the toggle, then the month steps.
     assert.match(toolbar, /<span class="view-selector" role="group" aria-label="Calendar view">[\s\S]*?<\/span>\s*<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">[\s\S]*?<\/form>\s*<span class="month-steps">/);
     const form = toolbar.match(/<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">([\s\S]*?)<\/form>/)?.[1] ?? "";
-    assert.equal(form, `<input type="hidden" name="overlay" value="${asks}"><input type="hidden" name="returnTo" value="/wall/calendar?month=2027-06"><button type="submit" aria-pressed="${pressed}">Meals</button>`);
+    assert.equal(form, `<input type="hidden" name="overlay" value="${asks}"><input type="hidden" name="returnTo" value="/wall/calendar?month=2027-06"><button type="submit" aria-pressed="${pressed}" aria-label="Meals on the calendar">Meals</button>`);
   }
 });

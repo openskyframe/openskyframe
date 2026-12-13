@@ -378,7 +378,7 @@ test("at 1920 by 1080 the month view's toolbar is its two rows of 145 px with th
   });
   const looked: Record<string, unknown> = {};
   for (const pressed of [false, true]) {
-    const toggle = toolbar.getByRole("button", { name: "Meals", exact: true, pressed });
+    const toggle = toolbar.getByRole("button", { name: "Meals on the calendar", exact: true, pressed });
     await toggle.waitFor();
     const header = await wall.locator("header[data-toolbar]").boundingBox();
     assert.ok(header && Math.abs(header.height - toolbarHeight()) <= 0.05, `Expected the toolbar ${toolbarHeight()} px: ${header?.height} px, pressed ${pressed}`);

@@ -39,7 +39,7 @@ async function snapshotReplyWithMeals(t: TestContext) {
   }
   assert.equal((await post("/wall/meals/overlay", { overlay: "shown", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
   const page = await (await send("/wall/calendar?month=2027-06", wall)).text();
-  assert.match(page, /<button type="submit" aria-pressed="true">Meals<\/button>/);
+  assert.match(page, /<button type="submit" aria-pressed="true" aria-label="Meals on the calendar">Meals<\/button>/);
   return await (await send("/wall/snapshot?month=2027-06", wall)).json() as { calendarHtml: string; revision: string; refreshedAt: number };
 }
 

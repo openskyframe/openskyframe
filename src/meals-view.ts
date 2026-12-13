@@ -31,8 +31,14 @@ function dateLabel(date: string, format = dayLabel) {
 const monthLabel = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
 
 /**
- * The meal overlay's control on the month view: a toggle button named Meals, pressed while the overlay is shown, so
- * that it is announced as "Meals, toggle button, pressed" or "not pressed". It is a form, which the browser posts with
+ * The name of the meal overlay's toggle: it shows "Meals", and is named apart from the navigation bar's Meals link,
+ * which leads to the meal plan, by a name that starts with the word it shows.
+ */
+export const mealOverlayToggleName = "Meals on the calendar";
+
+/**
+ * The meal overlay's control on the month view: a toggle button that shows Meals, pressed while the overlay is shown,
+ * so that it is announced as "Meals on the calendar, toggle button, pressed" or "not pressed". It is a form, which the browser posts with
  * no script: the state it asks for, the opposite of the one shown, and the calendar address it was pressed on, which
  * the answer returns to. It sits after the view selector in the toolbar's row of controls, short enough, with its gap,
  * for the 122 px that spec #81 keeps there, so that the toolbar stays its fixed 145 px at the reference screen (spec #86
@@ -42,7 +48,7 @@ export function mealOverlaySwitch(shown: boolean, returnTo: string) {
   return `<form method="post" action="${wallMealOverlayPath}" class="meal-overlay-switch">`
     + `<input type="hidden" name="${mealFormFields.overlay}" value="${shown ? "hidden" : "shown"}">`
     + `<input type="hidden" name="${wallFormFields.returnTo}" value="${escapeHtml(returnTo)}">`
-    + `<button type="submit" aria-pressed="${shown}">Meals</button></form>`;
+    + `<button type="submit" aria-pressed="${shown}" aria-label="${mealOverlayToggleName}">Meals</button></form>`;
 }
 
 /**
