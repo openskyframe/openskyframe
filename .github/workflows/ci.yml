@@ -50,7 +50,7 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "light-walk-wall-calendar", "light-walk-wall-others", "light-walk-admin", "connection-and-dark", "events", "dark-walk-wall-calendar", "dark-walk-wall-others", "dark-walk-admin", "layout"]
+        group: ["pages", "light-walk-wall-calendar", "light-walk-wall-others", "light-walk-admin", "connection-and-dark", "events", "dark-walk-wall-calendar", "dark-walk-wall-others", "dark-walk-admin", "layout", "disconnected-lists-and-meals"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

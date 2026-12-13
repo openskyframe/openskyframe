@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "node --test --experimental-test-isolation=none test/*.test.ts .agents/skills/*/*.test.ts",
     "record": "timeout --signal=TERM --kill-after=10s 60s node test/record.ts",
-    "test:browser": "npm run test:browser:pages && npm run test:browser:light-walk-wall-calendar && npm run test:browser:light-walk-wall-others && npm run test:browser:light-walk-admin && npm run test:browser:connection-and-dark && npm run test:browser:events && npm run test:browser:dark-walk-wall-calendar && npm run test:browser:dark-walk-wall-others && npm run test:browser:dark-walk-admin && npm run test:browser:layout",
+    "test:browser": "npm run test:browser:pages && npm run test:browser:light-walk-wall-calendar && npm run test:browser:light-walk-wall-others && npm run test:browser:light-walk-admin && npm run test:browser:connection-and-dark && npm run test:browser:events && npm run test:browser:dark-walk-wall-calendar && npm run test:browser:dark-walk-wall-others && npm run test:browser:dark-walk-admin && npm run test:browser:layout && npm run test:browser:disconnected-lists-and-meals",
     "test:browser:pages": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/keyboard-only.test.ts test/browser/page-semantics.test.ts test/browser/accessibility-audit.test.ts test/browser/control-states.test.ts test/browser/doubled-text.test.ts test/browser/navigation.test.ts test/browser/day-view.test.ts test/browser/week-view.test.ts test/browser/return-view.test.ts test/browser/first-administrator.test.ts test/browser/backups.test.ts test/browser/month-view.test.ts test/browser/appearance.test.ts",
     "test:browser:light-walk-wall-calendar": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-wall-calendar.test.ts",
     "test:browser:light-walk-wall-others": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-wall-others.test.ts",
@@ -24,7 +24,8 @@
     "test:browser:dark-walk-wall-calendar": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-dark-wall-calendar.test.ts",
     "test:browser:dark-walk-wall-others": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-dark-wall-others.test.ts",
     "test:browser:dark-walk-admin": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-dark-admin.test.ts",
-    "test:browser:layout": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/navigation-bar.test.ts test/browser/wall-regions.test.ts test/browser/layout-editor.test.ts test/browser/lists-disconnected.test.ts test/browser/meals-disconnected.test.ts"
+    "test:browser:layout": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/navigation-bar.test.ts test/browser/wall-regions.test.ts test/browser/layout-editor.test.ts",
+    "test:browser:disconnected-lists-and-meals": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/lists-disconnected.test.ts test/browser/meals-disconnected.test.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
