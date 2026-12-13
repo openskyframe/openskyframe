@@ -52,7 +52,7 @@ export function calendarOnlySwitch(action: string, calendarOnly: boolean, fields
  * What the bar says of wall editing, which holds for the whole display rather than for one screen: permitted while the
  * administrator allows it on a public, writable calendar, and read-only otherwise.
  */
-export const wallEditingState = { permitted: "Wall editing permitted", readOnly: "Read-only" } as const;
+export const wallEditingState = { permitted: "Calendar editing permitted", readOnly: "Calendar read-only" } as const;
 
 /** What the bar's link to the layout editor at the wall display says. */
 export const editLayoutLink = "Edit layout";

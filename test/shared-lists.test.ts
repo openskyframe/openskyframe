@@ -8,6 +8,7 @@ import { openAdministration } from "../src/administration.ts";
 import {
   carriedCalendarUrl, carriedCalendarView, carryingCalendarView, disconnectedCalendarViewUrl, disconnectedPageReturnView,
 } from "../src/browser/wall-addresses.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 import { updateHoldFile } from "../src/updates.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, recordedWall, writeDatabase } from "./recorded-household.ts";
@@ -421,7 +422,7 @@ test("the month view links to Lists, with the month it shows when its address na
   assert.match(bar(await (await home.send("/wall/calendar", home.wall)).text()),
     /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists">Lists<\/a><form [^>]*action="\/wall\/calendar-only"/);
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
-    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><p class="access">Read-only</p>');
+    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><p class="access">Calendar read-only</p>');
   }
 });
 
@@ -430,11 +431,35 @@ test("the lists pages' navigation bar ends by saying whether the display may edi
   const address = await home.listAddress("Groceries");
   const state = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>[\s\S]*<p class="access">([^<]*)<\/p><\/nav>/)?.[1];
 
-  for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) assert.equal(state(page), "Read-only");
+  for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) assert.equal(state(page), "Calendar read-only");
   assert.equal((await home.post("/admin/calendar", { visibility: "public", wallEditing: "on" }, home.admin)).status, 303);
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text(), await (await home.send("/wall/calendar", home.wall)).text()]) {
-    assert.equal(state(page), "Wall editing permitted");
+    assert.equal(state(page), "Calendar editing permitted");
   }
+});
+
+test("the lists reply's revision changes when whether the display may edit changes, and matches the revision of the page that says it, so an open lists page is replaced with its navigation bar saying it", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const listId = new URL(address, "http://wall.test").searchParams.get("list") ?? "";
+  const shown = (page: string) => page.match(new RegExp(`${wallHooks.listsRevision}="([^"]+)"`))?.[1];
+  const replied = async (query: string) => (await (await home.send(`/wall/lists/reply${query}`, home.wall)).json()).revision;
+  const revisions = async () => ({
+    index: { page: shown(await home.index()), reply: await replied("") },
+    list: { page: shown(await (await home.send(address, home.wall)).text()), reply: await replied(`?list=${listId}`) },
+  });
+
+  const readOnly = await revisions();
+  const storedBefore = stored(home.directory).revisions;
+  for (const { page, reply } of Object.values(readOnly)) assert.equal(page, reply);
+  assert.equal((await home.post("/admin/calendar", { visibility: "public", wallEditing: "on" }, home.admin)).status, 303);
+  const permitted = await revisions();
+  for (const [name, { page, reply }] of Object.entries(permitted)) {
+    assert.equal(page, reply, name);
+    assert.notEqual(reply, readOnly[name as keyof typeof readOnly].reply, `${name}: the reply's revision did not change`);
+  }
+  // The list's stored revision, which a change posted from the page carries, does not change with it.
+  assert.deepEqual(stored(home.directory).revisions, storedBefore);
 });
 
 test("while a wall PIN is set, the lists pages offer Edit layout in their navigation bar, and never the calendar-only switch", async (t) => {
@@ -445,7 +470,7 @@ test("while a wall PIN is set, the lists pages offer Edit layout in their naviga
 
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
     assert.equal(bar(page),
-      '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/layout">Edit layout</a><p class="access">Read-only</p>');
+      '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/layout">Edit layout</a><p class="access">Calendar read-only</p>');
   }
 });
 

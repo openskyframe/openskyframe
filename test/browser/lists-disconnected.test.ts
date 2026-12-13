@@ -166,7 +166,7 @@ test("from a week view, the lists pages keep that week in their address: Calenda
   await household.stopServer();
   // The list's page asks the server again within 15 seconds, finds it gone, and leaves for the week it came from.
   await wall.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected") && carriesTheWeek(url), { timeout: 25_000 });
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
   await wall.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
   assert.equal(await wall.getByText("Groceries").count(), 0);
 });
@@ -206,6 +206,6 @@ test("from the week view of today, the lists pages carry only the kind of view, 
 
   await household.stopServer();
   await wall.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected") && carriesTheWeekWithNoDate(url), { timeout: 25_000 });
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
   assert.equal(await weekHeading.textContent(), shownWeek);
 });

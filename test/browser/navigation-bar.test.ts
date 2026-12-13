@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { toolbarHeight } from "../../src/design-tokens.ts";
-import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+import { allowWallEditing, pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -59,7 +59,9 @@ function viewsOfMonth(month: number) {
 
 /**
  * The calendar's toolbar and the navigation bar as Firefox laid them out: their heights, what overlaps or is cut off
- * in the toolbar, how many rows its heading and its controls take, and what the navigation bar says.
+ * in the toolbar, how many rows its heading and its controls take, which form of the heading it shows and how the
+ * heading is named, and what the navigation bar says. `rows` are what is wrong only when the controls must keep to one
+ * row, as at the default text size.
  */
 function measureBars() {
   type Box = { left: number; right: number; top: number; bottom: number };
@@ -73,6 +75,7 @@ function measureBars() {
   const headingBox = heading.getBoundingClientRect();
   const controls = Array.from(nav.children, (control) => ({ name: control.className || control.tagName, box: control.getBoundingClientRect() }));
   const problems: string[] = [];
+  const rows: string[] = [];
   for (const [index, { name, box: one }] of controls.entries()) {
     if (meets(one, headingBox)) problems.push(`${name} meets the heading`);
     if (!within(one, box)) problems.push(`${name} lies outside the toolbar`);
@@ -80,19 +83,28 @@ function measureBars() {
   }
   if (!within(headingBox, box)) problems.push("the heading lies outside the toolbar");
   if (headingBox.bottom > Math.min(...controls.map(({ box: control }) => control.top)) + 0.5) problems.push("the heading is not above the controls");
-  // The heading's whole text, as it is read, and whether its line shows it all.
+  // The forms of the heading that are drawn: exactly one, whole on the heading's one line.
+  const shown = Array.from(heading.children).filter((form) => getComputedStyle(form).display !== "none");
+  if (shown.length !== 1) problems.push(`the heading draws ${shown.length} forms`);
+  const form = shown[0];
+  if (form && form.getBoundingClientRect().width > heading.clientWidth + 0.5) problems.push(`the heading's ${form.className} is cut off at ${heading.clientWidth} of ${form.getBoundingClientRect().width} px`);
   if (heading.scrollWidth > heading.clientWidth + 0.5) problems.push(`the heading is cut off at ${heading.clientWidth} of ${heading.scrollWidth} px`);
-  if (!document.title.startsWith(heading.textContent! + " · ")) problems.push(`the heading reads ${JSON.stringify(heading.textContent)} and the page ${JSON.stringify(document.title)}`);
+  // Its name is its full form, as the page's title is, whichever form it draws.
+  const name = heading.getAttribute("aria-label") ?? "";
+  if (!document.title.startsWith(name + " · ") || name !== heading.querySelector(".heading-full")?.textContent) {
+    problems.push(`the heading is named ${JSON.stringify(name)} and the page ${JSON.stringify(document.title)}`);
+  }
   const headingLines = Math.round(headingBox.height / parseFloat(getComputedStyle(heading).lineHeight));
   if (headingLines !== 1) problems.push(`the heading takes ${headingLines} lines`);
   const controlRows = new Set(controls.map(({ box: control }) => Math.round((control.top + control.bottom) / 2))).size;
-  if (controlRows !== 1) problems.push(`the controls take ${controlRows} rows`);
+  if (controlRows !== 1) rows.push(`the controls take ${controlRows} rows`);
   const centre = header.closest("main")!;
   const calendar = document.querySelector("[data-paired-calendar]")!.getBoundingClientRect();
   return {
-    toolbar: box.height, bar: bar.getBoundingClientRect().height, barText: (bar as HTMLElement).innerText, problems,
+    toolbar: box.height, bar: bar.getBoundingClientRect().height, barText: (bar as HTMLElement).innerText, problems, rows,
+    form: form?.className ?? "", shownText: form?.textContent ?? "",
     clearance: parseFloat(getComputedStyle(centre).getPropertyValue("--toolbar-height")),
-    heading: Math.round(heading.scrollWidth), controls: Math.round(nav.scrollWidth),
+    heading: Math.round(form?.getBoundingClientRect().width ?? 0), controls: Math.round(nav.scrollWidth),
     inside: Math.round(header.clientWidth - parseFloat(getComputedStyle(header).paddingLeft) - parseFloat(getComputedStyle(header).paddingRight)),
     calendarShown: Math.round(Math.min(calendar.bottom, centre.getBoundingClientRect().bottom) - calendar.top),
   };
@@ -108,21 +120,15 @@ function addPlaceholderControl() {
   return parseFloat(getComputedStyle(placeholder.parentElement!).columnGap) + placeholder.getBoundingClientRect().width;
 }
 
-test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows of the one fixed height, the heading whole on one line over the controls on one, nothing overlapping, and the navigation bar one row of at most 74.5 px holding the wall editing state, in every view of every month of 2027, editing permitted and read-only, and with a 122 px control after the month view's selector", { timeout: 540_000 }, async (t) => {
-  const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+/** Opens every view of every month of 2027, editing permitted and then read-only, and checks each as `check` says. */
+async function everyViewOfEveryMonth(
+  { admin, wall: paired, origin }: Awaited<ReturnType<typeof pairedEditingWall>>,
+  check: (name: string, wall: Page, kind: string) => Promise<string>,
+) {
   let wall = paired;
-  const expected = toolbarHeight();
   const rows: string[] = [];
-  const failures: string[] = [];
-  const check = (name: string, measured: Awaited<ReturnType<typeof measureBars>>) => {
-    if (Math.abs(measured.toolbar - expected) > 0.05) failures.push(`${name}: the toolbar is ${measured.toolbar} px, not ${expected}`);
-    if (Math.abs(measured.clearance - measured.toolbar) > 0.05) failures.push(`${name}: the centre keeps ${measured.clearance} px clear of the toolbar`);
-    if (measured.bar > 74.5) failures.push(`${name}: the navigation bar is ${measured.bar} px`);
-    failures.push(...measured.problems.map((problem) => `${name}: ${problem}`));
-    return `toolbar ${measured.toolbar} px (heading ${measured.heading}, controls ${measured.controls} of ${measured.inside}), calendar shown ${measured.calendarShown} px, navigation bar ${measured.bar} px`;
-  };
-  for (const editing of ["Wall editing permitted", "Read-only"]) {
-    if (editing === "Read-only") {
+  for (const editing of ["Calendar editing permitted", "Calendar read-only"]) {
+    if (editing === "Calendar read-only") {
       await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
       await Promise.all([
         admin.waitForResponse((response) => response.request().method() === "POST"),
@@ -134,21 +140,52 @@ test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows
       for (const { kind, query } of viewsOfMonth(month)) {
         wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?${query}`);
         await wall.locator("[data-paired-calendar]").waitFor();
-        const measured = await wall.evaluate(measureBars);
         const name = `${editing}, ${kind} ${query}`;
-        assert.ok(measured.barText.includes(editing), `${name}: the navigation bar says ${JSON.stringify(measured.barText)}`);
-        let row = `${name}: ${check(name, measured)}`;
-        if (kind === "month") {
-          const added = await wall.evaluate(addPlaceholderControl);
-          assert.equal(added, 122, `${name}: the placeholder and its gap take ${added} px`);
-          row += `; with 122 px added ${check(`${name} with 122 px added`, await wall.evaluate(measureBars))}`;
-        }
-        rows.push(row);
+        const barText = await wall.locator("nav.navigation-bar").innerText();
+        assert.ok(barText.includes(editing), `${name}: the navigation bar says ${JSON.stringify(barText)}`);
+        rows.push(`${name}: ${await check(name, wall, kind)}`);
       }
     }
   }
+  return rows;
+}
+
+test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows of the one fixed height, the heading's full form whole on one line over the controls on one, nothing overlapping, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with a 122 px control after the month view's selector", { timeout: 540_000 }, async (t) => {
+  const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  const expected = toolbarHeight();
+  const failures: string[] = [];
+  const measuredRow = (name: string, measured: Awaited<ReturnType<typeof measureBars>>) => {
+    if (Math.abs(measured.toolbar - expected) > 0.05) failures.push(`${name}: the toolbar is ${measured.toolbar} px, not ${expected}`);
+    if (Math.abs(measured.clearance - measured.toolbar) > 0.05) failures.push(`${name}: the centre keeps ${measured.clearance} px clear of the toolbar`);
+    if (measured.bar > 74.5) failures.push(`${name}: the navigation bar is ${measured.bar} px`);
+    // At the default text size every heading of 2027 has room for its full form, with either font.
+    if (measured.form !== "heading-full") failures.push(`${name}: the heading draws its ${measured.form}, "${measured.shownText}"`);
+    failures.push(...[...measured.problems, ...measured.rows].map((problem) => `${name}: ${problem}`));
+    return `toolbar ${measured.toolbar} px (heading ${measured.heading}, controls ${measured.controls} of ${measured.inside}), calendar shown ${measured.calendarShown} px, navigation bar ${measured.bar} px`;
+  };
+  const rows = await everyViewOfEveryMonth(household, async (name, wall, kind) => {
+    let row = measuredRow(name, await wall.evaluate(measureBars));
+    if (kind === "month") {
+      const added = await wall.evaluate(addPlaceholderControl);
+      assert.equal(added, 122, `${name}: the placeholder and its gap take ${added} px`);
+      row += `; with 122 px added ${measuredRow(`${name} with 122 px added`, await wall.evaluate(measureBars))}`;
+    }
+    return row;
+  });
   t.diagnostic(rows.join("\n"));
   assert.deepEqual(failures, [], `Expected the toolbar ${expected} px everywhere, its heading whole over its controls, and the navigation bar one row`);
+});
+
+test("at 1920 by 1080 with text at 200%, every calendar view's heading of every month of 2027 draws one form, chosen by the width each form needs, whole on one line over the controls and named by its full form, editing permitted and read-only", { timeout: 540_000 }, async (t) => {
+  const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize: 200 });
+  const failures: string[] = [];
+  const rows = await everyViewOfEveryMonth(household, async (name, wall) => {
+    const measured = await wall.evaluate(measureBars);
+    failures.push(...measured.problems.map((problem) => `${name}: ${problem}`));
+    return `${measured.form} "${measured.shownText}" ${measured.heading} px of ${measured.inside}, toolbar ${measured.toolbar} px`;
+  });
+  t.diagnostic(rows.join("\n"));
+  assert.deepEqual(failures, [], "Expected every heading whole on one line, in one form, named in full");
 });
 
 test("at 1920 by 1080 the lists pages' navigation bar is one row of at most 74.5 px that ends by saying whether the display may edit, editing permitted and read-only", { timeout: 120_000 }, async (t) => {
@@ -158,8 +195,8 @@ test("at 1920 by 1080 the lists pages' navigation bar is one row of at most 74.5
   await wall.getByRole("button", { name: "Create list" }).click();
   await wall.getByRole("heading", { name: "Groceries", level: 1 }).waitFor();
   const listAddress = wall.url();
-  for (const editing of ["Wall editing permitted", "Read-only"]) {
-    if (editing === "Read-only") {
+  for (const editing of ["Calendar editing permitted", "Calendar read-only"]) {
+    if (editing === "Calendar read-only") {
       await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
       await Promise.all([
         admin.waitForResponse((response) => response.request().method() === "POST"),
@@ -178,4 +215,29 @@ test("at 1920 by 1080 the lists pages' navigation bar is one row of at most 74.5
       assert.ok(height <= 74.5, `${address}, ${editing}: the navigation bar is ${height} px`);
     }
   }
+});
+
+test("an open list page, and then an open lists index, say the new editing state once it is changed in Household administration, without being opened again", { timeout: 120_000 }, async (t) => {
+  const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  let wall = await replaceWithNewPage(paired, `${origin}/wall/lists`);
+  await wall.getByLabel("List name").fill("Groceries");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("heading", { name: "Groceries", level: 1 }).waitFor();
+  const state = () => wall.getByRole("navigation", { name: "Navigation bar" }).locator("p.access");
+  assert.equal(await state().innerText(), "Calendar editing permitted");
+
+  await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
+  await Promise.all([
+    admin.waitForResponse((response) => response.request().method() === "POST"),
+    admin.getByRole("button", { name: "Save calendar settings" }).click(),
+  ]);
+  // Within one refresh of the wall, 15 s, and the page the reply says is out of date.
+  await state().filter({ hasText: /^Calendar read-only$/ }).waitFor({ timeout: 40_000 });
+  assert.equal(await wall.getByRole("heading", { name: "Groceries", level: 1 }).isVisible(), true);
+
+  wall = await replaceWithNewPage(wall, `${origin}/wall/lists`);
+  await wall.getByRole("heading", { name: "Lists", level: 1 }).waitFor();
+  assert.equal(await state().innerText(), "Calendar read-only");
+  await allowWallEditing(admin);
+  await state().filter({ hasText: /^Calendar editing permitted$/ }).waitFor({ timeout: 40_000 });
 });

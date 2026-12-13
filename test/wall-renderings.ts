@@ -29,7 +29,7 @@ export function comparable(page: string) {
     .replace(/(<script(?![^>]*\ssrc=)[^>]*>)[\s\S]*?(<\/script>)/g, "$1$2")
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
-    .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
+    .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}(?=[".])/g, "$1random")
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 

@@ -83,7 +83,7 @@ test("a paired display keeps its month view without links, shows it when the ser
 
   await server.close();
   server = undefined;
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.getByRole("heading", { name: "May 2027" }).waitFor();
   // The event's details open from its disclosure, as on the live month view.
   await wall.getByText("Details", { exact: true }).click();
@@ -103,7 +103,7 @@ test("a paired display keeps its month view without links, shows it when the ser
   await restartedWall.clock.install({ time: new Date(localDeadline - 60_000) });
   await restartedWall.clock.pauseAt(new Date(localDeadline - 30_000));
   await restartedWall.goto(origin);
-  await restartedWall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await restartedWall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
   await restartedWall.getByText(eventTitle, { exact: true }).waitFor();
   const afterRestart = await storedSnapshot(restartedWall, eventTitle);
   assert.equal(afterRestart.refreshedAt, beforeRestart.refreshedAt);
@@ -165,7 +165,7 @@ test("a paired display showing the agenda keeps it without links, shows it when 
 
   await server.close();
   server = undefined;
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   assert.equal(new URL(wall.url()).search, "?disconnected=1&view=agenda&date=2027-05-10");
   await wall.getByRole("heading", { name: agendaHeading }).waitFor();
   await wall.getByText(eventTitle, { exact: true }).waitFor();
@@ -177,7 +177,7 @@ test("a paired display showing the agenda keeps it without links, shows it when 
   display = await firefox.launchPersistentContext(wallProfile, { ignoreHTTPSErrors: false });
   const restartedWall = await display.newPage();
   await restartedWall.goto(origin);
-  await restartedWall.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await restartedWall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
   await restartedWall.getByRole("heading", { name: agendaHeading }).waitFor();
   await restartedWall.getByText(eventTitle, { exact: true }).waitFor();
 

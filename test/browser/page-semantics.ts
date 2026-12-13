@@ -291,7 +291,9 @@ export async function assertPageStructure(page: Page, screen: string) {
     const findings: string[] = [];
     const headings = shown("h1");
     if (headings.length !== 1) findings.push(`expected one main heading, found ${headings.length}`);
-    if (document.title !== `${text(headings[0])} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${text(headings[0])}"`);
+    // A calendar view's heading holds each of its forms and is named by its full one (toolbar-heading.ts).
+    const headingName = headings[0]?.getAttribute("aria-label") ?? text(headings[0]);
+    if (document.title !== `${headingName} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${headingName}"`);
     if (document.querySelectorAll("main").length !== 1) findings.push(`expected one main landmark, found ${document.querySelectorAll("main").length}`);
     for (const nav of shown("nav")) {
       const name = nav.getAttribute("aria-label") ?? text(document.getElementById(nav.getAttribute("aria-labelledby") ?? ""));

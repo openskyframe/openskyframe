@@ -108,6 +108,10 @@ export const wallHooks = {
   // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps its
   // height in toolbarHeightProperty on the toolbar's scrolling centre, which the stylesheet keeps clear of it.
   toolbar: "data-toolbar",
+  // On a calendar view's heading, in half ems of its own type size: the width its full form needs, and, when it has a
+  // third form, the width its short form needs (toolbar-heading.ts). The stylesheet shows the longest form that fits.
+  headingNeeds: "data-heading-needs",
+  shortHeadingNeeds: "data-short-heading-needs",
 
   // The timed region of the day view and of each date of the week view, which the one stylesheet lays out as a grid
   // of steps (timedRegion below) and no script reads. On the region: the first clock hour it shows. On a block, and on a "N more" entry: the step it
@@ -214,6 +218,18 @@ export const weekLimits = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as co
  * its third entry, "+N more" for the rest.
  */
 export const monthCell = { mostEntries: 3 } as const;
+
+/** The classes of a calendar view's heading's forms, longest first, by which the stylesheet shows one. */
+export const headingFormClasses = ["heading-full", "heading-short", "heading-shortest"] as const;
+
+/** The widest a calendar view's heading form is taken to need, in half ems: wider than any toolbar's row. */
+export const mostHeadingNeeds = 80;
+
+/** Every value a calendar view's heading's hooks can carry. The stylesheet has a rule for each one. */
+export const toolbarHeadingHookValues = {
+  [wallHooks.headingNeeds]: fromTo(1, mostHeadingNeeds),
+  [wallHooks.shortHeadingNeeds]: fromTo(1, mostHeadingNeeds),
+} as const;
 
 /** Every value the week view's hooks can carry, for each of them. The stylesheet has a rule for each one. */
 export const weekViewHookValues = {

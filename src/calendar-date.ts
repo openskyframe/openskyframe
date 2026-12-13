@@ -47,3 +47,43 @@ export function dateRangeText(firstDate: string, lastDate: string) {
   const end = firstDate.slice(0, 7) === lastDate.slice(0, 7) ? String(last.getUTCDate()) : monthAndDay.format(last);
   return `${monthAndDay.format(first)} – ${end}, ${firstYear}`;
 }
+
+// The shorter forms of the calendar views' headings, which a toolbar too narrow for the full heading shows instead
+// (toolbar-heading.ts), each naming the same dates: months and weekdays short, then the dates in figures.
+const monthShortAndYear = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+const monthShortAndDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const withShortWeekdayAndYear = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** A month (YYYY-MM) short, as a month view's heading is when the full one does not fit: "Sep 2027". */
+export function shortMonthText(month: string) {
+  return monthShortAndYear.format(new Date(`${month}-01`));
+}
+
+/** A calendar date with its weekday and month short: "Wed, Sep 29, 2027". */
+export function shortDateWithWeekdayAndYear(date: string) {
+  return withShortWeekdayAndYear.format(new Date(date));
+}
+
+/** A calendar date in figures, month first, its year in two: "9/29/27". */
+export function numericDate(date: string) {
+  return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}/${date.slice(2, 4)}`;
+}
+
+/** A run of dates as dateRangeText writes it, with the months short: "Sep 26 – Oct 2, 2027". */
+export function shortDateRangeText(firstDate: string, lastDate: string) {
+  const [first, last] = [new Date(firstDate), new Date(lastDate)];
+  const [firstYear, lastYear] = [firstDate.slice(0, 4), lastDate.slice(0, 4)];
+  if (firstYear !== lastYear) return `${monthShortAndDay.format(first)}, ${firstYear} – ${monthShortAndDay.format(last)}, ${lastYear}`;
+  if (firstDate === lastDate) return `${monthShortAndDay.format(first)}, ${firstYear}`;
+  const end = firstDate.slice(0, 7) === lastDate.slice(0, 7) ? String(last.getUTCDate()) : monthShortAndDay.format(last);
+  return `${monthShortAndDay.format(first)} – ${end}, ${firstYear}`;
+}
+
+/** A run of dates in figures, its year written once when both dates share it: "9/26 – 10/2/27", "12/15/27 – 1/11/28". */
+export function numericDateRangeText(firstDate: string, lastDate: string) {
+  if (firstDate === lastDate) return numericDate(firstDate);
+  const monthAndDayOf = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
+  return firstDate.slice(0, 4) === lastDate.slice(0, 4)
+    ? `${monthAndDayOf(firstDate)} – ${numericDate(lastDate)}`
+    : `${numericDate(firstDate)} – ${numericDate(lastDate)}`;
+}

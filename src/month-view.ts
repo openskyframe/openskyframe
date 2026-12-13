@@ -3,7 +3,7 @@ import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { monthCell, wallHooks } from "./browser/wall-markup.ts";
-import { dateWithWeekday } from "./calendar-date.ts";
+import { dateWithWeekday, shortMonthText } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
@@ -100,6 +100,7 @@ function monthsFrom({ date }: CalendarViewAddress, months: number): CalendarView
 export const monthView: CalendarViewKind = {
   period: ({ date }, householdTimezone) => monthPeriod(date.slice(0, 7), householdTimezone),
   calendar: wallMonth,
+  shorterHeadings: ({ firstDate }) => [shortMonthText(firstDate.slice(0, 7))],
   previous: (view) => ({ view: monthsFrom(view, -1), name: "Previous month" }),
   next: (view) => ({ view: monthsFrom(view, 1), name: "Next month" }),
   showing: (date) => ({ kind: "month", date: date.slice(0, 7) + "-01" }),
