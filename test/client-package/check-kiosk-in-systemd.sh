@@ -185,6 +185,23 @@ kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 
 log "3. in the kiosk session, the shortcuts for a new window, a new tab and the address bar open nothing, and the on-screen keyboard shows above the wall"
 in_session="docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name"
+# DIAGNOSTIC (#90, to be removed): whether Ctrl+N typed with wtype opens a window with the kiosk's window maximized, and
+# with it full-screen, and whether labwc takes it as its keybind in each case.
+probe_ctrl_n() {
+  echo "probe ($1): before: $($in_session wlrctl toplevel list | tr '\n' ';')"
+  $in_session wtype -M ctrl -k n -m ctrl
+  sleep 3
+  echo "probe ($1): after Ctrl+N: $($in_session wlrctl toplevel list | tr '\n' ';')"
+  $in_session wlrctl toplevel close "title:Mozilla Firefox" || true
+  sleep 2
+  echo "probe ($1): after closing: $($in_session wlrctl toplevel list | tr '\n' ';')"
+  inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --since '-10s' | grep -i -E 'matched|map. identifier' | tail -20" || true
+}
+probe_ctrl_n maximized || true
+$in_session wlrctl toplevel fullscreen app_id:firefox-esr || true
+sleep 3
+probe_ctrl_n full-screen || true
+kiosk shows "$bidi" "$origin/wall" 60 || true
 if ! kiosk shortcuts "$bidi" "$in_session"; then
   # What labwc logged of keys, keybinds, the input method and focus while the shortcuts were typed.
   inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --since '-3min' | grep -i -E 'keybind|keysym|keycode|matched|input.method|input_method|text.input|virtual|focus|activat|xdg_toplevel|map' | tail -200" || true
