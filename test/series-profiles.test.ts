@@ -247,15 +247,15 @@ test("a series form and an occurrence form posted with a profile the household d
     assert.match(errorOf(page), /A profile ticked on this form was removed from the household, so nothing was saved\./);
     assert.match(page, /<input name="title"[^>]* value="Cello lesson">/);
     assert.deepEqual(ticked(page), ["Teen"]);
-    assert.match(page, /<fieldset class="profile-choices" aria-describedby="event-error">/);
-    assert.match(page, /<p class="error" role="alert" id="event-error"/);
+    assert.match(page, /<fieldset class="profile-choices" aria-describedby="page-error">/);
+    assert.match(page, /<p class="error" role="alert" id="page-error"/);
   }
   const refused = await home.post(occurrence.path, withFields(occurrence.fields, { title: "Recital", profiles: unknownProfile }), home.wall);
   assert.equal(refused.status, 400);
   const page = await refused.text();
   assert.match(errorOf(page), /A profile ticked on this form was removed from the household/);
   assert.match(page, /<input name="title"[^>]* value="Recital">/);
-  assert.match(page, /<fieldset class="profile-choices" aria-describedby="event-error">/);
+  assert.match(page, /<fieldset class="profile-choices" aria-describedby="page-error">/);
 
   assert.deepEqual({ events: storedEvents(home.directory), exceptions: storedExceptions(home.directory) }, before);
   assert.equal((await home.editSeries({ title: "Cello lesson" })).status, 303);

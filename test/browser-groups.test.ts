@@ -1,5 +1,5 @@
-// The Firefox suite in groups of files: each group is a script test:browser:<group> of package.json that stops itself
-// after 10 minutes, and a CI job of its own, so that no one run comes near that limit as tests arrive.
+// The Firefox suite in groups of files (#303): each group is a script test:browser:<group> of package.json that stops
+// itself after 10 minutes, and a CI job of its own, so that no one run comes near that limit as tests arrive.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -24,6 +24,20 @@ test("every file of the Firefox suite is in exactly one group, and each group st
   assert.deepEqual(grouped.filter((file) => !suiteFiles.includes(file)), [], "Expected every grouped file to be a file of the suite");
   assert.deepEqual(suiteFiles.filter((file) => !grouped.includes(file)), [], "Expected every file of the suite in a group");
   assert.deepEqual(grouped.filter((file, at) => grouped.indexOf(file) !== at), [], "Expected no file in more than one group");
+});
+
+test("the walk of every page in a light colour scheme and the walk in a dark one are in different groups", () => {
+  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const light = groupOf("test/browser/touch-targets.test.ts");
+  const dark = groupOf("test/browser/touch-targets-dark.test.ts");
+  assert.ok(light && dark);
+  assert.notEqual(light, dark);
+});
+
+test("the walk of every page in a dark colour scheme is a group of its own, so the connection and dark-theme tests stay well under the limit", () => {
+  const dark = groups.find((group) => filesOf(group).includes("test/browser/touch-targets-dark.test.ts"));
+  assert.ok(dark);
+  assert.deepEqual(filesOf(dark), ["test/browser/touch-targets-dark.test.ts"]);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {

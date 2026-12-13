@@ -2,11 +2,12 @@
 // long as the snapshot may be shown, looks for the server, and clears the snapshot before the wall display goes
 // back to a live page.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
+import { defaultAppearance } from "./appearance.ts";
 import { calendarMonthPattern } from "./calendar-month.ts";
 import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
 import { wallCalendarPath, wallCalendarUrl, wallPairingPath, wallPairingStatusPath } from "./wall-addresses.ts";
 import { retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
-import type { SnapshotStore } from "./calendar-snapshot.ts";
+import type { CalendarSnapshot, SnapshotStore } from "./calendar-snapshot.ts";
 import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
 
 const longestWaitBetweenExpiryChecks = 60_000;
@@ -38,6 +39,11 @@ export function connectDisconnectedView(
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
 
+  /** Draws the page as the live pages are drawn: a snapshot kept before it carried an appearance is light with full effects. */
+  function drawAs(snapshot: CalendarSnapshot) {
+    page.applyAppearance(snapshot.appearance ?? defaultAppearance);
+  }
+
   /** Whether a press of "Try again" starts an attempt. Every screen shows the link as this says. */
   const canRetry = () => !reconnecting && !putAway && !retryPressed;
 
@@ -56,6 +62,8 @@ export function connectDisconnectedView(
       message: "The local server is unreachable.",
       calendar: undefined,
     });
+    // With no snapshot the page follows the browser's preference.
+    page.applyAppearance(undefined);
   }
 
   /** Asks the server whether this wall display is still paired. Any answer to that means the server is back. */
@@ -125,6 +133,7 @@ export function connectDisconnectedView(
       return;
     }
     if (shownRefresh !== snapshot.refreshedAt) {
+      drawAs(snapshot);
       show({
         title: snapshot.title,
         tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
@@ -139,6 +148,9 @@ export function connectDisconnectedView(
   }
 
   snapshots.markDisconnected();
+  // Before the first look at the snapshot, which waits for its lock: a dark wall display does not turn bright meanwhile.
+  const keptAtOpening = snapshots.read();
+  if (keptAtOpening) drawAs(keptAtOpening);
   page.listen((happened) => {
     if (happened === "retry") {
       // A press while "Try again" cannot be pressed does nothing.

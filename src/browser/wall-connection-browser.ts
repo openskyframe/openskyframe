@@ -1,5 +1,6 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
+import { isAppearance } from "./appearance.ts";
 import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
@@ -26,6 +27,7 @@ export type PageElement = {
   setAttribute(name: string, value: string): void;
   addEventListener(type: string, listener: (event: { preventDefault(): void }) => void): void;
   firstElementChild: unknown;
+  focus(): void;
 };
 
 type FormElement = PageElement & {
@@ -38,6 +40,7 @@ type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean }
 /** The parts of a browser window the adapters use. A page passes its own global object. */
 export type BrowserWindow = {
   document: {
+    documentElement: Pick<PageElement, "dataset" | "setAttribute" | "removeAttribute">;
     querySelector(selector: string): PageElement | null;
     title: string;
     addEventListener(type: string, listener: () => void): void;
@@ -273,9 +276,27 @@ function browserPage(browser: BrowserWindow): WallPage {
   const formPage = form?.closest("main");
   return {
     view,
+    appearance() {
+      const { dataset } = browser.document.documentElement;
+      const stated = {
+        theme: dataset[hookDataKey(wallHooks.appearanceTheme)], effects: dataset[hookDataKey(wallHooks.appearanceEffects)],
+      };
+      return isAppearance(stated) ? stated : undefined;
+    },
+    applyAppearance(appearance) {
+      const root = browser.document.documentElement;
+      for (const [hook, value] of [[wallHooks.appearanceTheme, appearance?.theme], [wallHooks.appearanceEffects, appearance?.effects]] as const) {
+        if (value === undefined) root.removeAttribute(hook);
+        else root.setAttribute(hook, value);
+      }
+    },
     reveal() {
-      if (form) form.hidden = false;
-      else if (hidden) hidden.hidden = false;
+      if (form) {
+        form.hidden = false;
+        // A field the page was answered with an error about is focused once it is shown, which the browser cannot
+        // do for a field that was hidden as the page opened.
+        form.querySelector("[autofocus]")?.focus();
+      } else if (hidden) hidden.hidden = false;
     },
     hide() {
       if (formPage) formPage.hidden = true;

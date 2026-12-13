@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { adminPage, errorMessage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import {
+  adminPage, errorMessage, appearanceFields, appearanceSavedParameter, displayAppearancePath, householdPage, setupPage, signInPage, type FieldInError,
+} from "./admin-view.ts";
+import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
@@ -41,7 +44,7 @@ import type { Migration } from "./household-migrations.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
 import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
 import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-calendar.ts";
-import { pageStyleSources } from "./page-shell.ts";
+import { pageStyleSources, statingAppearance } from "./page-shell.ts";
 import { profilesShown, readProfileFilterChange, showsEveryone, wallProfileFilterPath } from "./profile-filter.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
@@ -391,7 +394,9 @@ export function openAdministration({
 
   function administrationPage(
     household: { timezone: string },
-    { backupNotice, ...options }: { error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice } = {},
+    { backupNotice, ...options }: {
+      error?: string; inError?: FieldInError; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backupNotice?: BackupNotice;
+    } = {},
     status = 200,
   ) {
     const backups = backupsState();
@@ -455,7 +460,7 @@ export function openAdministration({
       publicKey = undefined;
     }
     if (publicKey !== shown) {
-      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it."), 400);
+      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it.", true), 400);
     }
     store.backups.savePublicKey(publicKey, now());
     shownRecoveryKeys.delete(session);
@@ -536,11 +541,11 @@ export function openAdministration({
     const paused = refusedWhilePaused({ page: setupPage });
     if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
-      return html(setupPage("Enter the one-time setup code shown on the server console."), 400);
+      return html(setupPage("Enter the one-time setup code shown on the server console.", "setupCode"), 400);
     }
     if (!validAdministratorPasswordLength(password) || !householdTimezones.includes(timezone)) {
       const { min, max } = administratorPasswordLength;
-      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`), 400);
+      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`, "password"), 400);
     }
     if (!passwordTurn.takeIfFree()) return html(setupPage("Another setup request is in progress. Try again."), 429);
 
@@ -585,7 +590,7 @@ export function openAdministration({
     if (!store.household()) return redirect("/setup");
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
     const administrator = checkableAgainst(password);
-    if (!administrator) return html(signInPage("The password is incorrect."), 401);
+    if (!administrator) return html(signInPage("The password is incorrect.", true), 401);
     if (!passwordTurn.takeIfFree()) return html(signInPage("Another request is in progress. Try again."), 429);
     let correct;
     try {
@@ -593,7 +598,7 @@ export function openAdministration({
     } finally {
       passwordTurn.pass();
     }
-    if (!correct) return html(signInPage("The password is incorrect."), 401);
+    if (!correct) return html(signInPage("The password is incorrect.", true), 401);
     const signedInAt = now();
     for (const [id, expiry] of sessions) {
       if (expiry <= signedInAt) sessions.delete(id);
@@ -1068,7 +1073,7 @@ export function openAdministration({
     if (paused) return paused;
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
-      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status, authorized.headers);
+      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal, passwordRefused: true }), authorized.status, authorized.headers);
     }
     const result = store.deleteWallEvent(display, id, revision);
     return refusedChange(result, current, staleRevision, false) ?? respondWithReceipt(month, "series deleted");
@@ -1122,7 +1127,7 @@ export function openAdministration({
     // review page says which it listed when it is posted.
     const unmatched = unmatchedExceptions(event, validated.event, store.nativeCalendar.findExceptions(event.id));
     const unmatchedDates = unmatched.map(({ occurrenceDate }) => occurrenceDate);
-    const review = (error?: string) => seriesReviewPage(fields, current, unmatched, { error });
+    const review = (error?: string, passwordRefused = false) => seriesReviewPage(fields, current, unmatched, { error, passwordRefused });
     if (unmatched.length > 0 && form.get(seriesFormFields.reviewed) !== unmatchedDates.join(",")) return wallHtml(review(), 428);
     // Nothing would be stored, so the password is neither checked nor counted.
     const paused = refusedChangeWhilePaused(opened, (error) => unmatched.length > 0 ? review(error) : editSeriesPage(fields, current, { error }));
@@ -1131,7 +1136,9 @@ export function openAdministration({
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
       const { refusal, status } = authorized;
-      return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status, authorized.headers);
+      return wallHtml(
+        unmatched.length > 0 ? review(refusal, true) : editSeriesPage(fields, current, { error: refusal, passwordRefused: true }), status, authorized.headers,
+      );
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
     // A profile the edit assigns was deleted while the password was checked: the form is refused as one posted with
@@ -1195,6 +1202,74 @@ export function openAdministration({
     return redirect(wallCalendarUrl(month));
   }
 
+  /**
+   * The answer to a paired wall display that asks for the month view, its snapshot, the add form, a saved event or a
+   * change to its profile filter.
+   */
+  async function answerPairedWall(
+    request: Request, url: URL, display: string, timezone: string,
+    { creatingEvent, changingFilter, refreshingSnapshot, savedEventHandler }: {
+      creatingEvent: boolean; changingFilter: boolean; refreshingSnapshot: boolean;
+      savedEventHandler?: (opened: SavedEventRequest, access: StoredWallEvent) => Response | Promise<Response>;
+    },
+  ) {
+    if (creatingEvent) return createWallEvent(request, url, display, timezone);
+    if (changingFilter) return changeProfileFilter(request, display, timezone);
+    if (savedEventHandler) return openSavedWallEvent(request, url, display, timezone, savedEventHandler);
+    // The clock is read once for the request: the month it shows, the date it marks as today and the revision
+    // of what it shows must not come from either side of a household midnight.
+    const refreshedAt = now();
+    const today = calendarDateFormat(timezone).format(refreshedAt);
+    const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), timezone);
+    const occurrenceDate = url.searchParams.get(occurrenceParameter);
+    const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
+    const appearance = store.displays.appearance(display);
+    if (!view || !appearance) {
+      return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
+    }
+    const { calendar } = view;
+    if (refreshingSnapshot) {
+      // A page about an entire series says so, and is told about the series: the occurrence it was reached from
+      // may be gone. Every other page about a series is told about its occurrence.
+      const heldRevision = url.searchParams.get("revision");
+      const asked = view.event;
+      const aboutSeries = asked?.status === "visible" && asked.event.recurrence !== undefined
+        && namedOnce(url.searchParams.getAll(scopeParameter)) === changeScopes.series;
+      const event = !aboutSeries ? asked && withOccurrence(asked, occurrenceDate)
+        : reachesSeries(occurrenceDate, heldRevision !== asked.event.revision) ? asked
+        : { status: "missing", canEdit: asked.canEdit } as const;
+      const eventState: SnapshotEventState | undefined = event?.status === "visible"
+        ? event.event.revision === heldRevision ? "current" : "changed"
+        : event?.status;
+      const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar);
+      const reply: SnapshotReply = {
+        version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
+        canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
+        revision: calendarRevision, appearance, eventState,
+      };
+      return Response.json(reply, { headers });
+    }
+    const token = url.searchParams.get("saved") ?? "";
+    const receipt = eventReceipts.get(token);
+    const matches = receipt?.display === display;
+    if (matches) eventReceipts.delete(token);
+    const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? {
+      kind: receipt.kind,
+      savedIsHidden: receipt.profiles !== undefined && !profilesShown(receipt.profiles, calendar.filter ?? showsEveryone),
+    } : undefined;
+    return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
+  }
+
+  /**
+   * A page answered to a paired wall display, with its root element stating the display's appearance, which is read
+   * as the page is sent. Any other answer, and an answer to a display that is no longer paired, is sent as it is.
+   */
+  async function inDisplayAppearance(display: string, response: Response) {
+    const appearance = store.displays.appearance(display);
+    if (!appearance || !response.headers.get("content-type")?.startsWith("text/html")) return response;
+    return new Response(statingAppearance(await response.text(), appearance), { status: response.status, headers: response.headers });
+  }
+
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
     if (request.method === "GET" && path === wallScriptPath) {
@@ -1239,50 +1314,7 @@ export function openAdministration({
         return wallHtml(adminPage("Display access required",
           `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
       }
-      if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
-      if (changingFilter) return changeProfileFilter(request, display, household.timezone);
-      if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
-      // The clock is read once for the request: the month it shows, the date it marks as today and the revision
-      // of what it shows must not come from either side of a household midnight.
-      const refreshedAt = now();
-      const today = calendarDateFormat(household.timezone).format(refreshedAt);
-      const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), household.timezone);
-      const occurrenceDate = url.searchParams.get(occurrenceParameter);
-      const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
-      if (!view) {
-        return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
-      }
-      const { calendar } = view;
-      if (refreshingSnapshot) {
-        // A page about an entire series says so, and is told about the series: the occurrence it was reached from
-        // may be gone. Every other page about a series is told about its occurrence.
-        const heldRevision = url.searchParams.get("revision");
-        const asked = view.event;
-        const aboutSeries = asked?.status === "visible" && asked.event.recurrence !== undefined
-          && namedOnce(url.searchParams.getAll(scopeParameter)) === changeScopes.series;
-        const event = !aboutSeries ? asked && withOccurrence(asked, occurrenceDate)
-          : reachesSeries(occurrenceDate, heldRevision !== asked.event.revision) ? asked
-          : { status: "missing", canEdit: asked.canEdit } as const;
-        const eventState: SnapshotEventState | undefined = event?.status === "visible"
-          ? event.event.revision === heldRevision ? "current" : "changed"
-          : event?.status;
-        const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar);
-        const reply: SnapshotReply = {
-          version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
-          canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-          revision: calendarRevision, eventState,
-        };
-        return Response.json(reply, { headers });
-      }
-      const token = url.searchParams.get("saved") ?? "";
-      const receipt = eventReceipts.get(token);
-      const matches = receipt?.display === display;
-      if (matches) eventReceipts.delete(token);
-      const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? {
-        kind: receipt.kind,
-        savedIsHidden: receipt.profiles !== undefined && !profilesShown(receipt.profiles, calendar.filter ?? showsEveryone),
-      } : undefined;
-      return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
+      return inDisplayAppearance(display, await answerPairedWall(request, url, display, household.timezone, { creatingEvent, changingFilter, refreshingSnapshot, savedEventHandler }));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
@@ -1295,7 +1327,7 @@ export function openAdministration({
     if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
       if (!matchesServerAddress(form.get(wallFormFields.serverUrl) ?? "", origin)) {
-        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
+        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser.", true), 400);
       }
       if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
       const paused = refusedWhilePaused({ wall: true, page: connectDisplayPage });
@@ -1315,12 +1347,26 @@ export function openAdministration({
     if (paused) return paused;
     if (path === "/admin/displays") {
       if (!store.displays.approve(form.get("code") ?? "")) {
-        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used." }, 400);
+        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used.", inError: "code" }, 400);
       }
       return redirect("/admin?display=approved");
     }
     const id = Number(form.get("displayId"));
     if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
+    if (path === displayAppearancePath) {
+      const theme = form.get(appearanceFields.theme);
+      const effects = form.get(appearanceFields.effects);
+      if (!isAppearanceTheme(theme) || !isAppearanceEffects(effects)) {
+        return administrationPage(household, {
+          error: "Choose the light or dark theme and full or reduced effects.",
+          inError: { display: id, field: isAppearanceTheme(theme) ? "effects" : "theme" },
+        }, 400);
+      }
+      if (!store.displays.setAppearance(id, { theme, effects })) {
+        return administrationPage(household, { error: "That wall display is not paired. Nothing was saved." }, 404);
+      }
+      return redirect(`/admin?${appearanceSavedParameter}=${id}`);
+    }
     store.displays.revoke(id);
     return redirect("/admin");
   }
@@ -1407,7 +1453,7 @@ export function openAdministration({
     const visibility = form.get("visibility");
     const wallEditing = form.get("wallEditing");
     if (!isCalendarVisibility(visibility) || (wallEditing !== null && wallEditing !== "on")) {
-      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting." }, 400);
+      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting.", inError: "visibility" }, 400);
     }
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
@@ -1450,7 +1496,7 @@ export function openAdministration({
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
       }
-      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
+      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke" || url.pathname === displayAppearancePath)) {
         return manageDisplay(request, url.pathname);
       }
       if (request.method === "POST" && (Object.values(backupPaths) as string[]).includes(url.pathname)) {
@@ -1494,6 +1540,7 @@ export function openAdministration({
           ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
+            appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
             backupNotice,
           })
           : redirect("/sign-in");
