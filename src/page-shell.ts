@@ -1,5 +1,6 @@
 // The one shell every page is sent in: the wall display's pages and the administrator's.
 import { createHash } from "node:crypto";
+import type { Appearance } from "./browser/appearance.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import { stylesheetPath } from "./stylesheet.ts";
 
@@ -21,6 +22,19 @@ export function revealedWithoutScripts(what: keyof typeof revealWithoutScripts) 
 export const pageStyleSources = ["'self'", ...Object.values(revealWithoutScripts).map((style) =>
   `'sha256-${createHash("sha256").update(style).digest("base64")}'`)].join(" ");
 
+/** The root element of every page, as it opens. */
+const rootElement = '<html lang="en">';
+
+/**
+ * A page as it is sent to a paired wall display: its root element states the display's appearance, the default
+ * among them, and the stylesheet draws the page by it. A page sent to any other browser states none, and follows that
+ * browser's preferences.
+ */
+export function statingAppearance(page: string, { theme, effects }: Appearance) {
+  if (!page.includes(rootElement)) throw new Error("A page states an appearance only on the root element the page shell writes.");
+  return page.replace(rootElement, `<html lang="en" ${wallHooks.appearanceTheme}="${theme}" ${wallHooks.appearanceEffects}="${effects}">`);
+}
+
 /**
  * A page. `layout` is the calendar that fills the frame or the sheet in the middle of it. `styles` is given only for
  * the disconnected calendar page, which carries the stylesheet's text because it cannot ask the server for it.
@@ -29,7 +43,7 @@ export function pageDocument(
   { title, layout, head = "", body, styles }: { title: string; layout: "wall-calendar" | "sheet"; head?: string; body: string; styles?: string },
 ) {
   return `<!doctype html>
-<html lang="en">
+${rootElement}
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">

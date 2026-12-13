@@ -252,7 +252,7 @@ test("with the calendar switched to busy-only while a filter is stored, every ev
   assert.equal(hasFilterBar(busy), false);
   assert.equal(hiddenLine(busy), undefined);
   // The five events of June and the lesson's six occurrences, each a busy card.
-  assert.equal(busy.match(/<strong>Busy<\/strong>/g)?.length, 11);
+  assert.equal(busy.match(/<strong><span class="event-title">Busy<\/span><\/strong>/g)?.length, 11);
   assert.equal(namesFor(busy), undefined);
 
   await home.setAccess("public", true);

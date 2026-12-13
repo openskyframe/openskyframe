@@ -1,5 +1,6 @@
 // The reply to a wall display's snapshot request: the half of its agreement with the server that is written in JSON.
 // The other half is the markup hooks (wall-markup.ts). Browser source (ADR-0013); the server builds the reply to this type.
+import type { Appearance } from "./appearance.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 
 /**
@@ -17,6 +18,8 @@ export type SnapshotReply = CalendarSnapshot & {
   canEdit: boolean;
   /** The calendar's revision, as the month view carries it. Not an event's revision. */
   revision: string;
+  /** The wall display's appearance, which the page is drawn in from this reply on. */
+  appearance: Appearance;
   /** Absent when the request asked about no event. */
   eventState?: SnapshotEventState;
 };

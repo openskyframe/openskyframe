@@ -214,7 +214,7 @@ test("on a busy-only calendar neither the month view nor the snapshot reply's ca
 
   const before = await snapshot(home);
   for (const markup of [await home.monthView(), before.calendarHtml]) {
-    assert.match(markup, /<strong>Busy<\/strong>/);
+    assert.match(markup, /<strong><span class="event-title">Busy<\/span><\/strong>/);
     assert.doesNotMatch(markup, /Parent|Teen|profile/);
   }
   await saved(home.post("/admin/profiles/edit", { profile: home.id("Teen"), name: "Student", colour: "rose" }, home.admin));

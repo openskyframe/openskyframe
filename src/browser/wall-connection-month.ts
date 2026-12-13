@@ -21,6 +21,7 @@ export function connectMonthView(adapters: WallDisplayAdapters, snapshots: Snaps
         calendarHtml: view.calendarHtml,
         refreshedAt: view.refreshedAt,
         expiresAt: view.refreshedAt + snapshotLifetime,
+        appearance: page.appearance(),
       }, view.requestedAt, true);
       // A page older than the disconnection is not the display's current authorization.
       if (!retained && snapshots.wasDisconnected()) {

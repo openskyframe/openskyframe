@@ -52,10 +52,15 @@ test("a wall display edits an entire series and then deletes it using only the k
   });
 
   // Every step below moves focus with Tab and acts with key presses. No pointer or scripted focus is used.
+  // Tab, or Shift+Tab to a control before the one with focus, such as a field above the password field that a page
+  // answered with a wrong password puts focus in.
   async function tabTo(target: Locator) {
     await target.waitFor();
+    const before = await target.evaluate((element) => !!document.activeElement && document.activeElement !== document.body
+      && !!(element.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING));
+    if (await target.evaluate((element) => element === document.activeElement)) return;
     for (let presses = 0; presses < 80; presses++) {
-      await wall.keyboard.press("Tab");
+      await wall.keyboard.press(before ? "Shift+Tab" : "Tab");
       if (await target.evaluate((element) => element === document.activeElement)) return;
     }
     assert.fail(`Tab did not reach ${target}`);
@@ -114,6 +119,9 @@ test("a wall display edits an entire series and then deletes it using only the k
   await wall.keyboard.type(wrongPassword);
   await wrongPasswordMessageStays(wall.getByRole("button", { name: "Save series" }));
   await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+  // The page puts focus in the password field it refused, which its error describes.
+  await wall.waitForFunction(() => document.activeElement?.getAttribute("name") === "password");
+  assert.equal(await passwordField.getAttribute("aria-invalid"), "true");
   assert.equal(await title.inputValue(), "Swim practice");
   assert.equal(await wall.getByLabel("Location").inputValue(), "City pool");
   assert.equal(await passwordField.inputValue(), "");

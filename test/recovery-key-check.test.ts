@@ -341,7 +341,7 @@ test("the recovery key appears in no reply, no log line and no stored row after 
   }
 });
 
-test("text that is not a recovery key is refused, nothing is checked and nothing is recorded", async (t) => {
+test("text that is not a recovery key is refused with its field marked in error, nothing is checked and nothing is recorded", async (t) => {
   const household = await recordedHousehold(t);
   await setUpBackups(household);
   await backUpNow(household);
@@ -350,6 +350,7 @@ test("text that is not a recovery key is refused, nothing is checked and nothing
 
   assert.equal(status, 400);
   assert.match(page, /That is not a recovery key\. A recovery key begins with AGE-SECRET-KEY-1\. Nothing was checked\./);
+  assert.match(page, /<input name="recoveryKey"[^>]* aria-describedby="page-error check-recovery-key-help" aria-invalid="true" autofocus>/);
   assert.deepEqual(checkRecords(household), []);
 });
 

@@ -149,7 +149,7 @@ test("the setup screen says that a certificate was issued for another address wi
   await client.launch([], async (start) => {
     const refused = await submitSetup(new URL("/setup", start).href, origin, caPath);
     assert.equal(refused.status, 400);
-    assert.match(refused.page, new RegExp(`role="alert">The server at ${origin} answered, but its certificate was issued for another address\\.`));
+    assert.match(refused.page, new RegExp(`role="alert" id="page-error">The server at ${origin} answered, but its certificate was issued for another address\\.`));
     assert.doesNotMatch(refused.page, /name="certificateAuthority" type="file"[^>]* required/);
   });
   assert.equal(existsSync(join(client.directories.configuration, "client.json")), false);
@@ -192,7 +192,7 @@ test("the setup screen saves nothing for an address that cannot be reached, nor 
     const screen = new URL("/setup", start).href;
     const notReached = await submitSetup(screen, unreachable);
     assert.equal(notReached.status, 400);
-    assert.match(notReached.page, new RegExp(`role="alert">The server at ${unreachable} could not be reached\\.`));
+    assert.match(notReached.page, new RegExp(`role="alert" id="page-error">The server at ${unreachable} could not be reached\\.`));
     const notVerified = await submitSetup(screen, origin);
     assert.match(notVerified.page, /its certificate could not be verified\. Choose the household's certificate authority file/);
     assert.match(notVerified.page, /name="certificateAuthority" type="file"[^>]* required/);
@@ -334,7 +334,7 @@ test("the setup screen offers to blank the display after 10 idle minutes, saves 
     for (const refused of ["-1", "2.5", "ten", "1441", ""]) {
       const reply = await submitSetup(screen, origin, undefined, refused);
       assert.equal(reply.status, 400, `idle time "${refused}"`);
-      assert.match(reply.page, /role="alert">Enter the idle time as a whole number of minutes from 0 to 1440\./, `idle time "${refused}"`);
+      assert.match(reply.page, /role="alert" id="page-error">Enter the idle time as a whole number of minutes from 0 to 1440\./, `idle time "${refused}"`);
       assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 1, `idle time "${refused}"`);
     }
 

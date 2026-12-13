@@ -399,7 +399,7 @@ test("a series form whose profile is deleted while its password is being checked
   assert.match(page, /<input name="title"[^>]* value="Cello lesson">/);
   assert.deepEqual(checkboxes(page).map(({ name }) => name), ["Parent"]);
   assert.deepEqual(ticked(page), ["Parent"]);
-  assert.match(page, /<fieldset class="profile-choices" aria-describedby="event-error">/);
+  assert.match(page, /<fieldset class="profile-choices" aria-describedby="page-error">/);
   assert.deepEqual(storedEvents(home.directory), before);
 
   const again = await home.post(postedBy(page).path, withFields(postedBy(page).fields, { password }), home.wall);

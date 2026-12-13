@@ -85,7 +85,8 @@ test("a paired display keeps its month view without links, shows it when the ser
   server = undefined;
   await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.getByRole("heading", { name: "May 2027" }).waitFor();
-  await wall.getByText(eventTitle, { exact: true }).click();
+  // The event's details open from its disclosure, as on the live month view.
+  await wall.getByText("Details", { exact: true }).click();
   await wall.getByText(eventNotes, { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "Add event" }).count(), 0);
   assert.equal(await wall.locator("form").count(), 0);
