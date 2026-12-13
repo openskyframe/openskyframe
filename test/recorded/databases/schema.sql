@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 12;
+PRAGMA user_version = 16;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -184,6 +184,33 @@ CREATE TABLE integration_secrets (
       live_credential TEXT,
       setting_to_keep TEXT,
       CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
+    ) STRICT;
+
+CREATE TABLE wall_layout (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
+      revision TEXT NOT NULL
+    , calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))) STRICT;
+
+CREATE TABLE wall_layout_region (
+      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
+      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
+      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
+    ) STRICT;
+
+CREATE TABLE wall_widget_placement (
+      region TEXT NOT NULL REFERENCES wall_layout_region (region),
+      position INTEGER NOT NULL CHECK (position >= 0),
+      type TEXT NOT NULL,
+      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
+      options TEXT NOT NULL,
+      PRIMARY KEY (region, position)
+    ) STRICT;
+
+CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

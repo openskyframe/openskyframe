@@ -4,12 +4,10 @@ import { wallPairingPath } from "./browser/wall-addresses.ts";
 import { diagnosticsPaths } from "./diagnostics.ts";
 import { administratorPasswordLength, householdTimezones } from "./household.ts";
 import { profilesPaths } from "./household-profiles.ts";
-import { pageDocument } from "./page-shell.ts";
+import { escapeHtml, pageDocument } from "./page-shell.ts";
 import { calendarVisibilityLabels, type CalendarSettings } from "./native-calendar.ts";
 
-export function escapeHtml(value: string) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-}
+export { escapeHtml };
 
 /** A moment as administration shows it, in the household timezone. */
 export function time(at: number, timezone: string) {
@@ -17,10 +15,11 @@ export function time(at: number, timezone: string) {
   return `<time datetime="${new Date(at).toISOString()}">${escapeHtml(shown)}</time>`;
 }
 
-export function adminPage(title: string, content: string, scriptPath?: string) {
+export function adminPage(title: string, content: string, scriptPath?: string | readonly string[]) {
+  const scripts = scriptPath === undefined ? [] : typeof scriptPath === "string" ? [scriptPath] : scriptPath;
   return pageDocument({
     title, layout: "sheet",
-    head: scriptPath ? `<script src="${escapeHtml(scriptPath)}" defer></script>` : "",
+    head: scripts.map((path) => `<script src="${escapeHtml(path)}" defer></script>`).join(""),
     body: `<main><p class="brand">OpenSkyframe</p><section><h1>${title}</h1>${content}</section></main>`,
   });
 }
@@ -126,10 +125,10 @@ export function householdPage(
   calendar: CalendarSettings,
   {
     error, inError, approved, calendarSaved, appearanceSaved, backups = "", backupFailure = "", updates = "", restored = "",
-    version = applicationVersion,
+    wallLayout = "", version = applicationVersion,
   }: {
     error?: string; inError?: FieldInError; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number; backups?: string;
-    backupFailure?: string; updates?: string; restored?: string; version?: string;
+    backupFailure?: string; updates?: string; restored?: string; wallLayout?: string; version?: string;
   } = {},
 ) {
   const saved = displays.find(({ id }) => id === appearanceSaved);
@@ -159,6 +158,7 @@ export function householdPage(
       <button type="submit">Approve display</button>
     </form>
     ${displays.length ? `<ul class="displays">${displays.map((display) => pairedDisplay(display, inError)).join("")}</ul>` : ""}
+    ${wallLayout}
     ${backups}
     <p>OpenSkyframe version: <strong>${escapeHtml(version)}</strong></p>
     <p><a href="${profilesPaths.page}">Household profiles</a></p>

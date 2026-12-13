@@ -138,7 +138,13 @@ export function connectDisconnectedView(
         title: snapshot.title,
         tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
         message: "Disconnected \u00b7 Read-only",
-        calendar: { refreshedAt: snapshot.refreshedAt, html: snapshot.calendarHtml },
+        calendar: {
+          refreshedAt: snapshot.refreshedAt,
+          // The wall display's clock at the start of the request the snapshot answered.
+          displayTimeAtRefresh: snapshot.requestedAt,
+          html: snapshot.calendarHtml,
+          perimeterHtml: snapshot.perimeterHtml ?? "",
+        },
       });
       shownRefresh = snapshot.refreshedAt;
     }

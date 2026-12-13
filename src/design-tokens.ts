@@ -4,7 +4,7 @@
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
 // a page for a paired wall display in the theme of the display's appearance.
 
-import { wallHooks } from "./browser/wall-markup.ts";
+import { toolbarHeightProperty, wallHooks } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -274,7 +274,19 @@ export const sizes = {
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
   motion: 140,
-  frame: { margin: 24, gap: 16 },
+  // The reference frame of DESIGN.md §3, which a layout's fit is decided against: its outer margin and gaps, the
+  // navigation bar's height, the calendar's least size, a side region's three widths and a top or bottom region's three
+  // heights, a side region's unit (a top or bottom region has 12 across its width). All are proposed values, to be
+  // checked on the reference hardware. The regions' sizes and the unit are given here at the default text size and
+  // declared in rem, so that a widget keeps its proportions when the text is larger: a larger text size fits fewer
+  // widgets in a side region of a short screen.
+  frame: {
+    width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
+    calendar: { width: 1120, height: 620 },
+    sideRegion: { narrow: 240, medium: 280, wide: 320 },
+    endRegion: { short: 100, medium: 120, tall: 144 },
+    unit: 96, rowUnits: 12,
+  },
 } as const;
 
 export type TypeToken = keyof typeof sizes.type;
@@ -283,6 +295,18 @@ export type TypeToken = keyof typeof sizes.type;
 export function drawnTypeSize(name: TypeToken) {
   return sizes.type[name] * rootFontSize;
 }
+
+/**
+ * A length given in px at the default text size, as rem of the root element, whose font size is rootFontSize: so it is
+ * those px at the default text size and grows with a larger one. (A media query's rem is the browser's default text
+ * size instead, 16 px at the default; see regionsHiddenBelow in stylesheet.ts.)
+ */
+export function rootRem(px: number) {
+  return `${Math.round(px / rootFontSize * 10000) / 10000}rem`;
+}
+
+// The fallback of toolbarHeightProperty, in px at the default text size.
+const toolbarHeightBeforeMeasured = 160;
 
 function customProperty(name: string) {
   return "--" + name.replaceAll(".", "-");
@@ -325,6 +349,14 @@ export function tokenDeclarations() {
     `--motion: ${sizes.motion}ms;`,
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
+    `--navigation-bar: ${sizes.frame.navigationBar}px;`,
+    // In rem of the 18 px root (rootFontSize): the same px at the default text size, scaled with it.
+    ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${rootRem(value)};`),
+    ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${rootRem(value)};`),
+    `--region-unit: ${rootRem(sizes.frame.unit)};`,
+    // A calendar view's toolbar, about as tall as it is drawn at the default text size and scaled with the text: what
+    // a scrolling centre keeps clear of it until the wall page's script gives the centre its measured height.
+    `${toolbarHeightProperty}: ${rootRem(toolbarHeightBeforeMeasured)};`,
   ];
   const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
   // A page for a paired wall display states its appearance's theme on its root element, which wins over the

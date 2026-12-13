@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings, profilePalette,
-  drawnTypeSize, rootFontSize, shadowColour, sizes, themes, tokenDeclarations, type Theme, type TypeToken,
+  drawnTypeSize, rootFontSize, rootRem, shadowColour, sizes, themes, tokenDeclarations, type Theme, type TypeToken,
 } from "../src/design-tokens.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
@@ -167,7 +167,13 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   assert.equal(drawn("display"), 49.5);
   assert.ok(sizes.touch >= 48 && sizes.control >= sizes.touch);
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
-  assert.deepEqual(sizes.frame, { margin: 24, gap: 16 });
+  assert.deepEqual(sizes.frame, {
+    width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
+    calendar: { width: 1120, height: 620 },
+    sideRegion: { narrow: 240, medium: 280, wide: 320 },
+    endRegion: { short: 100, medium: 120, tall: 144 },
+    unit: 96, rowUnits: 12,
+  });
   for (const { blur } of Object.values(materials)) assert.ok(blur >= 12 && blur <= 24);
 });
 
@@ -187,6 +193,18 @@ test("every type token is declared in rem and drawn at its rem value times the 1
   assert.deepEqual(Object.fromEntries(Object.keys(sizes.type).map((name) => [name, drawnTypeSize(name as TypeToken)])), {
     secondary: 16.875, label: 18, event: 19.125, body: 20.25, heading: 27, numeral: 31.5, title: 36, display: 49.5,
   });
+});
+
+test("a length given in px at the default text size is declared in rem of the 18 px root, not of a type token's rem value", () => {
+  // These are the declarations as they were before the type tokens moved to rem: a region, the region unit and the
+  // toolbar's fallback height are each their px over 18.
+  const declarations = tokenDeclarations();
+  for (const line of [
+    "--side-region-narrow: 13.3333rem;", "--side-region-medium: 15.5556rem;", "--side-region-wide: 17.7778rem;",
+    "--end-region-short: 5.5556rem;", "--end-region-medium: 6.6667rem;", "--end-region-tall: 8rem;",
+    "--region-unit: 5.3333rem;", "--toolbar-height: 8.8889rem;",
+  ]) assert.ok(declarations.includes(`\n  ${line}\n`), `Expected ${line}`);
+  assert.equal(rootRem(rootFontSize), "1rem");
 });
 
 test("DESIGN.md §6 states each type token's rem value and the size it is drawn at against the 18 px root", () => {

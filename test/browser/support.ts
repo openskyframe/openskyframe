@@ -13,10 +13,12 @@ import { testCertificates } from "../test-certificates.ts";
 export { testCertificates };
 
 /**
- * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference. `textSize` is
- * the size of text, in percent, that a person sets in Firefox's settings, which enlarges text alone and not the page.
+ * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, and whether it
+ * runs scripts. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * text alone and not the page.
  */
-export type BrowserPreferences = Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors"> & { textSize?: number };
+export type BrowserPreferences =
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled"> & { textSize?: number };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
@@ -117,6 +119,8 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
   const wall = await contexts[1].newPage();
   return {
     admin, wall, origin, setupCode, display: contexts[1],
+    /** The running server's data directory, for a test that stores something directly in the household database. */
+    dataDirectory: configuration.directory,
     /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */
     async pairAnotherWall() {
       const context = await launchTrustedFirefox(join(directory, `wall-${contexts.length}`), certificates.caPath, preferences);
@@ -125,7 +129,16 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
       await pairWall(admin, other, origin);
       return other;
     },
-    /** Stops the server, so that nothing answers at its address. */
+    /** Signs the administrator in again, in a browser of its own that runs no script. */
+    async adminWithoutJavaScript() {
+      const context = await launchTrustedFirefox(join(directory, `admin-${contexts.length}`), certificates.caPath, { javaScriptEnabled: false });
+      contexts.push(context);
+      const page = await context.newPage();
+      await page.goto(origin + "/sign-in");
+      await signInTestAdministrator(page);
+      return page;
+    },
+    /** Stops the server, which then answers nothing, as a wall display that lost it sees. */
     async stopServer() {
       await server?.close();
       server = undefined;
