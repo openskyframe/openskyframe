@@ -861,3 +861,23 @@ test("the disconnected calendar page reads the meals addresses as the lists addr
     assert.deepEqual(disconnectedPageReturnView(path, query), read, path + query);
   }
 });
+
+test("the meal plan reply's revision changes when whether the display may edit changes, and matches the revision of the page that says it, so an open plan page is replaced with its navigation bar saying it (spec #86 flow-down)", async (t) => {
+  const home = await mealsHousehold(t);
+  await home.plan("2027-06-10", "dinner", "Tacos");
+  const state = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>[\s\S]*<p class="access">([^<]*)<\/p><\/nav>/)?.[1];
+  const revisions = async () => {
+    const page = await home.page();
+    const reply = await (await home.send("/wall/meals/reply", home.wall)).json() as { revision: string };
+    return { page: planRevision(page), reply: reply.revision, state: state(page) };
+  };
+
+  const readOnly = await revisions();
+  assert.equal(readOnly.page, readOnly.reply);
+  assert.equal(readOnly.state, "Calendar read-only");
+  assert.equal((await home.post("/admin/calendar", { visibility: "public", wallEditing: "on" }, home.admin)).status, 303);
+  const permitted = await revisions();
+  assert.equal(permitted.page, permitted.reply);
+  assert.equal(permitted.state, "Calendar editing permitted");
+  assert.notEqual(permitted.reply, readOnly.reply, "the reply's revision did not change");
+});

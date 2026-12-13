@@ -85,9 +85,9 @@ import {
   listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, listsPageRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
   renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft,
 } from "./lists-view.ts";
-import { isMealOverlayState, isMealSlot, weekRevision, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
+import { isMealOverlayState, isMealSlot, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
 import {
-  changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealSlotPage, mealsDestination,
+  changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealPlanPageRevision, mealSlotPage, mealsDestination,
   mealSlotReturnUrl, missingMealSlotPage,
 } from "./meals-view.ts";
 import type { SharedList } from "./shared-lists.ts";
@@ -1463,14 +1463,15 @@ export function openAdministration({
       const view = store.readWallMealWeek(display, isCalendarDate(asked) ? asked : today);
       // The reply is read by the wall display's script, which a redirect would not tell.
       if (!view) return replying ? displayAccessRequired() : redirect(wallPairingPath);
-      if (replying) return Response.json({ revision: weekRevision(view.week) } satisfies MealPlanReply, { headers });
+      const canEdit = store.nativeCalendar.wallCanEdit();
+      if (replying) return Response.json({ revision: mealPlanPageRevision(view.week, canEdit) } satisfies MealPlanReply, { headers });
       // The meal plan's main screen offers "Edit layout" while a wall PIN is set, as every main screen does, and says
       // whether the display may edit the calendar, as every main screen's bar does. The calendar-only switch stays on
       // the calendar page alone.
       const navigation = navigationBar(navigationDestinations, mealsDestination.name, view.layout.navigation, undefined, {
-        editLayout: store.wallPin.read() !== undefined, view: carried, canEdit: store.nativeCalendar.wallCanEdit(),
+        editLayout: store.wallPin.read() !== undefined, view: carried, canEdit,
       });
-      return wallHtml(mealPlanPage(view.week, today, navigation, carried));
+      return wallHtml(mealPlanPage(view.week, today, navigation, canEdit, carried));
     }
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const sentByScript = request.headers.get("accept") === "application/json";

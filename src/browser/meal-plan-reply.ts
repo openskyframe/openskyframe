@@ -3,8 +3,9 @@
 // Browser source (ADR-0013); the server builds the reply to this type, and the connection module reads it.
 
 /**
- * The revision of the week a plan page shows, drawn from its seven dates and the revision of each of their meal
- * slots: a page rendered at another revision is out of date. It says nothing else about the plan.
+ * The revision of what a plan page shows, drawn from its week's seven dates and the revision of each of their meal
+ * slots, and from whether the display may edit the calendar, which the page's navigation bar says: a page rendered at
+ * another revision is out of date. It says nothing else about the plan.
  */
 export type MealPlanReply = { revision: string };
 

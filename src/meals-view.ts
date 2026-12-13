@@ -94,14 +94,24 @@ export const clearedSlotMessage = "Another wall display cleared this meal slot, 
 type Navigation = WallFrame["navigation"];
 
 /**
+ * The revision of what the meal plan page shows, which the meal plan reply gives and the page is compared with: its
+ * week's (weekRevision), and whether the display may edit the calendar, which its navigation bar says, as a lists
+ * page's revision holds it (listsPageRevision). An open plan page is out of date once either changes.
+ */
+export function mealPlanPageRevision(week: MealWeek, canEdit: boolean) {
+  return `${weekRevision(week)}.${canEdit ? "editable" : "read-only"}`;
+}
+
+/**
  * The week of the meal plan: its seven dates from Sunday, each with its four meal slots in order, today marked. Each
  * slot is a link to its form, named by its date, its slot name and its entry, or "Empty" when it has none. The title
  * and the heading state the dates the week covers, and Previous week, This week and Next week move through the plan;
- * This week names no date, so it leads to the week of the household date when it is pressed. The week carries its
- * revision, which the wall display's script compares with the meal plan reply's to replace the page once a slot of
- * the week has changed. Every meals address on it carries the calendar view its own address carries, `view`.
+ * This week names no date, so it leads to the week of the household date when it is pressed. The week carries the
+ * page's revision (mealPlanPageRevision), which the wall display's script compares with the meal plan reply's to
+ * replace the page once a slot of the week has changed or whether the display may edit (`canEdit`), which its
+ * navigation bar says, has. Every meals address on it carries the calendar view its own address carries, `view`.
  */
-export function mealPlanPage(week: MealWeek, today: string, navigation: Navigation, view?: CarriedCalendarView) {
+export function mealPlanPage(week: MealWeek, today: string, navigation: Navigation, canEdit: boolean, view?: CarriedCalendarView) {
   const days = week.map(({ date, slots }) => {
     const dateId = `meal-date-${date}`;
     const isToday = date === today;
@@ -133,7 +143,7 @@ export function mealPlanPage(week: MealWeek, today: string, navigation: Navigati
         </span>
       </nav>
     </header>
-    <div class="meal-plan" ${wallHooks.mealPlanRevision}="${weekRevision(week)}">${days}
+    <div class="meal-plan" ${wallHooks.mealPlanRevision}="${mealPlanPageRevision(week, canEdit)}">${days}
     </div>` });
 }
 
