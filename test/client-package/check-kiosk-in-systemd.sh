@@ -9,7 +9,8 @@
 #      the kiosk session, Firefox's shortcuts for a new window, a new tab and the address bar open nothing, and the
 #      kiosk's window is maximized, not full-screen, covering the screen, so that a focused text field in the bottom
 #      half brings the on-screen keyboard up above it, with the window shrunk to the space the keyboard leaves and the
-#      field in sight above it once scrolled to;
+#      field in sight above it once scrolled to; Firefox, ended as at a shutdown, saves its window as maximized, and
+#      started again on that saved state shows its window, maximized, with the keyboard coming up above it;
 #   4. the client killed, the kiosk shows the wall display again with no manual start;
 #   5. the kiosk session blanks the display after the idle time saved on its setup screen, 10 minutes when none is
 #      saved, wakes it on a touch that reaches no page, and shows the wall display current; with the idle time 0 it
@@ -193,6 +194,18 @@ kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 kiosk shortcuts "$bidi" "$in_session"
 # labwc hides its top layer, where squeekboard draws the keyboard, behind a full-screen window (#90).
 kiosk_runs squeekboard || fail "squeekboard does not run in the kiosk session"
+kiosk keyboard "$bidi" "$in_session"
+# Firefox ended as at a shutdown saves its window's size mode, maximized now that the session keeps it so, and asks for
+# it again before the window is first shown when it starts: a saved maximized state once left the window unshown on
+# ARM64 (#90). The keyboard part needs the window shown, focused and maximized.
+firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
+inside kill -TERM "$firefox"
+for _ in $(seq 60); do inside kill -0 "$firefox" 2>/dev/null || break; sleep 1; done
+if inside kill -0 "$firefox" 2>/dev/null; then fail "Firefox did not end within 60 seconds of SIGTERM"; fi
+inside cat "$home/.local/share/openskyframe-client/profile/xulstore.json"; echo
+inside grep -qF '"sizemode":"maximized"' "$home/.local/share/openskyframe-client/profile/xulstore.json" \
+  || fail "Firefox, ended as at a shutdown, did not save its window as maximized"
+kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 kiosk keyboard "$bidi" "$in_session"
 
 log "4. the client killed: the kiosk shows the wall display again with no manual start"
