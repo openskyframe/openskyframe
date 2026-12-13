@@ -18,7 +18,8 @@ if [ "$seconds" -eq 0 ]; then
   exit 0
 fi
 # The first input after a blank, the touch-down of the waking touch, powers the display up, and the wall display is
-# shown again only after 5 seconds with no input: the rest of the waking touch, and any touch while the panel lights up,
-# lands where no window is, so none of them presses anything on the page. swayidle runs each timeout once each time
-# input stops for that long; with no window hidden, show does nothing.
-exec swayidle -w timeout "$seconds" "$lib/display-power off" resume "$lib/display-power on" timeout 5 "$lib/display-power show"
+# shown again only after 1 second with no input, counted from the last input, the lift of the waking touch: the rest of
+# that touch, and any touch made within a second of it while the panel lights up, lands where no window is, so none of
+# them presses anything on the page. swayidle runs each timeout once each time input stops for that long; with no
+# window hidden, show does nothing.
+exec swayidle -w timeout "$seconds" "$lib/display-power off" resume "$lib/display-power on" timeout 1 "$lib/display-power show"

@@ -233,13 +233,13 @@ function kioskAccount(t: TestContext, idleMinutes?: number, serverAddress: strin
   };
 }
 
-test("when the kiosk session starts, it blanks the display after the idle time saved on the setup screen, 10 minutes unless another was saved, wakes it on the next input, and shows the wall display again only after 5 seconds with no input", (t) => {
+test("when the kiosk session starts, it blanks the display after the idle time saved on the setup screen, 10 minutes unless another was saved, wakes it on the next input, and shows the wall display again only after 1 second with no input, counted from the last input, the lift of the waking touch", (t) => {
   for (const [saved, seconds] of [[undefined, 600], [1, 60], [45, 2700]] as const) {
     const session = kioskAccount(t, saved);
     const started = session.run("kiosk-idle");
     assert.equal(started.status, 0, started.output);
     assert.deepEqual(session.asked(), [
-      `swayidle -w timeout ${seconds} ${session.lib}/display-power off resume ${session.lib}/display-power on timeout 5 ${session.lib}/display-power show`,
+      `swayidle -w timeout ${seconds} ${session.lib}/display-power off resume ${session.lib}/display-power on timeout 1 ${session.lib}/display-power show`,
     ], `idle minutes saved: ${saved}`);
   }
 });
@@ -259,7 +259,7 @@ test("an idle time saved before any server address, as on a machine prepared for
   assert.deepEqual(never.asked(), []);
   const one = kioskAccount(t, 1, undefined);
   assert.equal(one.run("kiosk-idle").status, 0);
-  assert.deepEqual(one.asked(), [`swayidle -w timeout 60 ${one.lib}/display-power off resume ${one.lib}/display-power on timeout 5 ${one.lib}/display-power show`]);
+  assert.deepEqual(one.asked(), [`swayidle -w timeout 60 ${one.lib}/display-power off resume ${one.lib}/display-power on timeout 1 ${one.lib}/display-power show`]);
 });
 
 test("a saved configuration that cannot be read, or is not JSON, is reported as an idle time that could not be read, and the display is never blanked", (t) => {
@@ -333,7 +333,7 @@ test("showing the wall display again after a wake shows every window that blanki
   assert.match(woken.output, /display-power: input stopped, so 2 window\(s\) shown again\./);
 });
 
-test("showing the wall display with no window minimized, as after every 5 seconds without input while the display is on, does nothing and says nothing; with a window that stays minimized when activated, it says so and ends", (t) => {
+test("showing the wall display with no window minimized, as after every second without input while the display is on, does nothing and says nothing; with a window that stays minimized when activated, it says so and ends", (t) => {
   const none = kioskAccount(t);
   labwcWindows(none, 1);
   const nothingHidden = none.run("display-power", "show");
