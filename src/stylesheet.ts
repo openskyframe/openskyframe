@@ -2,7 +2,10 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { timedRegion, timedRegionHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues } from "./browser/wall-markup.ts";
+import {
+  headingFormClasses, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits,
+  weekViewHookValues,
+} from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
@@ -21,6 +24,7 @@ const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
 const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
 const moreOnDate = `[${wallHooks.moreOnDate}]`;
+const toolbar = `[${wallHooks.toolbar}]`;
 const region = (name?: string, size?: string) =>
   `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
 const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
@@ -227,8 +231,23 @@ a.entry:active { background: var(--fill-accent-pressed); }
   border: ${sizes.toolbar.edge}px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
 .wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-24); max-width: 100%; }
-.wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${toolbarHeadingLineHeight}; letter-spacing: -0.02em;
-  white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
+.wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${toolbarHeadingLineHeight}; letter-spacing: -0.02em; }
+/* A calendar view's heading takes the toolbar's top row beside any receipt and keeps to one line, showing the longest
+   of its forms that fits (toolbar-heading.ts): the heading is the container its width is queried on, in its own type
+   size, against the width each form needs, so that a larger text size asks for more room. Should even its shortest
+   form not fit, it ends in an ellipsis. */
+.wall-calendar ${toolbar} > div { align-self: stretch; flex-wrap: nowrap; }
+.wall-calendar ${toolbar} h1 { flex: 1 1 0; container-type: inline-size; white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
+.wall-calendar ${toolbar} .receipt { flex: none; }
+${toolbar} h1 > .${headingFormClasses[1]}, ${toolbar} h1 > .${headingFormClasses[2]} { display: none; }
+${toolbarHeadingHookValues[wallHooks.headingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
+  ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[0]} { display: none; }
+  ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[1]} { display: inline; }
+}`).join("\n")}
+${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
+  ${toolbar} h1${hook(wallHooks.shortHeadingNeeds, needs)} > .${headingFormClasses[1]} { display: none; }
+  ${toolbar} h1${hook(wallHooks.shortHeadingNeeds, needs)} > .${headingFormClasses[2]} { display: inline; }
+}`).join("\n")}
 .access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .connection time { font-variant-numeric: tabular-nums; }
 .receipt, .connection${connectionMessage} { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill); font-size: var(--type-label); font-weight: 600; }

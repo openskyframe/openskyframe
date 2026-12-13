@@ -4,7 +4,7 @@ import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { timedRegion, wallHooks } from "./browser/wall-markup.ts";
-import { dateWithWeekday, dateWithWeekdayAndYear } from "./calendar-date.ts";
+import { dateWithWeekday, dateWithWeekdayAndYear, numericDate, shortDateWithWeekdayAndYear } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { continuesText, eventCard } from "./event-card.ts";
@@ -85,6 +85,7 @@ function daysFrom({ date }: CalendarViewAddress, days: number): CalendarViewAddr
 export const dayView: CalendarViewKind = {
   period: ({ date }, householdTimezone) => householdPeriod(date, date, householdTimezone),
   calendar: wallDay,
+  shorterHeadings: ({ firstDate }) => [shortDateWithWeekdayAndYear(firstDate), numericDate(firstDate)],
   previous: (view) => ({ view: daysFrom(view, -1), name: "Previous day" }),
   next: (view) => ({ view: daysFrom(view, 1), name: "Next day" }),
   showing: (date) => ({ kind: "day", date }),

@@ -14,7 +14,7 @@ test("an agenda with a date is headed by its 28 dates and has a section for exac
 
   const page = await (await send("/wall/calendar?view=agenda&date=2027-06-01", wall)).text();
 
-  assert.match(page, /<h1>June 1 – 28, 2027<\/h1>/);
+  assert.match(page, /<h1 aria-label="June 1 – 28, 2027"/);
   // The lesson's occurrences fall on Mondays and Thursdays from June 10; the picnic on May 14 is outside.
   assert.deepEqual(sectionDates(page), lessonDates.filter((date) => date <= "2027-06-28"));
   assert.doesNotMatch(page, /Family picnic/);
@@ -24,10 +24,10 @@ test("an agenda with a date is headed by its 28 dates and has a section for exac
   assert.doesNotMatch(withoutScript, /\sstyle=|<style/);
 
   const acrossMonths = await (await send("/wall/calendar?view=agenda&date=2027-06-20", wall)).text();
-  assert.match(acrossMonths, /<h1>June 20 – July 17, 2027<\/h1>/);
+  assert.match(acrossMonths, /<h1 aria-label="June 20 – July 17, 2027"/);
   assert.deepEqual(sectionDates(acrossMonths), ["2027-06-21", "2027-06-24", "2027-06-28"]);
   const acrossYears = await (await send("/wall/calendar?view=agenda&date=2027-12-20", wall)).text();
-  assert.match(acrossYears, /<h1>December 20, 2027 – January 16, 2028<\/h1>/);
+  assert.match(acrossYears, /<h1 aria-label="December 20, 2027 – January 16, 2028"/);
   assert.match(acrossYears, /<p class="empty">No events in these four weeks\.<\/p>/);
   assert.deepEqual(linksOf(acrossYears).filter(({ name }) => /Previous|Next/.test(name)), [
     { name: "Previous four weeks", href: "/wall/calendar?view=agenda&date=2027-11-22" },
@@ -71,7 +71,7 @@ test("an agenda with no date, or an impossible one, starts on the household's cu
   const page = async (address: string) => withoutReturnAddress(await (await send(address, wall)).text());
 
   const current = await page("/wall/calendar?view=agenda");
-  assert.match(current, /<h1>January 4 – 31, 2027<\/h1>/);
+  assert.match(current, /<h1 aria-label="January 4 – 31, 2027"/);
   assert.deepEqual(sectionDates(current), ["2027-01-04"]);
   assert.equal(await page("/wall/calendar?view=agenda&date=2027-01-04"), current);
   for (const date of ["2027-02-30", "2027-13-01", "0999-12-31", "10000-01-01", "2027-1-5", "", "tomorrow"]) {
@@ -179,7 +179,7 @@ test("Previous and Next lead to the agendas 28 dates earlier and later, are name
   const { send, wall } = await seriesHousehold(t);
   const steps = async (date: string) => {
     const page = await (await send(`/wall/calendar?view=agenda&date=${date}`, wall)).text();
-    return { heading: page.match(/<h1>([^<]+)<\/h1>/)?.[1], links: linksOf(toolbarOf(page)).filter(({ name }) => /Previous|Today|Next/.test(name)) };
+    return { heading: page.match(/<h1 aria-label="([^"]+)"/)?.[1], links: linksOf(toolbarOf(page)).filter(({ name }) => /Previous|Today|Next/.test(name)) };
   };
 
   assert.deepEqual(await steps("2028-01-10"), { heading: "January 10 – February 6, 2028", links: [
@@ -262,7 +262,7 @@ test("Add event is on the agenda only when wall editing is permitted, and the ad
   await setAccess("public", false);
   const readOnly = await (await send("/wall/calendar?view=agenda&date=2027-06-20", wall)).text();
   assert.equal(linksOf(readOnly).some(({ name }) => name === "Add event"), false);
-  assert.match(readOnly, /Read-only/);
+  assert.match(readOnly, /Calendar read-only/);
 });
 
 test("a snapshot request for an agenda is answered with its calendar and the page's revision, and a household date later with another", async (t) => {

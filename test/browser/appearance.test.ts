@@ -138,7 +138,7 @@ test("with the server stopped, the disconnected calendar of a wall display set t
   await waitForAppearance(wall, "dark", "reduced");
 
   await stopServer();
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.getByText("Picnic", { exact: true }).waitFor();
   const screen = "disconnected calendar page";
   const assertDarkOpaqueAndStill = async (page: Page) => {
@@ -154,7 +154,7 @@ test("with the server stopped, the disconnected calendar of a wall display set t
   // A page the display opens afresh while the server is stopped has the appearance too. It then clears the snapshot.
   const other = await display.newPage();
   await other.goto(origin + "/wall/calendar?month=2027-06");
-  await other.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await other.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
   await assertDarkOpaqueAndStill(other);
   await other.evaluate(() => localStorage.clear());
 

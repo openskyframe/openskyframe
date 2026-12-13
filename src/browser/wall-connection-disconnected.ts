@@ -137,7 +137,7 @@ export function connectDisconnectedView(
       show({
         title: snapshot.title,
         tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
-        message: "Disconnected \u00b7 Read-only",
+        message: "Disconnected \u00b7 Calendar read-only",
         calendar: {
           refreshedAt: snapshot.refreshedAt,
           // The wall display's clock at the start of the request the snapshot answered.

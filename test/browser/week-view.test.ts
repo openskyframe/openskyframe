@@ -65,7 +65,7 @@ test("a week at 1920 x 1080 draws no two blocks of one date over each other, dra
   await household.stopServer();
   const restarted = await household.restartWallBrowser();
   await restarted.goto(household.origin);
-  await restarted.getByText("Disconnected · Read-only", { exact: true }).waitFor();
+  await restarted.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
   await restarted.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
   await restarted.getByText("Grandparents visit", { exact: true }).waitFor();
 });

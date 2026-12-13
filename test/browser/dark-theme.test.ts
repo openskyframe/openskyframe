@@ -68,7 +68,7 @@ test("in a browser that asks for a dark colour scheme, today, a date outside the
   await wall.goto(origin + "/wall/calendar?month=2027-06");
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
   await display.setOffline(true);
-  await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
   const connection = wall.locator("[data-connection-message]");
   const warningLook = await shape(connection);
   assert.equal(new Set([successLook, errorLook, warningLook]).size, 3, `Expected three looks, got ${successLook}; ${errorLook}; ${warningLook}`);

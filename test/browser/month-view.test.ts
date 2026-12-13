@@ -33,7 +33,7 @@ test("today's day in the month view has a border on all four sides with colours 
   await wall.waitForFunction(() => (localStorage.getItem("openskyframe.disconnectedCalendar") ?? "").includes("aria-current"));
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await household.stopServer();
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.locator("td .day-number[aria-current]").waitFor();
   assert.deepEqual(await todayWithoutColours(wall), { linked: false, sides: ["solid", "solid", "solid", "solid"] });
 });

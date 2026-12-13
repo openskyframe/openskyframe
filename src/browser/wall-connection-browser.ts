@@ -4,7 +4,7 @@ import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import { calendarViewInQuery, calendarViewMarked, calendarViewNamed, wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
-import { focusOutlineRoom, hookDataKey, hookSelector, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
+import { focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
 import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormView, LayoutEditorView, WallClock, WallNetwork, WallPage,
@@ -169,7 +169,8 @@ function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarVi
   return {
     kind: "calendar",
     shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
-    title: browser.document.querySelector("h1")?.textContent ?? "",
+    // A calendar view's heading holds each of its forms (toolbar-heading.ts); the snapshot keeps the full one.
+    title: (browser.document.querySelector(`h1 .${headingFormClasses[0]}`) ?? browser.document.querySelector("h1"))?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
     perimeterHtml: keptRegions(browser),
     refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),

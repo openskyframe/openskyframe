@@ -381,7 +381,7 @@ async function cancelTo(wall: Page, heading: string) {
 // until it shows the live view of that snapshot, headed `heading`, with its Add event.
 async function disconnect(wall: Page, display: Walk["display"]) {
   await display.setOffline(true);
-  await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
 }
 async function reconnect(wall: Page, display: Walk["display"], heading: string) {
   await display.setOffline(false);
@@ -900,7 +900,7 @@ const entries: Entry[] = [
       await wall.getByRole("link", { name: "Return to calendar" }).press("Enter");
       await wall.getByRole("heading", { name: "June 2027" }).waitFor();
       await display.setOffline(true);
-      await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+      await wall.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
@@ -964,7 +964,7 @@ const entries: Entry[] = [
     await wall.goto(origin + "/wall/calendar?month=2027-06");
     await wall.getByRole("link", { name: "Picnic" }).waitFor();
     await display.setOffline(true);
-    await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+    await wall.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
     await wall.getByText("Picnic", { exact: true }).waitFor();
     return wall;
   } },
@@ -972,7 +972,7 @@ const entries: Entry[] = [
   { screen: "disconnected calendar page with its snapshot cleared", async arrive({ wall, display }) {
     const other = await display.newPage();
     await other.goto(wall.url());
-    await other.getByText("Disconnected · Read-only").waitFor();
+    await other.getByText("Disconnected · Calendar read-only").waitFor();
     await other.evaluate(() => localStorage.clear());
     await wall.getByRole("heading", { name: "Connection lost" }).waitFor();
     await other.close();
