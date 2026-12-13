@@ -9,8 +9,6 @@ Spec PRs land on `main` in a fixed order, and migration numbers follow that orde
 - **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16.
 - **Still to land, in this order:** #302 (spec 81), #294 (spec 86), #304 (spec 87), #291 (spec 85).
 
-Move a PR to the landed list, with its numbers, when it lands.
-
 - **One migration-adding flow** is in flight at a time.
 - **Flow downward only.** A later spec is never merged into an earlier one. A fix found on a later branch is made again on the lowest branch that has the code, and reaches the later ones by flow-down.
 
@@ -33,6 +31,7 @@ Keep a progress note, `FLOW-NOTES.md` in your scratch folder (outside the reposi
 8. Wait for CI with `npm run ci:wait` until every job is green (below).
 9. Update the PR body (below).
 10. Ask the owner to merge.
+11. Update the landing list above: move the PR to the landed list with its numbers, in the same PR or on `main` right after the landing. Done when the list matches `main`.
 
 ### Pages under DejaVu fonts
 
@@ -59,6 +58,7 @@ Every test command runs under `timeout --signal=TERM --kill-after=10s <limit>`; 
 
 Wait with `npm run ci:wait -- <branch|pr-number|run-id> [timeout-seconds]`. It polls every 30 s (3000 s by default), then prints each job's conclusion, each Firefox job's Browser tests step time and the failing tests of each failed job, and exits 0 only when every job succeeded. A number of up to 7 digits is a PR, a longer one a run.
 
+- Just after a push, `ci:wait` can briefly follow the previous commit's run until GitHub updates the PR. Check that the commit it prints is the one you pushed; when it is not, wait a few seconds and run it again.
 - A PR that conflicts with its base gets no CI from GitHub; `ci:wait` says `no CI: the PR conflicts with <base>` and stops.
 - A Firefox download or OS package install that timed out may be rerun once.
 - A 403 from a package server is reported to the owner as it is.
