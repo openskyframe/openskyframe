@@ -146,10 +146,12 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
-/* Whether the display may edit, last in the bar: quiet text, which no one presses, kept on one line. In a window too
-   narrow for the bar's one row, as the lists' pages reflow to 320 CSS px, the bar wraps it onto a row of its own. */
+/* Whether the display may edit, last in the bar: quiet text, which no one presses. In a window too narrow for the
+   bar's one row, as the lists' pages and the meal plan reflow to 320 CSS px, the bar wraps it onto a row of its own,
+   and only where that row cannot hold it either, as "Calendar editing permitted" at 200% text, does it wrap between
+   its words. */
 .navigation-bar { flex-wrap: wrap; }
-.navigation-bar .access { margin-left: var(--space-8); white-space: nowrap; }
+.navigation-bar .access { margin-left: var(--space-8); }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
    calendar is shown with and leads nowhere. */
 .navigation-bar form { display: flex; margin: 0; }
