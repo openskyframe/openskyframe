@@ -34,6 +34,12 @@ test("the walk of every page in a light colour scheme and the walk in a dark one
   assert.notEqual(light, dark);
 });
 
+test("the walk of every page in a light colour scheme is a group of its own, so the other page tests stay well under the limit", () => {
+  const light = groups.find((group) => filesOf(group).includes("test/browser/touch-targets.test.ts"));
+  assert.ok(light);
+  assert.deepEqual(filesOf(light), ["test/browser/touch-targets.test.ts"]);
+});
+
 test("the walk of every page in a dark colour scheme is a group of its own, so the connection and dark-theme tests stay well under the limit", () => {
   const dark = groups.find((group) => filesOf(group).includes("test/browser/touch-targets-dark.test.ts"));
   assert.ok(dark);
