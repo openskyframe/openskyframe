@@ -1,7 +1,6 @@
--- A household database at schema version 8: the recorded database at schema version 7, brought forward by migration
--- 8 (integration secrets), with a live credential and a setting to keep of a test integration, made-up values each
--- stored under a key that is not recorded, so neither opens. Recorded once, and never recorded again: every later
--- migration is tried on it. It holds the household of the recording at schema version 7.
+-- A household database at schema version 7: the recorded database at schema version 6, brought forward by migration
+-- 7 (household profiles), with two household profiles. Recorded once, and never recorded again: every later migration
+-- is tried on it. It holds the household of the recording at schema version 6.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 8;
 
@@ -155,12 +154,13 @@ CREATE TABLE household_profiles (
       position INTEGER NOT NULL UNIQUE
     ) STRICT;
 
-CREATE TABLE integration_secrets (
-      name TEXT PRIMARY KEY,
-      live_credential TEXT,
-      setting_to_keep TEXT,
-      CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
-    ) STRICT;
+CREATE TABLE native_calendar_event_profiles (
+      event_id TEXT NOT NULL REFERENCES native_calendar_events (id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (event_id, profile_id)
+    ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX native_calendar_events_of_profile ON native_calendar_event_profiles (profile_id);
 
 INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone) VALUES (1, '63d49878f9996540d79208daac64070b5b7ff9292d129af7eb90be58b009eb5a907c96648dcb7210a3e6525d4108fab3ca7802659564cdcd87d1fe9ab849cf60', '72b3a18c612efd9d1a520cc4c349ba52', 'America/Chicago');
 INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL);
@@ -180,5 +180,5 @@ INSERT INTO backup_destination_confirmations (path, confirmed_at) VALUES ('/mnt/
 INSERT INTO restored_household (singleton, archive_name, archive_made_at, restored_at, settings_put_back_at, dismissed_at) VALUES (1, 'openskyframe-scheduled-2026-11-30T09-00-00.000Z.sqlite3.gz.age', 1796000400000, 1796000600000, 1796000700000, NULL);
 INSERT INTO household_profiles (id, name, colour, position) VALUES ('3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57', 'Parent', 'teal', 1);
 INSERT INTO household_profiles (id, name, colour, position) VALUES ('c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71', 'Teen', 'rose', 2);
-INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.client-secret', NULL, 'ln03NSz7JDws3FiXs5dXN7U+15V1l16V83k9ESTfj8n85zyiGuIwA1J/PyvKl4wRm3PQFxi+LS3L/u9te0j/hsDVrGrK4p7fpg==');
-INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.token', '1DJe5ft0PzksURN1IoSiYCBnFTSDZV7pz1otsD5Kn6Xky5eNLEyQN9M6QK1l/lRGpMMPd8Ovoam6MuRup2txEiw=', NULL);
+INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71');
+INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('77777777-7777-4777-8777-777777777771', '3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57');

@@ -27,7 +27,15 @@ function markControls(page: Page, attribute: string) {
       element.setAttribute(attribute, String(index));
       const field = ["input", "select", "textarea"].includes(element.localName);
       const text = (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50);
-      return { index, control: field ? `${element.localName}[name=${element.getAttribute("name")}]` : `${element.localName} "${text}"`, tabIndex: element.tabIndex };
+      // A radio group is one stop for Tab, which arrow keys move within: its checked radio, or its first when none is.
+      const radio = element instanceof HTMLInputElement && element.type === "radio" && element.name ? element : undefined;
+      const group = radio ? focusable.filter((other) => other instanceof HTMLInputElement && other.type === "radio"
+        && other.name === radio.name && other.form === radio.form) as HTMLInputElement[] : [];
+      const tabStop = !radio || radio === (group.find((other) => other.checked) ?? group[0]);
+      return {
+        index, control: field ? `${element.localName}[name=${element.getAttribute("name")}]` : `${element.localName} "${text}"`,
+        tabIndex: element.tabIndex, tabStop,
+      };
     });
   }, { selector: controlSelector, attribute });
 }
@@ -159,7 +167,7 @@ function scrollingAtRest(page: Page) {
 
 /**
  * Tabs through the page from its start, as a person with a keyboard does, and checks that Tab reaches every control
- * once, in the order the page has them, which is the order it reads; that no step goes back up the page against the
+ * once, a radio group once, in the order the page has them, which is the order it reads; that no step goes back up the page against the
  * reading order; and that every control shows an outline of at least 3 px, whole, when it has focus. Focus starts
  * from a stop put before the page's first element: Firefox shows keyboard focus for Tab, not for a script's focus
  * on a button after a pointer press.
@@ -200,8 +208,8 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
     await page.evaluate(() => document.querySelector("[data-keyboard-start]")?.remove());
   }
   // A control a page takes out of the order on purpose (tabindex -1), such as the layout editor's drag handle, whose
-  // move buttons are the keyboard's way to do the same, is not a stop.
-  const inOrder = controls.filter(({ tabIndex }) => tabIndex !== -1);
+  // move buttons are the keyboard's way to do the same, is not a stop, and a radio group is one stop, as Firefox has it.
+  const inOrder = controls.filter(({ tabIndex, tabStop }) => tabIndex !== -1 && tabStop);
   assert.deepEqual(stops.map(({ index, control }) => index === null ? `unlisted ${control}` : controls[index].control),
     inOrder.map(({ control }) => control), `${screen}: expected Tab to reach every control once, in the order the page has them`);
 
@@ -250,8 +258,8 @@ export async function assertControlsAreNamed(page: Page, screen: string) {
   const named = await Promise.all(targets.map(async ({ index, target, summary }) => {
     if (summary || controls[index].control.startsWith("summary")) return { index, target, role: "disclosure", name: summary };
     const snapshot = await page.locator(`[${attribute}="${index}"]`).ariaSnapshot();
-    // A role and name holding ": " are written as one YAML single-quoted key, its own quotes doubled.
-    const first = snapshot.split("\n")[0].replace(/^- '((?:[^']|'')*)'/, (_, quoted: string) => `- ${quoted.replaceAll("''", "'")}`);
+    // A line whose name holds ": " is quoted whole as YAML, as in - 'button "Move later: Teen"': Move later, and is unwrapped first.
+    const first = snapshot.split("\n")[0].replace(/^- '((?:[^']|'')*)'(:.*)?$/, (_, quoted: string, rest = "") => `- ${quoted.replaceAll("''", "'")}${rest}`);
     const line = first.match(/^- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?/);
     return { index, target, role: line?.[1] ?? "none", name: line?.[2] ? JSON.parse(`"${line[2]}"`) as string : "" };
   }));

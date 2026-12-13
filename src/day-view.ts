@@ -8,7 +8,8 @@ import { dateWithWeekday, dateWithWeekdayAndYear, numericDate, shortDateWithWeek
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { continuesText, eventCard } from "./event-card.ts";
-import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
+import { clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, type Period } from "./event-timing.ts";
+import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
 
@@ -29,13 +30,16 @@ export function dayViewLink(date: string, shown: string) {
  * lists its all-day occurrences and its timed ones of 24 hours or longer, then its timed region, in which every other
  * timed occurrence is a block from the clock time it starts on that date to the clock time it ends there. Today is
  * the household date the request read; with `linksBackTo` the full-detail blocks and entries link to their details.
+ * It draws the occurrences the wall display's profile filter shows, each with the profiles it is for, and says what
+ * the filter hides.
  */
 export function wallDay(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const date = period.firstDate;
   const timezone = period.householdTimezone;
   const shownDate = dateWithWeekday(date);
-  const occurrences = occurrencesIn(calendar.events, period);
-  const shown = { date, returnView: linksBackTo };
+  const filtered = filteredOccurrences(calendar, period);
+  const { occurrences } = filtered;
+  const shown = { date, returnView: linksBackTo, profiles: calendar.profiles ?? [] };
   const allDayRegion = inDayOrder(occurrences.filter(inAllDayRegion)).map((occurrence) => eventCard(occurrence, shown, { allDayDates: true }));
   const timed = inDayOrder(occurrences.filter((occurrence) => !inAllDayRegion(occurrence)));
   const parts = timed.map((occurrence) => clockParts(occurrence, timezone)[0]);
@@ -61,7 +65,7 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
   // The timed region scrolls on its own, so it is a keyboard stop with a name even when no block in it is a link
   // (WCAG 2.1.1; the audit's scrollable-region-focusable). Its name is the one a screen reader announces: the list of
   // timed events in it has none of its own, so the region is not announced twice.
-  const calendarHtml = `
+  const calendarHtml = `${filterStatus(calendar)}
       <div class="day-view">
         <h2><time datetime="${date}"${current}>${shownDate}</time></h2>
         <div class="all-day-region"><h3>All day</h3>${allDayRegion.length ? `<ul class="events">${allDayRegion.join("")}</ul>` : ""}</div>
@@ -69,10 +73,11 @@ export function wallDay(period: Period, today: string, calendar: WallCalendar, l
           ${timedRegionEntries.length ? `<ol class="blocks">${timedRegionEntries.join("")}</ol>` : ""}
           <ol class="hours" aria-hidden="true">${labels.join("")}</ol>
         </div>
-        ${occurrences.length ? "" : '<p class="empty">No events on this day.</p>'}
+        ${emptyMessage(filtered, "on this day")}
       </div>`;
   const calendarRevision = calendarRevisionOf({
     view: "day", period: [date, date], today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
+    ...filterRevision(calendar, filtered),
   });
   return { heading: dateWithWeekdayAndYear(date), calendarHtml, calendarRevision };
 }

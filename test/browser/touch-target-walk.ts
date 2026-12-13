@@ -34,7 +34,11 @@ export function assertTouchSized(...boxes: Awaited<ReturnType<typeof target>>[])
 }
 
 // A control smaller than the minimum, with the reason it may be. Each entry must still be needed.
-const smallerForAReason: { screen: string; control: string; reason: string }[] = [];
+const radioReason = "Each colour's radio button of the add form is drawn at 24 px inside its label, which is at least 48 px high and as wide as its column, and pressing anywhere on the label chooses the colour.";
+const smallerForAReason: { screen: string; control: string; reason: string }[] = [
+  { screen: "profiles page", control: 'input ""', reason: radioReason },
+  { screen: "profiles page in reduced-effects mode", control: 'input ""', reason: radioReason },
+];
 const reasonsUsed = new Set<(typeof smallerForAReason)[number]>();
 
 // Every link, button, summary and form control showing on the page, measured where the layout put it.
@@ -116,8 +120,8 @@ async function reflowFindings(page: Page) {
 // display, and that administration pages must still reflow (docs/accessibility/wcag-2.2-record.md, 1.4.10 and F4).
 // Each entry must still be needed.
 const wallOnlyReflowExemptions = new Set([
-  "six-week month view", "month view", "month view in calendar-only mode", "month view with an event's details open",
-  "month view with a series",
+  "six-week month view", "month view", "month view with a profile hidden", "month view in calendar-only mode",
+  "month view with an event's details open", "month view with a series",
   "disconnected calendar page with its snapshot cleared",
   // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
   // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
@@ -248,7 +252,7 @@ function forcedColoursFindings(page: Page, focused = false) {
         : [`${describe(control)} has the focus outline ${style.outlineStyle} ${width}px at ${reached.toFixed(2)}:1`];
     }
     const controls = "a[href], button, summary, select, textarea, input:not([type=hidden])";
-    const marked = ".events li, .blocks > li, .lanes > li, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .week h2 time[aria-current], .day-view h2 time[aria-current], [role=alert], [role=status]:not(.help)";
+    const marked = ".events > li, .blocks > li, .lanes > li, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .week h2 time[aria-current], .day-view h2 time[aria-current], [role=alert], [role=status]:not(.help)";
     return [...document.querySelectorAll(`${controls}, ${marked}`)]
       .filter((element) => element.checkVisibility() && (element.matches(controls) || element.textContent?.trim()))
       .flatMap((element) => {
@@ -358,7 +362,10 @@ type Entry = {
 
 // May 2027 begins on a Saturday: its 31 days span six weeks of a calendar that starts on Sunday.
 const sixWeekMonth = "/wall/calendar?month=2027-05";
-const monthSizes = { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 };
+const monthSizes = { h1: 36, ".events a": 16, ".event-timing": 14, ".profile-label": 14, th: 14, ".day-number": 24, "nav a": 16 };
+
+// A stand-in for a component that refuses to delete Teen, so that a refused deletion confirmation is walked too.
+const refusesTeen = ({ name }: { name: string }) => name === "Teen" ? "Teen has a chore that is not archived." : undefined;
 
 // The controls of the forms and pages the walk passes through, found again on whichever wall page is current.
 const repeats = (wall: Page) => wall.getByRole("combobox", { name: "Repeats", exact: true });
@@ -367,6 +374,13 @@ const firstDay = (wall: Page) => wall.getByLabel("First day", { exact: true });
 const lastDay = (wall: Page) => wall.getByLabel("Last day", { exact: true });
 const notes = (wall: Page) => wall.getByText("Bring a blanket", { exact: true });
 const disclosure = (wall: Page) => wall.locator(".events summary");
+// The household profiles' checkboxes on an event form, and the labels of who an event is for on the month view.
+const profileChoices = (wall: Page) => wall.getByRole("group", { name: "For", exact: true });
+const parent = (wall: Page) => profileChoices(wall).getByRole("checkbox", { name: "Parent", exact: true });
+const teen = (wall: Page) => profileChoices(wall).getByRole("checkbox", { name: "Teen", exact: true });
+const ticked = async (wall: Page) => [await parent(wall).isChecked(), await teen(wall).isChecked()];
+const profileLabelsShown = (wall: Page) => wall.getByRole("list", { name: "For", exact: true });
+const profileFilter = (wall: Page) => wall.getByRole("form", { name: "Profile filter" });
 const occurrenceActions = (wall: Page) => ["Edit this occurrence", "Edit entire series", "Delete this occurrence", "Delete entire series"]
   .map((name) => wall.getByRole("link", { name, exact: true }));
 const eventActions = (wall: Page) => [
@@ -527,6 +541,41 @@ const entries: Entry[] = [
     return admin;
   } },
 
+  // Two household profiles, so that the event forms offer them and the month view shows their labels and the
+  // profile filter. A profile is moved by keyboard, with no drag: Teen earlier with Enter, and back later with Space.
+  { screen: "profiles page", async arrive({ admin, origin }) {
+    await admin.goto(origin + "/admin/profiles");
+    for (const name of ["Parent", "Teen"]) {
+      await admin.getByLabel("Name", { exact: true }).fill(name);
+      await admin.getByRole("button", { name: "Add profile" }).click();
+      await admin.getByRole("link", { name: `Edit ${name}` }).waitFor();
+    }
+    const profileOrder = () => admin.locator(".profiles .profile-label").allInnerTexts();
+    await admin.getByRole("button", { name: "Move earlier: Teen" }).focus();
+    await admin.keyboard.press("Enter");
+    await admin.getByRole("button", { name: "Move earlier: Parent" }).waitFor();
+    assert.deepEqual(await profileOrder(), ["Teen", "Parent"]);
+    await admin.getByRole("button", { name: "Move later: Teen" }).focus();
+    await admin.keyboard.press("Space");
+    await admin.getByRole("button", { name: "Move earlier: Teen" }).waitFor();
+    assert.deepEqual(await profileOrder(), ["Parent", "Teen"]);
+    return admin;
+  } },
+  // A deletion confirmation, and one a check refuses, each left by its way back.
+  { screen: "profile deletion confirmation", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Delete Parent" }).click();
+    await admin.getByRole("heading", { name: "Delete Parent" }).waitFor();
+    return admin;
+  } },
+  { screen: "profile deletion confirmation refused by a check", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Cancel" }).click();
+    await admin.getByRole("link", { name: "Delete Teen" }).click();
+    await admin.getByRole("heading", { name: "Delete Teen" }).waitFor();
+    await admin.getByText("Teen has a chore that is not archived.").waitFor();
+    assert.equal(await admin.getByRole("button", { name: "Delete Teen" }).count(), 0);
+    return admin;
+  } },
+
   // The wall display's pages, from a month that spans six weeks.
   { screen: "six-week month view", sizes: { h1: 36, th: 14, ".day-number": 24, "nav a": 16 }, async arrive(walk) {
     // The paired page is a live month view, so the month opens in a new page (see replaceWithNewPage).
@@ -544,9 +593,27 @@ const entries: Entry[] = [
     assert.equal(shown.scrolls, false, "Expected a six-week month without scrolling");
     return wall;
   } },
-  { screen: "add form", sizes: { h1: 24, label: 14 }, async arrive({ wall }) {
+  // The add form as it is refused over a profile the household does not have: the group of profiles is described by
+  // the error line, and the tick of the removed profile is gone.
+  { screen: "add form refused over a removed profile", async arrive({ wall }) {
     await wall.getByRole("link", { name: "Next month" }).click();
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    await wall.getByRole("link", { name: "Add event" }).click();
+    await wall.getByLabel("Title").waitFor();
+    assertTouchSized(await target(parent(wall)), await target(teen(wall)));
+    await parent(wall).evaluate((checkbox: HTMLInputElement) => { checkbox.value = "00000000-0000-4000-8000-000000000000"; });
+    await parent(wall).check();
+    await teen(wall).check();
+    await wall.getByLabel("Title").fill("Refused");
+    await wall.getByRole("button", { name: "Save event" }).click();
+    await wall.getByRole("alert").filter({ hasText: "was removed from the household" }).waitFor();
+    assert.deepEqual(await ticked(wall), [false, true]);
+    const describedBy = await profileChoices(wall).getAttribute("aria-describedby");
+    assert.equal(await wall.locator(`[id="${describedBy}"]`).getAttribute("role"), "alert");
+    return wall;
+  } },
+  { screen: "add form", sizes: { h1: 24, label: 14 }, async arrive({ wall }) {
+    await cancelTo(wall, "June 2027");
     await wall.getByRole("link", { name: "Add event" }).click();
     await wall.getByLabel("Title").waitFor();
     return wall;
@@ -584,6 +651,8 @@ const entries: Entry[] = [
   { screen: "month view", sizes: monthSizes, async arrive({ wall }) {
     await firstDay(wall).fill("2027-06-19");
     await lastDay(wall).fill("2027-06-19");
+    await parent(wall).check();
+    await teen(wall).check();
     await wall.getByLabel("Location").fill("Riverside park");
     await wall.getByLabel("Notes").fill("Bring a blanket");
     await wall.getByRole("button", { name: "Save event" }).click();
@@ -603,6 +672,10 @@ const entries: Entry[] = [
     assertTouchSized(dayNumberBox);
     assert.ok(linkBox.y >= dayNumberBox.y + dayNumberBox.height, "Expected the day number and the event link not to overlap");
     assert.equal(await notes(wall).isVisible(), false);
+    // The card's profile labels, under its link and over its disclosure, are text and no control.
+    assert.deepEqual(await profileLabelsShown(wall).getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
+    // The profile filter bar, with nothing hidden: a button for each profile and one for events with no profile.
+    assert.deepEqual(await profileFilter(wall).getByRole("button").allInnerTexts(), ["Parent", "Teen", "No profile"]);
     // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it: its
     // links and the calendar-only switch.
     const bar = wall.getByRole("navigation", { name: "Navigation bar" });
@@ -611,8 +684,17 @@ const entries: Entry[] = [
     for (const control of barControls) assertTouchSized(await target(control));
     return wall;
   } },
+  // With a profile hidden the bar also has Show everyone, and the words that say what is hidden.
+  { screen: "month view with a profile hidden", sizes: { h1: 36, th: 14, ".day-number": 24, "nav a": 16 }, async arrive({ wall }) {
+    await profileFilter(wall).getByRole("button", { name: "Hide events for Teen" }).click();
+    await wall.getByText("Hidden: events for Teen.", { exact: true }).waitFor();
+    assert.equal(await profileFilter(wall).getByRole("button").count(), 4);
+    return wall;
+  } },
   // Calendar-only mode, switched on from the navigation bar: no region is left, and the switch says what it will do now.
   { screen: "month view in calendar-only mode", sizes: monthSizes, async arrive({ wall }) {
+    await profileFilter(wall).getByRole("button", { name: "Show everyone" }).click();
+    await wall.getByText("Hidden: events for Teen.", { exact: true }).waitFor({ state: "detached" });
     await wall.getByRole("button", { name: "Hide widgets" }).click();
     const show = wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("button", { name: "Show widgets" });
     await show.waitFor();
@@ -708,8 +790,9 @@ const entries: Entry[] = [
   { screen: "edit form", async arrive({ wall }) {
     await eventActions(wall)[0].click();
     await wall.getByRole("heading", { name: "Edit event" }).waitFor();
-    // The edit form of an all-day event shows its first day and its last day.
-    assertTouchSized(await target(firstDay(wall)), await target(lastDay(wall)));
+    // The edit form of an all-day event shows its first day and its last day, and the profiles it is for, ticked.
+    assertTouchSized(await target(firstDay(wall)), await target(lastDay(wall)), await target(parent(wall)), await target(teen(wall)));
+    assert.deepEqual(await ticked(wall), [true, true]);
     return wall;
   } },
   { screen: "delete confirmation", async arrive({ wall }) {
@@ -731,6 +814,8 @@ const entries: Entry[] = [
     await repeats(wall).selectOption({ label: "Daily" });
     await ends(wall).selectOption({ label: "After a number of occurrences" });
     await wall.getByLabel("Number of occurrences", { exact: true }).fill("2");
+    // The series is for Teen, so that the occurrence form and the series form are opened with a profile ticked.
+    await teen(wall).check();
     await wall.getByRole("button", { name: "Save event" }).click();
     await wall.getByText("Event saved.", { exact: true }).waitFor();
     assert.deepEqual(await wall.getByRole("link", { name: "Chess club" }).evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")?.replace(/\s/g, " "))),
@@ -827,6 +912,9 @@ const entries: Entry[] = [
   { screen: "occurrence form", async arrive({ wall }) {
     await occurrenceActions(wall)[0].click();
     await wall.getByRole("heading", { name: "Edit this occurrence" }).waitFor();
+    // The occurrence form has the profile checkboxes, ticked as its series is.
+    assertTouchSized(await target(parent(wall)), await target(teen(wall)));
+    assert.deepEqual(await ticked(wall), [false, true]);
     return wall;
   } },
   { screen: "occurrence cancellation", async arrive({ wall }) {
@@ -840,6 +928,9 @@ const entries: Entry[] = [
     await cancelTo(wall, "Chess club");
     await occurrenceActions(wall)[1].click();
     await wall.getByRole("heading", { name: "Edit entire series" }).waitFor();
+    // The series form has the profile checkboxes too, ticked as the series is.
+    assertTouchSized(await target(parent(wall)), await target(teen(wall)));
+    assert.deepEqual(await ticked(wall), [false, true]);
     return wall;
   } },
   // The series form posted with a changed title and a wrong password, which the browser sends itself: the page it is
@@ -904,6 +995,7 @@ const entries: Entry[] = [
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
+      assert.deepEqual(await profileLabelsShown(wall).first().getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
       return wall;
     } },
   { screen: "disconnected calendar page with an event's details open", sizes: { ".events summary": 16 }, async arrive({ wall }) {
@@ -1030,7 +1122,7 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
  * checks run again in reduced-effects mode. Another colour-scheme preference is one more call, in a test file of its own.
  */
 export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
-  const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences });
+  const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences, profileDeletionChecks: [refusesTeen] });
   for (const entry of entries) {
     const page = await entry.arrive(walk);
     // Read first, as the page opened: where focus is when it opens with an error.
