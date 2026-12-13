@@ -560,14 +560,16 @@ test("a household stored before recurrence exceptions existed is opened with its
   t.after(() => database.close());
   // The household as the first migration alone leaves it, which the shape from before schema versions is close to.
   migrateHouseholdDatabase(database, householdMigrations.slice(0, 1));
-  const before = prepareNativeCalendar(database);
-  assert.ok(before.createEvent({
-    id: "lesson", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z", title: "Lesson", notes: "", location: "",
-    timezone: "America/Chicago", recurrence: rule("weekly"),
-  }));
+  database.exec(`
+    INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, timezone, revision, recurrence_frequency)
+    VALUES ('lesson', 'timed', '2027-06-10T19:00:00.000Z', '2027-06-10T20:00:00.000Z', 'Lesson', 'America/Chicago', 'stored before', 'weekly')
+  `);
   // As it was then: without the table, and from before schema versions.
   database.exec("DROP TABLE native_calendar_recurrence_exceptions; PRAGMA user_version = 0; PRAGMA application_id = 0");
-  const stored = before.findEvent("lesson");
+  const stored = {
+    id: "lesson", kind: "timed", startsAt: "2027-06-10T19:00:00.000Z", endsAt: "2027-06-10T20:00:00.000Z", title: "Lesson", notes: "", location: "",
+    timezone: "America/Chicago", recurrence: rule("weekly"), revision: "stored before",
+  };
 
   migrateHouseholdDatabase(database);
   const nativeCalendar = prepareNativeCalendar(database);

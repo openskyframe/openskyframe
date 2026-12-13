@@ -84,7 +84,7 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its timing. */
 export function cardsByDate(page: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul><\/td>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
     title: card.match(/<(?:strong|summary)>(?:<a [^>]*>)?([^<]+)/)?.[1],
     repeats: card.includes(repeatMarker),
@@ -138,10 +138,13 @@ export const recital = { title: "Recital", startsAt: "2027-06-18T18:30", endsAt:
  * lesson, a series on Mondays and Thursdays from 4:00 PM to 5:00 PM in America/Chicago, from Thursday June 10
  * until June 30, 2027. A test of how a password check waits its turn brings the timer that runs the wait limit.
  */
-export async function seriesHousehold(t: TestContext, { passwordWaitTimer }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer"> = {}) {
+export async function seriesHousehold(
+  t: TestContext,
+  { passwordWaitTimer, profileDeletionChecks }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer" | "profileDeletionChecks"> = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
   let time = Date.UTC(2027, 0, 4, 12);
-  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer });
+  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer, profileDeletionChecks });
   let app = open();
   t.after(() => {
     app.close();
@@ -205,7 +208,7 @@ export async function seriesHousehold(t: TestContext, { passwordWaitTimer }: Pic
     return post(path, withFields(fields, { ...changes, password: typed }), display);
   }
   /** Changes the lesson's occurrence on a date, at the revision the series has now. No password is asked for. */
-  async function changeOccurrence(date: string, change: Record<string, string>, display = wall) {
+  async function changeOccurrence(date: string, change: Record<string, string | string[]>, display = wall) {
     const { path, fields } = await open_(addresses(lesson, date).occurrenceForm, display);
     assert.equal((await post(path, withFields(fields, change), display)).status, 303, date);
   }

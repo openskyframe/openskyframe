@@ -264,6 +264,77 @@ function restoredHousehold(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 7: household profiles. Each holds the identity the server drew for it, its name, the key of its
+ * colour in the palette and its position in the household's order, which no two share. A household from before has
+ * none. The palette keys are stable wire names, written here as they are stored.
+ */
+function householdProfiles(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE household_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      colour TEXT NOT NULL CHECK (colour IN ('sky', 'teal', 'violet', 'rose', 'indigo', 'moss', 'clay', 'slate')),
+      position INTEGER NOT NULL UNIQUE
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 8: the household profiles that events are for. Each row pairs a single event or a series with one
+ * profile, and goes when either does. An event from before is for none.
+ */
+function eventProfiles(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE native_calendar_event_profiles (
+      event_id TEXT NOT NULL REFERENCES native_calendar_events (id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (event_id, profile_id)
+    ) STRICT, WITHOUT ROWID;
+    -- The events of one profile, which the deletion of a profile looks for.
+    CREATE INDEX native_calendar_events_of_profile ON native_calendar_event_profiles (profile_id);
+  `);
+}
+
+/**
+ * Schema version 9: the household profiles that changed occurrences are for. Each row pairs one recurrence exception
+ * with one profile, and goes when either does: a cancelled occurrence has none, and an exception from before is for
+ * none.
+ */
+function occurrenceProfiles(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE native_calendar_exception_profiles (
+      series_id TEXT NOT NULL,
+      original_date TEXT NOT NULL,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (series_id, original_date, profile_id),
+      FOREIGN KEY (series_id, original_date)
+        REFERENCES native_calendar_recurrence_exceptions (series_id, original_date) ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID;
+    -- The changed occurrences of one profile, which the deletion of a profile looks for.
+    CREATE INDEX native_calendar_exceptions_of_profile ON native_calendar_exception_profiles (profile_id);
+  `);
+}
+
+/**
+ * Schema version 10: each paired wall display's profile filter, as what it hides. A row hides the events of one
+ * profile, or with no profile in it the events with no profile, on one wall display, and goes when either the display
+ * or the profile does: a revoked display forgets its filter, and a deleted profile leaves no row to repair. A display
+ * from before hides nothing.
+ */
+function profileFilters(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_display_hidden_profiles (
+      display_id INTEGER NOT NULL REFERENCES wall_display (id) ON DELETE CASCADE,
+      profile_id TEXT REFERENCES household_profiles (id) ON DELETE CASCADE
+    ) STRICT;
+    -- Each display hides a profile, and the events with no profile, once.
+    CREATE UNIQUE INDEX wall_display_hidden_profiles_once ON wall_display_hidden_profiles (display_id, IFNULL(profile_id, ''));
+    -- The displays that hide one profile, which the deletion of a profile looks for.
+    CREATE INDEX wall_display_hidden_profiles_of_profile ON wall_display_hidden_profiles (profile_id);
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -275,6 +346,10 @@ export const householdMigrations: readonly Migration[] = [
   { number: 4, name: "recovery key checks", change: recoveryKeyChecks },
   { number: 5, name: "backup destination confirmations", change: backupDestinationConfirmations },
   { number: 6, name: "restored household", change: restoredHousehold },
+  { number: 7, name: "household profiles", change: householdProfiles },
+  { number: 8, name: "event profiles", change: eventProfiles },
+  { number: 9, name: "occurrence profiles", change: occurrenceProfiles },
+  { number: 10, name: "profile filters", change: profileFilters },
 ];
 
 /**
