@@ -7,8 +7,9 @@
   to the space the keyboard leaves while it shows, so the page above it is laid out again and the field typed in stays
   in sight. Firefox in its kiosk mode asks for full screen as it creates each window, before the window is first shown,
   so the rule below takes full screen back from the window as it is first shown and maximizes it. Firefox keeps the
-  lockdown of its kiosk mode, with no toolbar, inside the window, and asks for full screen no more (the launcher's
-  kiosk session preference). No comment in this file may hold two hyphens in a row: labwc reads none of a file that is
+  lockdown of its kiosk mode, with no toolbar, inside the window, asks for full screen no more, and asks for its window
+  maximized rather than at its normal size once the window is loaded (the launcher's kiosk session preference and saved
+  window state). No comment in this file may hold two hyphens in a row: labwc reads none of a file that is
   not well-formed XML.
 
   The keys below are taken by the session and do nothing: in Firefox they open a window, a tab, the address bar or

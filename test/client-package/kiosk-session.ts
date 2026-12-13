@@ -243,11 +243,12 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
     if (!shown) throw new Error("the kiosk's Firefox shows no page");
     await session.send("browsingContext.activate", { context: shown.context });
     const found = (...match: string[]) => run(["wlrctl", "toplevel", "find", "app_id:firefox-esr", ...match]).then(() => true, () => false);
-    if (await found("state:fullscreen")) throw new Error("labwc lists the kiosk's window as full-screen, which hides its top layer, where squeekboard draws the keyboard");
-    if (!await found("state:maximized")) throw new Error("labwc does not list the kiosk's window as maximized");
     const sizes = async () => JSON.parse(await session.evaluate(shown.context,
       `JSON.stringify({ screenWidth: screen.width, screenHeight: screen.height, width: innerWidth, height: innerHeight })`)) as
       { screenWidth: number; screenHeight: number; width: number; height: number };
+    const described = async () => { const now = await sizes(); return `the page is ${now.width}x${now.height} on a ${now.screenWidth}x${now.screenHeight} screen`; };
+    if (await found("state:fullscreen")) throw new Error(`labwc lists the kiosk's window as full-screen, which hides its top layer, where squeekboard draws the keyboard; ${await described()}`);
+    if (!await found("state:maximized")) throw new Error(`labwc does not list the kiosk's window as maximized; ${await described()}`);
     const before = await sizes();
     if (before.width !== before.screenWidth || before.height !== before.screenHeight) {
       throw new Error(`the page is ${before.width}x${before.height} on a ${before.screenWidth}x${before.screenHeight} screen: the window has a decoration or a toolbar, or does not cover the screen`);

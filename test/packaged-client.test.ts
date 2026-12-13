@@ -184,6 +184,30 @@ test("in the kiosk session, the client's Firefox keeps its --kiosk lockdown insi
   assert.equal(preference(), "false");
 });
 
+test("in the kiosk session, the client's Firefox window is saved as maximized before each start, so that Firefox asks for the window maximized rather than setting it back to its normal size; other saved window state is kept", async () => {
+  const client = clientAccount();
+  client.environment.OPENSKYFRAME_CLIENT_KIOSK_SESSION = "1";
+  await client.launch(["--headless"]);
+  const store = join(client.directories.profile, "xulstore.json");
+  const read = () => JSON.parse(readFileSync(store, "utf8")) as Record<string, Record<string, Record<string, string>>>;
+  assert.equal(read()["chrome://browser/content/browser.xhtml"]?.["main-window"]?.sizemode, "maximized");
+  // Firefox saves the window's state when it exits, normal or full screen, and saves other state beside it.
+  writeFileSync(store, JSON.stringify({
+    "chrome://browser/content/browser.xhtml": { "main-window": { sizemode: "fullscreen", width: "1280" }, "sidebar-box": { width: "200" } },
+  }));
+  await client.launch(["--headless"]);
+  assert.deepEqual(read(), {
+    "chrome://browser/content/browser.xhtml": { "main-window": { sizemode: "maximized", width: "1280" }, "sidebar-box": { width: "200" } },
+  });
+  // A store Firefox left unreadable is replaced.
+  writeFileSync(store, "{");
+  await client.launch(["--headless"]);
+  assert.equal(read()["chrome://browser/content/browser.xhtml"]?.["main-window"]?.sizemode, "maximized");
+  const elsewhere = clientAccount();
+  await elsewhere.launch(["--headless"]);
+  assert.equal(existsSync(join(elsewhere.directories.profile, "xulstore.json")), false);
+});
+
 test("the setup screen saves nothing for an address that cannot be reached, nor for one whose certificate cannot be verified", async (t) => {
   const { origin } = await householdServer(t);
   const client = clientAccount();
