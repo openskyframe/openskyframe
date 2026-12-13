@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
+import { toolbarHeight } from "../../src/design-tokens.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
@@ -356,4 +357,43 @@ test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay sh
   assert.equal(await wall.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
   const row = await wall.getByRole("row").filter({ has: wall.locator('time.day-number[datetime="2027-10-20"]') }).boundingBox();
   t.diagnostic(`the crowded date's week row is ${row?.height} px high with four meals shown`);
+});
+
+// The meal overlay's toggle sits after the view selector in the toolbar's row of controls, and the month view's toolbar
+// keeps its one fixed height, two rows, 145 px, at the reference screen with it, pressed or not (owner's decision on
+// the spec #86 flow-down: "Show meals" and "Hide meals" were too long for the row). navigation-bar.test.ts measures it
+// in every month of 2027, editing permitted and read-only; this presses it.
+test("at 1920 by 1080 the month view's toolbar is its two rows of 145 px with the Meals toggle button after the view selector in the row of controls, pressed and not, whose pressed state shows by more than colour", { timeout: 60_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  const wall = await replaceWithNewPage(household.wall);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(household.origin + "/wall/calendar?month=2027-10");
+  await wall.getByRole("heading", { name: "October 2027" }).waitFor();
+  const toolbar = wall.getByRole("navigation", { name: "Calendar navigation" });
+  const looks = (button: ReturnType<typeof wall.locator>) => button.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { weight: style.fontWeight, line: style.textDecorationLine };
+  });
+  const looked: Record<string, unknown> = {};
+  for (const pressed of [false, true]) {
+    const toggle = toolbar.getByRole("button", { name: "Meals", exact: true, pressed });
+    await toggle.waitFor();
+    const header = await wall.locator("header[data-toolbar]").boundingBox();
+    assert.ok(header && Math.abs(header.height - toolbarHeight()) <= 0.05, `Expected the toolbar ${toolbarHeight()} px: ${header?.height} px, pressed ${pressed}`);
+    const [heading, selector, steps, box] = await Promise.all([
+      wall.locator("header[data-toolbar] h1").boundingBox(), toolbar.getByRole("group", { name: "Calendar view" }).boundingBox(),
+      toolbar.locator(".month-steps").boundingBox(), toggle.boundingBox(),
+    ]);
+    // In the row of controls under the heading, after the selector and before the month steps, a gap apart.
+    assert.ok(heading && selector && steps && box && box.y >= heading.y + heading.height && Math.abs(selector.y - box.y) < 1 && Math.abs(steps.y - box.y) < 1
+      && box.x > selector.x + selector.width && box.x - (selector.x + selector.width) <= 16.5 && steps.x > box.x + box.width,
+      `Expected the toggle after the view selector in the row of controls: ${JSON.stringify({ heading, selector, box, steps })}`);
+    assert.ok(box.width + 16 <= 122, `Expected the toggle and its gap in at most 122 px: ${box.width} px, pressed ${pressed}`);
+    assert.ok(box.width >= 48 && box.height >= 48, JSON.stringify(box));
+    t.diagnostic(`pressed ${pressed}: the toolbar is ${header.height} px and the toggle ${box.width} by ${box.height} px`);
+    looked[String(pressed)] = await looks(toggle);
+    if (!pressed) await toggle.click();
+  }
+  // Pressed, it is filled, bolder and underlined, as the open view's segment of the selector is.
+  assert.deepEqual(looked, { false: { weight: "600", line: "none" }, true: { weight: "700", line: "underline" } });
 });

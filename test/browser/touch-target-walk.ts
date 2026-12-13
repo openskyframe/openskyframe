@@ -1026,10 +1026,10 @@ const entries: Entry[] = [
     const date = await wall.locator(".meal-day h2 time").first().getAttribute("datetime") ?? "";
     await wall.goto(`${origin}/wall/calendar?month=${date.slice(0, 7)}`);
     const toolbar = wall.getByRole("navigation", { name: "Calendar navigation" });
-    const show = toolbar.getByRole("button", { name: "Show meals" });
+    const show = toolbar.getByRole("button", { name: "Meals", exact: true, pressed: false });
     assertTouchSized(await target(show));
     await show.click();
-    const hide = toolbar.getByRole("button", { name: "Hide meals" });
+    const hide = toolbar.getByRole("button", { name: "Meals", exact: true, pressed: true });
     await hide.waitFor();
     const meal = wall.getByRole("list", { name: "Meals" }).getByRole("link", { name: /^Dinner, Tacos, / });
     await meal.waitFor();

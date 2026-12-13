@@ -110,14 +110,16 @@ function measureBars() {
   };
 }
 
-// The Meals toggle that spec #87 adds after the view selector on the month view is 106 px wide, and the toolbar's
-// navigation puts 16 px between its controls: a placeholder of that width proves the room for it now.
-function addPlaceholderControl() {
-  const placeholder = document.createElement("span");
-  placeholder.className = "placeholder-meals";
-  placeholder.style.cssText = "display: block; flex: none; width: 106px; height: 48px";
-  document.querySelector(".view-selector")!.after(placeholder);
-  return parseFloat(getComputedStyle(placeholder.parentElement!).columnGap) + placeholder.getBoundingClientRect().width;
+// The month view's Meals toggle, after its view selector (spec #87): the room it and the gap before it take, not
+// pressed as it is drawn and then pressed. Pressed, it is drawn bolder, so the second is measured with the toolbar as
+// it is then; it is set as a press would, as the stylesheet draws it by its aria-pressed alone. spec #81 measured that
+// 122 px there keeps the toolbar 145 px.
+function mealsToggleRoom(pressed: boolean) {
+  const toggle = document.querySelector<HTMLButtonElement>(".meal-overlay-switch button")!;
+  toggle.setAttribute("aria-pressed", String(pressed));
+  const form = toggle.form!;
+  if (form.previousElementSibling?.className !== "view-selector") throw new Error("the toggle is not after the view selector");
+  return parseFloat(getComputedStyle(form.parentElement!).columnGap) + form.getBoundingClientRect().width;
 }
 
 /** Opens every view of every month of 2027, editing permitted and then read-only, and checks each as `check` says. */
@@ -150,7 +152,7 @@ async function everyViewOfEveryMonth(
   return rows;
 }
 
-test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows of the one fixed height, the heading's full form whole on one line over the controls on one, nothing overlapping, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with a 122 px control after the month view's selector", { timeout: 540_000 }, async (t) => {
+test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows of the one fixed height, the heading's full form whole on one line over the controls on one, nothing overlapping, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with the month view's Meals toggle after its selector, pressed and not, in at most 122 px", { timeout: 540_000 }, async (t) => {
   const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
   const expected = toolbarHeight();
   const failures: string[] = [];
@@ -166,9 +168,12 @@ test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows
   const rows = await everyViewOfEveryMonth(household, async (name, wall, kind) => {
     let row = measuredRow(name, await wall.evaluate(measureBars));
     if (kind === "month") {
-      const added = await wall.evaluate(addPlaceholderControl);
-      assert.equal(added, 122, `${name}: the placeholder and its gap take ${added} px`);
-      row += `; with 122 px added ${measuredRow(`${name} with 122 px added`, await wall.evaluate(measureBars))}`;
+      for (const pressed of [false, true]) {
+        const room = await wall.evaluate(mealsToggleRoom, pressed);
+        if (room > 122) failures.push(`${name}: the Meals toggle, pressed ${pressed}, and its gap take ${room} px`);
+        const state = pressed ? "pressed" : "not pressed";
+        row += `; Meals ${state} ${room} px with its gap, ${measuredRow(`${name}, Meals ${state}`, await wall.evaluate(measureBars))}`;
+      }
     }
     return row;
   });

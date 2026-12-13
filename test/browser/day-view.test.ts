@@ -119,7 +119,7 @@ test("\"+N more\" on a crowded date of the month view is a touch target apart fr
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
   // The row heights are compared with the meal overlay hidden, as a new household has it: meal lines sit outside a
   // date's capped entries and would make a row taller (owner's ruling on the spec #86 flow-down; calendar-view-sizes).
-  await wall.getByRole("button", { name: "Show meals" }).waitFor();
+  await wall.getByRole("button", { name: "Meals", exact: true, pressed: false }).waitFor();
 
   const box = async (locator: ReturnType<typeof wall.locator>) => {
     const found = await locator.boundingBox();
