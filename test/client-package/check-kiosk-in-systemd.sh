@@ -176,10 +176,11 @@ npm run install-check -- "$origin" --certificate-authority "$ca" --adapter conta
 kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 
 log "3. in the kiosk session, the shortcuts for a new window, a new tab and the address bar open nothing, and the on-screen keyboard shows above the wall"
-kiosk shortcuts "$bidi" "docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name wtype"
+in_session="docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name"
+kiosk shortcuts "$bidi" "$in_session"
 # labwc hides its top layer, where squeekboard draws the keyboard, behind a full-screen window (#90).
 kiosk_runs squeekboard || fail "squeekboard does not run in the kiosk session"
-kiosk keyboard "$bidi" "docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name"
+kiosk keyboard "$bidi" "$in_session"
 
 log "4. the client killed: the kiosk shows the wall display again with no manual start"
 firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)

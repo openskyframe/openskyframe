@@ -7,7 +7,7 @@
 //     when a heading is given, with that main heading; prints its address and its main heading. Exits 1 when it does
 //     not within the seconds given.
 //
-//   node test/client-package/kiosk-session.ts shortcuts <port> <command that runs wtype in the kiosk session>
+//   node test/client-package/kiosk-session.ts shortcuts <port> <command that runs a program in the kiosk session>
 //     The keyboard shortcuts test: once the kiosk's window has the keyboard focus and a letter typed in the session
 //     reaches the page, types, through the compositor as a keyboard does, Firefox's shortcuts for a new window, a new
 //     tab and the address bar, and asserts that each opens nothing. After each, a letter typed must still reach the
@@ -148,13 +148,15 @@ export const openingShortcuts: Readonly<Record<string, string[]>> = {
 };
 
 /** The keyboard shortcuts test: rejects naming the first shortcut that opened something. */
-export async function shortcutsOpenNothing(port: number, keyboard: KioskKeyboard, report: (line: string) => void = console.log) {
+export async function shortcutsOpenNothing(port: number, keyboard: KioskKeyboard, report: (line: string) => void = console.log,
+  sessionWindows: () => Promise<string> = async () => "not asked") {
   const session = await BiDiSession.open(port);
   try {
     const before = await session.pages();
     const shown = before.find(({ url }) => url !== "about:blank");
     if (!shown) throw new Error(`the kiosk's Firefox shows no page (it has ${before.map(({ url }) => url).join(", ") || "nothing"})`);
     await session.send("browsingContext.activate", { context: shown.context });
+    const page = shown.context;
     // What the page knows of the keyboard: whether its window has the focus, and the keys it received since the check
     // started listening, or null once the page was replaced by another document, which has no listener.
     const listen = () => session.evaluate(shown.context,
@@ -176,7 +178,10 @@ export async function shortcutsOpenNothing(port: number, keyboard: KioskKeyboard
     }
     async function notReached(letter: string, after: string) {
       const keys = await keysReached();
-      return new Error(`the letter ${letter} typed ${after} did not reach the page the kiosk shows (it received: ${keys?.join(" ") || "nothing"}; its window ${await focused() ? "has" : "does not have"} the keyboard focus)`);
+      const state = await session.evaluate(page,
+        `JSON.stringify({ active: document.activeElement?.outerHTML.slice(0, 120), visibility: document.visibilityState, width: innerWidth, height: innerHeight })`).catch((error: Error) => error.message);
+      const pages = (await session.pages().catch(() => [])).map(({ url }) => url).join(", ");
+      return new Error(`the letter ${letter} typed ${after} did not reach the page the kiosk shows (it received: ${keys?.join(" ") || "nothing"}; its window ${await focused() ? "has" : "does not have"} the keyboard focus; the page: ${state}; Firefox has ${pages}; labwc lists ${await sessionWindows()})`);
     }
     /** Types a letter and resolves once the page received it, or rejects saying what took the keyboard. */
     async function letterReachesThePage(letter: string, after: string) {
@@ -313,7 +318,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(`The kiosk shows ${url}: "${heading}".`);
     } else if (action === "shortcuts" && Number.isInteger(port) && rest.length === 1) {
       const [program, ...args] = (rest[0] as string).split(/\s+/).filter(Boolean);
-      await shortcutsOpenNothing(port, async (keys) => { await runProgram(program as string, [...args, ...keys], { timeout: 30_000 }); });
+      const inSession = async (programArgs: string[]) => (await runProgram(program as string, [...args, ...programArgs], { timeout: 30_000 })).stdout;
+      await shortcutsOpenNothing(port, async (keys) => { await inSession(["wtype", ...keys]); }, console.log, async () => {
+        const listed = await inSession(["wlrctl", "toplevel", "list"]).catch((error: Error) => error.message);
+        const active = await inSession(["wlrctl", "toplevel", "find", "state:active"]).then(() => "one active", () => "none active");
+        return `${listed.trim().split("\n").join("; ") || "no window"} (${active})`;
+      });
       console.log("The keyboard shortcuts for a new window, a new tab and the address bar open nothing in the kiosk session.");
     } else if (action === "keyboard" && Number.isInteger(port) && rest.length === 1) {
       const [program, ...args] = (rest[0] as string).split(/\s+/).filter(Boolean);
@@ -321,7 +331,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         { timeout: 30_000, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 })).stdout);
       console.log("The on-screen keyboard comes up above the wall display when a text field is focused, and goes away after.");
     } else {
-      console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading] | shortcuts <port> <wtype command> | keyboard <port> <session command> | attach <port>");
+      console.error("Usage: node test/client-package/kiosk-session.ts shows <port> <address prefix> <seconds> [heading] | shortcuts <port> <session command> | keyboard <port> <session command> | attach <port>");
       process.exitCode = 2;
     }
   } catch (error) {
