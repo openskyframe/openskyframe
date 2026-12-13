@@ -86,14 +86,20 @@ export async function pairWall(admin: Page, wall: Page, origin: string) {
 }
 
 /**
- * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
- * set up with `preferences`. Everything is closed and removed after the test.
+ * What a test's household is set up with: the browsers' preferences and, if it brings them, the checks asked before
+ * a household profile is deleted.
  */
-export async function unclaimedHousehold(t: TestContext, preferences: BrowserPreferences = {}) {
+export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks">;
+
+/**
+ * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
+ * set up with the preferences of `options`. Everything is closed and removed after the test.
+ */
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates };
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -154,14 +160,14 @@ export async function setWallAppearance(admin: Page, display: number, appearance
 }
 
 // A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in
-// browsers set up with `preferences`. A wall display is drawn in its appearance, light unless the administrator
+// browsers set up with the preferences of `options`. A wall display is drawn in its appearance, light unless the administrator
 // chooses dark, whatever its browser prefers: in browsers that prefer dark, its appearance is set to dark, so that its
 // pages are drawn in the theme the browsers ask for.
-export async function pairedEditingWall(t: TestContext, preferences: BrowserPreferences = {}) {
-  const household = await unclaimedHousehold(t, preferences);
+export async function pairedEditingWall(t: TestContext, options: HouseholdOptions = {}) {
+  const household = await unclaimedHousehold(t, options);
   const { admin, wall, origin, setupCode } = household;
   await claimAndPairWall(admin, wall, origin, setupCode);
   await allowWallEditing(admin);
-  if (preferences.colorScheme === "dark") await setWallAppearance(admin, 1, { theme: "dark" });
+  if (options.colorScheme === "dark") await setWallAppearance(admin, 1, { theme: "dark" });
   return household;
 }

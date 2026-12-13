@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings,
+  colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings, profilePalette,
   drawnTypeSize, rootFontSize, shadowColour, sizes, themes, tokenDeclarations, type Theme, type TypeToken,
 } from "../src/design-tokens.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
@@ -124,6 +124,28 @@ test("in each theme, every pairing drawn on a translucent material reaches its c
   }
 });
 
+test("the profile palette has the eight stable keys, each with its name in words and a value in each theme, declared with a text pairing on every surface a profile label sits on, and none is the success, warning or error colour of its theme", () => {
+  assert.deepEqual(Object.keys(profilePalette), ["sky", "teal", "violet", "rose", "indigo", "moss", "clay", "slate"]);
+  assert.deepEqual(Object.values(profilePalette).map(({ name }) => name), ["Sky", "Teal", "Violet", "Rose", "Indigo", "Moss", "Clay", "Slate"]);
+  for (const key of Object.keys(profilePalette)) {
+    const surfaces = pairings.filter((pairing) => pairing.colour === `profile.${key}`).map(({ on, atLeast }) => [on, atLeast]);
+    assert.deepEqual(surfaces, [
+      ["color.surface.calendar", 4.5], ["color.background", 4.5], ["fill.accent", 4.5], ["fill.accent.pressed", 4.5], ["fill.weekend", 4.5], ["fill.warning", 4.5],
+    ], key);
+  }
+  for (const theme of everyTheme) {
+    const signals: string[] = [themes[theme]["color.success"], themes[theme]["color.warning"], themes[theme]["color.error"]];
+    for (const values of Object.values(profilePalette)) assert.ok(!signals.includes(values[theme]), `${theme}: ${values[theme]}`);
+  }
+});
+
+test("a pressed filter button's text, its word hidden, and a delete link on a solid surface each have a declared text pairing", () => {
+  const declared = (colour: string, on: string) => pairings.some((pairing) => pairing.colour === colour && pairing.on === on && pairing.atLeast === 4.5);
+  assert.ok(declared("color.text.primary", "fill.accent.pressed"));
+  assert.ok(declared("color.text.secondary", "fill.accent.pressed"));
+  assert.ok(declared("color.error", "color.surface.calendar"));
+});
+
 test("the border role is used for dividers only: it cannot bound a control on any surface", () => {
   for (const theme of everyTheme) {
     for (const surface of ["color.background", "color.surface.calendar"] as const) {
@@ -220,6 +242,9 @@ test("with a light preference, or none, every colour is declared as it was befor
     "--shadow-low": "0 1px 2px rgb(23 35 55 / 0.08), 0 6px 20px rgb(23 35 55 / 0.08)",
     "--shadow-raised": "0 2px 4px rgb(23 35 55 / 0.08), 0 18px 48px rgb(23 35 55 / 0.14)",
     "--glass-edge": "#FAFCFF", "--fill-disabled": "#CBD6E2",
+    // The profile palette's light values, as main declared them before the dark theme.
+    "--profile-sky": "#1D6290", "--profile-teal": "#0F6B66", "--profile-violet": "#6A3D9E", "--profile-rose": "#A12E66",
+    "--profile-indigo": "#3A47A3", "--profile-moss": "#4A6620", "--profile-clay": "#9C4222", "--profile-slate": "#505D6C",
   };
   assert.deepEqual(Object.fromEntries(Object.entries(light).filter(([, value]) => /#|rgb\(/.test(value))), before);
   assert.equal(light["color-scheme"], undefined);
@@ -228,6 +253,9 @@ test("with a light preference, or none, every colour is declared as it was befor
 test("the stylesheet as served opens with the token declaration and names no colour outside it", () => {
   const declaration = tokenDeclarations();
   assert.ok(stylesheet.startsWith(declaration));
+  for (const theme of everyTheme) {
+    for (const [key, values] of Object.entries(profilePalette)) assert.ok(declaration.includes(`--profile-${key}: ${values[theme]};`), `${theme}: ${key}`);
+  }
 
   const rest = stylesheet.slice(declaration.length);
   assert.deepEqual(rest.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|color-mix|color)\(/gi) ?? [], []);
