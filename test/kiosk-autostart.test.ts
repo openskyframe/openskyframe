@@ -210,11 +210,8 @@ function firefoxWindowIn(t: TestContext, { open = true } = {}) {
   state("maximized", false);
   standIn(bin, "wlrctl", `echo "wlrctl $*" >>"$MACHINE/asked"
 case "$*" in
-  "toplevel waitfor app_id:firefox-esr")
-    while [ "$(cat "$MACHINE/open")" != 1 ]; do kill -0 "$LABWC_PID" 2>/dev/null || exit 1; sleep 0.05; done ;;
-  "toplevel wait app_id:firefox-esr")
-    [ "$(cat "$MACHINE/open")" = 1 ] || exit 1
-    while [ "$(cat "$MACHINE/open")" = 1 ]; do kill -0 "$LABWC_PID" 2>/dev/null || exit 1; sleep 0.05; done ;;
+  "toplevel find app_id:firefox-esr")
+    [ "$(cat "$MACHINE/open")" = 1 ] ;;
   "toplevel maximize app_id:firefox-esr")
     [ "$(cat "$MACHINE/open")" = 1 ] || exit 1
     echo 1 >"$MACHINE/maximized" ;;
@@ -253,14 +250,21 @@ test("a window of the client's Firefox started again is maximized again, once fo
   assert.equal(window.maximizeRequests(), 3, "the open window was asked to maximize again after its first seconds");
   window.state("open", false);
   window.state("maximized", false);
-  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
   window.state("open", true);
   await until("the next window being maximized", () => window.state("maximized") ? true : undefined);
 });
 
 test("when the kiosk session's compositor has ended, the window keeper ends", async (t) => {
   const window = firefoxWindowIn(t, { open: false });
-  // wlrctl loses its display with the compositor, so the stand-in's waits end with it.
+  window.compositor.kill("SIGKILL");
+  await until("the window keeper ending", () => window.keeper.exitCode !== null || window.keeper.signalCode !== null ? true : undefined);
+});
+
+test("the window keeper ends with its compositor while a window is open, and asks nothing of the display that a next session's compositor would answer", async (t) => {
+  const window = firefoxWindowIn(t);
+  await until("the window being maximized", () => window.state("maximized") ? true : undefined);
+  // The next session's labwc opens its display where this one's was, so the stand-in goes on answering for a window.
   window.compositor.kill("SIGKILL");
   await until("the window keeper ending", () => window.keeper.exitCode !== null || window.keeper.signalCode !== null ? true : undefined);
 });

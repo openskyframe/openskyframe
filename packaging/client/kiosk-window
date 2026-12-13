@@ -10,20 +10,23 @@
 # Whether a window is maximized cannot be asked: wlrctl 0.2.2 never matches state:maximized, as the maximized state is 0
 # in the protocol and wlrctl takes a state of 0 for none (contains_value in its toplevel.c).
 #
-# The loop lasts only as long as the session's compositor, labwc, which sets its process ID in LABWC_PID for what it
-# starts; wlrctl's waits also end when the compositor does.
+# The keeper lasts only as long as the session's compositor, labwc, which sets its process ID in LABWC_PID for what it
+# starts, and asks wlrctl nothing that waits: the next session's labwc opens its display at the same socket, where a
+# wait begun as this session's labwc ended would go on for the next session's window and keep this login session open.
 #
 # Usage: /usr/lib/openskyframe-client/kiosk-window
 compositor=${LABWC_PID:?kiosk-window runs in the kiosk session, where labwc sets LABWC_PID}
 window=app_id:firefox-esr
-while kill -0 "$compositor" 2>/dev/null; do
-  if wlrctl toplevel waitfor "$window"; then
-    for delay in 1 2 4; do
-      sleep "$delay"
-      wlrctl toplevel maximize "$window" || break
-    done
-    echo "kiosk-window: the wall display's window was maximized."
-    wlrctl toplevel wait "$window"
-  fi
-  sleep 1
+alive() { kill -0 "$compositor" 2>/dev/null; }
+window_open() { wlrctl toplevel find "$window"; }
+while alive; do
+  while alive && ! window_open; do sleep 1; done
+  alive || break
+  for delay in 1 2 4; do
+    sleep "$delay"
+    alive && wlrctl toplevel maximize "$window" || break
+  done
+  echo "kiosk-window: the wall display's window was maximized."
+  # A window that closes is replaced by the restarted client's no sooner than 2 seconds later.
+  while alive && window_open; do sleep 2; done
 done
