@@ -16,6 +16,10 @@ const lesson = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
 const occurrenceQuery = `event=${lesson}&month=2027-07&occurrence=2027-07-14`;
 const noEvent = "00000000-0000-4000-8000-000000000000";
 const noEventQuery = `event=${noEvent}&month=2027-06`;
+const swimming = "8e7d6c5b-4a3f-4e2d-9c1b-0a9f8e7d6c5b";
+const parent = "3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57";
+const teen = "c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71";
+const grandparent = "9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e";
 const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
 
 /**
@@ -253,6 +257,50 @@ export async function wallRenderings() {
     await changes("paused", 503);
     rmSync(join(directory, updateHoldFile));
     await changes("applied", 200);
+    // Last of all, the household gains three profiles, and August an event for two of them, an all-day event for one
+    // and an event for none: everything above was rendered for a household without profiles.
+    const profiled = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      profiled.exec(`
+        INSERT INTO household_profiles (id, name, colour, position)
+        VALUES ('${parent}', 'Parent', 'teal', 1), ('${teen}', 'Teen & "co"', 'rose', 2), ('${grandparent}', 'Grandparent', 'slate', 3);
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('${swimming}', 'timed', '2027-08-10T21:00:00.000Z', '2027-08-10T22:00:00.000Z', 'Swimming', 'Bring towels', 'Pool', 'America/Chicago'),
+               ('6d5c4b3a-2f1e-4d0c-9b8a-7f6e5d4c3b2a', 'all-day', '2027-08-11', '2027-08-12', 'Camp', '', '', NULL),
+               ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', 'timed', '2027-08-12T14:00:00.000Z', '2027-08-12T15:00:00.000Z', 'Plumber', '', '', 'America/Chicago');
+        INSERT INTO native_calendar_event_profiles (event_id, profile_id)
+        VALUES ('${swimming}', '${teen}'), ('${swimming}', '${parent}'), ('6d5c4b3a-2f1e-4d0c-9b8a-7f6e5d4c3b2a', '${grandparent}');
+      `);
+    } finally {
+      profiled.close();
+    }
+    await page("month-view-with-profiles", send("/wall/calendar?month=2027-08", wall));
+    await page("add-form-with-profiles", send("/wall/events/new?month=2027-08", wall));
+    await page("event-details-with-profiles", send(`/wall/events/view?event=${swimming}&month=2027-08`, wall));
+    // Then the lesson is for Parent and its recital of July 7, a changed occurrence, for Teen: the series form, the
+    // recital's occurrence form, and the review of an edit on Tuesdays only, drafted for Grandparent, which lists the
+    // recital with its own profile.
+    const assigned = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      assigned.exec(`
+        INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('${lesson}', '${parent}');
+        INSERT INTO native_calendar_exception_profiles (series_id, original_date, profile_id) VALUES ('${lesson}', '2027-07-07', '${teen}');
+      `);
+    } finally {
+      assigned.close();
+    }
+    await page("series-form-with-profiles", send("/wall/events/edit?" + seriesChange, wall));
+    await page("occurrence-form-with-profiles", send(`/wall/events/edit?event=${lesson}&month=2027-07&occurrence=2027-07-07&scope=occurrence`, wall));
+    await page("series-review-with-profiles", post("/wall/events/edit?" + seriesChange, {
+      ...tuesdays, revision: await revisionNow(), profiles: grandparent, password: "",
+    }, wall), 428);
+    // Last, the profile filter on July, where the lesson is for Parent, its recital for Teen and the birthday for no
+    // one: the month with the filter bar and nothing hidden, the same month with Parent hidden, which leaves the
+    // recital and the birthday, and the snapshot reply of the display so filtered.
+    await page("month-view-with-profile-filter", send("/wall/calendar?month=2027-07", wall));
+    assert.equal((await post("/wall/profile-filter", { month: "2027-07", hide: parent }, wall)).status, 303, "the filter hides Parent");
+    await page("month-view-with-profile-hidden", send("/wall/calendar?month=2027-07", wall));
+    await reply("filtered-display", "month=2027-07");
     return { pages, replies, changeReplies };
   } finally {
     app.close();

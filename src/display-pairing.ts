@@ -57,6 +57,11 @@ export function prepareDisplayPairing(database: DatabaseSync, now: () => number)
     paired(credentialHash: string) {
       return paired.get(credentialHash) !== undefined;
     },
+    /** The identity of the paired wall display that holds the credential, or nothing when none is paired with it. */
+    pairedId(credentialHash: string) {
+      const id = paired.get(credentialHash)?.id;
+      return typeof id === "number" ? id : undefined;
+    },
     approve(submittedCode: string) {
       const code = submittedCode.toUpperCase().replace(/[\s-]/g, "");
       return /^[A-F0-9]{12}$/.test(code) && approve.run(code, now()).changes === 1;
