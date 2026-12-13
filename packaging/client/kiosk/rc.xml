@@ -5,7 +5,9 @@
   full-screen one: labwc hides its top layer, where squeekboard draws the on-screen keyboard, on an output whose topmost
   window is full-screen, so a full-screen window would keep the keyboard behind it (#90). A maximized window is shrunk
   to the space the keyboard leaves while it shows, so the page above it is laid out again and the field typed in stays
-  in sight. Firefox keeps its --kiosk lockdown, with no toolbar, inside the window (the launcher's kiosk session
+  in sight. Firefox with --kiosk asks for full screen as it creates each window, before the window is first shown, so
+  the rule below takes full screen back from the window as it is first shown and maximizes it. Firefox keeps its
+  --kiosk lockdown, with no toolbar, inside the window, and asks for full screen no more (the launcher's kiosk session
   preference).
 
   The keys below are taken by the session and do nothing: in Firefox they open a window, a tab, the address bar or
@@ -75,6 +77,7 @@
   <windowRules>
     <windowRule identifier="*" serverDecoration="no" skipWindowSwitcher="yes"/>
     <windowRule identifier="firefox-esr" type="normal">
+      <action name="ToggleFullscreen"/>
       <action name="Maximize"/>
     </windowRule>
   </windowRules>

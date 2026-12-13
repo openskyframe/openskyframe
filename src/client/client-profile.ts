@@ -52,7 +52,7 @@ export const certutil: CertificateTool = async (args) => {
  * The preferences that depend on where the client runs. In the kiosk session, Firefox's full-screen mode, which
  * --kiosk enters with every toolbar hidden, fills Firefox's window and does not ask the compositor for full screen:
  * labwc hides its top layer, where the on-screen keyboard is drawn, behind a full-screen window, and maximizes the
- * window instead (#90). Elsewhere Firefox asks for full screen as it does by default. The preference is written either
+ * window instead, taking back the full screen Firefox's widget asks for once as it creates the window (#90). Elsewhere Firefox asks for full screen as it does by default. The preference is written either
  * way, as Firefox keeps in its own preferences what user.js once set.
  */
 function placePreferences({ kioskSession }: { kioskSession: boolean }): Readonly<Record<string, boolean>> {

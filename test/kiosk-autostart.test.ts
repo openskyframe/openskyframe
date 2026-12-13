@@ -359,11 +359,11 @@ test("the kiosk session leaves the wall display's window listed for the session'
 // checked in CI by check-kiosk-in-systemd.sh.
 const kioskConfiguration = () => readFileSync(join(dirname(command), "kiosk", "rc.xml"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
 
-test("the kiosk session's labwc maximizes the client's Firefox window, and gives no window full screen", () => {
+test("the kiosk session's labwc takes full screen back from the client's Firefox window as it is first shown, which Firefox with --kiosk asked for as it created the window, and maximizes it", () => {
   const rules = [...kioskConfiguration().matchAll(/<windowRule ([^>]*?)(?:\/>|>([\s\S]*?)<\/windowRule>)/g)];
   const firefox = rules.filter(([, attributes]) => /\bidentifier="firefox-esr"/.test(attributes as string));
-  assert.ok(firefox.some(([, , actions]) => /<action name="Maximize"\s*\/>/.test(actions ?? "")), "no window rule maximizes firefox-esr");
-  assert.doesNotMatch(kioskConfiguration(), /Fullscreen/i);
+  const actions = firefox.flatMap(([, , inner]) => [...(inner ?? "").matchAll(/<action name="(\w+)"\s*\/>/g)].map(([, name]) => name));
+  assert.deepEqual(actions, ["ToggleFullscreen", "Maximize"]);
   assert.doesNotMatch(kioskConfiguration(), /fixedPosition="yes"/, "a fixed window is not shrunk to the space the keyboard leaves");
 });
 

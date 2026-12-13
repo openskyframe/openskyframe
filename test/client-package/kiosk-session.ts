@@ -201,7 +201,7 @@ export async function shortcutsOpenNothing(port: number, keyboard: KioskKeyboard
       if (Date.now() >= firstDeadline) throw await notReached("x", "before any shortcut, again for 30 seconds,");
     }
     await listen();
-    report(`The kiosk shows ${before.map(({ url }) => url).join(", ")}, and a letter typed in the session reaches it.`);
+    report(`The kiosk shows ${before.map(({ url }) => url).join(", ")}, and a letter typed in the session reaches it; labwc lists ${await sessionWindows()}.`);
     const letters = "abcdefghij";
     let index = 0;
     for (const [shortcut, keys] of Object.entries(openingShortcuts)) {
