@@ -175,8 +175,10 @@ test("from the week view of today, the lists pages carry only the kind of view, 
   const household = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(household.wall, household.origin + "/wall/calendar?view=week");
   const weekHeading = wall.getByRole("heading", { level: 1 });
+  // The live week's heading holds each of its forms and is named by its full one; the disconnected page's holds that alone.
+  const weekShown = async () => await weekHeading.getAttribute("aria-label") ?? await weekHeading.textContent();
   await wall.locator(".week-view").first().waitFor();
-  const shownWeek = await weekHeading.textContent();
+  const shownWeek = await weekShown();
   const navigationBar = wall.getByRole("navigation", { name: "Navigation bar" });
   const carriesTheWeekWithNoDate = (url: URL) => url.searchParams.get("view") === "week" && !url.searchParams.has("date") && !url.searchParams.has("month");
 
@@ -195,7 +197,7 @@ test("from the week view of today, the lists pages carry only the kind of view, 
   await navigationBar.getByRole("link", { name: "Calendar" }).click();
   await wall.waitForURL((url) => url.pathname === "/wall/calendar" && carriesTheWeekWithNoDate(url));
   await wall.locator(".week-view").first().waitFor();
-  assert.equal(await weekHeading.textContent(), shownWeek);
+  assert.equal(await weekShown(), shownWeek);
   assert.equal(new URL(wall.url()).search, "?view=week");
 
   await navigationBar.getByRole("link", { name: "Lists" }).click();
@@ -207,5 +209,5 @@ test("from the week view of today, the lists pages carry only the kind of view, 
   await household.stopServer();
   await wall.waitForURL((url) => url.pathname === "/wall/calendar" && url.searchParams.has("disconnected") && carriesTheWeekWithNoDate(url), { timeout: 25_000 });
   await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
-  assert.equal(await weekHeading.textContent(), shownWeek);
+  assert.equal(await weekShown(), shownWeek);
 });
