@@ -163,12 +163,12 @@ export function calendarViewPage(
       </div>
       <nav aria-label="Calendar navigation">
         ${viewSelector(view, period, today)}
+        ${view.kind === "month" ? mealOverlaySwitch(meals !== undefined, returnTo ?? calendarViewUrl(view)) : ""}
         <span class="month-steps">
         ${stepLink(kind.previous(view))}
         <a href="${escapeHtml(calendarViewTodayUrl(view.kind))}">Today</a>
         ${stepLink(kind.next(view))}
         </span>
-        ${view.kind === "month" ? mealOverlaySwitch(meals !== undefined, returnTo ?? calendarViewUrl(view)) : ""}
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}
       </nav>
     </header>

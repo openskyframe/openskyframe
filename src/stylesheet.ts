@@ -373,13 +373,18 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
 .wall-calendar header nav > a:not(.add-event) { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 .wall-calendar header nav > a:not(.add-event):hover { background: var(--fill-accent); }
 .wall-calendar header nav > a:not(.add-event):active { background: var(--fill-accent-pressed); }
-/* The meal overlay's control (meals-view.ts), the toolbar's one button: outlined as the month steps are, since it
-   changes what the calendar shows and leads nowhere. */
+/* The meal overlay's toggle (meals-view.ts), beside the view selector: an outlined pill, as a segment of the selector
+   is, since it changes what the month shows and leads nowhere. Pressed, it is filled, bolder and underlined, as the
+   open view's segment is, so that its state shows by more than colour. */
 .meal-overlay-switch { display: flex; margin: 0; }
-.meal-overlay-switch button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary);
-  background: var(--color-surface-calendar); color: var(--color-accent); white-space: nowrap; }
+.meal-overlay-switch button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); color: var(--color-accent); font-weight: 600; white-space: nowrap; }
 .meal-overlay-switch button:hover { background: var(--fill-accent); }
 .meal-overlay-switch button:active { background: var(--fill-accent-pressed); }
+.meal-overlay-switch button[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar);
+  font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.meal-overlay-switch button[aria-pressed="true"]:hover { background: var(--accent-hover); }
+.meal-overlay-switch button[aria-pressed="true"]:active { background: var(--accent-pressed); }
 nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; border-radius: var(--radius-pill);
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }

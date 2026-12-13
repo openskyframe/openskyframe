@@ -362,8 +362,10 @@ test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay sh
 // The meal overlay's toggle sits after the view selector in the toolbar's row of controls, and the month view's toolbar
 // keeps its one fixed height, two rows, 145 px, at the reference screen with it, pressed or not (owner's decision on
 // the spec #86 flow-down: "Show meals" and "Hide meals" were too long for the row). navigation-bar.test.ts measures it
-// in every month of 2027, editing permitted and read-only; this presses it.
-test("at 1920 by 1080 the month view's toolbar is its two rows of 145 px with the Meals toggle button after the view selector in the row of controls, pressed and not, whose pressed state shows by more than colour", { timeout: 60_000 }, async (t) => {
+// in every month of 2027, editing permitted and read-only; this presses it. The toggle is 106.3 px wide with the
+// default fonts and 116.5 px with DejaVu Sans, which with its 16 px gap is more than the 122 px spec #81 measured with a
+// placeholder, so the height and the one row are what is asserted.
+test("at 1920 by 1080 the month view's toolbar is its two rows of 145 px with the Meals toggle button after the view selector in the one row of controls, pressed and not, whose pressed state shows by more than colour", { timeout: 60_000 }, async (t) => {
   const household = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(household.wall);
   await wall.setViewportSize({ width: 1920, height: 1080 });
@@ -388,7 +390,12 @@ test("at 1920 by 1080 the month view's toolbar is its two rows of 145 px with th
     assert.ok(heading && selector && steps && box && box.y >= heading.y + heading.height && Math.abs(selector.y - box.y) < 1 && Math.abs(steps.y - box.y) < 1
       && box.x > selector.x + selector.width && box.x - (selector.x + selector.width) <= 16.5 && steps.x > box.x + box.width,
       `Expected the toggle after the view selector in the row of controls: ${JSON.stringify({ heading, selector, box, steps })}`);
-    assert.ok(box.width + 16 <= 122, `Expected the toggle and its gap in at most 122 px: ${box.width} px, pressed ${pressed}`);
+    // Every control of the row, Add event the last, on the one row.
+    const rows = await toolbar.evaluate((nav) => new Set(Array.from(nav.children, (control) => {
+      const { top, bottom } = control.getBoundingClientRect();
+      return Math.round((top + bottom) / 2);
+    })).size);
+    assert.equal(rows, 1, `Expected the controls on one row, pressed ${pressed}`);
     assert.ok(box.width >= 48 && box.height >= 48, JSON.stringify(box));
     t.diagnostic(`pressed ${pressed}: the toolbar is ${header.height} px and the toggle ${box.width} by ${box.height} px`);
     looked[String(pressed)] = await looks(toggle);

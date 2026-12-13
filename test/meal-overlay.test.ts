@@ -104,7 +104,8 @@ function overlayControl(page: string) {
   return {
     asks: form.match(/name="overlay" value="([^"]+)"/)?.[1],
     returnTo: form.match(/name="returnTo" value="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&"),
-    button: form.match(/<button type="submit">([^<]+)<\/button>/)?.[1],
+    button: form.match(/<button type="submit"[^>]*>([^<]+)<\/button>/)?.[1],
+    pressed: form.match(/<button type="submit" aria-pressed="([^"]+)">/)?.[1],
   };
 }
 
@@ -118,7 +119,7 @@ function storedOverlay(directory: string) {
   return withDatabase(directory, (database) => database.prepare("SELECT singleton, shown FROM meal_overlay").all().map((row) => ({ ...row })));
 }
 
-test("a new household's month view shows no meals and a control that reads Show meals, which posts shown and the month it is on", async (t) => {
+test("a new household's month view shows no meals and a toggle button named Meals, not pressed, which posts shown and the month it is on", async (t) => {
   const home = await overlayHousehold(t);
   await home.plan("2027-06-10", "dinner", "Tacos");
 
@@ -126,11 +127,11 @@ test("a new household's month view shows no meals and a control that reads Show 
 
   assert.deepEqual(mealsByDate(page), {});
   assert.doesNotMatch(page, /class="meals"/);
-  assert.deepEqual(overlayControl(page), { asks: "shown", returnTo: june, button: "Show meals" });
+  assert.deepEqual(overlayControl(page), { asks: "shown", returnTo: june, button: "Meals", pressed: "false" });
   assert.deepEqual(storedOverlay(home.directory), []);
 });
 
-test("posting shown redirects to the same month, which shows each date's filled slots after its events in slot order, and the control reads Hide meals", async (t) => {
+test("posting shown redirects to the same month, which shows each date's filled slots after its events in slot order, and the toggle button Meals is pressed", async (t) => {
   const home = await overlayHousehold(t);
   await home.addEvent("Dentist", "2027-06-10T09:00", "2027-06-10T10:00");
   // Saved out of slot order, so that the order shown is the slots' and not the saves'.
@@ -152,7 +153,7 @@ test("posting shown redirects to the same month, which shows each date's filled 
   assert.ok(days["2027-06-10"].mealsLast, "Expected the meals after the date's events");
   assert.match(page, /<ul class="events">(?:(?!<\/td>)[\s\S])*<\/ul><ul class="meals"/);
   assert.deepEqual(days["2027-06-21"].meals.map(({ slot, entry }) => [slot, entry]), [["Dinner", "Pizza"]]);
-  assert.deepEqual(overlayControl(page), { asks: "hidden", returnTo: june, button: "Hide meals" });
+  assert.deepEqual(overlayControl(page), { asks: "hidden", returnTo: june, button: "Meals", pressed: "true" });
 });
 
 test("posting hidden redirects to the same month with no meals, and the plan page still shows every entry", async (t) => {
@@ -167,7 +168,7 @@ test("posting hidden redirects to the same month with no meals, and the plan pag
   assert.equal(response.headers.get("location"), june);
   const page = await home.page();
   assert.deepEqual(mealsByDate(page), {});
-  assert.equal(overlayControl(page)?.button, "Show meals");
+  assert.equal(overlayControl(page)?.pressed, "false");
   const plan = await home.page("/wall/meals?week=2027-06-10");
   assert.match(plan, /<span class="meal-slot-name">Dinner<\/span> <span class="meal-entry">Tacos<\/span>/);
   assert.match(plan, /<span class="meal-slot-name">Lunch<\/span> <span class="meal-entry">Soup<\/span>/);
@@ -263,7 +264,7 @@ test("the overlay control is refused for a wall display that is not paired, one 
     assert.match(await response.text(), /Display access required/, who);
   }
   assert.deepEqual(storedOverlay(home.directory), []);
-  assert.equal(overlayControl(await home.page())?.button, "Show meals");
+  assert.equal(overlayControl(await home.page())?.pressed, "false");
 });
 
 test("empty slots are not rendered in the month view: neither a slot never saved nor one that was cleared", async (t) => {
@@ -361,10 +362,10 @@ test("with the overlay shown, meals are rendered when the native calendar's visi
     const page = await home.page();
     assert.match(page, /Calendar read-only/, visibility);
     assert.deepEqual(mealsByDate(page)["2027-06-10"]?.map(({ slot, entry }) => [slot, entry]), [["Dinner", "Tacos"]], visibility);
-    assert.equal(overlayControl(page)?.button, "Hide meals", visibility);
+    assert.equal(overlayControl(page)?.pressed, "true", visibility);
   }
   await home.switchOverlay("hidden");
-  assert.equal(overlayControl(await home.page())?.button, "Show meals");
+  assert.equal(overlayControl(await home.page())?.pressed, "false");
 });
 
 test("the calendar revision of a month changes when a shown entry in it is saved or cleared and when the setting changes, and not when an entry is saved while the overlay is hidden", async (t) => {
@@ -411,7 +412,7 @@ test("a snapshot reply for a month with the overlay shown carries the meals in i
   const calendarHtml = String(reply.calendarHtml);
   assert.deepEqual(mealsByDate(calendarHtml), { "2027-06-10": [{ slot: "Breakfast", entry: "Pancakes" }, { slot: "Dinner", entry: "Tacos" }] });
   assert.deepEqual(daysShown(calendarHtml)["2027-06-10"].events, ["Dentist"]);
-  assert.doesNotMatch(calendarHtml, /<a\b|<form|Show meals|Hide meals/);
+  assert.doesNotMatch(calendarHtml, /<a\b|<form|<button|aria-pressed|Show meals|Hide meals/);
   assert.doesNotMatch(String(hidden.calendarHtml), /class="meals"/);
 });
 
@@ -425,7 +426,7 @@ test("a database at the schema version before the meal overlay is brought forwar
   const page = await (await send(june)).text();
 
   assert.deepEqual(mealsByDate(page), {});
-  assert.equal(overlayControl(page)?.button, "Show meals");
+  assert.equal(overlayControl(page)?.pressed, "false");
   assert.deepEqual(withDatabase(directory, (database) => database.prepare("SELECT date, slot, entry FROM meal_slots ORDER BY date, slot").all().map((row) => ({ ...row }))), [
     { date: "2027-06-06", slot: "breakfast", entry: "Pancakes" },
     { date: "2027-06-10", slot: "dinner", entry: "Tacos, rice and salad" },
@@ -450,7 +451,7 @@ test("the recorded database at the schema version of the meal overlay shows its 
   const page = await (await app.handle(new Request(origin + june, { headers: { Cookie: recordedWall } }))).text();
 
   assert.deepEqual(Object.keys(mealsByDate(page)), ["2027-06-06", "2027-06-10"]);
-  assert.equal(overlayControl(page)?.button, "Hide meals");
+  assert.equal(overlayControl(page)?.pressed, "true");
 });
 
 // --- The meal overlay beside spec #81's calendar views (owner's ruling on the spec #86 flow-down: month view only) ---
@@ -499,4 +500,17 @@ test("a crowded date's meals sit outside its capped entries: they count neither 
   assert.match(entries, /\+5 more/);
   assert.doesNotMatch(entries, /entry/);
   assert.deepEqual(daysShown(page)["2027-06-23"].meals.map(({ slot }) => slot), ["Breakfast", "Lunch", "Dinner", "Snack"]);
+});
+
+test("the overlay's control is a toggle button named Meals beside the view selector, which posts the switch with no script and is pressed while the overlay is shown (owner's decision on the spec #86 flow-down)", async (t) => {
+  const home = await overlayHousehold(t);
+  for (const [shown, pressed, asks] of [[false, "false", "shown"], [true, "true", "hidden"]] as const) {
+    if (shown) await home.switchOverlay("shown");
+    const page = await home.page();
+    const toolbar = page.match(/<nav aria-label="Calendar navigation">([\s\S]*?)<\/nav>/)?.[1] ?? "";
+    // The view selector's group, then the toggle, then the month steps.
+    assert.match(toolbar, /<span class="view-selector" role="group" aria-label="Calendar view">[\s\S]*?<\/span>\s*<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">[\s\S]*?<\/form>\s*<span class="month-steps">/);
+    const form = toolbar.match(/<form method="post" action="\/wall\/meals\/overlay" class="meal-overlay-switch">([\s\S]*?)<\/form>/)?.[1] ?? "";
+    assert.equal(form, `<input type="hidden" name="overlay" value="${asks}"><input type="hidden" name="returnTo" value="/wall/calendar?month=2027-06"><button type="submit" aria-pressed="${pressed}">Meals</button>`);
+  }
 });

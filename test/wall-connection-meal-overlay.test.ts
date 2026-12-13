@@ -39,7 +39,7 @@ async function snapshotReplyWithMeals(t: TestContext) {
   }
   assert.equal((await post("/wall/meals/overlay", { overlay: "shown", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
   const page = await (await send("/wall/calendar?month=2027-06", wall)).text();
-  assert.match(page, /Hide meals/);
+  assert.match(page, /<button type="submit" aria-pressed="true">Meals<\/button>/);
   return await (await send("/wall/snapshot?month=2027-06", wall)).json() as { calendarHtml: string; revision: string; refreshedAt: number };
 }
 
@@ -73,6 +73,6 @@ test("a wall display that loses the server after a refresh with the meal overlay
 
   const shown = disconnected.screen()?.calendar?.html ?? "";
   assert.match(shown, /<ul class="meals" aria-label="Meals"><li><span class="meal-slot-name">Breakfast<\/span> <span class="meal-entry">Pancakes<\/span><\/li><li><span class="meal-slot-name">Dinner<\/span> <span class="meal-entry">Tacos<\/span><\/li><\/ul>/);
-  assert.doesNotMatch(shown, /<a\b|<form|<button|Show meals|Hide meals|\/wall\/meals/);
+  assert.doesNotMatch(shown, /<a\b|<form|<button|aria-pressed|Show meals|Hide meals|\/wall\/meals/);
   assert.equal(disconnected.screen()?.title, "June 2027");
 });
