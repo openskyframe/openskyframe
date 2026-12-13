@@ -16,7 +16,9 @@
 //   - the display is reported powered down after 1 minute without input and not before (criterion 1), the minute
 //     counted from the last move of the pointer onto the control, the display woken first in case the restarted
 //     session's own idle minute ran out before that move;
-//   - a touch over the "Add event" control powers it up (criterion 2) and activates nothing (criterion 3);
+//   - a touch over the "Add event" control powers it up (criterion 2) and activates nothing (criterion 3), and neither
+//     does a second touch a second later, while the window is still hidden as the panel lights up (#90): the window
+//     is shown again only once 5 seconds pass with no input;
 //   - an event created by another wall display while the display was blank is shown after the wake with no other
 //     touch (criterion 5);
 //   - a second touch over the control activates it (criterion 3);
@@ -496,10 +498,19 @@ try {
   await inSession(["wlrctl", "pointer", "click"]);
   await until("the display being reported powered up after the touch", 15, async () => (await displayPower()) === "on" ? true : undefined);
   report("Passed: a touch is followed by the display reported powered up.");
-  await until("the wall display's window being shown again", 15, async () => await windowMinimized() ? undefined : true);
+  // A touch while the panel is still lighting up, which on the reference hardware reached the page (#90): the window
+  // stays hidden until 5 seconds pass with no input, so this touch too lands where no window is.
+  await pause(1_000);
+  if (!await windowMinimized()) throw new Error(`the wall display's window was shown again within a second of the waking touch; ${await blankingState(partStart)}`);
+  await inSession(["wlrctl", "pointer", "click"]);
+  const lastTouch = Date.now();
+  await until("the wall display's window being shown again", 20, async () => await windowMinimized() ? undefined : true);
+  const hiddenFor = (Date.now() - lastTouch) / 1_000;
+  if (hiddenFor < 4) throw new Error(`the wall display's window was shown again ${hiddenFor.toFixed(1)} seconds after the last touch, before 5 seconds without input`);
+  report(`Passed: a second touch while the window is hidden after the wake lands on no page, and the window is shown again ${hiddenFor.toFixed(1)} seconds after the last touch.`);
   await pause(3_000);
   const received = await presses();
-  if (received === null || received.length !== 0) throw new Error(`the waking touch reached the page: it received ${received?.join(", ") ?? "a navigation"}`);
+  if (received === null || received.length !== 0) throw new Error(`the waking touch, or the touch after it while the window was hidden, reached the page: it received ${received?.join(", ") ?? "a navigation"}`);
   if (await within(10, "counting the event form's title fields", wall.getByLabel("Title").count()) !== 0) throw new Error("the waking touch opened the event form");
 
   // Criterion 5: current after the wake, with no touch beyond the waking one.

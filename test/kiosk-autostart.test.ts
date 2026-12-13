@@ -233,13 +233,13 @@ function kioskAccount(t: TestContext, idleMinutes?: number, serverAddress: strin
   };
 }
 
-test("when the kiosk session starts, it blanks the display after the idle time saved on the setup screen, 10 minutes unless another was saved, and wakes it on the next input", (t) => {
+test("when the kiosk session starts, it blanks the display after the idle time saved on the setup screen, 10 minutes unless another was saved, wakes it on the next input, and shows the wall display again only after 5 seconds with no input", (t) => {
   for (const [saved, seconds] of [[undefined, 600], [1, 60], [45, 2700]] as const) {
     const session = kioskAccount(t, saved);
     const started = session.run("kiosk-idle");
     assert.equal(started.status, 0, started.output);
     assert.deepEqual(session.asked(), [
-      `swayidle -w timeout ${seconds} ${session.lib}/display-power off resume ${session.lib}/display-power on`,
+      `swayidle -w timeout ${seconds} ${session.lib}/display-power off resume ${session.lib}/display-power on timeout 5 ${session.lib}/display-power show`,
     ], `idle minutes saved: ${saved}`);
   }
 });
@@ -259,7 +259,7 @@ test("an idle time saved before any server address, as on a machine prepared for
   assert.deepEqual(never.asked(), []);
   const one = kioskAccount(t, 1, undefined);
   assert.equal(one.run("kiosk-idle").status, 0);
-  assert.deepEqual(one.asked(), [`swayidle -w timeout 60 ${one.lib}/display-power off resume ${one.lib}/display-power on`]);
+  assert.deepEqual(one.asked(), [`swayidle -w timeout 60 ${one.lib}/display-power off resume ${one.lib}/display-power on timeout 5 ${one.lib}/display-power show`]);
 });
 
 test("a saved configuration that cannot be read, or is not JSON, is reported as an idle time that could not be read, and the display is never blanked", (t) => {
@@ -278,15 +278,18 @@ test("a saved configuration that cannot be read, or is not JSON, is reported as 
   }
 });
 
-test("blanking hides the wall display's window before the display powers down, so that the waking touch reaches no page, and waking powers the display up before the window is shown again", (t) => {
+test("blanking hides the wall display's window before the display powers down; waking powers the display up and leaves the window hidden, so that the rest of the waking touch, and any touch while the panel lights up, reaches no page; the window is shown again apart", (t) => {
   const session = kioskAccount(t);
-  labwcWindows(session, 1);
+  const windows = labwcWindows(session, 1);
   assert.equal(session.run("display-power", "off").status, 0);
   assert.equal(session.run("display-power", "on").status, 0);
+  assert.deepEqual(windows(), { shown: 0, minimized: 1 });
+  assert.equal(session.run("display-power", "show").status, 0);
   assert.deepEqual(session.asked(), [
     "wlrctl toplevel minimize",
     "wlopm --off *",
     "wlopm --on *",
+    "wlrctl toplevel find state:minimized",
     "wlrctl toplevel focus state:minimized",
     "wlrctl toplevel focus state:minimized",
     "wlrctl toplevel find state:minimized",
@@ -318,27 +321,29 @@ esac`);
   return () => ({ shown: read("shown"), minimized: read("minimized") });
 }
 
-test("waking the display shows again every window that blanking hid, not only the first that wlrctl finds, and says how many", (t) => {
+test("showing the wall display again after a wake shows every window that blanking hid, not only the first that wlrctl finds, and says how many", (t) => {
   const session = kioskAccount(t);
   const windows = labwcWindows(session, 2);
   assert.equal(session.run("display-power", "off").status, 0);
   assert.deepEqual(windows(), { shown: 0, minimized: 2 });
-  const woken = session.run("display-power", "on");
+  assert.equal(session.run("display-power", "on").status, 0);
+  const woken = session.run("display-power", "show");
   assert.equal(woken.status, 0, woken.output);
   assert.deepEqual(windows(), { shown: 2, minimized: 0 });
-  assert.match(woken.output, /display-power: 2 window\(s\) shown again\./);
+  assert.match(woken.output, /display-power: input stopped, so 2 window\(s\) shown again\./);
 });
 
-test("waking the display with no window minimized, or with a window that stays minimized when activated, says so and ends", (t) => {
+test("showing the wall display with no window minimized, as after every 5 seconds without input while the display is on, does nothing and says nothing; with a window that stays minimized when activated, it says so and ends", (t) => {
   const none = kioskAccount(t);
   labwcWindows(none, 1);
-  const nothingHidden = none.run("display-power", "on");
+  const nothingHidden = none.run("display-power", "show");
   assert.equal(nothingHidden.status, 0, nothingHidden.output);
-  assert.match(nothingHidden.output, /display-power: no minimized window was shown again\./);
+  assert.equal(nothingHidden.output, "");
+  assert.deepEqual(none.asked(), ["wlrctl toplevel find state:minimized"]);
   const stuck = kioskAccount(t);
   labwcWindows(stuck, 1, true);
   assert.equal(stuck.run("display-power", "off").status, 0);
-  const woken = stuck.run("display-power", "on");
+  const woken = stuck.run("display-power", "show");
   assert.equal(woken.status, 0, woken.output);
   assert.match(woken.output, /display-power: a window is still minimized after \d+ activations\./);
 });

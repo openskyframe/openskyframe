@@ -3,9 +3,13 @@
 #
 #   off   minimizes the wall display's window, then powers the display down. With no window shown, the touch that wakes
 #         the display reaches no page, so it activates nothing there.
-#   on    powers the display up, then shows every minimized window again: the touch after it reaches the page.
+#   on    powers the display up, run on the first input after a blank: the touch-down of the waking touch. The window
+#         stays hidden, so that the rest of that touch, its moves and its lift, reaches no page, and neither does a
+#         touch made while the panel is still lighting up.
+#   show  shows every minimized window again, run once no input has come for a few seconds: the touch after it reaches
+#         the page. With no window minimized, as after every such pause while the display is on, it does nothing.
 #
-# Usage: /usr/lib/openskyframe-client/display-power off|on
+# Usage: /usr/lib/openskyframe-client/display-power off|on|show
 case ${1-} in
   off)
     echo "display-power: the idle time has passed, so the display is blanked."
@@ -13,8 +17,11 @@ case ${1-} in
     wlopm --off '*'
     ;;
   on)
-    echo "display-power: input came, so the display is woken."
+    echo "display-power: input came, so the display is woken; the wall display is shown once input stops."
     wlopm --on '*'
+    ;;
+  show)
+    wlrctl toplevel find state:minimized || exit 0
     # wlrctl 0.2.2 activates only the first window it matches and stops, and labwc shows a minimized window again when
     # it is activated; off minimized every window, so focus is asked once for each until none is minimized. The number
     # of tries is bounded, in case a window stays minimized when activated.
@@ -22,14 +29,12 @@ case ${1-} in
     while [ "$shown" -lt 16 ] && wlrctl toplevel focus state:minimized; do shown=$((shown + 1)); done
     if wlrctl toplevel find state:minimized; then
       echo "display-power: a window is still minimized after $shown activations." >&2
-    elif [ "$shown" -eq 0 ]; then
-      echo "display-power: no minimized window was shown again." >&2
     else
-      echo "display-power: $shown window(s) shown again."
+      echo "display-power: input stopped, so $shown window(s) shown again."
     fi
     ;;
   *)
-    echo "Usage: display-power off|on" >&2
+    echo "Usage: display-power off|on|show" >&2
     exit 2
     ;;
 esac
