@@ -2402,3 +2402,26 @@ test("a live week view whose address names no date goes to the disconnected week
     assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", dropsTo]);
   }
 });
+
+// A widget's links carry the calendar view the page's address names, and a page that follows today names only its
+// kind, so that its snapshot reply, whose widgets carry what its address names, has the page's revision: asked by its
+// month or its date, every reply differed from the page and the page reloaded at every refresh (spec #86 flow-down).
+test("a live calendar view that follows today asks for the snapshot of its kind alone, as it drops to its kind's disconnected page, and one at a date asks for that date", async () => {
+  const asked: Record<string, string> = {};
+  for (const [name, rendered] of [
+    ["month of today", { followsToday: true }],
+    ["week of today", { shows: { kind: "week", date: "2027-06-10" }, title: "Week", followsToday: true }],
+    ["named month", { followsToday: false }],
+    ["named week", { shows: { kind: "week", date: "2027-06-10" }, title: "Week", followsToday: false }],
+  ] as const) {
+    const view = wallDisplay().openMonthView(rendered as Partial<CalendarView>);
+    await settled();
+    asked[name] = view.network.requests[0]?.url ?? "";
+  }
+  assert.deepEqual(asked, {
+    "month of today": "/wall/snapshot",
+    "week of today": "/wall/snapshot?view=week",
+    "named month": "/wall/snapshot?month=2027-06",
+    "named week": "/wall/snapshot?view=week&date=2027-06-10",
+  });
+});
