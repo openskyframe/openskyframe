@@ -5,9 +5,11 @@
 #   1. installed and booted, no kiosk session runs, and the display manager does;
 #   2. turned on and booted again, the kiosk session runs with no login, shows the client, and the install check passes
 #      with it as the wall display;
-#   3. in the kiosk session, Firefox's shortcuts for a new window, a new tab and the address bar open nothing, and the
-#      kiosk's window is maximized, not full-screen, so that a focused text field brings the on-screen keyboard up
-#      above it, with the window shrunk to the space the keyboard leaves;
+#   3. on a 1920x1080 screen, as the reference machine's, with the client started again and no window size saved: in
+#      the kiosk session, Firefox's shortcuts for a new window, a new tab and the address bar open nothing, and the
+#      kiosk's window is maximized, not full-screen, covering the screen, so that a focused text field in the bottom
+#      half brings the on-screen keyboard up above it, with the window shrunk to the space the keyboard leaves and the
+#      field in sight above it once scrolled to;
 #   4. the client killed, the kiosk shows the wall display again with no manual start;
 #   5. the kiosk session blanks the display after the idle time saved on its setup screen, 10 minutes when none is
 #      saved, wakes it on a touch that reaches no page, and shows the wall display current; with the idle time 0 it
@@ -108,9 +110,9 @@ log "a Debian 13 container with systemd as its init, and a display manager it bo
 docker build --quiet --tag "$image" - <<'DOCKERFILE'
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ENV DEBIAN_FRONTEND=noninteractive
-# procps, wtype, grim and kbd are the check's own: it finds and kills processes, types in the kiosk session, takes
-# screenshots of it and switches consoles with them.
-RUN apt-get update && apt-get install --yes --no-install-recommends systemd systemd-sysv dbus login ca-certificates procps wtype grim kbd
+# procps, wtype, grim, wlr-randr and kbd are the check's own: it finds and kills processes, types in the kiosk session,
+# takes screenshots of it, sets the size of its screen and switches consoles with them.
+RUN apt-get update && apt-get install --yes --no-install-recommends systemd systemd-sysv dbus login ca-certificates procps wtype grim wlr-randr kbd
 # A stand-in for the display manager a desktop machine boots to, enabled as Debian's display managers are.
 RUN printf '[Unit]\nDescription=Stand-in display manager\n[Service]\nExecStart=/bin/sleep infinity\n[Install]\nAlias=display-manager.service\nWantedBy=graphical.target\n' \
       >/etc/systemd/system/stand-in-display-manager.service \
@@ -175,8 +177,19 @@ npm run install-check -- "$origin" --certificate-authority "$ca" --adapter conta
 # Part 3 types into that page, so it waits for it rather than for the connect page that submits itself.
 kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 
-log "3. in the kiosk session, the shortcuts for a new window, a new tab and the address bar open nothing, and the on-screen keyboard shows above the wall"
+log "3. on a 1920x1080 screen, the shortcuts for a new window, a new tab and the address bar open nothing, and the on-screen keyboard shows above the wall"
 in_session="docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name"
+# The headless output starts at 1280x720, where Firefox maximizes a window it has no saved size for by itself; at
+# 1920x1080 it gives the window 1280x972 and ends the maximized state labwc gives it (#90). The client is started again
+# on the larger screen with the window size it saved taken away, as on the reference machine's first start.
+output=$($in_session wlr-randr | head -1 | cut -d' ' -f1)
+$in_session wlr-randr --output "$output" --custom-mode 1920x1080
+$in_session wlr-randr | grep -F 'current' || true
+firefox=$(inside pgrep --oldest --uid "$account" --exact firefox-esr)
+inside kill -KILL "$firefox"
+home=$(inside getent passwd "$account" | cut -d: -f6)
+inside rm -f "$home/.local/share/openskyframe-client/profile/xulstore.json"
+kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 kiosk shortcuts "$bidi" "$in_session"
 # labwc hides its top layer, where squeekboard draws the keyboard, behind a full-screen window (#90).
 kiosk_runs squeekboard || fail "squeekboard does not run in the kiosk session"

@@ -14,13 +14,15 @@
 //     page the kiosk shows, and the kiosk must show the same pages at the same addresses.
 //
 //   node test/client-package/kiosk-session.ts keyboard <port> <command that runs a program in the kiosk session>
-//     The on-screen keyboard test: asserts that labwc does not list the kiosk's window as full-screen, and that the page
-//     fills the screen, with no window decoration and no toolbar; then focuses a text field in the page the kiosk
-//     shows and asserts that the window shrinks to the space squeekboard's keyboard leaves above it, as only a
-//     maximized window does (labwc 0.8.3's wlr-foreign-toplevel list does not say maximized for it, though the
-//     window is told it is maximized; the window's own size is what this asserts), and that
-//     the strip at the bottom of the screen, a screenshot taken with grim, shows something other than before and other
-//     than one colour: the keyboard, drawn above the window. The field removed, the window fills the screen again.
+//     The on-screen keyboard test: asserts that labwc lists the kiosk's window as maximized and not full-screen, and
+//     that the page fills the screen, with no window decoration and no toolbar. Firefox gives a window it has no saved
+//     size for a size of its own, at most 1280x1040, and ends the maximized state labwc gives it on a screen larger
+//     than that (#90), so the CI check runs this on a 1920x1080 screen, as the reference machine's. It then focuses a
+//     text field in the bottom half of the page the kiosk shows and asserts that the window shrinks to the space
+//     squeekboard's keyboard leaves above it, as only a maximized window does, that the field can then be brought
+//     into sight above the keyboard by scrolling the page, and that the strip at the bottom of the screen, a
+//     screenshot taken with grim, shows something other than before and other than one colour: the keyboard, drawn
+//     above the window. The field removed, the window fills the screen again.
 //
 //   node test/client-package/kiosk-session.ts attach <port>
 //     Stands in for Firefox when the install check starts its wall display: it says where the kiosk's Firefox listens,
@@ -250,22 +252,39 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
       { screenWidth: number; screenHeight: number; width: number; height: number };
     const described = async () => { const now = await sizes(); return `the page is ${now.width}x${now.height} on a ${now.screenWidth}x${now.screenHeight} screen`; };
     if (await found("state:fullscreen")) throw new Error(`labwc lists the kiosk's window as full-screen, which hides its top layer, where squeekboard draws the keyboard; ${await described()}`);
-    const before = await sizes();
+    // Firefox ends the maximized state as it shows a window, and the session maximizes it again: both are given time.
+    const fillDeadline = Date.now() + 30_000;
+    let before = await sizes();
+    let maximized = await found("state:maximized");
+    while ((!maximized || before.width !== before.screenWidth || before.height !== before.screenHeight) && Date.now() < fillDeadline) {
+      await pause(500);
+      before = await sizes();
+      maximized = await found("state:maximized");
+    }
+    if (!maximized) throw new Error(`labwc does not list the kiosk's window as maximized, and labwc shrinks only a maximized window to the space the keyboard leaves; ${await described()}`);
     if (before.width !== before.screenWidth || before.height !== before.screenHeight) {
       throw new Error(`the page is ${before.width}x${before.height} on a ${before.screenWidth}x${before.screenHeight} screen: the window has a decoration or a toolbar, or does not cover the screen`);
     }
-    report(`The kiosk's window is not full-screen, and its page fills the ${before.screenWidth}x${before.screenHeight} screen.`);
+    report(`The kiosk's window is maximized, not full-screen, and its page fills the ${before.screenWidth}x${before.screenHeight} screen.`);
     // The bottom strip of the screen, where squeekboard anchors its keyboard.
     const strip = 24;
     const bottom = () => run(["grim", "-t", "ppm", "-g", `0,${before.screenHeight - strip} ${before.screenWidth}x${strip}`, "-"]);
     const pageStrip = await bottom();
-    // A text field of the check's own, so that the check does not depend on which of the wall's pages is shown.
+    // A text field of the check's own, three quarters of the way down the page, where the keyboard comes up, so that
+    // the check does not depend on which of the wall's pages is shown. It is placed through the style object, which
+    // the pages' policy allows, unlike a style attribute.
+    const fieldTop = Math.round(before.height * 0.75);
     const focus = await session.evaluate(shown.context, `(() => {
+      scrollTo(0, 0);
       const field = document.createElement("input");
       field.id = "kiosk-keyboard-check";
       field.type = "text";
-      document.body.prepend(field);
-      field.focus();
+      field.style.position = "absolute";
+      field.style.top = "${fieldTop}px";
+      field.style.left = "25%";
+      field.style.width = "50%";
+      document.body.append(field);
+      field.focus({ preventScroll: true });
       return document.activeElement === field && document.hasFocus() ? "focused" : "not focused";
     })()`);
     if (focus !== "focused") throw new Error("the check's text field did not get the focus, or the page's window has not the keyboard focus");
@@ -280,6 +299,20 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
     }
     if (await found("state:fullscreen")) throw new Error("the kiosk's window is full-screen while the keyboard shows");
     await pause(1_000);
+    // The field, in the bottom half of the screen, is where the keyboard now is: the page laid out again above the
+    // keyboard must let it be scrolled into sight there. Whether the page scrolls it there itself is the page's.
+    const place = async (scroll: boolean) => JSON.parse(await session.evaluate(shown.context, `(() => {
+      const field = document.getElementById("kiosk-keyboard-check");
+      if (${scroll}) field.scrollIntoView({ block: "nearest" });
+      const box = field.getBoundingClientRect();
+      return JSON.stringify({ top: Math.round(box.top), bottom: Math.round(box.bottom), height: innerHeight, focused: document.activeElement === field });
+    })()`)) as { top: number; bottom: number; height: number; focused: boolean };
+    const unscrolled = await place(false);
+    const scrolled = await place(true);
+    if (!scrolled.focused || scrolled.top < 0 || scrolled.bottom > scrolled.height) {
+      throw new Error(`the focused field placed at ${fieldTop} px could not be brought into sight above the keyboard: scrolled into view it spans ${scrolled.top} to ${scrolled.bottom} px of a page ${scrolled.height} px high${scrolled.focused ? "" : ", and it lost the focus"}`);
+    }
+    report(`Passed: the focused field in the bottom half, at ${fieldTop} px, can be scrolled into sight above the keyboard, at ${scrolled.top} to ${scrolled.bottom} px of the ${scrolled.height} px left to the page (unscrolled it spans ${unscrolled.top} to ${unscrolled.bottom} px).`);
     const keyboardStrip = await bottom();
     const colours = ppmColours(keyboardStrip);
     if (keyboardStrip.equals(pageStrip)) throw new Error("the bottom of the screen shows what it showed before the keyboard came up");
