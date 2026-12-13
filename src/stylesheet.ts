@@ -115,6 +115,9 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
   grid-template-areas: "skip skip skip" "top-bar top-bar top-bar" "top top top" "left centre right" "bottom bottom bottom" "bottom-bar bottom-bar bottom-bar"; }
 .wall-calendar:has(> ${region()}) > main { grid-area: centre; min-height: 0; overflow: auto; grid-template-columns: minmax(0, 1fr);
   scroll-padding: calc(var(--space-12) + var(${toolbarHeightProperty})) 0 var(--space-24); }
+/* The toolbar's margin is its sticky offset, so that at rest it lies where it is drawn, not that far down over the
+   frame's gap to what follows it, such as the profile filter bar, whose focus outline would else be under it. */
+.wall-calendar:has(> ${region()}) > main > header { margin-top: var(--space-12); }
 .wall-calendar:has(> ${region()}) > .navigation-bar { grid-area: top-bar; margin-bottom: var(--frame-gap); }
 .wall-calendar:has(> ${region()}) > .skip-link:focus { margin-bottom: var(--frame-gap); }
 .wall-calendar:has(> ${region()}) > main ~ .navigation-bar { grid-area: bottom-bar; margin: var(--frame-gap) 0 0; }
