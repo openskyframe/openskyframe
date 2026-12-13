@@ -49,7 +49,7 @@ test("every file of the Firefox suite is in exactly one group, and each group st
 });
 
 test("the two shards of the walk, its wall screens and its administration screens, together hold every screen of the walk exactly once", () => {
-  assert.deepEqual(Object.keys(walkShards).sort(), ["admin", "wall"]);
+  assert.deepEqual(Object.keys(walkShards).sort(), ["admin", "wallCalendar", "wallOthers"]);
   assert.equal(new Set(walkScreens).size, walkScreens.length, "Expected every screen of the walk named once");
   for (const screen of walkScreens) {
     const holding = Object.entries(walkShards).filter(([, holds]) => holds(screen)).map(([shard]) => shard);
@@ -60,7 +60,7 @@ test("the two shards of the walk, its wall screens and its administration screen
 
 test("each shard of the walk runs in a light and in a dark colour scheme, each in exactly one file of the suite", () => {
   const runs = shardFiles.map(({ scheme, shard }) => `${scheme} ${shard}`).sort();
-  assert.deepEqual(runs, ["dark admin", "dark wall", "light admin", "light wall"]);
+  assert.deepEqual(runs, ["dark admin", "dark wallCalendar", "dark wallOthers", "light admin", "light wallCalendar", "light wallOthers"]);
 });
 
 test("the walk shards in a light colour scheme and those in a dark one are in different groups", () => {

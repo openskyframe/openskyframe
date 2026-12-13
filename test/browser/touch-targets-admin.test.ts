@@ -1,5 +1,6 @@
 // The administration screens of the walk of touch-target-walk.ts in a light colour scheme: a group of the Firefox
-// suite of its own (#303). Its wall screens are touch-targets-wall.test.ts.
+// suite of its own (#303). Its wall screens are touch-targets-wall-calendar.test.ts and
+// touch-targets-wall-others.test.ts.
 import { test } from "node:test";
 import { walkEveryEntry } from "./touch-target-walk.ts";
 

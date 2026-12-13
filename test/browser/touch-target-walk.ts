@@ -1,7 +1,9 @@
-// The walk of every page and state, wall and administration, in two shards: its wall screens, which
-// touch-targets-wall.test.ts runs in a light colour scheme and touch-targets-dark-wall.test.ts in a dark one, and its
-// administration screens, which touch-targets-admin.test.ts and touch-targets-dark-admin.test.ts run. Each shard is a
-// group of the Firefox suite of its own (#303).
+// The walk of every page and state, wall and administration, in three shards: the wall screens of the calendar, its
+// views, forms and events, which touch-targets-wall-calendar.test.ts runs in a light colour scheme and
+// touch-targets-dark-wall-calendar.test.ts in a dark one; the other wall screens, from the lists on, which
+// touch-targets-wall-others.test.ts and touch-targets-dark-wall-others.test.ts run; and its administration screens,
+// which touch-targets-admin.test.ts and touch-targets-dark-admin.test.ts run. Each shard is a group of the Firefox
+// suite of its own (#303).
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1284,12 +1286,19 @@ const administrationScreens = new Set([
   "household administration with backups set up", "check your recovery key with an error", "diagnostics",
 ]);
 
+// The first screen of the wall's second shard: the wall's screens before it are the calendar's, its views, forms and
+// events. The wall's screens were one shard until, with the meals screens, its walk took 376 s of the 450 s its test
+// is given (spec #86 flow-down to spec #87).
+const firstOtherWallScreen = walkScreens.indexOf("lists index without lists");
+
 /**
- * The two shards of the walk, each run by a file of its own in a group of its own: the screens a wall display shows,
- * and those of household administration. Together they hold every screen once (test/browser-groups.test.ts).
+ * The three shards of the walk, each run by a file of its own in a group of its own: the screens a wall display shows
+ * of the calendar, the other screens a wall display shows, and those of household administration. Together they hold
+ * every screen once (test/browser-groups.test.ts).
  */
 export const walkShards = {
-  wall: (screen: string) => !administrationScreens.has(screen),
+  wallCalendar: (screen: string) => !administrationScreens.has(screen) && walkScreens.indexOf(screen) < firstOtherWallScreen,
+  wallOthers: (screen: string) => !administrationScreens.has(screen) && walkScreens.indexOf(screen) >= firstOtherWallScreen,
   admin: (screen: string) => administrationScreens.has(screen),
 };
 export type WalkShard = keyof typeof walkShards;

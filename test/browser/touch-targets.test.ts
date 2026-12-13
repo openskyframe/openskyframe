@@ -13,8 +13,8 @@ import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates } from "./support.ts";
 import { assertEveryControlIsTouchSized, assertTouchSized, referenceScreen, target } from "./touch-target-walk.ts";
 
-// The walk of every page is touch-target-walk.ts, run in shards by touch-targets-wall.test.ts, touch-targets-admin.test.ts
-// and their dark counterparts, each in a group of its own. These are the touch target and contrast tests beside it.
+// The walk of every page is touch-target-walk.ts, run in shards by touch-targets-wall-calendar.test.ts,
+// touch-targets-wall-others.test.ts, touch-targets-admin.test.ts and their dark counterparts, each in a group of its own. These are the touch target and contrast tests beside it.
 test("the measurement of rendered contrast fails a text or a boundary drawn below its ratio, with text on glass measured over the darkest backdrop the material declares", { timeout: 60_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-contrast-browser-"));
   const certificates = testCertificates(directory);
