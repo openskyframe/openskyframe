@@ -69,7 +69,6 @@ export async function prepareClientProfile(profile: string, tool: CertificateToo
   const preferences = { ...clientProfilePreferences, ...placePreferences({ kioskSession }) };
   const lines = Object.entries(preferences).map(([name, value]) => `user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});`);
   writeFileSync(join(profile, "user.js"), `// Written by the OpenSkyframe client on every start.\n${lines.join("\n")}\n`, { mode: 0o600 });
-  if (kioskSession) saveWindowMaximized(profile);
 }
 
 /**
@@ -80,29 +79,4 @@ export async function prepareClientProfile(profile: string, tool: CertificateToo
 export async function trustCertificateAuthority(profile: string, file: string, tool: CertificateTool = certutil) {
   const certificate = new X509Certificate(readFileSync(file));
   await tool(["-A", "-d", `sql:${profile}`, "-n", nickname(certificate), "-t", "C,,", "-i", file]);
-}
-
-/** Where Firefox keeps the state of its windows, and the key of the browser window's own state in it. */
-const windowStore = "xulstore.json";
-const browserWindow = "chrome://browser/content/browser.xhtml";
-
-/**
- * Saves the browser window as maximized in the profile's window store, keeping the rest of what Firefox saved there.
- * Firefox sets a new window to the size mode saved for it once the window is loaded, and a window saved as normal or
- * full screen would ask labwc to end the maximized state the kiosk session gives it (#90). Firefox saves the state
- * again when it exits, so it is saved here before every start. A store that cannot be read is replaced.
- */
-function saveWindowMaximized(profile: string) {
-  const file = join(profile, windowStore);
-  let store: Record<string, Record<string, Record<string, string>>> = {};
-  try {
-    const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (saved && typeof saved === "object" && !Array.isArray(saved)) store = saved as typeof store;
-  } catch {
-    // None saved yet, or none that can be read.
-  }
-  const documentState = store[browserWindow] && typeof store[browserWindow] === "object" ? store[browserWindow] : {};
-  const windowState = documentState["main-window"] && typeof documentState["main-window"] === "object" ? documentState["main-window"] : {};
-  store[browserWindow] = { ...documentState, "main-window": { ...windowState, sizemode: "maximized" } };
-  writeFileSync(file, `${JSON.stringify(store)}\n`, { mode: 0o600 });
 }

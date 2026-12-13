@@ -14,9 +14,11 @@
 //     page the kiosk shows, and the kiosk must show the same pages at the same addresses.
 //
 //   node test/client-package/kiosk-session.ts keyboard <port> <command that runs a program in the kiosk session>
-//     The on-screen keyboard test: asserts that labwc lists the kiosk's window as maximized and not full-screen, and
-//     that the page fills the screen, with no window decoration and no toolbar; then focuses a text field in the page
-//     the kiosk shows and asserts that the window shrinks to the space squeekboard's keyboard leaves above it, and that
+//     The on-screen keyboard test: asserts that labwc does not list the kiosk's window as full-screen, and that the page
+//     fills the screen, with no window decoration and no toolbar; then focuses a text field in the page the kiosk
+//     shows and asserts that the window shrinks to the space squeekboard's keyboard leaves above it, as only a
+//     maximized window does (labwc 0.8.3's wlr-foreign-toplevel list does not say maximized for it, though the
+//     window is told it is maximized; the window's own size is what this asserts), and that
 //     the strip at the bottom of the screen, a screenshot taken with grim, shows something other than before and other
 //     than one colour: the keyboard, drawn above the window. The field removed, the window fills the screen again.
 //
@@ -248,21 +250,11 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
       { screenWidth: number; screenHeight: number; width: number; height: number };
     const described = async () => { const now = await sizes(); return `the page is ${now.width}x${now.height} on a ${now.screenWidth}x${now.screenHeight} screen`; };
     if (await found("state:fullscreen")) throw new Error(`labwc lists the kiosk's window as full-screen, which hides its top layer, where squeekboard draws the keyboard; ${await described()}`);
-    if (!await found("state:maximized")) {
-      // DIAGNOSTIC (#90, to be removed): which states wlrctl finds the window in, and what it says when it finds none.
-      const states = [];
-      for (const match of [[], ["state:-maximized"], ["state:active"], ["state:-fullscreen"], ["state:minimized"]]) {
-        states.push(`${["app_id:firefox-esr", ...match].join(" ")}: ${await found(...match) ? "found" : "not found"}`);
-      }
-      const said = await run(["wlrctl", "toplevel", "find", "state:maximized"]).then(() => "found without the app id", (error: Error) => error.message);
-      const listed = await run(["wlrctl", "toplevel", "list"]).then((out) => out.toString().trim().split("\n").join("; "), (error: Error) => error.message);
-      throw new Error(`labwc does not list the kiosk's window as maximized; ${await described()}; ${states.join(", ")}; state:maximized alone: ${said}; listed: ${listed}`);
-    }
     const before = await sizes();
     if (before.width !== before.screenWidth || before.height !== before.screenHeight) {
       throw new Error(`the page is ${before.width}x${before.height} on a ${before.screenWidth}x${before.screenHeight} screen: the window has a decoration or a toolbar, or does not cover the screen`);
     }
-    report(`The kiosk's window is maximized, not full-screen, and its page fills the ${before.screenWidth}x${before.screenHeight} screen.`);
+    report(`The kiosk's window is not full-screen, and its page fills the ${before.screenWidth}x${before.screenHeight} screen.`);
     // The bottom strip of the screen, where squeekboard anchors its keyboard.
     const strip = 24;
     const bottom = () => run(["grim", "-t", "ppm", "-g", `0,${before.screenHeight - strip} ${before.screenWidth}x${strip}`, "-"]);
@@ -286,7 +278,7 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
     if (during.height >= before.screenHeight) {
       throw new Error(`a focused text field left the page ${during.width}x${during.height} for 60 seconds: squeekboard's keyboard did not come up, or the window was not shrunk to the space it leaves`);
     }
-    if (!await found("state:maximized") || await found("state:fullscreen")) throw new Error("the kiosk's window is no longer maximized, or is full-screen, while the keyboard shows");
+    if (await found("state:fullscreen")) throw new Error("the kiosk's window is full-screen while the keyboard shows");
     await pause(1_000);
     const keyboardStrip = await bottom();
     const colours = ppmColours(keyboardStrip);
