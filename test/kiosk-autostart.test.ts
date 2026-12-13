@@ -194,27 +194,29 @@ test("when the kiosk session's compositor has ended, the restart loop starts no 
 // The kiosk window keeper (packaging/client/kiosk-window), started by labwc's autostart: Firefox sizes a window it has
 // no saved size for to at most 1280x1040, and leaves it maximized only on a screen smaller than that, so on a 1920x1080
 // screen it ends the maximized state labwc's window rule gives the window as it is first shown (#90). Run under a
-// stand-in compositor against a stand-in wlrctl that keeps one Firefox window's maximized and minimized states. The real
-// session at 1920x1080 is checked in CI by check-kiosk-in-systemd.sh.
+// stand-in compositor against a stand-in wlrctl that keeps whether a Firefox window is open and whether it is
+// maximized. The real session at 1920x1080 is checked in CI by check-kiosk-in-systemd.sh.
 const windowKeeper = join(dirname(command), "kiosk-window");
 
-function firefoxWindowIn(t: TestContext, { maximized = false, minimized = false } = {}) {
+function firefoxWindowIn(t: TestContext, { open = true } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-window-"));
   const bin = join(directory, "bin");
   mkdirSync(bin);
-  const state = (name: string, value?: boolean) => {
+  const state = (name: "open" | "maximized", value?: boolean) => {
     if (value !== undefined) writeFileSync(join(directory, name), value ? "1" : "0");
     return readFileSync(join(directory, name), "utf8").trim() === "1";
   };
-  state("maximized", maximized);
-  state("minimized", minimized);
+  state("open", open);
+  state("maximized", false);
   standIn(bin, "wlrctl", `echo "wlrctl $*" >>"$MACHINE/asked"
 case "$*" in
-  "toplevel waitfor app_id:firefox-esr state:unmaximized")
-    while [ "$(cat "$MACHINE/maximized")" = 1 ]; do sleep 0.05; done ;;
-  "toplevel find app_id:firefox-esr state:minimized")
-    [ "$(cat "$MACHINE/minimized")" = 1 ] ;;
+  "toplevel waitfor app_id:firefox-esr")
+    while [ "$(cat "$MACHINE/open")" != 1 ]; do kill -0 "$LABWC_PID" 2>/dev/null || exit 1; sleep 0.05; done ;;
+  "toplevel wait app_id:firefox-esr")
+    [ "$(cat "$MACHINE/open")" = 1 ] || exit 1
+    while [ "$(cat "$MACHINE/open")" = 1 ]; do kill -0 "$LABWC_PID" 2>/dev/null || exit 1; sleep 0.05; done ;;
   "toplevel maximize app_id:firefox-esr")
+    [ "$(cat "$MACHINE/open")" = 1 ] || exit 1
     echo 1 >"$MACHINE/maximized" ;;
   *) exit 1 ;;
 esac`);
@@ -227,33 +229,39 @@ esac`);
     compositor.kill("SIGKILL");
     rmSync(directory, { recursive: true, force: true });
   });
-  const asked = () => existsSync(join(directory, "asked")) ? readFileSync(join(directory, "asked"), "utf8").trim().split("\n") : [];
-  return { state, asked, compositor, keeper };
+  const maximizeRequests = () => existsSync(join(directory, "asked"))
+    ? readFileSync(join(directory, "asked"), "utf8").split("\n").filter((line) => line === "wlrctl toplevel maximize app_id:firefox-esr").length
+    : 0;
+  return { state, maximizeRequests, compositor, keeper };
 }
 
-test("in the kiosk session, the wall display's window is maximized whenever it is not, as when Firefox gives a window it has no saved size for its own size on a large screen, so that it covers the screen and is shrunk to the space the on-screen keyboard leaves", async (t) => {
+test("in the kiosk session, the wall display's window is maximized again after Firefox has given it a size of its own, as on a large screen, so that it covers the screen and is shrunk to the space the on-screen keyboard leaves", async (t) => {
   const window = firefoxWindowIn(t);
   await until("the window being maximized", () => window.state("maximized") ? true : undefined);
-  assert.ok(window.asked().includes("wlrctl toplevel maximize app_id:firefox-esr"));
-  // Firefox ends the maximized state again, as it does once more as it shows the window.
+  // Firefox ends the maximized state as it shows the window, which may be after the first request.
   window.state("maximized", false);
   await until("the window being maximized again", () => window.state("maximized") ? true : undefined);
 });
 
-test("a window that blanking minimized is left minimized, and maximized once it is shown again", async (t) => {
-  const window = firefoxWindowIn(t, { minimized: true });
-  await new Promise((resolve) => setTimeout(resolve, 2_500));
-  assert.equal(window.state("maximized"), false, "the minimized window was maximized");
-  assert.ok(!window.asked().includes("wlrctl toplevel maximize app_id:firefox-esr"));
-  window.state("minimized", false);
-  await until("the shown window being maximized", () => window.state("maximized") ? true : undefined);
+test("a window of the client's Firefox started again is maximized again, once for each window and not again while it stays open", async (t) => {
+  const window = firefoxWindowIn(t, { open: false });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(window.maximizeRequests(), 0, "a maximize was asked with no window open");
+  window.state("open", true);
+  await until("the first window's three requests", () => window.maximizeRequests() === 3 ? true : undefined);
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  assert.equal(window.maximizeRequests(), 3, "the open window was asked to maximize again after its first seconds");
+  window.state("open", false);
+  window.state("maximized", false);
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  window.state("open", true);
+  await until("the next window being maximized", () => window.state("maximized") ? true : undefined);
 });
 
 test("when the kiosk session's compositor has ended, the window keeper ends", async (t) => {
-  const window = firefoxWindowIn(t, { maximized: true });
+  const window = firefoxWindowIn(t, { open: false });
+  // wlrctl loses its display with the compositor, so the stand-in's waits end with it.
   window.compositor.kill("SIGKILL");
-  // wlrctl loses its display with the compositor, and its wait ends.
-  window.state("maximized", false);
   await until("the window keeper ending", () => window.keeper.exitCode !== null || window.keeper.signalCode !== null ? true : undefined);
 });
 

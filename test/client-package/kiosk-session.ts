@@ -14,8 +14,8 @@
 //     page the kiosk shows, and the kiosk must show the same pages at the same addresses.
 //
 //   node test/client-package/kiosk-session.ts keyboard <port> <command that runs a program in the kiosk session>
-//     The on-screen keyboard test: asserts that labwc lists the kiosk's window as maximized and not full-screen, and
-//     that the page fills the screen, with no window decoration and no toolbar. Firefox gives a window it has no saved
+//     The on-screen keyboard test: asserts that labwc does not list the kiosk's window as full-screen, and that the page
+//     fills the screen, with no window decoration and no toolbar. Firefox gives a window it has no saved
 //     size for a size of its own, at most 1280x1040, and ends the maximized state labwc gives it on a screen larger
 //     than that (#90), so the CI check runs this on a 1920x1080 screen, as the reference machine's. It then focuses a
 //     text field in the bottom half of the page the kiosk shows and asserts that the window shrinks to the space
@@ -253,19 +253,18 @@ export async function keyboardShowsAboveTheWall(port: number, run: KioskProgram,
     const described = async () => { const now = await sizes(); return `the page is ${now.width}x${now.height} on a ${now.screenWidth}x${now.screenHeight} screen`; };
     if (await found("state:fullscreen")) throw new Error(`labwc lists the kiosk's window as full-screen, which hides its top layer, where squeekboard draws the keyboard; ${await described()}`);
     // Firefox ends the maximized state as it shows a window, and the session maximizes it again: both are given time.
+    // Whether the window is maximized cannot be asked of wlrctl 0.2.2, which never matches state:maximized (the state
+    // is 0 in the protocol, which wlrctl takes for none); that the window shrinks for the keyboard below is what shows it.
     const fillDeadline = Date.now() + 30_000;
     let before = await sizes();
-    let maximized = await found("state:maximized");
-    while ((!maximized || before.width !== before.screenWidth || before.height !== before.screenHeight) && Date.now() < fillDeadline) {
+    while ((before.width !== before.screenWidth || before.height !== before.screenHeight) && Date.now() < fillDeadline) {
       await pause(500);
       before = await sizes();
-      maximized = await found("state:maximized");
     }
-    if (!maximized) throw new Error(`labwc does not list the kiosk's window as maximized, and labwc shrinks only a maximized window to the space the keyboard leaves; ${await described()}`);
     if (before.width !== before.screenWidth || before.height !== before.screenHeight) {
       throw new Error(`the page is ${before.width}x${before.height} on a ${before.screenWidth}x${before.screenHeight} screen: the window has a decoration or a toolbar, or does not cover the screen`);
     }
-    report(`The kiosk's window is maximized, not full-screen, and its page fills the ${before.screenWidth}x${before.screenHeight} screen.`);
+    report(`The kiosk's window is not full-screen, and its page fills the ${before.screenWidth}x${before.screenHeight} screen.`);
     // The bottom strip of the screen, where squeekboard anchors its keyboard.
     const strip = 24;
     const bottom = () => run(["grim", "-t", "ppm", "-g", `0,${before.screenHeight - strip} ${before.screenWidth}x${strip}`, "-"]);

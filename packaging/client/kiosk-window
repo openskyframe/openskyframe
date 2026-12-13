@@ -1,21 +1,29 @@
 #!/bin/sh
-# Keeps the wall display's window maximized (#90), started by labwc's autostart when the kiosk session starts. labwc
-# maximizes the client's Firefox window as it is first shown, but Firefox then sets the window to the size mode it saved
-# for it, or, with none saved, to a size of its own, at most 1280x1040, leaving it maximized by itself only on a screen
-# smaller than that. On a 1920x1080 screen the window thus ends up 1280x972 in the middle of the screen, and labwc
-# shrinks only a maximized window to the space the on-screen keyboard leaves. So whenever the window is not maximized
-# it is maximized again, through labwc's wlr-foreign-toplevel list, which says the state Firefox's window is in.
-# A window that blanking minimized is left minimized: it is maximized once it is shown again.
+# Maximizes the wall display's window once it has shown (#90), started by labwc's autostart when the kiosk session
+# starts. labwc maximizes the client's Firefox window as it is first shown, but Firefox then sets the window to the size
+# mode it saved for it, or, with none saved, to a size of its own, at most 1280x1040, leaving it maximized by itself
+# only on a screen smaller than that. On a 1920x1080 screen the window thus ends up 1280x972 in the middle of the
+# screen, and labwc shrinks only a maximized window to the space the on-screen keyboard leaves. So each window of the
+# client's Firefox is maximized again, through labwc's wlr-foreign-toplevel list, a few times in the seconds after it
+# appears, by when Firefox has set its own size, and then left alone until it closes.
+#
+# Whether a window is maximized cannot be asked: wlrctl 0.2.2 never matches state:maximized, as the maximized state is 0
+# in the protocol and wlrctl takes a state of 0 for none (contains_value in its toplevel.c).
 #
 # The loop lasts only as long as the session's compositor, labwc, which sets its process ID in LABWC_PID for what it
-# starts; wlrctl's wait also ends when the compositor does.
+# starts; wlrctl's waits also end when the compositor does.
 #
 # Usage: /usr/lib/openskyframe-client/kiosk-window
 compositor=${LABWC_PID:?kiosk-window runs in the kiosk session, where labwc sets LABWC_PID}
 window=app_id:firefox-esr
 while kill -0 "$compositor" 2>/dev/null; do
-  if wlrctl toplevel waitfor "$window" state:unmaximized && ! wlrctl toplevel find "$window" state:minimized; then
-    wlrctl toplevel maximize "$window" && echo "kiosk-window: the wall display's window was not maximized, so it is maximized."
+  if wlrctl toplevel waitfor "$window"; then
+    for delay in 1 2 4; do
+      sleep "$delay"
+      wlrctl toplevel maximize "$window" || break
+    done
+    echo "kiosk-window: the wall display's window was maximized."
+    wlrctl toplevel wait "$window"
   fi
   sleep 1
 done
