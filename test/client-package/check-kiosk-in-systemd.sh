@@ -144,17 +144,9 @@ log "turn kiosk autostart on"
 inside openskyframe-client-kiosk-autostart on
 # The container has no display, and the check reads what the kiosk shows through its Firefox.
 inside mkdir -p "/etc/systemd/system/$session.d"
-# labwc logs at debug level in CI, through a labwc of the check's own found first on the session's path, so that a
-# failure shows which keys labwc took as its own keybinds.
-inside mkdir -p /usr/local/lib/openskyframe-kiosk-check
-inside_reading sh -c "cat >/usr/local/lib/openskyframe-kiosk-check/labwc && chmod 755 /usr/local/lib/openskyframe-kiosk-check/labwc" <<'LABWC'
-#!/bin/sh
-exec /usr/bin/labwc --debug "$@"
-LABWC
 inside_reading sh -c "cat >/etc/systemd/system/$session.d/ci.conf" <<CONF
 [Service]
 Environment=WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-Environment=PATH=/usr/local/lib/openskyframe-kiosk-check:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=
 ExecStart=/usr/lib/openskyframe-client/kiosk-session --remote-debugging-port=$bidi
 CONF
@@ -185,28 +177,7 @@ kiosk shows "$bidi" "$origin/wall" 120 "Pair this wall display"
 
 log "3. in the kiosk session, the shortcuts for a new window, a new tab and the address bar open nothing, and the on-screen keyboard shows above the wall"
 in_session="docker exec --user $account --env XDG_RUNTIME_DIR=/run/user/$uid --env WAYLAND_DISPLAY=$wayland $name"
-# DIAGNOSTIC (#90, to be removed): whether Ctrl+N typed with wtype opens a window with the kiosk's window maximized, and
-# with it full-screen, and whether labwc takes it as its keybind in each case.
-probe_ctrl_n() {
-  echo "probe ($1): before: $($in_session wlrctl toplevel list | tr '\n' ';')"
-  $in_session wtype -M ctrl -k n -m ctrl
-  sleep 3
-  echo "probe ($1): after Ctrl+N: $($in_session wlrctl toplevel list | tr '\n' ';')"
-  $in_session wlrctl toplevel close "title:Mozilla Firefox" || true
-  sleep 2
-  echo "probe ($1): after closing: $($in_session wlrctl toplevel list | tr '\n' ';')"
-  inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --since '-10s' | grep -i -E 'matched|map. identifier' | tail -20" || true
-}
-probe_ctrl_n maximized || true
-$in_session wlrctl toplevel fullscreen app_id:firefox-esr || true
-sleep 3
-probe_ctrl_n full-screen || true
-kiosk shows "$bidi" "$origin/wall" 60 || true
-if ! kiosk shortcuts "$bidi" "$in_session"; then
-  # What labwc logged of keys, keybinds, the input method and focus while the shortcuts were typed.
-  inside sh -c "journalctl _UID=\$(id -u $account) --no-pager --since '-3min' | grep -i -E 'keybind|keysym|keycode|matched|input.method|input_method|text.input|virtual|focus|activat|xdg_toplevel|map' | tail -200" || true
-  fail "a shortcut opened something in the kiosk session"
-fi
+kiosk shortcuts "$bidi" "$in_session"
 # labwc hides its top layer, where squeekboard draws the keyboard, behind a full-screen window (#90).
 kiosk_runs squeekboard || fail "squeekboard does not run in the kiosk session"
 kiosk keyboard "$bidi" "$in_session"

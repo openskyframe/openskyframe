@@ -395,3 +395,15 @@ test("the kiosk session's on-screen keyboard prints what it reports where labwc'
   assert.match(run.stdout, /^squeekboard says$/m);
   assert.match(run.stderr, /^squeekboard warns$/m);
 });
+
+test("the kiosk session's labwc configuration files are XML that labwc can read: no comment holds two hyphens in a row", () => {
+  // labwc reads none of a configuration file that is not well-formed XML, and runs with none of the session's
+  // keybinds and window rules: an rc.xml comment naming Firefox's --kiosk option did that (#90).
+  for (const file of ["rc.xml", "menu.xml"]) {
+    const text = readFileSync(join(dirname(command), "kiosk", file), "utf8");
+    for (const [, body] of text.matchAll(/<!--([\s\S]*?)-->/g)) {
+      assert.doesNotMatch(body as string, /--|-$/, `${file} has a comment holding "--" or ending in "-"`);
+    }
+    assert.equal(text.match(/<!--/g)?.length ?? 0, text.match(/-->/g)?.length ?? 0, `${file} has a comment that is not closed`);
+  }
+});
