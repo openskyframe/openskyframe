@@ -36,7 +36,7 @@ first=0.1.0-ci.1 second=0.1.0-ci.2 third=0.1.0-ci.3
 failing_migration=0.1.0-ci.4-failing-migration failing_health_check=0.1.0-ci.4-failing-health-check
 data=/var/lib/openskyframe
 cache=/var/cache/openskyframe/packages
-key_file="$data/integration-secret-store.key"
+key_file="$data/integration-secrets.key"
 destination=/srv/openskyframe-backups
 
 log() { printf '\n=== %s: %s\n' "$(date -u +%T)" "$*"; }
@@ -119,7 +119,7 @@ log "the packages: built from the release tree, holding nothing of a household a
 for file in $(inside sh -c 'ls /packages/*.deb'); do
   inside dpkg-deb --field "$file" Package Version Architecture Depends
   listing=$(inside dpkg-deb --contents "$file")
-  if grep -E '\./var/|integration-secret|household\.sqlite3|/npm|node_modules' <<<"$listing"; then fail "$file holds what no package may"; fi
+  if grep -E '\./var/|integration-secrets\.key|household\.sqlite3|/npm|node_modules' <<<"$listing"; then fail "$file holds what no package may"; fi
   grep -q '\./usr/lib/openskyframe/app/src/server\.ts$' <<<"$listing" || fail "$file does not hold the release tree"
 done
 
