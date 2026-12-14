@@ -13,7 +13,11 @@ pinned() {
     "$@"
   fi
 }
-log="$(git rev-parse --absolute-git-dir)/pre-commit-check.log"
+# Each run writes a log of its own in the git folder of the worktree the commit is made from, so that commits at the
+# same time, in one worktree or in several, never write to one log. The logs of runs more than a day old are removed.
+gitdir="$(git rev-parse --absolute-git-dir)" || exit 1
+find "$gitdir" -maxdepth 1 -type f -name 'pre-commit-check-*' -mtime +0 -exec rm -f {} + 2>/dev/null
+log="$(mktemp "$gitdir/pre-commit-check-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")" || exit 1
 echo "pre-commit: running npm run check on Node $(pinned node --version), full output in $log"
 pinned npm run check >"$log" 2>&1
 status=$?
