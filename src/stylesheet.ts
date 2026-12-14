@@ -642,10 +642,13 @@ ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).
 .unmatched .profile-labels { margin: var(--space-8) 0 0; }
 .events .profile-labels { gap: var(--space-4); padding: 0 var(--space-8) var(--space-8) var(--space-16); font-size: var(--type-secondary); }
 .events .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
-/* In a block of a timed region and on a bar of the all-day region the labels keep to one line, as the rest of its
-   text does, each on its own surface, and what the block's or the bar's width cannot hold is cut off at its edge. */
-.blocks .profile-labels, .lanes .profile-labels { flex-wrap: nowrap; gap: var(--space-4); min-width: 0; overflow: hidden; font-size: var(--type-secondary); }
-.blocks .profile-label, .lanes .profile-label { flex: none; padding: 0 var(--space-8); border-radius: var(--radius-card);
+/* In a block of a timed region, on a bar of the all-day region and under an entry of a calendar widget the labels keep
+   to one line, as the rest of its text does, each on its own surface, and what the block's, the bar's or the widget's
+   width cannot hold is cut off at its edge. */
+.blocks .profile-labels, .lanes .profile-labels, .entries .profile-labels { flex-wrap: nowrap; gap: var(--space-4); min-width: 0; overflow: hidden;
+  font-size: var(--type-secondary); }
+.entries .profile-labels { padding: 0 var(--space-8) var(--space-4); }
+.blocks .profile-label, .lanes .profile-label, .entries .profile-label { flex: none; padding: 0 var(--space-8); border-radius: var(--radius-card);
   background: var(--color-surface-calendar); white-space: nowrap; }
 /* The profile filter under a calendar view's toolbar: a toggle for each profile and for events with no profile, outlined while its
    events are shown and dashed on the page's own background while they are hidden, where its text also says hidden;
@@ -753,7 +756,7 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
   td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
-  .events .profile-label, .blocks .profile-label, .lanes .profile-label { border: 1px solid; }
+  .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
   .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more { border: 1px solid; }
 }
 
