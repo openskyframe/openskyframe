@@ -3,7 +3,8 @@
 // component's widget passes through it by being registered (`registeredWidgetTypes`, src/wall-widgets.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { monthPage, monthPeriod } from "../src/month-view.ts";
+import { calendarViewPage } from "../src/calendar-view.ts";
+import { monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
 import { registeredWidgetTypes, widgetSizes, type Orientation, type WidgetExample, type WidgetSize, type WidgetType } from "../src/wall-widgets.ts";
@@ -21,8 +22,8 @@ function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, 
   const rendered = wallRegions(layout, [type], { householdTimezone: timezone, now, canEdit: false, returnTo: "/wall/calendar?month=2027-06",
     calendarOf: () => calendar?.(now) ?? { canEdit: false, events: [] },
   });
-  const page = monthPage(monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, now, undefined, {
-    layout, regions: rendered, navigation: navigationBar([], calendarDestination.name, layout.navigation),
+  const page = calendarViewPage({ kind: "month", date: "2027-06-01" }, monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, now, undefined, {
+    layout, regions: rendered, navigation: navigationBar([], calendarDestination.name, layout.navigation, undefined, { canEdit: false }),
   });
   return { page, region: rendered[region] ?? "" };
 }

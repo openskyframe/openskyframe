@@ -142,7 +142,7 @@ test("with the server stopped, the disconnected calendar page shows the right re
   await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar")?.includes("data-region"));
 
   await stopServer();
-  await wall.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
 
   const region = wall.getByRole("complementary", { name: "Right region" });
   await region.waitFor();
@@ -170,6 +170,22 @@ test("Tab from the skip link reaches the centre's first control and focus stays 
   await wall.setViewportSize({ width: 1920, height: 1080 });
   await wall.goto(origin + "/wall/calendar?month=2027-06");
   await wall.locator("[data-paired-calendar]").waitFor();
+
+  // The calendar's own height depends on the fonts, and with some it is taller than the centre at 1080 high, so the
+  // window is made tall enough that the centre, with the skip link in its place, still holds the calendar.
+  const room = await wall.evaluate(() => {
+    const centre = document.querySelector("main")!;
+    const skipLink = document.querySelector<HTMLElement>(".skip-link")!;
+    const filler = centre.appendChild(document.createElement("div"));
+    filler.style.height = "5000px";
+    const calendar = centre.scrollHeight - 5000;
+    filler.remove();
+    skipLink.focus();
+    const withSkipLink = centre.clientHeight;
+    skipLink.blur();
+    return withSkipLink - calendar;
+  });
+  if (room < 0) await wall.setViewportSize({ width: 1920, height: 1080 - room });
 
   // Content added to the end of the centre makes the calendar exactly as tall as halfway between the centre's height
   // with the skip link in its place and without it.
@@ -208,5 +224,5 @@ test("Tab from the skip link reaches the centre's first control and focus stays 
   await wall.keyboard.press("Tab");
   assert.equal(await focused(), 'a "Skip to main content"');
   await wall.keyboard.press("Tab");
-  assert.equal(await focused(), 'a "Previous month"');
+  assert.equal(await focused(), 'a "Month"');
 });

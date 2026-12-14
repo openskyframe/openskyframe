@@ -24,7 +24,7 @@ async function assignedHousehold(t: TestContext) {
 
 /** Each card of a month view by the date of its cell and its title: the card's markup, up to the next card. */
 function cardsOn(page: string, title: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul><\/td>/gs);
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul><\/td>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).find((card) => card.includes(`>${title}<`))])
     .filter((cell): cell is [string, string] => cell[1] !== undefined));
 }

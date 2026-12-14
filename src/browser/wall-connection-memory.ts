@@ -3,8 +3,8 @@
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type { Appearance } from "./appearance.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView, MonthView, WallClock,
-  WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView,
+  WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -188,16 +188,16 @@ export function inMemoryNetwork(
 export type PageInstruction = string;
 
 /** A form as the server rendered it. Without `renderedError` it rendered no error line. */
-type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">
+type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "returnView" | "event" | "address" | "occurrence" | "scope">
   & Partial<Pick<FormView, "renderedError">>;
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
-  | MonthView
+  | CalendarView
   | EventDetailsView
   | RenderedForm
   | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
-  | Pick<DisconnectedView, "kind" | "month">
+  | Pick<DisconnectedView, "kind" | "shows">
   | WithoutAccessView;
 
 /**
@@ -254,6 +254,8 @@ export function inMemoryPage(
       },
       read() {
         const fields: Record<string, string> = { month: view.month };
+        // A form reached from a view other than the month view posts that view's kind and anchor date too.
+        if (view.returnView !== undefined) Object.assign(fields, { view: view.returnView.kind, viewDate: view.returnView.date });
         if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
         // A form about a series posts the occurrence it was reached from and the scope of its change.
         if (view.occurrence !== undefined) Object.assign(fields, { occurrence: view.occurrence });
@@ -282,7 +284,7 @@ export function inMemoryPage(
     return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "month">): DisconnectedView {
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows">): DisconnectedView {
     return {
       ...view,
       show(shown) {

@@ -158,11 +158,11 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
   const response = await send("/wall/calendar?month=2027-05", wall);
   const busy = await response.text();
-  assert.match(busy, /Read-only/);
+  assert.match(busy, /Calendar read-only/);
   // The month view's one layout check: a card sits in its day's cell and carries the occurrence's start and end.
   // Which dates and clock times an occurrence has is asserted as table rows in test/event-timing.test.ts.
   assert.match(busy, new RegExp([
-    'datetime="2027-05-14">14</time>', '<ul class="events"><li><strong><span class="event-title">Busy</span></strong><div class="event-timing">',
+    'datetime="2027-05-14">14</time></a>', '<ul class="events"><li><strong><span class="event-title">Busy</span></strong><div class="event-timing">',
     '<time datetime="2027-05-15T04:00:00\\.000Z">May 14, 11:00\\sPM</time>', '<span aria-hidden="true">–</span>',
     '<time datetime="2027-05-16T06:00:00\\.000Z">May 16, 1:00\\sAM</time>',
   ].join("\\s*")));
@@ -179,7 +179,7 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
 
   await post("/admin/calendar", { visibility: "hidden", wallEditing: "on" }, admin);
   const hidden = await (await send("/wall/calendar?month=2027-05", wall)).text();
-  assert.match(hidden, /Read-only/);
+  assert.match(hidden, /Calendar read-only/);
   assert.doesNotMatch(hidden, /Busy|Private event|2027-05-15T04:00:00.000Z/);
 
   const concealed = await (await send(snapshotPath, wall)).json();
@@ -187,7 +187,7 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
 
   await post("/admin/calendar", { visibility: "public", wallEditing: "on" }, admin);
   const full = await (await send("/wall/calendar?month=2027-05", wall)).text();
-  assert.match(full, /Wall editing permitted/);
+  assert.match(full, /Calendar editing permitted/);
   assert.match(full, /Private event/);
   assert.match(full, /Private notes/);
   assert.match(full, /Private place/);
@@ -284,11 +284,11 @@ test("a pairing code expires and the month view follows the household date acros
   assert.equal((await post("/admin/displays", { code }, admin)).status, 303);
 
   const december = await send("/wall/calendar", cookie);
-  assert.match(december, /<h1>December 2025<\/h1>/);
+  assert.match(december, /<h1 aria-label="December 2025"/);
   assert.match(december, /aria-current="date"[^>]*datetime="2025-12-31"/);
   assert.match(december, /href="\/wall\/calendar\?month=2026-01"[^>]*>Next month/);
   const january = await send("/wall/calendar?month=2026-01", cookie);
-  assert.match(january, /<h1>January 2026<\/h1>/);
+  assert.match(january, /<h1 aria-label="January 2026"/);
   assert.match(january, /href="\/wall\/calendar\?month=2025-12"[^>]*>Previous month/);
   assert.match(january, /href="\/wall\/calendar"[^>]*>Today/);
 });
@@ -395,7 +395,7 @@ test("each day of an event across midnight names its details disclosure after it
   }, wall)).status, 303);
   const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
   // The picnic on May 14, and the night shift on May 20 and May 21: each entry's link, and its disclosure after it.
-  const names = Array.from(month.matchAll(/<a [^>]*aria-label="([^"]+)">[\s\S]*?<summary aria-label="([^"]+) Details">Details<\/summary>/g),
+  const names = Array.from(month.matchAll(/<a href="\/wall\/events\/[^"]*"[^>]*aria-label="([^"]+)">[\s\S]*?<summary aria-label="([^"]+) Details">Details<\/summary>/g),
     ([, link, disclosure]) => {
       assert.equal(disclosure, link);
       return link.replace(/\s/g, " ");
@@ -771,7 +771,7 @@ test("a request for the current month that straddles household midnight shows on
   const monthPage = async () => {
     const page = await (await send("/wall/calendar", wall)).text();
     return {
-      title: page.match(/<h1>([^<]+)<\/h1>/)?.[1],
+      title: page.match(/<h1 aria-label="([^"]+)"/)?.[1],
       revision: page.match(new RegExp(`${wallHooks.calendarRevision}="([^"]+)"`))?.[1],
       today: today(page),
     };
@@ -802,7 +802,7 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its link. */
 function cardsByDate(page: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
@@ -862,8 +862,12 @@ test("posting the add form with each Repeats value stores one event with the id 
   assert.deepEqual(stored.map(({ id, recurrence_frequency: frequency }) => [id, frequency]).sort(), rows.map((row) => [row.id, row.stored]));
   const [juneView, septemberView, nextJune] = await Promise.all(["2027-06", "2027-09", "2028-06"].map(async (month) =>
     (await send(`/wall/calendar?month=${month}`, wall)).text()));
+  // June 10 holds all five, more than a day's cell draws: its cell shows two and "+3 more", and its day view all five.
+  assert.match(juneView, /datetime="2027-06-10">10<\/time><\/a>\s*<ul class="events">(?:(?!<\/ul>)[\s\S])*>\+3 more<\/span><\/a><\/li><\/ul>/);
+  const tenth = await (await send("/wall/calendar?view=day&date=2027-06-10", wall)).text();
   for (const row of rows) {
-    assert.deepEqual(datesShowing(juneView, `Repeats ${row.repeats}`), row.inJune, row.repeats);
+    const onTenth = tenth.includes(`<span class="event-title">Repeats ${row.repeats}</span>`) ? ["2027-06-10"] : [];
+    assert.deepEqual([...new Set([...onTenth, ...datesShowing(juneView, `Repeats ${row.repeats}`)])].sort(), row.inJune, row.repeats);
     assert.deepEqual(datesShowing(septemberView, `Repeats ${row.repeats}`), row.inSeptember, row.repeats);
   }
   // A year on, the yearly series is on its date again, the monthly one too, and the single event is not.

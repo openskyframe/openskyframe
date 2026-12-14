@@ -1,8 +1,9 @@
 // The rules for keeping, reading and clearing the disconnected calendar snapshot on a wall display.
 // Browser source (ADR-0013): the server links this into the wall scripts, and Node tests import it.
 import { isAppearance } from "./appearance.ts";
-import { calendarMonthPattern } from "./calendar-month.ts";
 import type { Appearance } from "./appearance.ts";
+import { calendarMonthPattern } from "./calendar-month.ts";
+import { calendarViewNamed } from "./wall-addresses.ts";
 
 export const snapshotKey = "openskyframe.disconnectedCalendar";
 export const invalidationKey = snapshotKey + ".invalidatedAt";
@@ -18,7 +19,14 @@ export const clockTolerance = 1000;
 export type CalendarSnapshot = {
   version: 1;
   title: string;
+  /**
+   * The calendar view the snapshot shows, named as a snapshot request names it (`calendarViewParameters`): the month
+   * view by `month` (YYYY-MM) alone, and every other view by `view` and `date` (YYYY-MM-DD) and no `month`. A
+   * snapshot kept before there were other views has a month and no view.
+   */
   month?: string;
+  view?: string;
+  date?: string;
   calendarHtml: string;
   /** The server's clock, shown to the household as the time of the last refresh. */
   refreshedAt: number;
@@ -47,10 +55,19 @@ export type SnapshotStoreDependencies = {
   now(): number;
 };
 
+/** Whether the snapshot names its calendar view as a wall display can show it, or names a month or nothing as one kept before views were named. */
+function namesItsView({ month, view, date }: Partial<Record<keyof CalendarSnapshot, unknown>>) {
+  if (view === undefined && date === undefined) {
+    return month === undefined || (typeof month === "string" && calendarMonthPattern.test(month));
+  }
+  return month === undefined && typeof view === "string" && typeof date === "string"
+    && calendarViewNamed({ view, date })?.kind === view;
+}
+
 function validSnapshot(value: unknown): value is CalendarSnapshot {
   const snapshot = value as Partial<Record<keyof CalendarSnapshot, unknown>> | null | undefined;
   return snapshot?.version === 1 && typeof snapshot.title === "string" && typeof snapshot.calendarHtml === "string"
-    && (snapshot.month === undefined || (typeof snapshot.month === "string" && calendarMonthPattern.test(snapshot.month)))
+    && namesItsView(snapshot)
     && typeof snapshot.refreshedAt === "number" && Number.isSafeInteger(snapshot.refreshedAt) && snapshot.refreshedAt > 0
     && typeof snapshot.expiresAt === "number" && Number.isSafeInteger(snapshot.expiresAt)
     && snapshot.expiresAt - snapshot.refreshedAt === snapshotLifetime
@@ -152,9 +169,11 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
         }
 
         // The server's clock labels the refresh. The browser measures its lifetime from request start.
-        const { version, title, month, calendarHtml, refreshedAt, expiresAt, perimeterHtml, appearance } = snapshot;
+        const { version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, appearance } = snapshot;
         const checkedAt = Math.max(time, previous?.checkedAt ?? time);
-        const kept: KeptSnapshot = { version, title, month, calendarHtml, refreshedAt, expiresAt, perimeterHtml, appearance, requestedAt, checkedAt };
+        const kept: KeptSnapshot = {
+          version, title, month, view, date, calendarHtml, refreshedAt, expiresAt, perimeterHtml, appearance, requestedAt, checkedAt,
+        };
         storage.setItem(snapshotKey, JSON.stringify(kept));
       } catch { /* The live calendar remains usable if snapshots cannot be stored. */ }
       return true;

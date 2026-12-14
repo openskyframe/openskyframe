@@ -2,11 +2,12 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
-import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import { calendarViewInQuery, calendarViewMarked, calendarViewNamed, wallSnapshotWorkerPath } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
-import { hookDataKey, hookSelector, wallFormFields, wallHooks } from "./wall-markup.ts";
+import { focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
+import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormView, LayoutEditorView, MonthView, WallClock, WallNetwork, WallPage,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormView, LayoutEditorView, WallClock, WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
@@ -71,7 +72,7 @@ export type BrowserWindow = {
   performance: { now(): number };
   Date: { now(): number };
   /** Absent where the page's sizes are not followed, as in a test's browser. */
-  ResizeObserver?: new (callback: () => void) => { observe(target: unknown): void };
+  ResizeObserver?: new (callback: () => void) => { observe(target: unknown): void; disconnect(): void };
   AbortSignal: { timeout(duration: number): unknown };
   fetch(
     url: string,
@@ -138,7 +139,10 @@ function browserNetwork(browser: BrowserWindow): WallNetwork {
   };
 }
 
-/** A disconnected calendar snapshot is read-only, so its events do not link anywhere. */
+/**
+ * A disconnected calendar snapshot is read-only, so its events do not link anywhere. Unwrapping a link leaves what the
+ * snapshot writes: the live views put a link's words in the same element the snapshot puts them in.
+ */
 function unwrapLinks(calendar: PageElement) {
   for (const link of calendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
 }
@@ -156,13 +160,17 @@ function keptRegions(browser: BrowserWindow) {
   }).join("");
 }
 
-function monthView(browser: BrowserWindow, calendar: PageElement): MonthView {
+function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarView {
   const withoutLinks = calendar.cloneNode(true);
   unwrapLinks(withoutLinks);
+  // The sizes the page's script sets through the CSSOM (ADR-0020) are this page's measurements: the snapshot keeps the
+  // markup as the server wrote it, without a style attribute, and is measured again where it is drawn.
+  for (const sized of withoutLinks.querySelectorAll("[style]")) sized.removeAttribute("style");
   return {
-    kind: "month",
-    month: calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? "",
-    title: browser.document.querySelector("h1")?.textContent ?? "",
+    kind: "calendar",
+    shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
+    // A calendar view's heading holds each of its forms (toolbar-heading.ts); the snapshot keeps the full one.
+    title: (browser.document.querySelector(`h1 .${headingFormClasses[0]}`) ?? browser.document.querySelector("h1"))?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
     perimeterHtml: keptRegions(browser),
     refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),
@@ -175,6 +183,9 @@ function eventDetailsView(details: PageElement): EventDetailsView {
   return {
     kind: "event details",
     month: details.dataset[hookDataKey(wallHooks.detailsMonth)] ?? "",
+    returnView: calendarViewNamed({
+      view: details.dataset[hookDataKey(wallHooks.detailsView)], date: details.dataset[hookDataKey(wallHooks.detailsViewDate)],
+    }),
     event: details.dataset[hookDataKey(wallHooks.detailsEvent)] ?? "",
     revision: details.dataset[hookDataKey(wallHooks.detailsRevision)] ?? "",
     canEdit: details.dataset[hookDataKey(wallHooks.detailsCanEdit)] === "true",
@@ -197,6 +208,7 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
     kind: "form",
     action: form.dataset[hookDataKey(wallHooks.eventMutation)] ?? "",
     month: form.elements[wallFormFields.month]?.value ?? "",
+    returnView: calendarViewNamed({ view: form.elements[wallFormFields.view]?.value, date: form.elements[wallFormFields.viewDate]?.value }),
     event: form.elements[wallFormFields.event]?.value,
     occurrence: form.elements[wallFormFields.occurrence]?.value,
     scope: form.elements[wallFormFields.scope]?.value,
@@ -293,13 +305,58 @@ function drawRegions(
   });
 }
 
-/** Calls an action whenever one of the elements changes size, as when the text size or the font changes. */
+/**
+ * Calls an action whenever one of the elements changes size, as when the text size or the font changes, and gives
+ * back what stops it.
+ */
 export function resizeWatcher(browser: Pick<BrowserWindow, "ResizeObserver">) {
   return (elements: PageElement[]) => (action: () => void) => {
-    if (!browser.ResizeObserver) return;
+    if (!browser.ResizeObserver) return () => {};
     const observer = new browser.ResizeObserver(action);
     for (const element of elements) observer.observe(element);
+    return () => observer.disconnect();
   };
+}
+
+/** What stops the watch on the week headings each holder last drew: one watch for each holder, its latest drawing's. */
+const weekHeadingWatches = new WeakMap<PageElement, () => void>();
+
+type Sized = PageElement & {
+  getBoundingClientRect(): { height: number };
+  style: { setProperty(name: string, value: string): void };
+};
+
+/**
+ * Keeps the week view's row of date headings as tall as its tallest heading needs, when what is given holds a week
+ * view: the live page, or the disconnected page's kept snapshot each time it is drawn.
+ */
+export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
+  // The disconnected page draws its snapshot again into the same holder: the headings it drew before are gone.
+  weekHeadingWatches.get(within)?.();
+  weekHeadingWatches.delete(within);
+  const week = within.querySelector(".week-view") as Sized | null;
+  if (!week) return;
+  // A heading's content: its link on a live page, its date once the links are taken out of a kept snapshot.
+  const headings = Array.from(week.querySelectorAll(".week h2 > :first-child")) as Sized[];
+  const watch = resizeWatcher(browser)(headings);
+  keepWeekHeadingsWhole({
+    headings, week, property: weekHeadingProperty, outline: focusOutlineRoom,
+    whenResized: (action) => { weekHeadingWatches.set(within, watch(action)); },
+  });
+}
+
+type Focused = { target: unknown };
+type Scrollable = { scrollIntoView(options: { block: "nearest" }): void };
+
+/**
+ * Brings what takes focus in the week view whole into view below its dates and all-day lanes. Firefox moves focus
+ * into the week's scrolling region heeding only the region's edges, not its scroll padding, which is as tall as the
+ * dates and lanes that stay over it: an entry already partly in view stays with its top under them. Scrolling the
+ * entry into view heeds the padding.
+ */
+export function keepWeekFocusClear(within: PageElement) {
+  const week = within.querySelector(".week-view") as (PageElement & { addEventListener(type: "focusin", listener: (event: Focused) => void): void }) | null;
+  week?.addEventListener("focusin", (event) => (event.target as Scrollable).scrollIntoView({ block: "nearest" }));
 }
 
 /** Puts a screen of the disconnected calendar page into its markup. */
@@ -323,6 +380,7 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
     snapshotCalendar.innerHTML = screen.calendar.html;
     unwrapLinks(snapshotCalendar);
     refresh.hidden = snapshotCalendar.hidden = false;
+    fitWeekHeadings(browser, snapshotCalendar);
   } else {
     refresh.hidden = snapshotCalendar.hidden = true;
     refreshTime.removeAttribute("datetime");
@@ -336,7 +394,7 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   let drawings = 0;
   return {
     kind: "disconnected",
-    month: new URLSearchParams(browser.location.search).get("month"),
+    shows: calendarViewInQuery(browser.location.search),
     show(screen) {
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;
@@ -355,13 +413,13 @@ function browserPage(browser: BrowserWindow): WallPage {
   const eventDetails = find(wallHooks.eventDetails);
   const layoutEditor = find(wallHooks.wallLayoutEditor);
   let view: WallView | undefined;
-  if (calendar) view = monthView(browser, calendar);
+  if (calendar) view = calendarView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
   else if (withoutAccess) view = { kind: "without access" };
   else if (form) view = formView(browser, form as FormElement);
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
-  // The month view and event details are served hidden as a whole. Of the disconnected calendar page only the
+  // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
   // The layout editor is served shown: it is hidden only as it leaves.

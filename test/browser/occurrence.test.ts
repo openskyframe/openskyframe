@@ -100,7 +100,9 @@ test("a wall display changes one occurrence of a series and cancels another usin
   const gala = dayCell(wall, "2027-06-13").getByRole("link", { name: "Swim gala" });
   await gala.waitFor();
   assert.equal(await dayCell(wall, "2027-06-13").getByRole("img", { name: "Repeats" }).count(), 1);
-  assert.equal(await dayCell(wall, "2027-06-09").getByRole("link").count(), 0);
+  // June 9 keeps only its day number's link to its day view: no event is on it.
+  assert.equal(await dayCell(wall, "2027-06-09").getByRole("link").count(), 1);
+  assert.equal(await dayCell(wall, "2027-06-09").locator(".events").count(), 0);
   for (const date of ["2027-06-08", "2027-06-10", "2027-06-11"]) {
     assert.equal(await dayCell(wall, date).getByRole("link", { name: "Swim lesson" }).count(), 1, date);
   }
@@ -134,7 +136,8 @@ test("a wall display changes one occurrence of a series and cancels another usin
   await activate(wall.getByRole("button", { name: "Delete occurrence" }));
   await wall.getByRole("status").filter({ hasText: "Occurrence cancelled." }).waitFor();
   await gala.waitFor();
-  assert.equal(await dayCell(wall, "2027-06-10").getByRole("link").count(), 0);
+  assert.equal(await dayCell(wall, "2027-06-10").getByRole("link").count(), 1);
+  assert.equal(await dayCell(wall, "2027-06-10").locator(".events").count(), 0);
   assert.equal(await dayCell(wall, "2027-06-08").getByRole("link", { name: "Swim lesson" }).count(), 1);
   assert.equal(await dayCell(wall, "2027-06-11").getByRole("link", { name: "Swim lesson" }).count(), 1);
   assert.equal(await lessons.count(), 2);

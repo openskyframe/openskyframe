@@ -6,8 +6,8 @@ The owner's standing rules for bringing `main` down into a spec branch (a **flow
 
 Spec PRs land on `main` in a fixed order, and migration numbers follow that order densely: each PR's migrations take the numbers after the last one on `main` when it lands. A branch's own migrations always come after `main`'s last. A merged migration never changes ([CODING_STANDARDS.md](../../CODING_STANDARDS.md), Test seams).
 
-- **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16.
-- **Still to land, in this order:** #302 (spec 81), #294 (spec 86), #304 (spec 87), #291 (spec 85).
+- **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16, #302 → none (spec 81 adds no migration).
+- **Still to land, in this order:** #294 (spec 86), #304 (spec 87), #291 (spec 85).
 
 - **One migration-adding flow** is in flight at a time.
 - **Flow downward only.** A later spec is never merged into an earlier one. A fix found on a later branch is made again on the lowest branch that has the code, and reaches the later ones by flow-down.
