@@ -69,3 +69,44 @@ test("a week at 1920 x 1080 draws no two blocks of one date over each other, dra
   await restarted.getByRole("heading", { name: "June 20 – 26, 2027" }).waitFor();
   await restarted.getByText("Grandparents visit", { exact: true }).waitFor();
 });
+
+test("an entry of a week's timed region that Tab reaches while its top lies under the all-day lanes is brought whole into view below them", { timeout: 60_000 }, async (t) => {
+  const household = await pairedEditingWall(t);
+  // On Thursday July 1, 2027 an all-day visit and a timed lesson from 9:00 AM (America/Chicago, UTC-5).
+  const database = new DatabaseSync(join(household.dataDirectory, "household.sqlite3"));
+  try {
+    database.exec(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
+      ('3c4d5e6f-0011-4f60-8a9b-1c2d3e4f5a71', 'all-day', '2027-07-01', '2027-07-02', 'Visit', '', '', NULL),
+      ('3c4d5e6f-0012-4f60-8a9b-1c2d3e4f5a72', 'timed', '2027-07-01T14:00:00.000Z', '2027-07-01T17:00:00.000Z', 'Lesson', '', '', 'America/Chicago')`);
+  } finally {
+    database.close();
+  }
+  const wall = await replaceWithNewPage(household.wall);
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.goto(household.origin + "/wall/calendar?view=week&date=2027-07-01");
+  await wall.getByRole("heading", { name: "June 27 – July 3, 2027" }).waitFor();
+
+  const visit = wall.getByRole("link", { name: "Visit, Thursday, July 1", exact: true });
+  const lesson = wall.getByRole("link", { name: /^Lesson, Thursday, July 1/ });
+  // The week is scrolled so that the lesson's top lies 8 px under the lanes, the rest of it in view, as Tab left it in
+  // a crowded week; then Tab moves from the visit to the lesson.
+  await visit.focus();
+  await wall.locator(".week-view").evaluate((week, lessonTop) => {
+    const lanesBottom = Math.max(...Array.from(week.querySelectorAll(".lanes > li"), (lane) => lane.getBoundingClientRect().bottom));
+    week.scrollTop += lessonTop - (lanesBottom - 8);
+  }, await lesson.evaluate((link) => link.getBoundingClientRect().top));
+  const before = await wall.locator(".week-view").evaluate((week) => week.scrollTop);
+  assert.ok(before > 0, "Expected the week to be scrolled");
+  await wall.keyboard.press("Tab");
+  await assert.doesNotReject(lesson.evaluate((link) => { if (link !== document.activeElement) throw new Error("not focused"); }));
+  await wall.waitForTimeout(300);
+  const placed = await wall.locator(".week-view").evaluate((week) => ({
+    lanesBottom: Math.max(...Array.from(week.querySelectorAll(".lanes > li"), (lane) => lane.getBoundingClientRect().bottom)),
+    lessonTop: document.activeElement!.getBoundingClientRect().top,
+    weekBottom: week.getBoundingClientRect().bottom,
+    lessonBottom: document.activeElement!.getBoundingClientRect().bottom,
+  }));
+  t.diagnostic(JSON.stringify(placed));
+  assert.ok(placed.lessonTop >= placed.lanesBottom, `Expected the lesson's top (${placed.lessonTop}) at or below the lanes (${placed.lanesBottom})`);
+  assert.ok(placed.lessonBottom <= placed.weekBottom, "Expected the lesson whole within the week");
+});

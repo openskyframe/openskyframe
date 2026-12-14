@@ -390,7 +390,7 @@ test("after the store is closed and opened again, the index and a list page are 
 
 test("a database at the schema version before shared lists is brought forward at start and then shows an empty index", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-13"));
+  writeDatabase(directory, recordedDatabase("schema-version-16"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -402,7 +402,7 @@ test("a database at the schema version before shared lists is brought forward at
 
 test("the recorded database at the schema version of shared lists serves its lists, their unchecked counts and their items in order", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-14"));
+  writeDatabase(directory, recordedDatabase("schema-version-17"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
   const send = async (path: string) => (await app.handle(new Request(origin + path, { headers: { Cookie: recordedWall } }))).text();

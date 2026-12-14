@@ -11,8 +11,9 @@ import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
 import { continuesText, eventCard } from "./event-card.ts";
 import {
-  allDayLastDate, clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, occurrencesIn, type ClockPart, type Occurrence, type Period,
+  allDayLastDate, clockParts, hourLabels, householdPeriod, inAllDayRegion, inDayOrder, type ClockPart, type Occurrence, type Period,
 } from "./event-timing.ts";
+import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
 import { firstDateOfWeek } from "./month-view.ts";
 import type { WallCalendar, WallCalendarEvent } from "./native-calendar.ts";
 import { arrangedBlocks, drawnExtent, hoursShown, placed, stepTime } from "./timed-region.ts";
@@ -85,13 +86,16 @@ function continuesOutside(startsBefore: boolean, endsAfter: boolean) {
  * all-day region whose first date in the week it is, then its timed region, in which every timed occurrence shorter
  * than 24 hours is a block from the clock time it starts on that date to the clock time it ends there. The seven
  * timed regions share one set of hours. Today is the household date the request read; with `linksBackTo` the
- * full-detail blocks and entries link to their details, and each date's heading to its day view.
+ * full-detail blocks and entries link to their details, and each date's heading to its day view. It draws the
+ * occurrences the wall display's profile filter shows, each with the profiles it is for, and says what the filter hides.
  */
 export function wallWeek(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
   const timezone = period.householdTimezone;
   const sunday = dayOf(firstDateOfWeek(period.firstDate));
   const days = Array.from({ length: dayOf(period.lastDate) - dayOf(period.firstDate) + 1 }, (_, index) => dayOf(period.firstDate) + index);
-  const occurrences = occurrencesIn(calendar.events, period);
+  const filtered = filteredOccurrences(calendar, period);
+  const { occurrences } = filtered;
+  const profiles = calendar.profiles ?? [];
 
   const { drawn, more, lanes } = laidInLanes(occurrences.filter(inAllDayRegion), sunday);
   const startsBefore = ({ event, startsAt }: WallOccurrence) => event.kind === "all-day"
@@ -116,7 +120,7 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
     const date = dateOf(day);
     const dayOfWeek = day - sunday;
     const shownDate = dateWithWeekday(date);
-    const link = { date, returnView: linksBackTo };
+    const link = { date, returnView: linksBackTo, profiles };
     const dayView = escapeHtml(calendarViewUrl({ kind: "day", date }));
     // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes.
     const moreEntry = (hooks: string, count: number, name: string) => linksBackTo
@@ -162,17 +166,17 @@ export function wallWeek(period: Period, today: string, calendar: WallCalendar, 
     return `<li ${wallHooks.startStep}="${hour * stepsInAnHour}">${label ?? ""}</li>`;
   });
   const heading = dateRangeText(period.firstDate, period.lastDate);
-  const calendarHtml = `
+  const calendarHtml = `${filterStatus(calendar)}
       <div class="week-view" ${wallHooks.lanes}="${lanes}" role="group" aria-label="Week, ${heading}" tabindex="0">
         <ol class="week">
           ${dates.join("\n          ")}
         </ol>
         <ol class="hours" ${wallHooks.firstHour}="${hours.first}" aria-hidden="true">${labels.join("")}</ol>
       </div>
-      ${occurrences.length ? "" : '<p class="empty">No events this week.</p>'}`;
+      ${emptyMessage(filtered, "this week")}`;
   const calendarRevision = calendarRevisionOf({
     view: "week", period: [period.firstDate, period.lastDate], today, timezone, canEdit: calendar.canEdit,
-    events: occurrences.map(({ event }) => event),
+    events: occurrences.map(({ event }) => event), ...filterRevision(calendar, filtered),
   });
   return { heading, calendarHtml, calendarRevision };
 }

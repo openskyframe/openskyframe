@@ -7,14 +7,19 @@ import { escapeHtml } from "./admin-view.ts";
 import { agendaView } from "./agenda-view.ts";
 import {
   calendarViewInQuery, calendarViewMark, calendarViewNamed, calendarViewParameters, calendarViewTodayUrl, calendarViewUrl,
-  newWallEventUrl, wallCalendarPath, type CalendarViewAddress,
+  newWallEventUrl, returnViewParameters, wallCalendarPath, type CalendarViewAddress,
 } from "./browser/wall-addresses.ts";
-import { wallHooks } from "./browser/wall-markup.ts";
+import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { dayView } from "./day-view.ts";
 import type { Period } from "./event-timing.ts";
+import type { HouseholdProfile } from "./household-profiles.ts";
 import { monthView } from "./month-view.ts";
 import { toolbarHeading } from "./toolbar-heading.ts";
 import type { WallCalendar } from "./native-calendar.ts";
+import {
+  hidesAnything, profileFilterFields, profileFilterValues, showsEveryone, wallProfileFilterPath, type ProfileFilter,
+} from "./profile-filter.ts";
+import { profileLabel } from "./profiles-view.ts";
 import { wallFramePage, type WallFrame } from "./wall-frame.ts";
 import { calendarPageRevision, type RegionName, type WallLayout } from "./wall-layout.ts";
 import { weekView } from "./week-view.ts";
@@ -65,6 +70,15 @@ const receipts = {
   "series deleted": "Series deleted.",
 };
 export type EventReceiptKind = keyof typeof receipts;
+
+/** What the receipt of a save adds when the wall display's profile filter hides what was saved. */
+const hiddenByFilterNote = "It is hidden by this wall display&#39;s profile filter.";
+
+/** A receipt shown on a calendar view: what was done, and whether the display's filter hides what was saved. */
+export interface ShownReceipt {
+  kind: EventReceiptKind;
+  savedIsHidden: boolean;
+}
 
 /**
  * The calendar view a calendar address or a snapshot request names (`query` is its query, `?...`). An absent or
@@ -118,10 +132,44 @@ function viewSelector(view: CalendarViewAddress, period: Period, today: string) 
         </span>`;
 }
 
+/**
+ * The filter bar: one button for each profile in the household's order, one for events with no profile and, while
+ * anything is hidden, Show everyone. Each button posts one change with the calendar view it was pressed in, named as
+ * a form names its return view. Its pressed state says whether those events are shown, and its name holds the words
+ * it shows and says what pressing it does and for whom. Its text is the profile's name and, when hidden, the word
+ * hidden, so that nothing is told by colour alone. Nothing without profiles.
+ */
+function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
+  if (!profiles.length) return "";
+  // A hidden button's name begins with the words it shows, "Teen hidden", so that it can be spoken as it is read.
+  const button = (shown: boolean, value: string, whom: string, shownName: string, text: string) => {
+    const action = shown ? profileFilterFields.hide : profileFilterFields.show;
+    const label = shown ? `Hide events ${whom}` : `${shownName} hidden, show events ${whom}`;
+    return `
+      <button type="submit" name="${action}" value="${escapeHtml(value)}" aria-pressed="${shown}" aria-label="${label}">${text}${shown ? "" : ' <span class="profile-filter-hidden">hidden</span>'}</button>`;
+  };
+  const buttons = [
+    ...profiles.map((profile) => {
+      const name = escapeHtml(profile.name);
+      return button(!filter.hiddenProfiles.includes(profile.id), profile.id, `for ${name}`, name, profileLabel(profile));
+    }),
+    button(!filter.hidesNoProfile, profileFilterValues.noProfile, "with no profile", "No profile", "No profile"),
+  ];
+  const showEveryone = hidesAnything(filter) ? `
+      <button type="submit" name="${profileFilterFields.show}" value="${profileFilterValues.everyone}">Show everyone</button>` : "";
+  const { month, view: kind, date } = returnViewParameters(view);
+  return `
+    <form class="profile-filter" method="post" action="${wallProfileFilterPath}" aria-label="Profile filter">
+      <input type="hidden" name="${wallFormFields.month}" value="${month}">${kind ? `
+      <input type="hidden" name="${wallFormFields.view}" value="${kind}">
+      <input type="hidden" name="${wallFormFields.viewDate}" value="${date}">` : ""}${buttons.join("")}${showEveryone}
+    </form>`;
+}
+
 /** The live page of a calendar view, drawn in the wall frame, arranged as the layout says, with the navigation bar and the regions given. */
 export function calendarViewPage(
   view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, refreshedAt: number,
-  receipt: EventReceiptKind | undefined,
+  receipt: ShownReceipt | undefined,
   { layout, navigation, regions, offersEditLayout = false }: {
     layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>>;
     /** Whether the navigation bar offers "Edit layout", which the page's revision covers. */
@@ -136,7 +184,7 @@ export function calendarViewPage(
     <header ${wallHooks.toolbar}>
       <div>
         ${toolbarHeading(heading, kind.shorterHeadings(period))}
-        ${receipt ? `<p class="receipt" role="status">${receipts[receipt]}</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}${receipt.savedIsHidden ? ` ${hiddenByFilterNote}` : ""}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         ${viewSelector(view, period, today)}
@@ -147,7 +195,7 @@ export function calendarViewPage(
         </span>
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}
       </nav>
-    </header>
+    </header>${filterBar(view, calendar.profiles ?? [], calendar.filter ?? showsEveryone)}
     <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
 }
 
