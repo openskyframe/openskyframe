@@ -124,7 +124,7 @@ async function reflowFindings(page: Page) {
 const wallOnlyReflowExemptions = new Set([
   "six-week month view", "month view", "month view with a profile hidden", "month view in calendar-only mode",
   "month view with an event's details open", "month view with a series", "month view with lists widgets",
-  "month view with a lists widget whose list was deleted", "disconnected calendar page with its snapshot cleared",
+  "month view with a lists widget whose list was deleted",
   // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
   // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
   "agenda view", "day view", "week view", "month view with a crowded date", "day view of a crowded date",
