@@ -292,10 +292,12 @@ export async function runInstallCheck({
 
     const { date, month } = eventDay(new Date());
     const monthUrl = `${origin}/wall/calendar?month=${month}`;
-    // Each on the wall display's page of the moment.
-    const title = () => wall.getByText(eventTitle, { exact: true });
+    // Each on the wall display's page of the moment. The event is found as the browser tests find it: in its date's
+    // cell of the month calendar, as the wall page's widgets may name it too.
+    const title = () => wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${date}"]`) })
+      .getByText(eventTitle, { exact: true });
     const addEvent = () => wall.getByRole("link", { name: "Add event" });
-    const disconnected = () => wall.getByText("Disconnected · Read-only", { exact: true });
+    const disconnected = () => wall.getByText("Disconnected · Calendar read-only", { exact: true });
     /** Ends the packaged client's process and starts it again: what the wall display shows is then its own doing. */
     async function restartPackagedClient() {
       await wallContext?.close();
@@ -389,7 +391,9 @@ export async function runInstallCheck({
           if (await asked.count() !== 0) throw new Error("the wall display asks for an address again after its display pairing was revoked");
         }
       }
-      if (await title().count() !== 0) throw new Error("the wall display still shows the event after its display pairing was revoked");
+      if (await wall.getByText(eventTitle, { exact: true }).count() !== 0) {
+        throw new Error("the wall display still shows the event after its display pairing was revoked");
+      }
       if (await wall.locator("[data-paired-calendar]").count() !== 0) {
         throw new Error("the wall display still shows the calendar after its display pairing was revoked");
       }
