@@ -189,9 +189,9 @@ test("at 1920 by 1080 with text at 200%, every calendar view's heading of every 
 });
 
 /**
- * The navigation bar as Firefox laid it out: where it ends against the window, whether the editing state lies within
- * it, what else of it lies outside it, and how many lines the editing state takes, against whether a row of the bar
- * has room for it whole.
+ * The navigation bar as Firefox laid it out: where it ends against the window, which of its children lie outside it,
+ * the editing state and the calendar-only switch included, and how many lines the editing state takes, against whether
+ * a row of the bar has room for it whole.
  */
 function measureNavigationBar() {
   const bar = document.querySelector("nav.navigation-bar")!;
@@ -199,9 +199,9 @@ function measureNavigationBar() {
   const box = bar.getBoundingClientRect();
   const isOutside = (child: Element) => {
     const inner = child.getBoundingClientRect();
-    return inner.left < box.left - 0.5 || inner.right > box.right + 0.5;
+    return inner.left < box.left - 0.5 || inner.right > box.right + 0.5 || inner.top < box.top - 0.5 || inner.bottom > box.bottom + 0.5;
   };
-  const outside = Array.from(bar.children).filter((child) => child !== access && isOutside(child)).map((child) => (child as HTMLElement).innerText);
+  const outside = Array.from(bar.children).filter(isOutside).map((child) => (child as HTMLElement).innerText);
   // The editing state's width on one line, measured on a copy that may not wrap, against the room inside the bar.
   const oneLine = access.cloneNode(true) as HTMLElement;
   oneLine.style.cssText = "position: absolute; visibility: hidden; white-space: nowrap; width: auto";
@@ -211,13 +211,13 @@ function measureNavigationBar() {
   const style = getComputedStyle(bar);
   const room = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   return {
-    windowWidth: document.documentElement.clientWidth, barRight: box.right, accessOutside: isOutside(access), outside,
+    windowWidth: document.documentElement.clientWidth, barRight: box.right, outside,
     lines: Math.round(access.getBoundingClientRect().height / parseFloat(getComputedStyle(access).lineHeight)),
     fitsOneLine: needs <= room + 0.5,
   };
 }
 
-test("with text at 200%, in a window from 320 to 960 px wide, the navigation bar keeps within the window and holds its editing state, which wraps between its words only where a row of the bar cannot hold it", { timeout: 120_000 }, async (t) => {
+test("with text at 200%, in a window from 320 to 960 px wide, the navigation bar keeps within the window and holds every control and its editing state, which wraps between its words only where a row of the bar cannot hold it", { timeout: 120_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 960, height: 1080 }, textSize: 200 });
   const wall = await replaceWithNewPage(paired, `${origin}/wall/calendar?month=2027-06`);
   await wall.locator("[data-paired-calendar]").waitFor();
@@ -230,11 +230,11 @@ test("with text at 200%, in a window from 320 to 960 px wide, the navigation bar
     rows.push(`${width} px: bar to ${measured.barRight.toFixed(1)} of ${measured.windowWidth}, editing state ${measured.lines} line(s)${
       measured.outside.length ? `, ${JSON.stringify(measured.outside)} outside the bar` : ""}`);
     if (measured.barRight > measured.windowWidth + 0.5) failures.push(`${width} px: the bar reaches ${measured.barRight} px, past the window's ${measured.windowWidth}`);
-    if (measured.accessOutside) failures.push(`${width} px: the editing state lies outside the bar`);
+    for (const child of measured.outside) failures.push(`${width} px: ${JSON.stringify(child)} lies outside the bar`);
     if (measured.fitsOneLine && measured.lines !== 1) failures.push(`${width} px: the editing state takes ${measured.lines} lines where a row holds it whole`);
   }
   t.diagnostic(rows.join("\n"));
-  assert.deepEqual(failures, [], "Expected the navigation bar within the window, its editing state in it, wrapped only where it must be");
+  assert.deepEqual(failures, [], "Expected the navigation bar within the window, every child of it in it, its editing state wrapped only where it must be");
 });
 
 /**
