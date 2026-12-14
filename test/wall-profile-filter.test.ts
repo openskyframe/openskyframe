@@ -1,5 +1,5 @@
 // The profile filter of a wall display: the filter bar under the toolbar of every calendar view, the posts its buttons
-// send, the words that say what is hidden, and the filtered calendar in the month, week, day and agenda views and the
+// send, the words that say what is hidden, and the filtered calendar in the month, week, day and agenda views, the Up next and Today widgets and the
 // snapshot reply. Requests to the application's handler, as a wall display makes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { openAdministration } from "../src/administration.ts";
 import { updateHoldFile } from "../src/updates.ts";
 import { recordedDatabase } from "./database-recording.ts";
-import { cardsOf, householdWith, namesFor, saved, snapshot, unknownProfile } from "./profiles-fixture.ts";
+import { cardOf, cardsOf, householdWith, namesFor, saved, snapshot, unknownProfile } from "./profiles-fixture.ts";
 import { privateDataDirectory, recordedPasswordCost, recordedWall, writeDatabase } from "./recorded-household.ts";
 import { lesson, origin, recital } from "./series-fixture.ts";
 
@@ -546,4 +546,69 @@ test("the snapshot reply of a filtered display's week view holds the filtered we
   assert.deepEqual(titlesDrawn(calendarHtml, everyTitle), ["Dentist", "Choir", "Concert", "Bins out"]);
   assert.equal(hiddenLine(calendarHtml), "Hidden: events for Grandparent.");
   assert.deepEqual(namesOn(calendarHtml, "Choir"), ["Teen"]);
+});
+
+/** The fields that put a timed event on January 4, 2027, the household's today on the fixture's clock, from 2 to 3 PM. */
+const todayFromTwo = { date: "2027-01-04", startsAt: "2027-01-04T14:00", endsAt: "2027-01-04T15:00" };
+
+/** The section of the widget of the type given, from the default layout's right region. */
+function widgetOf(page: string, type: "upcoming" | "agenda") {
+  const section = page.match(new RegExp(`<section class="widget" data-widget="${type}"[\\s\\S]*?</section>`))?.[0];
+  assert.ok(section, type);
+  return section;
+}
+
+/** The entry of a calendar widget whose title is the one given, or nothing when the widget lists none. */
+function widgetEntry(widget: string, title: string) {
+  return Array.from(widget.matchAll(/<li data-entry[\s\S]*?<\/li>(?=<li data-entry|<\/ol>)/g), ([entry]) => entry)
+    .find((entry) => entry.includes(`<span class="entry-title">${title}`));
+}
+
+/** A household of Parent and Teen with two events today: Choir for Teen alone, and Concert for both. */
+async function widgetHousehold(t: Parameters<typeof householdWith>[0]) {
+  const home = await householdWith(t, "Parent", "Teen");
+  await saved(home.add({ title: "Choir", profiles: home.id("Teen"), ...todayFromTwo }));
+  await saved(home.add({ title: "Concert", profiles: [home.id("Parent"), home.id("Teen")], ...todayFromTwo }));
+  return home;
+}
+
+test("with a profile hidden by the filter, an event for that profile alone is in neither the Up next widget nor the Today widget, and one also for a shown profile is in both", async (t) => {
+  const home = await widgetHousehold(t);
+  await filtered(home, { hide: home.id("Teen") });
+
+  const page = await home.monthView("2027-01");
+  for (const type of ["upcoming", "agenda"] as const) {
+    const widget = widgetOf(page, type);
+    assert.equal(widgetEntry(widget, "Choir"), undefined, type);
+    assert.ok(widgetEntry(widget, "Concert"), type);
+  }
+});
+
+test("with the filter showing everyone again, the event for the profile that was hidden is in both the Up next widget and the Today widget", async (t) => {
+  const home = await widgetHousehold(t);
+  await filtered(home, { hide: home.id("Teen") });
+  const hidden = await home.monthView("2027-01");
+  await filtered(home, { show: "all" });
+
+  const page = await home.monthView("2027-01");
+  for (const type of ["upcoming", "agenda"] as const) {
+    assert.equal(widgetEntry(widgetOf(hidden, type), "Choir"), undefined, type);
+    assert.ok(widgetEntry(widgetOf(page, type), "Choir"), type);
+  }
+});
+
+test("an entry of the Up next widget and of the Today widget shows the same profile labels as its event shows on the month", async (t) => {
+  const home = await widgetHousehold(t);
+
+  const page = await home.monthView("2027-01");
+  // The month's own markup, as the snapshot reply holds it, without the widgets beside it.
+  const { calendarHtml: month } = await snapshot(home, "2027-01");
+  const onTheMonth = namesFor(cardOf(month, "Concert"));
+  assert.deepEqual(onTheMonth, ["Parent", "Teen"]);
+  assert.deepEqual(namesFor(cardOf(month, "Choir")), ["Teen"]);
+  for (const type of ["upcoming", "agenda"] as const) {
+    const widget = widgetOf(page, type);
+    assert.deepEqual(namesFor(widgetEntry(widget, "Concert") ?? ""), onTheMonth, type);
+    assert.deepEqual(namesFor(widgetEntry(widget, "Choir") ?? ""), ["Teen"], type);
+  }
 });

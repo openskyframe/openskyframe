@@ -7,7 +7,8 @@ import { wallHooks } from "./browser/wall-markup.ts";
 import { dayOf, dateOf } from "./browser/calendar-date.ts";
 import { householdDateAt, lookAheadLastDate, upcomingChoices } from "./browser/widget-entries.ts";
 import { entryItem, entryOf } from "./calendar-widget-entries.ts";
-import { householdPeriod, occurrencesIn } from "./event-timing.ts";
+import { householdPeriod } from "./event-timing.ts";
+import { filteredOccurrences } from "./filtered-calendar.ts";
 import type { Orientation, WidgetSize, WidgetType } from "./wall-widgets.ts";
 
 const lookAhead = "lookAhead";
@@ -75,7 +76,8 @@ export const upcomingWidget: WidgetType = {
     const count = entriesShown[orientation][size] ?? 0;
     const days = lookAheadDays(options);
     const tomorrow = dayOf(period.firstDate) + 1;
-    const occurrences = occurrencesIn(calendar.events, period)
+    // What the wall display's profile filter shows of the period, as the calendar views draw it.
+    const occurrences = filteredOccurrences(calendar, period).occurrences
       .map((occurrence) => ({ occurrence, entry: entryOf(occurrence, period) }))
       .filter(({ entry }) => entry.endsAt > now)
       .sort((earlier, later) => earlier.entry.startsAt - later.entry.startsAt);
@@ -88,7 +90,7 @@ export const upcomingWidget: WidgetType = {
       return true;
     });
     const anyShown = candidates.some(({ choice }) => choice.shown);
-    const entries = candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, day: true }));
+    const entries = candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, day: true, profiles: calendar.profiles ?? [] }));
     const list = entries.length === 0 ? ""
       : `<ol class="entries" ${wallHooks.entries}="${escapeHtml(householdTimezone)}" ${wallHooks.entriesLookAhead}="${days}" `
         + `${wallHooks.entriesShown}="${count}">${entries.join("")}</ol>`;
