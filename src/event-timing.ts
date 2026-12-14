@@ -307,12 +307,20 @@ function seriesPlan(series: EventTiming, rule: RecurrenceRule): SeriesPlan | und
 }
 
 /**
+ * A weekly series' weekdays: those its rule lists and the weekday of its first day, which is always one of them,
+ * listed or not. In the order of weekdayNames, from Sunday.
+ */
+function seriesWeekdays(weekdays: readonly Weekday[], firstDay: number): Weekday[] {
+  const firstWeekday = weekdayNames[weekdayOf(firstDay)];
+  return weekdayNames.filter((weekday) => weekday === firstWeekday || weekdays.includes(weekday));
+}
+
+/**
  * The dates from one to another, both included, on which the rule places an occurrence, in order. The work is
  * bounded by the dates asked for, not by how long the series has run.
  */
 function candidateDays({ rule, firstDay }: SeriesPlan, from: number, to: number) {
-  // The weekday of the first occurrence is one of a weekly series' weekdays, listed or not.
-  const weekdays = rule.frequency === "weekly" ? [weekdayNames[weekdayOf(firstDay)], ...rule.weekdays] : [];
+  const weekdays = rule.frequency === "weekly" ? seriesWeekdays(rule.weekdays, firstDay) : [];
   return placedDays({ frequency: rule.frequency, weekdays }, firstDay, { from, to });
 }
 
@@ -591,9 +599,8 @@ export function recurrenceRuleText(series: EventTiming, householdTimezone: strin
   const first = new Date(firstDay * day);
   let repeats = "Every day";
   if (rule.frequency === "weekly") {
-    const selected = new Set([weekdayOf(firstDay), ...rule.weekdays.map((weekday) => weekdayNames.indexOf(weekday))]);
     // In the order of the week as the month view lays it out, from Sunday: the day counted as three, January 4, 1970, was one.
-    const names = weekdayNames.flatMap((_, weekday) => selected.has(weekday) ? [weekdayName.format((weekday + 3) * day)] : []);
+    const names = seriesWeekdays(rule.weekdays, firstDay).map((weekday) => weekdayName.format((weekdayNames.indexOf(weekday) + 3) * day));
     repeats = `Every week on ${listed.format(names)}`;
   } else if (rule.frequency === "monthly") {
     const dayOfMonth = first.getUTCDate();
@@ -670,9 +677,7 @@ function recurrenceFromFields(
   const rule: RecurrenceRule = { frequency: repeats, weekdays: [], endDate: null, count: null };
   if (repeats === "weekly") {
     if (!weekdays.every(isWeekday)) return { error: "Choose the weekdays the series repeats on." };
-    // The weekday of the first occurrence is always one of them.
-    const selected = new Set<string>([weekdayNames[weekdayOf(dayOf(firstDate))], ...weekdays]);
-    rule.weekdays = weekdayNames.filter((weekday) => selected.has(weekday));
+    rule.weekdays = seriesWeekdays(weekdays, dayOf(firstDate));
   }
   if (ends === "on-date") {
     if (!isCalendarDate(endDate)) return { error: "Choose a valid end date for the series." };

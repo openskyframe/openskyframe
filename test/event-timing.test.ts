@@ -1741,6 +1741,12 @@ const ruleTextRows: { name: string; series: EventTiming; householdTimezone?: str
   { name: "daily with a count of 1", series: dailyUtc({ count: 1 }), text: "Every day, for 1 occurrence" },
   { name: "weekly on the first occurrence's weekday", series: lesson, text: "Every week on Thursday" },
   {
+    name: "weekly whose rule omits the first occurrence's weekday names that weekday",
+    // Thursday June 10, 2027.
+    series: allDaySeries("2027-06-10", "2027-06-11", rule("weekly", undefined, ["monday"])),
+    text: "Every week on Monday and Thursday",
+  },
+  {
     name: "weekly on two weekdays with an end date", series: training({ endDate: "2027-06-30" }),
     text: "Every week on Monday and Wednesday, until June 30, 2027",
   },
