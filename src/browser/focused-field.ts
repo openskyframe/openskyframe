@@ -8,11 +8,12 @@ export const formFieldSelector = "input:not([type=hidden]):not([type=button]):no
 
 export type FocusedElement = {
   matches(selector: string): boolean;
-  scrollIntoView(options: { block: "nearest"; inline: "nearest" }): void;
+  scrollIntoView(options: { block: "center"; inline: "nearest" }): void;
 };
 
 /**
- * Each time the page is resized while a form field has focus, scrolls that field into view by as little as it takes.
+ * Each time the page is resized while a form field has focus, scrolls that field to the middle of the view, so that the
+ * label above it is in view as well.
  * A resize with no form field focused scrolls nothing.
  */
 export function keepFocusedFieldInView({ focused, whenResized }: {
@@ -21,6 +22,6 @@ export function keepFocusedFieldInView({ focused, whenResized }: {
 }) {
   whenResized(() => {
     const field = focused();
-    if (field && field.matches(formFieldSelector)) field.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (field && field.matches(formFieldSelector)) field.scrollIntoView({ block: "center", inline: "nearest" });
   });
 }

@@ -12,14 +12,19 @@ const aboveTheKeyboard = { width: 1920, height: 540 };
 const fieldTop = 810;
 
 /**
- * Moves the field down the page by a margin of its own, until its top is `top` px from the top of the viewport. A page
- * that centres its content moves the field by only part of the margin, so the margin is corrected until it fits.
+ * Moves the field and its label down the page by a margin above the smallest element that holds both, until the
+ * field's top is `top` px from the top of the viewport, and leaves as much page again below it, so the page has room to
+ * scroll the field anywhere in the viewport. A page that centres its content moves the field by only part of the
+ * margin, so the margin is corrected until it fits.
  */
 async function placeFieldAt(field: Locator, top: number) {
-  await field.evaluate((element: HTMLElement, wanted) => {
+  await field.evaluate((element: HTMLInputElement, wanted) => {
+    let block: HTMLElement = element.labels?.[0] ?? element;
+    while (!block.contains(element) && block.parentElement) block = block.parentElement;
+    block.style.marginBottom = `${window.innerHeight}px`;
     for (let attempt = 0; attempt < 20 && Math.round(element.getBoundingClientRect().top) !== wanted; attempt += 1) {
-      const margin = parseFloat(getComputedStyle(element).marginTop) || 0;
-      element.style.marginTop = `${margin + wanted - element.getBoundingClientRect().top}px`;
+      const margin = parseFloat(getComputedStyle(block).marginTop) || 0;
+      block.style.marginTop = `${margin + wanted - element.getBoundingClientRect().top}px`;
     }
   }, top);
   assert.equal(Math.round(await field.evaluate((element) => element.getBoundingClientRect().top)), top);
@@ -49,6 +54,35 @@ function assertNoInlineScript(response: Response | null, name: string) {
   assert.doesNotMatch(policy, /script-src-(?:elem|attr)/, name);
 }
 
+/**
+ * The field sits roughly in the middle of the viewport, with room above it, so that its label above it is in view as
+ * well: a field scrolled only as far as the bottom edge of the viewport could leave the label behind it.
+ */
+async function assertCentredWithItsLabel(field: Locator, name: string) {
+  const { box, label, height } = await field.evaluate((element: HTMLInputElement) => {
+    const edges = (rect: DOMRect) => ({ top: rect.top, bottom: rect.bottom });
+    // The label's words, not its box, which holds the field too when the label wraps it.
+    const labelElement = element.labels?.[0];
+    const words = labelElement && document.createTreeWalker(labelElement, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => node.textContent?.trim() && !element.contains(node)
+        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+    }).nextNode();
+    const range = document.createRange();
+    if (words) range.selectNodeContents(words);
+    return {
+      box: edges(element.getBoundingClientRect()),
+      label: words ? edges(range.getBoundingClientRect()) : null,
+      height: window.innerHeight,
+    };
+  });
+  const offCentre = Math.abs((box.top + box.bottom) / 2 - height / 2);
+  assert.ok(offCentre <= height / 6,
+    `${name} lies at ${JSON.stringify(box)}, ${Math.round(offCentre)} px from the middle of the ${height} px viewport`);
+  assert.ok(label, `${name} has a label with words in it`);
+  assert.ok(label.top >= 0 && label.bottom <= height,
+    `The label of ${name} lies at ${JSON.stringify(label)}, outside the visible ${height} px viewport`);
+}
+
 async function keyboardOpensUnder(page: Page, field: Locator, name: string) {
   await page.setViewportSize(fullScreen);
   await placeFieldAt(field, fieldTop);
@@ -56,16 +90,17 @@ async function keyboardOpensUnder(page: Page, field: Locator, name: string) {
   await page.setViewportSize(aboveTheKeyboard);
   await settle(page);
   await assertWhollyInView(field, name);
+  await assertCentredWithItsLabel(field, name);
 }
 
-test("when the on-screen keyboard shrinks the wall page, the focused field of the server connection form is scrolled into view, under a policy that allows no inline script", { timeout: 60_000 }, async (t) => {
+test("when the on-screen keyboard shrinks the wall page, the focused field of the server connection form is scrolled to the middle of the view with its label, under a policy that allows no inline script", { timeout: 60_000 }, async (t) => {
   const { admin, wall, origin, setupCode } = await unclaimedHousehold(t, { viewport: fullScreen });
   await claimHousehold(admin, origin, setupCode);
   assertNoInlineScript(await wall.goto(origin + "/wall"), "The server connection form");
   await keyboardOpensUnder(wall, wall.getByLabel("Server URL"), "The Server URL field");
 });
 
-test("when the on-screen keyboard shrinks the wall page, the focused field of the event editor is scrolled into view, under a policy that allows no inline script", { timeout: 60_000 }, async (t) => {
+test("when the on-screen keyboard shrinks the wall page, the focused field of the event editor is scrolled to the middle of the view with its label, under a policy that allows no inline script", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t, { viewport: fullScreen });
   const wall = await replaceWithNewPage(paired);
   assertNoInlineScript(await wall.goto(origin + "/wall/events/new?month=2027-06"), "The event editor");
