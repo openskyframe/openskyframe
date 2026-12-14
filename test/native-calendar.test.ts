@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { householdPeriod, occurrencesIn, type RecurrenceRule } from "../src/event-timing.ts";
+import { householdPeriod, occurrencesIn, type Period, type RecurrenceRule } from "../src/event-timing.ts";
 import { householdMigrations, migrateHouseholdDatabase } from "../src/household-migrations.ts";
 import { prepareNativeCalendar, type NativeEvent } from "../src/native-calendar.ts";
 
@@ -270,9 +270,9 @@ test("a busy-only native calendar answers a period with a series' timing and rec
   }]);
 });
 
-// The PRD's benchmark, held as a period query: 2,000 events, of which 500 are series, asked for one month.
-// It asserts what is returned and sets no time limit.
-test("the native calendar and the event timing module answer one month of 2,000 stored events, series among them, with exactly its occurrences", (t) => {
+// The PRD's benchmark, held as a period query: 2,000 events, of which 500 are series, asked for one month, for one
+// week and for one agenda period. It asserts what is returned and sets no time limit.
+function benchmarkCalendar(t: TestContext) {
   const { nativeCalendar, store } = nativeCalendarFixture(t);
   const number = (index: number) => String(index).padStart(4, "0");
   const dayAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
@@ -307,6 +307,23 @@ test("the native calendar and the event timing module answer one month of 2,000 
     // Weekly from July 2027: not yet started.
     store(`later-${number(index)}`, "timed", "2027-07-05T08:00:00.000Z", "2027-07-05T09:00:00.000Z", rule("weekly"), "UTC");
   }
+  return nativeCalendar;
+}
+
+/** The starts of the occurrences answered for a period, by the group of events each belongs to, and their count. */
+function occurrencesByGroup(nativeCalendar: ReturnType<typeof benchmarkCalendar>, period: Period) {
+  const occurrences = occurrencesIn(nativeCalendar.wallView(period).events, period);
+  const startsByGroup: Record<string, string[]> = {};
+  for (const { event, startsAt } of occurrences) {
+    assert.ok(event.visibility === "public");
+    (startsByGroup[event.id.slice(0, -5)] ??= []).push(startsAt);
+  }
+  const groups = Object.fromEntries(Object.entries(startsByGroup).map(([group, starts]) => [group, [...new Set(starts)].sort()]));
+  return { groups, count: occurrences.length };
+}
+
+test("the native calendar and the event timing module answer one month of 2,000 stored events, series among them, with exactly its occurrences", (t) => {
+  const nativeCalendar = benchmarkCalendar(t);
   const june = householdPeriod("2027-06-01", "2027-06-30", "UTC");
 
   const { events } = nativeCalendar.wallView(june);
@@ -337,6 +354,34 @@ test("the native calendar and the event timing module answer one month of 2,000 
     assert.deepEqual([...new Set(counts)], [count], prefix);
     assert.equal(counts.length, prefix === "noon" ? 30 : 50, prefix);
   }
+});
+
+test("the native calendar and the event timing module answer the week of June 13, 2027 and the agenda from June 6 of 2,000 stored events with exactly their occurrences", (t) => {
+  const nativeCalendar = benchmarkCalendar(t);
+  const dates = (month: string, days: number[], time = "") => days.map((dayOfMonth) => `2027-${month}-${String(dayOfMonth).padStart(2, "0")}${time}`);
+
+  const week = occurrencesByGroup(nativeCalendar, householdPeriod("2027-06-13", "2027-06-19", "UTC"));
+  assert.deepEqual(week.groups, {
+    "noon": dates("06", [13, 14, 15, 16, 17, 18, 19], "T12:00:00.000Z"),
+    "weekly": dates("06", [14], "T08:00:00.000Z"),
+    "twice-weekly": dates("06", [14, 17]),
+    "monthly-15th": dates("06", [15], "T08:00:00.000Z"),
+  });
+  // Each single event once, and each of the 50 series of a kind as often as its kind: 7 + 50 * (1 + 2 + 1).
+  assert.equal(week.count, 7 + 50 * 4);
+
+  const agenda = occurrencesByGroup(nativeCalendar, householdPeriod("2027-06-06", "2027-07-03", "UTC"));
+  const june6ToJuly3 = [...dates("06", Array.from({ length: 25 }, (_, index) => 6 + index)), ...dates("07", [1, 2, 3])];
+  assert.deepEqual(agenda.groups, {
+    "noon": june6ToJuly3.map((date) => `${date}T12:00:00.000Z`),
+    "weekly": dates("06", [7, 14, 21, 28], "T08:00:00.000Z"),
+    "twice-weekly": dates("06", [7, 10, 14, 17]),
+    "daily": [...dates("06", [21, 22, 23, 24, 25, 26, 27, 28, 29, 30]), ...dates("07", [1, 2, 3])],
+    "monthly-15th": dates("06", [15], "T08:00:00.000Z"),
+    "yearly": dates("06", [10]),
+  });
+  // 28 + 50 * (4 + 4 + 13 + 1 + 1).
+  assert.equal(agenda.count, 28 + 50 * 23);
 });
 
 test("a stored series whose recurrence rule or event timezone cannot be read is left out of the answer, and the rest of the calendar is still answered", (t) => {

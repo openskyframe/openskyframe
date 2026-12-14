@@ -188,7 +188,7 @@ test("no wall page has a style attribute", async () => {
   for (const [name, page] of Object.entries((await rendered()).pages)) assert.doesNotMatch(page, /\sstyle=/i, name);
 });
 
-test("a wall page's only scripts are the wall script, inline on the month view and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
+test("a wall page's only scripts are the wall script, inline on a calendar view and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
@@ -199,20 +199,28 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "add-form": wallScriptAtItsAddress,
     "add-form-after-refused-series": wallScriptAtItsAddress,
     "add-form-with-profiles": wallScriptAtItsAddress,
+    "agenda-view": ["<script>"],
+    "agenda-view-busy-only": ["<script>"],
+    "agenda-view-with-profiles": ["<script>"],
     "changed-occurrence-details": wallScriptAtItsAddress,
     "connect": wallScriptAtItsAddress,
+    "day-view": ["<script>"],
+    "day-view-busy-only": ["<script>"],
+    "day-view-with-profiles": ["<script>"],
     "delete-confirmation": wallScriptAtItsAddress,
     "delete-confirmation-after-stale-delete": wallScriptAtItsAddress,
     "disconnected-calendar": ["<script>"],
     "display-access-required": wallScriptAtItsAddress,
     "edit-form": wallScriptAtItsAddress,
     "edit-form-after-stale-save": wallScriptAtItsAddress,
+    "edit-form-from-agenda": wallScriptAtItsAddress,
     "event-details": wallScriptAtItsAddress,
     "event-details-with-profiles": wallScriptAtItsAddress,
     "layout-editor": layoutEditorScriptAtItsAddress,
     "layout-editor-after-refused-save": layoutEditorScriptAtItsAddress,
     "make-this-repeat-form": wallScriptAtItsAddress,
     "month-view": ["<script>"],
+    "month-view-with-crowded-dates": ["<script>"],
     "month-view-calendar-only": ["<script>"],
     "month-view-with-profile-filter": ["<script>"],
     "month-view-with-profile-hidden": ["<script>"],
@@ -223,6 +231,7 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "occurrence-cancellation": wallScriptAtItsAddress,
     "occurrence-cancellation-after-stale-cancellation": wallScriptAtItsAddress,
     "occurrence-details": wallScriptAtItsAddress,
+    "occurrence-details-from-agenda": wallScriptAtItsAddress,
     "occurrence-form": wallScriptAtItsAddress,
     "occurrence-form-after-stale-save": wallScriptAtItsAddress,
     "occurrence-form-with-profiles": wallScriptAtItsAddress,
@@ -242,6 +251,10 @@ test("a wall page's only scripts are the wall script, inline on the month view a
     "series-review-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "series-review-after-wrong-password": wallScriptAtItsAddress,
     "series-review-with-profiles": wallScriptAtItsAddress,
+    "week-view": ["<script>"],
+    "week-view-busy-only": ["<script>"],
+    "week-view-with-profile-hidden": ["<script>"],
+    "week-view-with-profiles": ["<script>"],
     "wall-layout-editor": bothAtTheirAddresses,
     "wall-layout-editor-after-wrong-pin": bothAtTheirAddresses,
     "wall-layout-editor-in-refusal-period": bothAtTheirAddresses,

@@ -1,6 +1,6 @@
-// The profile filter of a wall display: the filter bar above the month view, the posts its buttons send, the words
-// that say what is hidden, and the filtered calendar in the month view and the snapshot reply. Requests to the
-// application's handler, as a wall display makes them.
+// The profile filter of a wall display: the filter bar under the toolbar of every calendar view, the posts its buttons
+// send, the words that say what is hidden, and the filtered calendar in the month, week, day and agenda views and the
+// snapshot reply. Requests to the application's handler, as a wall display makes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { rmSync, writeFileSync } from "node:fs";
@@ -50,14 +50,24 @@ async function filtered(home: Poster, fields: Record<string, string>, display = 
   return answer;
 }
 
-/** A household of Parent, Teen and Grandparent, with June holding an event for each of the three, one for two of them and one for nobody. */
+/** The fields that put a timed event on a date of the week of June 1, 2027, before the lesson starts, from 9 to 10 AM. */
+function onJune(day: number) {
+  const date = `2027-06-0${day}`;
+  return { date, startsAt: `${date}T09:00`, endsAt: `${date}T10:00` };
+}
+
+/**
+ * A household of Parent, Teen and Grandparent, with June holding an event for each of the three, one for two of them
+ * and one for nobody, each on a date of its own from Tuesday June 1 to Saturday June 5: a date of the month view draws
+ * at most three entries, and these are all drawn.
+ */
 async function filteredHousehold(t: Parameters<typeof householdWith>[0]) {
   const home = await householdWith(t, "Parent", "Teen", "Grandparent");
-  await saved(home.add({ title: "Dentist", profiles: home.id("Parent") }));
-  await saved(home.add({ title: "Choir", profiles: home.id("Teen") }));
-  await saved(home.add({ title: "Bingo", profiles: home.id("Grandparent") }));
-  await saved(home.add({ title: "Concert", profiles: [home.id("Parent"), home.id("Teen")] }));
-  await saved(home.add({ title: "Bins out" }));
+  await saved(home.add({ title: "Dentist", profiles: home.id("Parent"), ...onJune(1) }));
+  await saved(home.add({ title: "Choir", profiles: home.id("Teen"), ...onJune(2) }));
+  await saved(home.add({ title: "Bingo", profiles: home.id("Grandparent"), ...onJune(3) }));
+  await saved(home.add({ title: "Concert", profiles: [home.id("Parent"), home.id("Teen")], ...onJune(4) }));
+  await saved(home.add({ title: "Bins out", ...onJune(5) }));
   return home;
 }
 
@@ -443,4 +453,97 @@ test("a filter post while an update holds writes is refused with the words every
   assert.match(await refused.text(), /The household is being updated\. Nothing was changed\./);
   rmSync(join(home.directory, updateHoldFile));
   assert.deepEqual(titlesShown(await home.monthView(), everyTitle), everyTitle);
+});
+
+/** A calendar view other than the month view, as the wall display opens it. */
+async function viewPage(home: Pick<Poster, "wall"> & { send(path: string, cookie?: string): Promise<Response> }, kind: string, date: string) {
+  return (await home.send(`/wall/calendar?view=${kind}&date=${date}`, home.wall)).text();
+}
+
+/** The titles, of those given, that a calendar view draws an entry or a block for, in the order given. */
+const titlesDrawn = (page: string, titles: string[]) => titles.filter((title) => page.includes(`<span class="event-title">${title}</span>`));
+
+/** The names of the profiles on the entry or the block with the title given, from its title to the next one's. */
+function namesOn(page: string, title: string) {
+  const start = page.indexOf(`<span class="event-title">${title}</span>`);
+  assert.ok(start >= 0, title);
+  const next = page.indexOf("<strong>", start);
+  return namesFor(page.slice(start, next < 0 ? undefined : next));
+}
+
+const calendarRevision = (page: string) => page.match(/data-calendar-revision="([0-9a-f]+)"/)?.[1];
+
+// The week of June 1 holds all five events; June 4 holds Concert alone; the agenda from June 1 lists all five.
+const otherViews = [["week", "2027-06-01"], ["day", "2027-06-04"], ["agenda", "2027-06-01"]] as const;
+
+test("the week, day and agenda views leave out what the filter hides, say what is hidden, carry the filter bar, and label each event drawn with who it is for, as the month view does", async (t) => {
+  const home = await filteredHousehold(t);
+  await filtered(home, { hide: home.id("Teen") });
+
+  const [week, day, agenda] = await Promise.all(otherViews.map(([kind, date]) => viewPage(home, kind, date)));
+  assert.deepEqual(titlesDrawn(week, everyTitle), ["Dentist", "Bingo", "Concert", "Bins out"]);
+  assert.deepEqual(titlesDrawn(agenda, everyTitle), ["Dentist", "Bingo", "Concert", "Bins out"]);
+  assert.deepEqual(titlesDrawn(day, everyTitle), ["Concert"]);
+  for (const [name, page] of Object.entries({ week, day, agenda })) {
+    assert.equal(hiddenLine(page), "Hidden: events for Teen.", name);
+    assert.deepEqual(filterButtons(page).map(({ action, text }) => [action, text]),
+      [["hide", "Parent"], ["show", "Teen hidden"], ["hide", "Grandparent"], ["hide", "No profile"], ["show", "Show everyone"]], name);
+    // An event shown for a profile that is not hidden keeps every label, the hidden one's too.
+    assert.deepEqual(namesOn(page, "Concert"), ["Parent", "Teen"], name);
+  }
+  assert.deepEqual(namesOn(week, "Dentist"), ["Parent"]);
+  assert.equal(namesOn(week, "Bins out"), undefined);
+  assert.deepEqual(namesOn(agenda, "Bingo"), ["Grandparent"]);
+});
+
+test("a week, day or agenda view whose events the filter hides every one of says that no events are shown, and one with no events says so as before", async (t) => {
+  const home = await filteredHousehold(t);
+  await filtered(home, { hide: home.id("Teen") });
+
+  assert.match(await viewPage(home, "day", "2027-06-02"), /<p class="empty">No events shown on this day\.<\/p>/);
+  assert.match(await viewPage(home, "day", "2027-06-06"), /<p class="empty">No events on this day\.<\/p>/);
+  for (const hide of [home.id("Parent"), home.id("Grandparent"), "none"]) await filtered(home, { hide });
+  assert.match(await viewPage(home, "week", "2027-06-01"), /<p class="empty">No events shown this week\.<\/p>/);
+  assert.match(await viewPage(home, "agenda", "2027-05-31"), /<p class="empty">No events shown in these four weeks\.<\/p>/);
+  assert.match(await viewPage(home, "week", "2027-08-01"), /<p class="empty">No events this week\.<\/p>/);
+});
+
+test("a filter button pressed on the week, day or agenda view posts that view as a form names its return view, and is answered with that view", async (t) => {
+  const home = await filteredHousehold(t);
+
+  for (const [kind, date] of otherViews) {
+    const bar = (await viewPage(home, kind, date)).match(/<form class="profile-filter"[\s\S]*?<\/form>/)?.[0] ?? "";
+    const posted = Object.fromEntries(Array.from(bar.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]+)">/g), ([, name, value]) => [name, value]));
+    assert.deepEqual(posted, { month: date.slice(0, 7), view: kind, viewDate: date }, kind);
+    const answer = await postFilter(home, { ...posted, hide: home.id("Parent") });
+    assert.equal(answer.status, 303, kind);
+    assert.equal(answer.headers.get("location"), `/wall/calendar?view=${kind}&date=${date}`, kind);
+    await filtered(home, { show: "all" });
+  }
+});
+
+test("the calendar revision of the week, day and agenda views changes when the filter changes and when a profile is renamed, and not otherwise", async (t) => {
+  const home = await filteredHousehold(t);
+  for (const [kind, date] of otherViews) {
+    const first = calendarRevision(await viewPage(home, kind, date));
+    assert.equal(calendarRevision(await viewPage(home, kind, date)), first, kind);
+    await filtered(home, { hide: home.id("Grandparent") });
+    const hidden = calendarRevision(await viewPage(home, kind, date));
+    assert.notEqual(hidden, first, kind);
+    await saved(home.post("/admin/profiles/edit", { profile: home.id("Parent"), name: `Parent ${kind}`, colour: "teal" }, home.admin));
+    assert.notEqual(calendarRevision(await viewPage(home, kind, date)), hidden, kind);
+    await filtered(home, { show: "all" });
+  }
+});
+
+test("the snapshot reply of a filtered display's week view holds the filtered week with its labels and the line that says what is hidden", async (t) => {
+  const home = await filteredHousehold(t);
+  await filtered(home, { hide: home.id("Grandparent") });
+
+  const response = await home.send("/wall/snapshot?view=week&date=2027-06-01", home.wall);
+  assert.equal(response.status, 200);
+  const { calendarHtml } = await response.json() as { calendarHtml: string };
+  assert.deepEqual(titlesDrawn(calendarHtml, everyTitle), ["Dentist", "Choir", "Concert", "Bins out"]);
+  assert.equal(hiddenLine(calendarHtml), "Hidden: events for Grandparent.");
+  assert.deepEqual(namesOn(calendarHtml, "Choir"), ["Teen"]);
 });

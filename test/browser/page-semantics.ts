@@ -45,8 +45,8 @@ type FocusStop = {
   index: number | null; control: string; focusVisible: boolean; outlineStyle: string; outlineWidth: number; outlineAlpha: number;
   rect: { left: number; top: number; right: number; bottom: number }; covered: string[];
   // A box that scrolls what it holds, which Firefox gives a stop of its own so that its content can be scrolled from
-  // the keyboard. It is not a control. The wall frame's centre is not one: it takes focus from the skip link alone
-  // (wall-frame.ts).
+  // the keyboard: the day view's timed region. It is not a control. The wall frame's centre is not one: it takes focus
+  // from the skip link alone (wall-frame.ts).
   scrolls: boolean;
 };
 
@@ -119,9 +119,17 @@ function readFocus(page: Page, attribute: string) {
       control: `${element.localName} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50)}"`,
       focusVisible: element.matches(":focus-visible"),
       outlineStyle: style.outlineStyle, outlineWidth: width, outlineAlpha: alpha ? Number(alpha[1]) : 1,
-      // Where it is on the page, which Tab scrolls: the window and each scrolling ancestor.
+      // Where it is on the page, which Tab scrolls: the window and each scrolling ancestor. What sticks in place in
+      // a scrolling ancestor, as a date's heading does in the week view, does not move with what is scrolled there.
       rect: (() => {
-        const [dx, dy] = scrollers.reduce(([x, y], scroller) => [x + scroller.scrollLeft, y + scroller.scrollTop], [scrollX, scrollY]);
+        const sticks = (scroller: Element) => {
+          for (let at: Element | null = element; at && at !== scroller; at = at.parentElement) {
+            if (getComputedStyle(at).position === "sticky") return true;
+          }
+          return false;
+        };
+        const [dx, dy] = scrollers.filter((scroller, at) => at > 0 || !sticks(scroller))
+          .reduce(([x, y], scroller) => [x + scroller.scrollLeft, y + scroller.scrollTop], [scrollX, scrollY]);
         return { left: box.left + dx, top: box.top + dy, right: box.right + dx, bottom: box.bottom + dy };
       })(),
       covered,
@@ -291,7 +299,9 @@ export async function assertPageStructure(page: Page, screen: string) {
     const findings: string[] = [];
     const headings = shown("h1");
     if (headings.length !== 1) findings.push(`expected one main heading, found ${headings.length}`);
-    if (document.title !== `${text(headings[0])} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${text(headings[0])}"`);
+    // A calendar view's heading holds each of its forms and is named by its full one (toolbar-heading.ts).
+    const headingName = headings[0]?.getAttribute("aria-label") ?? text(headings[0]);
+    if (document.title !== `${headingName} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${headingName}"`);
     if (document.querySelectorAll("main").length !== 1) findings.push(`expected one main landmark, found ${document.querySelectorAll("main").length}`);
     for (const nav of shown("nav")) {
       const name = nav.getAttribute("aria-label") ?? text(document.getElementById(nav.getAttribute("aria-labelledby") ?? ""));

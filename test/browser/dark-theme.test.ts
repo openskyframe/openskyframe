@@ -26,9 +26,9 @@ test("in a browser that asks for a dark colour scheme, today, a date outside the
   await wall.goto(origin + "/wall/calendar");
   await wall.locator(".day-number[aria-current]").waitFor();
   assert.equal(await background(wall.locator("html")), rgb(themes.dark["color.background"]));
-  const today = wall.locator("td:has(> .day-number[aria-current])");
-  const weekday = wall.locator("td:not(:first-child, :last-child, .outside):not(:has(> .day-number[aria-current]))").first();
-  const weekend = wall.locator("td:first-child:not(.outside):not(:has(> .day-number[aria-current]))").first();
+  const today = wall.locator("td:has(.day-number[aria-current])");
+  const weekday = wall.locator("td:not(:first-child, :last-child, .outside):not(:has(.day-number[aria-current]))").first();
+  const weekend = wall.locator("td:first-child:not(.outside):not(:has(.day-number[aria-current]))").first();
   const outside = wall.locator("td.outside").first();
   assert.notEqual(await shape(today), await shape(weekday), "Expected today's day told from another by more than colour");
   assert.notEqual(await shape(today.locator(".day-number")), await shape(weekday.locator(".day-number")), "Expected today's figure told from another by more than colour");
@@ -68,7 +68,7 @@ test("in a browser that asks for a dark colour scheme, today, a date outside the
   await wall.goto(origin + "/wall/calendar?month=2027-06");
   await wall.getByRole("heading", { name: "June 2027" }).waitFor();
   await display.setOffline(true);
-  await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
   const connection = wall.locator("[data-connection-message]");
   const warningLook = await shape(connection);
   assert.equal(new Set([successLook, errorLook, warningLook]).size, 3, `Expected three looks, got ${successLook}; ${errorLook}; ${warningLook}`);

@@ -34,7 +34,7 @@ function wallDisplay() {
   /** Opens the disconnected calendar page at the address given. */
   function openDisconnectedPage(month: string) {
     const network = inMemoryNetwork(clock);
-    const page = inMemoryPage({ kind: "disconnected", month });
+    const page = inMemoryPage({ kind: "disconnected", shows: { kind: "month", date: month + "-01" } });
     connectWallDisplay({ storage, clock, network, page });
     return { network, page };
   }
@@ -149,7 +149,7 @@ test("after a wall Save, no kept snapshot and no kept draft holds the wall PIN: 
   assert.deepEqual(page.form.reads, []);
   // The calendar the Save is answered with keeps its own snapshot.
   const calendar = inMemoryPage({
-    kind: "month", month: "2027-06", title: "June 2027", calendarHtml: june, refreshedAt: display.clock.now(), revision: "revision-2",
+    kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: june, refreshedAt: display.clock.now(), revision: "revision-2",
     requestedAt: display.clock.now(), perimeterHtml: "",
   });
   const calendarNetwork = inMemoryNetwork(display.clock);
