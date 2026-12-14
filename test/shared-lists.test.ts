@@ -509,6 +509,38 @@ test("while a wall PIN is set, the lists pages offer Edit layout in their naviga
   }
 });
 
+// The owner's ruling on spec #81's profile filter: the lists pages keep the calendar view the wall showed, and the
+// filter, which is the display's and only the calendar's, is neither shown nor changed there.
+test("with the display's profile filter hiding a profile, the lists pages show no filter bar and keep the week view the wall showed, their revision is the same whatever the filter hides, and their Calendar link returns to that week, still filtered", async (t) => {
+  const home = await listsHousehold(t);
+  assert.equal((await home.post("/admin/calendar", { visibility: "public" }, home.admin)).status, 303);
+  for (const name of ["Parent", "Teen"]) assert.equal((await home.post("/admin/profiles", { name, colour: "teal" }, home.admin)).status, 303, name);
+  const teen = (await (await home.send("/admin/profiles", home.admin)).text()).match(/profile=([0-9a-f-]+)" aria-label="Edit Teen"/)?.[1];
+  assert.ok(teen);
+  const week = "view=week&date=2027-06-10";
+  const address = await home.listAddress("Groceries");
+  const listId = new URL(address, "http://wall.test").searchParams.get("list") ?? "";
+  const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+  const replied = async () => ({
+    index: (await (await home.send(`/wall/lists/reply?${week}`, home.wall)).json()).revision,
+    list: (await (await home.send(`/wall/lists/reply?list=${listId}&${week}`, home.wall)).json()).revision,
+  });
+
+  const before = await replied();
+  const hidden = await home.post("/wall/profile-filter", { view: "week", viewDate: "2027-06-10", hide: teen }, home.wall);
+  assert.equal(hidden.status, 303);
+  assert.equal(hidden.headers.get("location"), `/wall/calendar?${week}`);
+  assert.match(await (await home.send(`/wall/calendar?${week}`, home.wall)).text(), /Hidden: events for Teen\./);
+
+  assert.deepEqual(await replied(), before);
+  for (const path of [`/wall/lists?${week}`, `/wall/lists?list=${listId}&${week}`]) {
+    const page = await (await home.send(path, home.wall)).text();
+    assert.doesNotMatch(page, /profile-filter|Hidden: /, path);
+    assert.match(bar(page), new RegExp(`<a href="/wall/calendar\\?view=week&amp;date=2027-06-10">Calendar</a>`), path);
+  }
+  assert.match(await (await home.send(`/wall/calendar?${week}`, home.wall)).text(), /Hidden: events for Teen\./);
+});
+
 test("no lists page has a style element or a style attribute, and each is served with the policy of the wall display's other pages", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
