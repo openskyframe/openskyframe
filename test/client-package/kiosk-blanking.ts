@@ -515,7 +515,10 @@ try {
   if (await within(10, "counting the event form's title fields", wall.getByLabel("Title").count()) !== 0) throw new Error("the waking touch opened the event form");
 
   // Criterion 5: current after the wake, with no touch beyond the waking one.
-  await wall.getByText(eventTitle, { exact: true }).waitFor({ timeout: 40_000 });
+  // Found as the browser tests find an event: in its date's cell of the month calendar, as the wall page's widgets may
+  // name it too.
+  await wall.getByRole("cell").filter({ has: wall.locator(`time.day-number[datetime="${today}"]`) })
+    .getByText(eventTitle, { exact: true }).waitFor({ timeout: 40_000 });
   report("Passed: the event created while the display was blank is shown after the wake, with no touch beyond the waking one.");
 
   // Criterion 3: a second touch activates the control.
