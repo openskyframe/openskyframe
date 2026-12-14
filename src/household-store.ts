@@ -20,6 +20,9 @@ import {
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
+import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
+import type { WidgetType } from "./wall-widgets.ts";
 
 /** The household's section of diagnostics: its timezone, how many events and series it holds, and its paired wall displays. */
 export const householdDiagnostics: DiagnosticsSectionSource = {
@@ -64,6 +67,8 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...householdProfileTables,
   ...profileFilterTables,
   ...integrationSecretTables,
+  ...wallLayoutTables,
+  ...wallPinTables,
 ];
 
 /**
@@ -136,6 +141,8 @@ export function openHouseholdStore(
     const profiles = prepareHouseholdProfiles(database, profileDeletionChecks);
     const profileFilters = prepareProfileFilters(database);
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
+    const wallLayout = prepareWallLayout(database);
+    const wallPin = prepareWallPin(database);
     restored.putSettingsBack(credentials, directory, now());
 
     const transaction = <Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result) => inTransaction(database, mode, operation);
@@ -192,6 +199,35 @@ export function openHouseholdStore(
       integrationSecrets() {
         return integrationSecrets.open();
       },
+      /** The household's layout of the wall display, which administration changes. */
+      wallLayout,
+      /**
+       * Saves a layout from the layout editor, held at the revision given: the comparison with the stored layout,
+       * the check that it fits and the write are one transaction.
+       */
+      saveWallLayout(layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
+        return transaction("IMMEDIATE", () => wallLayout.save(layout, heldRevision, registry));
+      },
+      /** The wall PIN's record, which administration sets, changes and removes. */
+      wallPin,
+      /**
+       * Saves a layout from the layout editor at a wall display, whose wall PIN was found to be the one given: the
+       * pairing check, the check that the wall PIN is still that one, the comparison with the stored layout, the
+       * check that it fits and the write are one transaction. A wall display no longer paired, or a wall PIN removed
+       * or changed meanwhile, stores nothing.
+       */
+      saveWallLayoutAtWall(display: string, checkedPin: StoredWallPin, layout: LayoutArrangement, heldRevision: string, registry: readonly WidgetType[]) {
+        return transaction("IMMEDIATE", () => {
+          if (!displays.paired(display)) return { outcome: "unpaired" } as const;
+          const current = wallPin.read();
+          if (current?.hash !== checkedPin.hash || current.salt !== checkedPin.salt) return { outcome: "pin-changed" } as const;
+          return wallLayout.save(layout, heldRevision, registry);
+        });
+      },
+      /** Turns calendar-only mode on or off: the comparison with the stored state and the write are one transaction. */
+      switchCalendarOnly(on: boolean) {
+        return transaction("IMMEDIATE", () => wallLayout.switchCalendarOnly(on));
+      },
       /** That this household was restored from a backup archive, which other components read. */
       restored,
       /**
@@ -214,19 +250,27 @@ export function openHouseholdStore(
         return sqlite.backup(database, to);
       },
       /**
-       * The calendar of a period as a paired wall display sees it, and the event asked about. Only a calendar that
-       * shows full details is handed the household's profiles, and with them the display's profile filter, which a
-       * household without profiles has no bar to change: no other calendar shows any profile or obeys the filter.
+       * The calendar of a period as a paired wall display sees it, the layout, the authorized view of each period the
+       * layout's widgets ask for, and the event asked about, all read in one transaction, so that the widgets show
+       * nothing the calendar beside them does not. Only a calendar that shows full details is handed the household's
+       * profiles, and with them the display's profile filter, which a household without profiles has no bar to change:
+       * no other calendar shows any profile or obeys the filter.
        */
-      readWallCalendar(display: string, period: Period, eventId: string | null, occurrenceDate: string | null) {
+      readWallCalendar(
+        display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
+        widgetPeriods: (layout: WallLayout) => readonly Period[] = () => [],
+      ) {
         return transaction("DEFERRED", () => {
           const id = displays.pairedId(display);
           if (id === undefined) return undefined;
           const calendar = nativeCalendar.wallView(period);
           const showsDetails = nativeCalendar.settings().visibility === "public";
           const listed = showsDetails ? profiles.list() : [];
+          const layout = wallLayout.read();
           return {
             calendar: listed.length ? { ...calendar, profiles: listed, filter: profileFilters.read(id) } : calendar,
+            layout,
+            widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: nativeCalendar.wallView(asked) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });

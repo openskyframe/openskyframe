@@ -194,7 +194,10 @@ test("an appearance survives closing and reopening the store, and is gone when t
 
 test("every wall page rendered for a paired wall display states its appearance on the root element, the default included, and the pages for a browser that is not one state none", () => {
   const pages = recordedFiles(recorded, "wall-pages/");
-  const notForAPairedDisplay = ["connect", "display-access-required", "disconnected-calendar", "pairing-code"];
+  // The layout editor of household administration is recorded beside the wall pages, and is shown to the administrator.
+  const notForAPairedDisplay = [
+    "connect", "display-access-required", "disconnected-calendar", "pairing-code", "layout-editor", "layout-editor-after-refused-save",
+  ];
   assert.ok(Object.keys(pages).length > notForAPairedDisplay.length + 10);
   for (const [name, page] of Object.entries(pages)) {
     assert.deepEqual(statedAppearance(page), notForAPairedDisplay.includes(name) ? "none" : lightAndFull, name);
@@ -232,6 +235,20 @@ test("the claim, sign-in and Household administration pages, and the wall pages 
   for (const [what, status, answer] of answers) {
     assert.equal(answer.status, status, what);
     assert.deepEqual(statedAppearance(await answer.text()), darkAndReduced, what);
+  }
+});
+
+test("every calendar view, its page and its snapshot reply, carries the wall display's appearance", async (t) => {
+  const household = await pairedHousehold(t);
+  await household.post("/admin/displays/appearance", { displayId: "1", theme: "dark", effects: "reduced" }, household.admin);
+  const darkAndReduced = { theme: "dark", effects: "reduced" };
+
+  for (const query of ["month=2027-06", "view=week&date=2027-06-10", "view=day&date=2027-06-10", "view=agenda&date=2027-06-10"]) {
+    const page = await household.send("/wall/calendar?" + query, household.wall);
+    assert.equal(page.status, 200, query);
+    assert.deepEqual(statedAppearance(await page.text()), darkAndReduced, query);
+    const reply = JSON.parse(await (await household.send("/wall/snapshot?" + query, household.wall)).text());
+    assert.deepEqual(reply.appearance, darkAndReduced, query);
   }
 });
 

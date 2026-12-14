@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   colour, composite, contrast, depth, luminance, materialBackdrops, materialExtremes, materials, mixes, pairingContrast, pairings, profilePalette,
-  drawnTypeSize, rootFontSize, shadowColour, sizes, themes, tokenDeclarations, type Theme, type TypeToken,
+  drawnTypeSize, rootFontSize, rootRem, shadowColour, sizes, themes, tokenDeclarations, viewRoles, type Theme, type TypeToken,
 } from "../src/design-tokens.ts";
 import { wallHooks } from "../src/browser/wall-markup.ts";
 import { stylesheet } from "../src/stylesheet.ts";
@@ -62,6 +62,34 @@ for (const theme of everyTheme) {
     }
   });
 }
+
+test("each role the calendar views draw is declared with its pairings, which reach their contrast in each theme, and with what tells it apart besides its colour", () => {
+  // Spec #81, "What the views need from the design system".
+  assert.deepEqual(Object.keys(viewRoles), ["full-detail block", "busy-only block", "all-day entry", "N more entry", "continues-before mark",
+    "continues-after mark", "current date", "weekend", "selected view"]);
+  for (const [role, { toldBy, draws }] of Object.entries(viewRoles)) {
+    assert.ok(toldBy.length > 0, role);
+    assert.ok(draws.some(({ atLeast }) => atLeast === 4.5), `${role} has no text pairing`);
+    for (const drawn of draws) {
+      assert.ok(pairings.includes(drawn), `${role}: ${drawn.what} is not among the pairings`);
+      for (const theme of everyTheme) assert.ok(pairingContrast(drawn, theme) >= drawn.atLeast, `${theme}: ${role}: ${drawn.what}`);
+    }
+  }
+});
+
+test("every rule of the stylesheet that lays a text colour on a fill uses a pairing the declaration checks", () => {
+  const token = (value: string | undefined) => /^var\(--([a-z-]+)\)$/.exec(value ?? "")?.[1];
+  const declared = new Set(pairings.map(({ colour, on }) => `${colour} on ${on}`.replaceAll(".", "-")));
+  const used = [...stylesheet.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, selector, body]) => {
+    const value = (name: string) => token(new RegExp(`(?:^|[;\\s])${name}: ([^;]+)`).exec(body)?.[1]);
+    const [text, fill] = [value("color"), value("background")];
+    return text && fill ? [{ selector: selector.trim(), pairing: `${text} on ${fill}` }] : [];
+  });
+  for (const view of [".view-selector", ".week h2 time", ".day-view h2 time", ".agenda h2 time", ".lanes"]) {
+    assert.ok(used.some(({ selector }) => selector.includes(view)), `Expected a rule of ${view} among those read`);
+  }
+  assert.deepEqual(used.filter(({ pairing }) => !declared.has(pairing)), []);
+});
 
 test("a material is checked where it is weakest: over the darkest role it may lie over in the light theme, and over the lightest in the dark one", () => {
   const glassText = pairings.find(({ colour, on }) => colour === "color.text.secondary" && on === "glass");
@@ -167,7 +195,22 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   assert.equal(drawn("display"), 49.5);
   assert.ok(sizes.touch >= 48 && sizes.control >= sizes.touch);
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
-  assert.deepEqual(sizes.frame, { margin: 24, gap: 16 });
+  assert.deepEqual(sizes.frame, {
+    width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
+    calendar: { width: 1120, height: 620 },
+    sideRegion: { narrow: 240, medium: 280, wide: 320 },
+    endRegion: { short: 100, medium: 120, tall: 144 },
+    unit: 96, rowUnits: 12,
+  });
+  // The calendar views' layout, as it was proposed for the owner's review: an hour and a lane are each touch sized.
+  assert.deepEqual(sizes.timedRegion, { hour: 64, hourAxis: 88 });
+  assert.deepEqual(sizes.weekView, { dateHeading: 88, lane: 56, dateColumn: 136 });
+  const declared = properties(tokenDeclarations());
+  for (const [name, px] of Object.entries({ "--hour-height": 64, "--hour-axis": 88, "--week-lane": 56, "--week-date-column": 136 })) {
+    // In rem of the root's text, 18 px at the default text size.
+    assert.equal(Math.round(parseFloat(declared[name]) * 18), px, name);
+    assert.ok(stylesheet.includes(`var(${name})`), `${name} is not used`);
+  }
   for (const { blur } of Object.values(materials)) assert.ok(blur >= 12 && blur <= 24);
 });
 
@@ -187,6 +230,20 @@ test("every type token is declared in rem and drawn at its rem value times the 1
   assert.deepEqual(Object.fromEntries(Object.keys(sizes.type).map((name) => [name, drawnTypeSize(name as TypeToken)])), {
     secondary: 16.875, label: 18, event: 19.125, body: 20.25, heading: 27, numeral: 31.5, title: 36, display: 49.5,
   });
+});
+
+test("a length given in px at the default text size is declared in rem of the 18 px root, not of a type token's rem value", () => {
+  // These are the declarations as they were before the type tokens moved to rem: the day and week views' sizes, a
+  // region, the region unit and the toolbar's heading line are each their px over 18.
+  const declarations = tokenDeclarations();
+  for (const line of [
+    "--hour-height: 3.5556rem;", "--hour-axis: 4.8889rem;",
+    "--week-date-heading: 4.8889rem;", "--week-lane: 3.1111rem;", "--week-date-column: 7.5556rem;",
+    "--side-region-narrow: 13.3333rem;", "--side-region-medium: 15.5556rem;", "--side-region-wide: 17.7778rem;",
+    "--end-region-short: 5.5556rem;", "--end-region-medium: 6.6667rem;", "--end-region-tall: 8rem;",
+    "--region-unit: 5.3333rem;", "--toolbar: calc(3.0556rem + 90px);", "--toolbar-height: var(--toolbar);",
+  ]) assert.ok(declarations.includes(`\n  ${line}\n`), `Expected ${line}`);
+  assert.equal(rootRem(rootFontSize), "1rem");
 });
 
 test("DESIGN.md §6 states each type token's rem value and the size it is drawn at against the 18 px root", () => {

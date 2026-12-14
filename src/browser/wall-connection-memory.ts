@@ -3,8 +3,8 @@
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
 import type { Appearance } from "./appearance.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, MonthView, WallClock, WallNetwork,
-  WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView,
+  WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -182,21 +182,22 @@ export function inMemoryNetwork(
 
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
- * "show <title>: <message>" on the disconnected calendar page, and "show form", "put current event" and
- * "submit natively" on a form.
+ * "show <title>: <message>" on the disconnected calendar page, "show form", "put current event" and
+ * "submit natively" on a form, and "show editor" on the layout editor.
  */
 export type PageInstruction = string;
 
 /** A form as the server rendered it. Without `renderedError` it rendered no error line. */
-type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">
+type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "returnView" | "event" | "address" | "occurrence" | "scope">
   & Partial<Pick<FormView, "renderedError">>;
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
-  | MonthView
+  | CalendarView
   | EventDetailsView
   | RenderedForm
-  | Pick<DisconnectedView, "kind" | "month">
+  | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
+  | Pick<DisconnectedView, "kind" | "shows">
   | WithoutAccessView;
 
 /**
@@ -253,6 +254,8 @@ export function inMemoryPage(
       },
       read() {
         const fields: Record<string, string> = { month: view.month };
+        // A form reached from a view other than the month view posts that view's kind and anchor date too.
+        if (view.returnView !== undefined) Object.assign(fields, { view: view.returnView.kind, viewDate: view.returnView.date });
         if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
         // A form about a series posts the occurrence it was reached from and the scope of its change.
         if (view.occurrence !== undefined) Object.assign(fields, { occurrence: view.occurrence });
@@ -271,7 +274,17 @@ export function inMemoryPage(
     };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "month">): DisconnectedView {
+  /**
+   * The layout editor of a page whose view is one: what it was last told to show. Its form is the browser's to send,
+   * as `form` is for a form the browser sends: a test types into `form.fields`, and the module never reads them.
+   */
+  const editor = { shown: undefined as LayoutEditorState | undefined };
+
+  function layoutEditorView(view: Pick<LayoutEditorView, "kind" | "month" | "draftChanged">): LayoutEditorView {
+    return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
+  }
+
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows">): DisconnectedView {
     return {
       ...view,
       show(shown) {
@@ -282,6 +295,7 @@ export function inMemoryPage(
   }
 
   const view: WallView | undefined = rendered?.kind === "form" ? formView(rendered)
+    : rendered?.kind === "layout editor" ? layoutEditorView(rendered)
     : rendered?.kind === "disconnected" ? disconnectedView(rendered)
     : rendered;
   const page: WallPage = {
@@ -297,6 +311,7 @@ export function inMemoryPage(
   return {
     ...page,
     form,
+    editor,
     /** The household presses the form's button. A form nobody listens to is sent by the browser. */
     pressSubmit() {
       if (submitListeners.length === 0) form.nativeSubmissions++;

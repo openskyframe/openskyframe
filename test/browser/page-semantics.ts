@@ -44,12 +44,19 @@ function markControls(page: Page, attribute: string) {
 type FocusStop = {
   index: number | null; control: string; focusVisible: boolean; outlineStyle: string; outlineWidth: number; outlineAlpha: number;
   rect: { left: number; top: number; right: number; bottom: number }; covered: string[];
+  // A box that scrolls what it holds, which Firefox gives a stop of its own so that its content can be scrolled from
+  // the keyboard: the day view's timed region. It is not a control. The wall frame's centre is not one: it takes focus
+  // from the skip link alone (wall-frame.ts).
+  scrolls: boolean;
 };
 
 /**
  * Reads the focused element: whether it shows focus as the keyboard put it there, its outline, whether it is in the
  * window at all, and whether any part of its outline is cut off by an ancestor that clips what overflows it or lies
- * under an element painted above it, such as the glass toolbar, which sticks to the top of the month view.
+ * under an element painted above it, such as the glass toolbar, which sticks to the top of the month view. What scrolls
+ * is measured against as the window is: the nearest scrolling ancestor, such as the wall frame's centre when the frame
+ * holds regions, scrolls to what lies beyond its edge rather than cutting it off, and a place on the page counts what
+ * every scrolling ancestor has scrolled.
  */
 function readFocus(page: Page, attribute: string) {
   return page.evaluate((attribute): FocusStop | null => {
@@ -75,13 +82,25 @@ function readFocus(page: Page, attribute: string) {
       }
       return null;
     };
+    const scrolls = (node: Element) => /auto|scroll/.test(getComputedStyle(node).overflowY);
+    const scrollers: Element[] = [];
+    for (let ancestor = element.parentElement; ancestor && ancestor !== document.documentElement; ancestor = ancestor.parentElement) {
+      if (ancestor !== document.body && scrolls(ancestor)) scrollers.push(ancestor);
+    }
+    const beyond = (node: Element, x: number, y: number) => {
+      const clip = node.getBoundingClientRect();
+      const left = clip.left + node.clientLeft, top = clip.top + node.clientTop;
+      return x < left || y < top || x > left + node.clientWidth || y > top + node.clientHeight;
+    };
     const covered: string[] = [];
     for (const { side, x, y } of points) {
-      // A part of the outline beyond the window's edge is scrolled to, not covered.
+      // A part of the outline beyond the window's edge, or beyond the edge of a scrolling ancestor, is scrolled to, not covered.
       if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+      if (scrollers.some((scroller) => beyond(scroller, x, y))) continue;
       for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
         const clips = getComputedStyle(ancestor);
         if (clips.overflowX === "visible" && clips.overflowY === "visible") continue;
+        if (scrollers.includes(ancestor)) continue;
         const clip = ancestor.getBoundingClientRect();
         const left = clip.left + ancestor.clientLeft, top = clip.top + ancestor.clientTop;
         if (x < left || y < top || x > left + ancestor.clientWidth || y > top + ancestor.clientHeight) {
@@ -100,9 +119,22 @@ function readFocus(page: Page, attribute: string) {
       control: `${element.localName} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50)}"`,
       focusVisible: element.matches(":focus-visible"),
       outlineStyle: style.outlineStyle, outlineWidth: width, outlineAlpha: alpha ? Number(alpha[1]) : 1,
-      // Where it is on the page, which Tab scrolls.
-      rect: { left: box.left + scrollX, top: box.top + scrollY, right: box.right + scrollX, bottom: box.bottom + scrollY },
+      // Where it is on the page, which Tab scrolls: the window and each scrolling ancestor. What sticks in place in
+      // a scrolling ancestor, as a date's heading does in the week view, does not move with what is scrolled there.
+      rect: (() => {
+        const sticks = (scroller: Element) => {
+          for (let at: Element | null = element; at && at !== scroller; at = at.parentElement) {
+            if (getComputedStyle(at).position === "sticky") return true;
+          }
+          return false;
+        };
+        const [dx, dy] = scrollers.filter((scroller, at) => at > 0 || !sticks(scroller))
+          .reduce(([x, y], scroller) => [x + scroller.scrollLeft, y + scroller.scrollTop], [scrollX, scrollY]);
+        return { left: box.left + dx, top: box.top + dy, right: box.right + dx, bottom: box.bottom + dy };
+      })(),
       covered,
+      scrolls: !element.matches("a[href], button, summary, input, select, textarea")
+        && /auto|scroll/.test(style.overflowY),
     };
   }, attribute);
 }
@@ -146,6 +178,12 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
   assert.deepEqual(controls.filter(({ tabIndex }) => tabIndex > 0).map(({ control }) => control), [],
     `${screen}: expected no control to take focus out of the page's order`);
   await page.evaluate(() => {
+    // As from the address bar: the page and every box in it that scrolls are at their start, so that a place on the
+    // page is read the same way at each stop (a toolbar that sticks moves with what scrolls under it).
+    scrollTo({ left: 0, top: 0, behavior: "instant" });
+    for (const element of document.querySelectorAll("*")) {
+      if (/auto|scroll/.test(getComputedStyle(element).overflowY)) element.scrollTo({ left: 0, top: 0, behavior: "instant" });
+    }
     const start = document.createElement("span");
     start.tabIndex = 0;
     start.dataset.keyboardStart = "";
@@ -160,6 +198,7 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
       await scrollingAtRest(page);
       const stop = await readFocus(page, attribute);
       if (!stop) break;
+      if (stop.index === null && stop.scrolls) continue;
       const last = stops.at(-1);
       if (last && last.index === stop.index && stop.index !== null) continue;
       if (stops.some(({ index }) => index === stop.index && index !== null)) break;
@@ -168,8 +207,11 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
   } finally {
     await page.evaluate(() => document.querySelector("[data-keyboard-start]")?.remove());
   }
+  // A control a page takes out of the order on purpose (tabindex -1), such as the layout editor's drag handle, whose
+  // move buttons are the keyboard's way to do the same, is not a stop, and a radio group is one stop, as Firefox has it.
+  const inOrder = controls.filter(({ tabIndex, tabStop }) => tabIndex !== -1 && tabStop);
   assert.deepEqual(stops.map(({ index, control }) => index === null ? `unlisted ${control}` : controls[index].control),
-    controls.filter(({ tabStop }) => tabStop).map(({ control }) => control), `${screen}: expected Tab to reach every control once, in the order the page has them`);
+    inOrder.map(({ control }) => control), `${screen}: expected Tab to reach every control once, in the order the page has them`);
 
   const findings: string[] = [];
   for (const stop of stops) if (stop.index !== null) stop.control = controls[stop.index].control;
@@ -240,8 +282,9 @@ const messages = {
   ".error": "alert",
   [[".receipt", ...[wallHooks.connectionMessage, wallHooks.mutationStatus, wallHooks.monthsWithoutOccurrence].map(hookSelector)].join(", ")]: "status",
 };
-// The forms of a wall display's changes to events, among them the series form, whose password is not to be kept.
-const wallChangeForm = hookSelector(wallHooks.eventMutation);
+// The forms of a wall display's changes to events, among them the series form, whose password is not to be kept, and
+// the wall layout editor, whose wall PIN is not to be kept either.
+const wallChangeForm = [wallHooks.eventMutation, wallHooks.wallLayoutEditor].map(hookSelector).join(", ");
 
 /**
  * Checks what a screen reader finds its way by: a title that names the page, one main heading, one main landmark,
@@ -256,7 +299,9 @@ export async function assertPageStructure(page: Page, screen: string) {
     const findings: string[] = [];
     const headings = shown("h1");
     if (headings.length !== 1) findings.push(`expected one main heading, found ${headings.length}`);
-    if (document.title !== `${text(headings[0])} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${text(headings[0])}"`);
+    // A calendar view's heading holds each of its forms and is named by its full one (toolbar-heading.ts).
+    const headingName = headings[0]?.getAttribute("aria-label") ?? text(headings[0]);
+    if (document.title !== `${headingName} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${headingName}"`);
     if (document.querySelectorAll("main").length !== 1) findings.push(`expected one main landmark, found ${document.querySelectorAll("main").length}`);
     for (const nav of shown("nav")) {
       const name = nav.getAttribute("aria-label") ?? text(document.getElementById(nav.getAttribute("aria-labelledby") ?? ""));
@@ -285,8 +330,9 @@ export async function assertPageStructure(page: Page, screen: string) {
       if (!["current-password", "new-password"].includes(password.getAttribute("autocomplete") ?? "")) {
         findings.push(`${describe(password)} does not tell a password manager whether it holds the current password or a new one`);
       }
-      // The administrator's sign-in and claim are kept by a password manager under an account name. The password a
-      // wall display's series form asks for authorizes one change, and is not to be kept on a shared display.
+      // The administrator's sign-in and claim, and the wall PIN set in administration, are kept by a password manager
+      // under an account name. The password a wall display's series form asks for, and the wall PIN its layout editor
+      // asks for, each authorize one change, and are not to be kept on a shared display.
       if (!password.form?.matches(wallChangeForm) && !password.form?.querySelector("input[autocomplete=username]")) {
         findings.push(`${describe(password)} has no account name for a password manager to keep it under`);
       }
@@ -296,24 +342,27 @@ export async function assertPageStructure(page: Page, screen: string) {
   }, { messages, wallChangeForm });
   assert.deepEqual(found.map((finding) => `${screen}: ${finding}`), [], `${screen}: expected a page a screen reader can find its way around`);
 
-  // Text pasted into a password field is kept, as Firefox pastes it from the keyboard.
+  // Text pasted into a password field is kept, as Firefox pastes it from the keyboard: a password, or digits that
+  // fill a field as long as a wall PIN.
   const passwords = page.locator("input[type=password]:visible");
   for (const password of await passwords.all()) {
     const typed = await password.inputValue();
-    await page.evaluate(() => {
+    const longest = await password.evaluate((field) => (field as HTMLInputElement).maxLength);
+    const pasted = longest >= 0 && longest < 30 ? "2468024680".slice(0, longest) : "pasted from a password manager";
+    await page.evaluate((pasted) => {
       const source = document.createElement("input");
-      source.value = "pasted from a password manager";
+      source.value = pasted;
       source.dataset.pasteSource = "";
       document.body.append(source);
       source.focus();
       source.select();
-    });
+    }, pasted);
     await page.keyboard.press("Control+c");
     await page.evaluate(() => document.querySelector("[data-paste-source]")?.remove());
     await password.focus();
     await page.keyboard.press("Control+a");
     await page.keyboard.press("Control+v");
-    assert.equal(await password.inputValue(), "pasted from a password manager", `${screen}: expected a password field to keep pasted text`);
+    assert.equal(await password.inputValue(), pasted, `${screen}: expected a password field to keep pasted text`);
     await password.fill(typed);
   }
 }

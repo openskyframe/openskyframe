@@ -85,7 +85,7 @@ test("a filtered wall display that loses its server shows the filtered calendar 
   await wall.getByRole("link", { name: "Dentist" }).waitFor();
 
   await display.setOffline(true);
-  await wall.getByText("Disconnected · Read-only").waitFor({ timeout: 25_000 });
+  await wall.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
   await wall.getByText("Dentist", { exact: true }).waitFor();
 
   assert.equal(await wall.getByText("Hidden: events for Teen.", { exact: true }).count(), 1);

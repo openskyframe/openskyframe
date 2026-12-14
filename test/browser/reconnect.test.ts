@@ -48,7 +48,7 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   const monthUrl = origin + "/wall/calendar?month=2027-06";
   // Each on the wall display's page of the moment.
   const addEvent = () => wall.getByRole("link", { name: "Add event" });
-  const disconnected = () => wall.getByText("Disconnected · Read-only", { exact: true });
+  const disconnected = () => wall.getByText("Disconnected · Calendar read-only", { exact: true });
   const title = () => wall.getByText(eventTitle, { exact: true });
   await applySettings("Full details", true);
   wall = await replaceWithNewPage(wall, monthUrl);
@@ -87,7 +87,7 @@ test("a wall display drops to the disconnected calendar when its browser goes of
 
   await wall.getByRole("status").filter({ hasText: "Disconnected" }).waitFor({ state: "hidden" });
   await wall.getByText("Busy", { exact: true }).waitFor();
-  await wall.getByText("Read-only", { exact: true }).waitFor();
+  await wall.getByText("Calendar read-only", { exact: true }).waitFor();
   assert.equal(wall.url(), monthUrl);
   assert.equal(await wall.evaluate(() => sessionStorage.getItem("kept-when-reconnected")), "nothing");
   assert.equal(await title().count(), 0);
@@ -109,7 +109,7 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   await display.setOffline(true);
   await disconnected().waitFor({ timeout: 25_000 });
   await title().waitFor();
-  await secondPage.getByText("Disconnected · Read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await secondPage.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   // Another page of the display clears the snapshot: the page that still shows it is told by the browser and blanks.
   await secondPage.evaluate((key) => localStorage.removeItem(key), snapshotKey);
   await wall.getByRole("heading", { name: "Connection lost" }).waitFor();

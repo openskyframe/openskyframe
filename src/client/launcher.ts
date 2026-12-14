@@ -9,7 +9,7 @@
 // openskyframe-client-kiosk-setup leaves one for the kiosk account, whose client the kiosk session starts.
 //
 // In the kiosk session, which sets OPENSKYFRAME_CLIENT_KIOSK_SESSION, Firefox keeps its --kiosk lockdown inside its window,
-// which labwc maximizes, rather than asking labwc for full screen, behind which labwc would keep the on-screen keyboard.
+// which labwc maximizes, rather than asking labwc for the full-screen state, behind which labwc would keep the on-screen keyboard.
 //
 // Firefox opens the client's own start page, which sends it on to the saved server's wall page. Any other option
 // starting with "-" is passed to Firefox, such as --headless. A --profile option and its value are

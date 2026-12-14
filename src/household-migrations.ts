@@ -362,6 +362,68 @@ function wallDisplayAppearance(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 13: the household's layout of the wall display, one record beside the household record. So far it
+ * holds the navigation bar's position, and the revision every stored change of the layout draws anew. A household
+ * from before has none stored, and is shown the default layout.
+ */
+function wallLayout(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_layout (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
+      revision TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 14: the regions of the household's layout. A region record for each of the four regions, on or off
+ * with its size, and the widget placements of each region in order, each with its type, its size and its type's
+ * options. A household with no region records is shown the default regions, which is how a household from before is
+ * shown them, with its navigation bar where it was.
+ */
+function wallLayoutRegions(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_layout_region (
+      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
+      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
+      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
+    ) STRICT;
+    CREATE TABLE wall_widget_placement (
+      region TEXT NOT NULL REFERENCES wall_layout_region (region),
+      position INTEGER NOT NULL CHECK (position >= 0),
+      type TEXT NOT NULL,
+      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
+      options TEXT NOT NULL,
+      PRIMARY KEY (region, position)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 15: calendar-only mode, held on the layout's record. A household from before has it off, and keeps
+ * its arrangement as it was.
+ */
+function wallLayoutCalendarOnly(database: DatabaseSync) {
+  database.exec("ALTER TABLE wall_layout ADD COLUMN calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))");
+}
+
+/**
+ * Schema version 16: the wall PIN, one record beside the household record, held as a slow hash with its salt, as the
+ * administrator password is. A household from before has none, so the layout cannot be changed at a wall display
+ * until the administrator sets one.
+ */
+function wallPin(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE wall_pin (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -379,6 +441,10 @@ export const householdMigrations: readonly Migration[] = [
   { number: 10, name: "profile filters", change: profileFilters },
   { number: 11, name: "integration secrets", change: integrationSecrets },
   { number: 12, name: "wall display appearance", change: wallDisplayAppearance },
+  { number: 13, name: "wall layout", change: wallLayout },
+  { number: 14, name: "wall layout regions", change: wallLayoutRegions },
+  { number: 15, name: "calendar-only mode", change: wallLayoutCalendarOnly },
+  { number: 16, name: "wall PIN", change: wallPin },
 ];
 
 /**
