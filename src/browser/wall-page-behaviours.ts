@@ -5,6 +5,7 @@
 // page's script touches the browser itself. The Firefox suite is what proves it.
 import { keepAllDayLength } from "./all-day-length.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
+import { keepFocusedFieldInView } from "./focused-field.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
@@ -13,6 +14,7 @@ import { keepToolbarClear } from "./text-size-fit.ts";
 import { connectBrowserWallDisplay, installDisconnectedCalendarPage, resizeWatcher } from "./wall-connection-browser.ts";
 import { hookDataKey, hookSelector, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
+import type { FocusedElement } from "./focused-field.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
 type Checkbox = Field & { checked: boolean };
@@ -24,6 +26,7 @@ export type WallPageWindow = BrowserWindow & {
   location: { origin: string };
   fetch(path: string): Promise<{ status: number }>;
   ResizeObserver: NonNullable<BrowserWindow["ResizeObserver"]>;
+  document: { activeElement: unknown };
 };
 
 type SizedElement = PageElement & {
@@ -52,6 +55,12 @@ export function startWallPage(browser: WallPageWindow) {
       whenResized,
     });
   }
+
+  // The on-screen keyboard shrinks the page to the space above it, which may hide the field it types into.
+  keepFocusedFieldInView({
+    focused: () => browser.document.activeElement as FocusedElement | null,
+    whenResized: (action) => browser.addEventListener("resize", action),
+  });
 
   const toolbar = find(hookSelector(wallHooks.toolbar)) as SizedElement | null;
   const centre = toolbar?.closest("main") as SizedElement | null | undefined;
