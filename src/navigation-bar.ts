@@ -2,7 +2,9 @@
 // calendar and the other turned-on parts of OpenSkyframe, and says whether the display may edit. It is distinct from
 // the calendar's own controls, which stay in the calendar's header, and it holds no link to administration (ADR-0005).
 import { escapeHtml } from "./admin-view.ts";
-import { wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath } from "./browser/wall-addresses.ts";
+import {
+  carriedCalendarUrl, carryingCalendarView, wallCalendarOnlyPath, wallCalendarPath, wallLayoutEditorPath, type CarriedCalendarView,
+} from "./browser/wall-addresses.ts";
 import { wallFormFields } from "./browser/wall-markup.ts";
 import type { WallFrame } from "./wall-frame.ts";
 import type { NavigationPosition } from "./wall-layout.ts";
@@ -63,17 +65,25 @@ export const editLayoutLink = "Edit layout";
  * and is never marked current. Last comes whether the display may edit (`canEdit`), as text that is no control: it
  * holds for every screen, and is no live region, since it does not change while a page is shown (a change to it gives
  * the page a new revision, and the page is loaded again).
+ *
+ * `view` is the calendar view the wall last showed, as the address of the screen names it: on the calendar's screen
+ * the view its address names, and on another screen the view its address carries. A view at its date carries its
+ * date; the calendar's default view of today carries only its kind, so that the wall goes back to today's. Every destination's link but the calendar's carries it, and on another screen the
+ * calendar's link leads back to it, so that the wall returns to the view it left.
  */
 export function navigationBar(
   registered: readonly NavigationDestination[], current: string, position: NavigationPosition,
-  calendar: { calendarOnly: boolean; returnTo: string } | undefined, { editLayout = false, canEdit }: { editLayout?: boolean; canEdit: boolean },
+  calendar: { calendarOnly: boolean; returnTo: string } | undefined,
+  { editLayout = false, view, canEdit }: { editLayout?: boolean; view?: CarriedCalendarView; canEdit: boolean },
 ): NonNullable<WallFrame["navigation"]> {
   const destinations = [
     calendarDestination,
     ...registered.filter((destination) => destination.turnedOn()).sort((one, other) => one.order - other.order),
   ];
-  const links = destinations.map(({ name, label, address }) =>
-    `<a href="${escapeHtml(address)}"${name === current ? ' aria-current="page"' : ""}>${escapeHtml(label)}</a>`);
+  const addressOf = ({ name, address }: NavigationDestination) => name !== calendarDestination.name ? carryingCalendarView(address, view)
+    : name === current ? address : carriedCalendarUrl(view);
+  const links = destinations.map((destination) => `<a href="${escapeHtml(addressOf(destination))}"${
+    destination.name === current ? ' aria-current="page"' : ""}>${escapeHtml(destination.label)}</a>`);
   return {
     position,
     markup: `<nav class="navigation-bar" aria-label="${navigationBarName}">${links.join("")}${editLayout

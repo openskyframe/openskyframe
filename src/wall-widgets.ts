@@ -37,6 +37,11 @@ export interface WidgetOption {
   default: string;
   /** For a choice, its values now: a fixed list, or the current values of the component's data (which list). */
   values?: () => readonly { value: string; label: string }[];
+  /**
+   * For a choice whose values come from the component's data: what a stored value is called once the data no longer
+   * has it, such as a list that was deleted. The layout keeps such a value until it is changed.
+   */
+  goneLabel?: string;
 }
 
 /** What the frame gives a widget to render: its placement, and what the page it is on was rendered with. */

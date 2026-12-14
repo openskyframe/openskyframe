@@ -2,7 +2,7 @@
 // disconnected calendar snapshot before anyone sees it, and replaces itself when the server's calendar is no longer
 // the one it shows. Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { snapshotLifetime } from "./calendar-snapshot.ts";
-import { calendarViewParameters, disconnectedCalendarViewUrl } from "./wall-addresses.ts";
+import { calendarViewParameters, carriedSnapshotParameters, disconnectedCalendarViewUrl } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { CalendarView, WallDisplayAdapters } from "./wall-connection.ts";
@@ -10,9 +10,15 @@ import type { CalendarView, WallDisplayAdapters } from "./wall-connection.ts";
 export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: SnapshotStore, view: CalendarView) {
   const { page } = adapters;
   const parameters = calendarViewParameters(view.shows);
+  // The disconnected page it drops to: of its kind with no date when its address names none, so that the wall goes on
+  // following today when the server answers again; otherwise of the view it shows.
+  const dropsTo = view.followsToday ? { kind: view.shows.kind } : view.shows;
+  // The snapshot it asks for names what its address names, its kind alone when it follows today, so that the reply's
+  // widgets, whose links carry the view the address names, are the page's and the reply has the page's revision.
+  const asks = view.followsToday ? carriedSnapshotParameters({ kind: view.shows.kind }) : parameters;
 
   keepLivePageCurrent(adapters, snapshots, {
-    snapshotQuery: () => ({ ...parameters }),
+    snapshotQuery: () => ({ ...asks }),
     /** Keeps the page's own calendar before anyone sees it. */
     async open() {
       const retained = await snapshots.keep({
@@ -27,13 +33,13 @@ export function connectCalendarView(adapters: WallDisplayAdapters, snapshots: Sn
       }, view.requestedAt, true);
       // A page older than the disconnection is not the display's current authorization.
       if (!retained && snapshots.wasDisconnected()) {
-        page.goTo(disconnectedCalendarViewUrl(view.shows));
+        page.goTo(disconnectedCalendarViewUrl(dropsTo));
         return false;
       }
       page.reveal();
       return true;
     },
     afterReply: (reply) => reply.revision === view.revision ? "stay" : "reload",
-    afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl(view.shows) }),
+    afterConnectionLoss: () => ({ goTo: disconnectedCalendarViewUrl(dropsTo) }),
   });
 }

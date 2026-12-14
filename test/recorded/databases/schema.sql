@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 16;
+PRAGMA user_version = 17;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -212,5 +212,21 @@ CREATE TABLE wall_pin (
       pin_hash TEXT NOT NULL,
       pin_salt TEXT NOT NULL
     ) STRICT;
+
+CREATE TABLE shared_lists (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      revision TEXT NOT NULL
+    ) STRICT;
+
+CREATE TABLE shared_list_items (
+      id TEXT PRIMARY KEY,
+      list_id TEXT NOT NULL REFERENCES shared_lists (id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      checked_at INTEGER
+    ) STRICT;
+
+CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

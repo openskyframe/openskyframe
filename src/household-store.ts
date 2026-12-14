@@ -20,6 +20,7 @@ import {
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
+import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
 import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
 import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
 import type { WidgetType } from "./wall-widgets.ts";
@@ -68,6 +69,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...profileFilterTables,
   ...integrationSecretTables,
   ...wallLayoutTables,
+  ...sharedListTables,
   ...wallPinTables,
 ];
 
@@ -142,6 +144,7 @@ export function openHouseholdStore(
     const profileFilters = prepareProfileFilters(database);
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
     const wallLayout = prepareWallLayout(database);
+    const sharedLists = prepareSharedLists(database);
     const wallPin = prepareWallPin(database);
     restored.putSettingsBack(credentials, directory, now());
 
@@ -277,6 +280,31 @@ export function openHouseholdStore(
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
+      },
+      /**
+       * The household's shared lists as the lists widget reads them, beside the calendar a paired wall display was
+       * found to see: every list with its count of unchecked items, and one list with its items.
+       */
+      sharedLists: { lists: () => sharedLists.lists(), find: (id: string) => sharedLists.find(id) },
+      /**
+       * The household's shared lists and the layout their pages are drawn in, as a paired wall display may see them,
+       * or nothing when the display is not paired. With a list's identity, that list too, which is absent when there
+       * is no such list.
+       */
+      readWallLists(display: string, listId?: string) {
+        return transaction("DEFERRED", () => {
+          if (!displays.paired(display)) return undefined;
+          return { lists: sharedLists.lists(), layout: wallLayout.read(), list: listId === undefined ? undefined : sharedLists.find(listId) };
+        });
+      },
+      /**
+       * Makes a change to the shared lists for a paired wall display: creating a list, adding, checking, unchecking,
+       * editing, moving or removing items, renaming or deleting a list. The pairing check and the change are one
+       * transaction, so a display whose pairing was revoked changes nothing, and is answered `unpaired`. A change
+       * from a form or a page that held a revision of the list checks it in the same transaction.
+       */
+      forPairedDisplay<Result>(display: string, change: (lists: typeof sharedLists) => Result) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? change(sharedLists) : { status: "unpaired" } as const);
       },
       /**
        * Changes a paired wall display's profile filter. A change that names a profile the household does not have, or
