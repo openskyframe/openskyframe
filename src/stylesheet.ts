@@ -650,8 +650,9 @@ ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).
    events are shown and dashed on the page's own background while they are hidden, where its text also says hidden;
    Show everyone is filled, as the one way out of the filter. The words that say what is hidden open the calendar. */
 .wall-calendar main:has(> .profile-filter) { grid-template-rows: auto auto 1fr; }
-/* The bar takes a row of the frame, so a day's least height gives way enough that six weeks still fit it whole; the
-   table still stretches its weeks to fill what is left. */
+/* The bar takes a row of the frame, so a day's least height gives way to it, and the table still stretches its weeks
+   to fill what is left. Six weeks no longer fit whole at 1920 by 1080, with or without the bar, nor five with a
+   profile hidden: see ticket 134. */
 .wall-calendar main:has(> .profile-filter) td { height: 120px; }
 form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
 .profile-filter > button { margin-top: 0; padding: 0 var(--space-24); }
