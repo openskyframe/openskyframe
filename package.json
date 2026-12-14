@@ -25,7 +25,7 @@
     "test:browser:dark-walk": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-dark.test.ts",
     "test:browser:dark-walk-continued": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-dark-continued.test.ts",
     "test:browser:layout": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/navigation-bar.test.ts test/browser/wall-regions.test.ts test/browser/layout-editor.test.ts",
-    "test:browser:lists-disconnected": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/lists-disconnected.test.ts"
+    "test:browser:lists-disconnected": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/lists-disconnected.test.ts test/browser/lists-wall-pin.test.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
