@@ -150,9 +150,10 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar { flex-wrap: wrap; }
 .navigation-bar .access { margin-left: var(--space-8); }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
-   calendar is shown with and leads nowhere. */
+   calendar is shown with and leads nowhere. Where a row of the bar cannot hold its label, as at 320 px wide with 200%
+   text, the label wraps between its words and the button grows taller, so that it stays inside the bar. */
 .navigation-bar form { display: flex; margin: 0; }
-.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); white-space: nowrap; }
+.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
 .navigation-bar button:hover { background: var(--fill-accent); }
 .navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* The regions around the centre (wall-layout.ts). With any region in it, the frame is a grid that holds the viewport:
