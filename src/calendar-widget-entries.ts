@@ -7,7 +7,9 @@ import { dayOf, dateOf } from "./browser/calendar-date.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import type { EntryChoice, WidgetEntry } from "./browser/widget-entries.ts";
 import { householdPeriod, type Occurrence, type Period } from "./event-timing.ts";
-import type { WallCalendarEvent } from "./native-calendar.ts";
+import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
+import { shownVersion, type WallCalendarEvent } from "./native-calendar.ts";
+import { profileLabels } from "./profiles-view.ts";
 
 /** An occurrence as an entry: its instants, an all-day occurrence's from the household's midnights, and its first date in the period. */
 export function entryOf(occurrence: Occurrence<WallCalendarEvent>, period: Period): WidgetEntry {
@@ -32,11 +34,14 @@ function returnView(returnTo: string, date: string): CalendarViewAddress {
 /**
  * One entry as a list item carrying its instants and first date, hidden when it is not shown: its day label when the
  * widget labels days, "Now" while a timed entry is in progress, its time and its title. On a public calendar the
- * whole entry links to its occurrence's details; a busy-only calendar's says "Busy" with its time, and nothing more.
+ * whole entry links to its occurrence's details, and is followed by the labels of the profiles it is for, as its card
+ * on the month names them from `profiles`, every profile of the household in its order. A busy-only calendar's says
+ * "Busy" with its time, and nothing more.
  */
-export function entryItem(occurrence: Occurrence<WallCalendarEvent>, entry: WidgetEntry, choice: EntryChoice, { returnTo, day }: {
+export function entryItem(occurrence: Occurrence<WallCalendarEvent>, entry: WidgetEntry, choice: EntryChoice, { returnTo, day, profiles }: {
   returnTo: string;
   day: boolean;
+  profiles: readonly HouseholdProfile[];
 }) {
   const { event, clock, occurrenceDate, replacement } = occurrence;
   const time = clock
@@ -54,7 +59,9 @@ export function entryItem(occurrence: Occurrence<WallCalendarEvent>, entry: Widg
     // A changed occurrence is a complete replacement: its own title, not its series'.
     const title = escapeHtml(replacement && "title" in replacement ? replacement.title : event.title);
     const href = escapeHtml(wallEventUrl(wallEventDetailsPath, event.id, returnView(returnTo, entry.date), occurrenceDate));
-    body = `<a class="entry" href="${href}">${when} <span class="entry-title">${title}${occurrenceDate === undefined ? "" : ` ${repeatMarker}`}</span></a>`;
+    // Who it is for, after the link: a changed occurrence is for its own profiles, not its series'.
+    const labels = profileLabels(profilesNamed(profiles, shownVersion(event, replacement).profiles));
+    body = `<a class="entry" href="${href}">${when} <span class="entry-title">${title}${occurrenceDate === undefined ? "" : ` ${repeatMarker}`}</span></a>${labels}`;
   }
   return `<li ${wallHooks.entry} ${wallHooks.entryStartsAt}="${entry.startsAt}" ${wallHooks.entryEndsAt}="${entry.endsAt}" `
     + `${wallHooks.entryDate}="${entry.date}"${choice.shown ? "" : " hidden"}>${body}</li>`;
