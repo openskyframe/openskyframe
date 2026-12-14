@@ -462,6 +462,41 @@ test("the lists reply's revision changes when whether the display may edit chang
   assert.deepEqual(stored(home.directory).revisions, storedBefore);
 });
 
+test("the lists reply's revision changes when a wall PIN is set and when it is removed, while no list changes, and matches the revision of the page that offers Edit layout or not, so an open lists page is replaced with its navigation bar following it (#315)", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const listId = new URL(address, "http://wall.test").searchParams.get("list") ?? "";
+  const shown = (page: string) => page.match(new RegExp(`${wallHooks.listsRevision}="([^"]+)"`))?.[1];
+  const offersEditLayout = (page: string) => page.includes('<a href="/wall/layout">Edit layout</a>');
+  const replied = async (query: string) => (await (await home.send(`/wall/lists/reply${query}`, home.wall)).json()).revision;
+  const revisions = async () => {
+    const index = await home.index(), list = await (await home.send(address, home.wall)).text();
+    return {
+      index: { page: shown(index), reply: await replied(""), offers: offersEditLayout(index) },
+      list: { page: shown(list), reply: await replied(`?list=${listId}`), offers: offersEditLayout(list) },
+    };
+  };
+  const storedBefore = stored(home.directory).revisions;
+  const withoutPin = await revisions();
+  assert.equal((await home.post("/admin/wall-pin", { pin: "2468" }, home.admin)).status, 303);
+  const withPin = await revisions();
+  assert.equal((await home.post("/admin/wall-pin/remove", {}, home.admin)).status, 303);
+  const removed = await revisions();
+
+  for (const [state, shownNow, offers] of [["no PIN", withoutPin, false], ["PIN set", withPin, true], ["PIN removed", removed, false]] as const) {
+    for (const [name, { page, reply, offers: offered }] of Object.entries(shownNow)) {
+      assert.equal(page, reply, `${state}, ${name}: the page's revision is not the reply's`);
+      assert.equal(offered, offers, `${state}, ${name}: Edit layout ${offered ? "offered" : "not offered"}`);
+    }
+  }
+  for (const name of ["index", "list"] as const) {
+    assert.notEqual(withPin[name].reply, withoutPin[name].reply, `${name}: the reply's revision did not change when the PIN was set`);
+    assert.notEqual(removed[name].reply, withPin[name].reply, `${name}: the reply's revision did not change when the PIN was removed`);
+  }
+  // No list changed: the stored revisions, which a change posted from the page carries, are as they were.
+  assert.deepEqual(stored(home.directory).revisions, storedBefore);
+});
+
 test("while a wall PIN is set, the lists pages offer Edit layout in their navigation bar, and never the calendar-only switch", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
