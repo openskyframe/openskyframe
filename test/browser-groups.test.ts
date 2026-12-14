@@ -26,30 +26,13 @@ test("every file of the Firefox suite is in exactly one group, and each group st
   assert.deepEqual(grouped.filter((file, at) => grouped.indexOf(file) !== at), [], "Expected no file in more than one group");
 });
 
-test("the walk of every page in a light colour scheme and the walk in a dark one are in different groups", () => {
-  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
-  const light = groupOf("test/browser/touch-targets.test.ts");
-  const dark = groupOf("test/browser/touch-targets-dark.test.ts");
-  assert.ok(light && dark);
-  assert.notEqual(light, dark);
-});
-
-test("the walk of every page in a light colour scheme is a group of its own, so the other page tests stay well under the limit", () => {
-  const light = groups.find((group) => filesOf(group).includes("test/browser/touch-targets.test.ts"));
-  assert.ok(light);
-  assert.deepEqual(filesOf(light), ["test/browser/touch-targets.test.ts"]);
-});
-
-test("the walk of every page in a dark colour scheme is a group of its own, so the connection and dark-theme tests stay well under the limit", () => {
-  const dark = groups.find((group) => filesOf(group).includes("test/browser/touch-targets-dark.test.ts"));
-  assert.ok(dark);
-  assert.deepEqual(filesOf(dark), ["test/browser/touch-targets-dark.test.ts"]);
-});
-
-test("the walk of every page in a light colour scheme is a group of its own, so the other page tests stay well under the limit", () => {
-  const light = groups.find((group) => filesOf(group).includes("test/browser/touch-targets.test.ts"));
-  assert.ok(light);
-  assert.deepEqual(filesOf(light), ["test/browser/touch-targets.test.ts"]);
+test("each half of the walk of every page, in a light colour scheme and in a dark one, is a group of its own, so each stays well under the limit", () => {
+  const walks = ["test/browser/touch-targets.test.ts", "test/browser/touch-targets-continued.test.ts", "test/browser/touch-targets-dark.test.ts", "test/browser/touch-targets-dark-continued.test.ts"];
+  for (const walk of walks) {
+    const group = groups.find((each) => filesOf(each).includes(walk));
+    assert.ok(group, `Expected ${walk} in a group`);
+    assert.deepEqual(filesOf(group), [walk]);
+  }
 });
 
 test("the navigation bar, the regions and the layout editor are a group of their own, apart from the walk of every page in a light colour scheme, so that group stays well under the limit", () => {

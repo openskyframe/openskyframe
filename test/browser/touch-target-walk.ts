@@ -1,5 +1,7 @@
-// The walk of every page and state, wall and administration, that touch-targets.test.ts runs in a light colour scheme
-// and touch-targets-dark.test.ts in a dark one: the two walks are in different groups of the Firefox suite (#303).
+// The walk of every page and state, wall and administration, that touch-targets.test.ts and
+// touch-targets-continued.test.ts run in a light colour scheme and touch-targets-dark.test.ts and
+// touch-targets-dark-continued.test.ts in a dark one, a half of the walk each: each half is a group of its own in the
+// Firefox suite (#303).
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1112,6 +1114,13 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
 }
 
 /**
+ * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
+ * 360 s, past the 330 s at which a group is split. The second half starts at this entry.
+ */
+const secondHalfStartsAt = "month view with an event's details open";
+export type WalkHalf = "first" | "second";
+
+/**
  * Opens every entry in Firefox at 1920 x 1080, in browsers set up with `preferences`, and checks each as the browser
  * drew it: every control touch sized, text at its role's size and nothing scrolling sideways, nothing moving under
  * reduced motion, text and boundary contrast, and the theme the colour-scheme preference asks for; and as a keyboard
@@ -1119,11 +1128,17 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
  * messages, a name for every control that tells it apart, and Tab reaching every control in reading order with its
  * focus outline whole; by the automated audit of WCAG 2.2 A and AA; and at 320 CSS px wide, where nothing but a data
  * table scrolls sideways. The touch, contrast, name, focus and audit
- * checks run again in reduced-effects mode. Another colour-scheme preference is one more call, in a test file of its own.
+ * checks run again in reduced-effects mode. Another colour-scheme preference is one more call for each half, in test
+ * files of their own.
  */
-export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences) {
+export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences, half: WalkHalf) {
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences, profileDeletionChecks: [refusesTeen] });
-  for (const entry of entries) {
+  const secondHalf = entries.findIndex((entry) => entry.screen === secondHalfStartsAt);
+  assert.ok(secondHalf > 0, `Expected the walk to hold "${secondHalfStartsAt}"`);
+  const walked = half === "first" ? entries.slice(0, secondHalf) : entries.slice(secondHalf);
+  // The second half opens the first half's entries unchecked, so that it meets each of its own in the same state.
+  if (half === "second") for (const entry of entries.slice(0, secondHalf)) await entry.arrive(walk);
+  for (const entry of walked) {
     const page = await entry.arrive(walk);
     // Read first, as the page opened: where focus is when it opens with an error.
     await assertErrorLeadsToItsField(page, entry.screen, entry.fieldInError);
@@ -1140,6 +1155,10 @@ export async function walkEveryEntry(t: TestContext, preferences: BrowserPrefere
     await assertReflows(page, entry.screen);
     if (!entry.reducedEffects && preferences.reducedMotion !== "reduce") await assertInReducedEffectsMode(page, entry.screen, preferences);
   }
-  assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => !reflowExemptionsUsed.has(screen)), [], "Expected every wall-only screen exempt from reflow to still scroll sideways");
-  assert.deepEqual(smallerForAReason.filter((entry) => !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
+  // Each half answers for the exemptions and reasons of its own entries.
+  const screens = new Set(walked.flatMap((entry) => [entry.screen, `${entry.screen} in reduced-effects mode`]));
+  assert.deepEqual([...wallOnlyReflowExemptions].filter((screen) => screens.has(screen) && !reflowExemptionsUsed.has(screen)), [], "Expected every wall-only screen exempt from reflow to still scroll sideways");
+  assert.deepEqual(smallerForAReason.filter((entry) => screens.has(entry.screen) && !reasonsUsed.has(entry)), [], "Expected every stated reason to still be needed");
+  const everyScreen = new Set(entries.flatMap((entry) => [entry.screen, `${entry.screen} in reduced-effects mode`]));
+  assert.deepEqual([...wallOnlyReflowExemptions, ...smallerForAReason.map((entry) => entry.screen)].filter((screen) => !everyScreen.has(screen)), [], "Expected every exemption and reason to name a screen of the walk");
 }
