@@ -38,7 +38,8 @@ import {
 import type { TableDeclaration } from "./credential-registry.ts";
 import { DataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
-import { diagnosticsPaths, diagnosticsReport, readDiagnostics, type DiagnosticsSectionSource } from "./diagnostics.ts";
+import { diagnosticsPaths } from "./diagnostics-fields.ts";
+import { diagnosticsReport, readDiagnostics, type DiagnosticsSectionSource } from "./diagnostics.ts";
 import { diagnosticsPage } from "./diagnostics-view.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, unmatchedExceptions } from "./event-timing.ts";
 import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
@@ -64,6 +65,7 @@ import {
   missingProfilePage, profileDeletionPage, profileEditPage, profileRefusalMessage, profilesPage, type ProfileDraft,
 } from "./profiles-view.ts";
 import { systemClock } from "./system-clock.ts";
+import { deleteSetupCode, keepSetupCode } from "./setup-code.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
   calendarPageRevision, disconnectedRegions, periodKey, sameArrangement, wallLayoutPaths, wallRegions, widgetPeriods,
@@ -335,11 +337,17 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
+  let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   try {
     // A backup still recorded as running was cut short when an earlier server stopped, and may have left its
     // temporary copy, which can still hold live credentials.
     store.backups.recordInterruptedRuns();
     removeTemporaryCopies(directory);
+    // The setup code is kept in its owner-only file in the data directory, where the setup-code command shows it, and
+    // nowhere the server prints, for as long as this server runs. A claimed household has none, and a file left by a
+    // server that ended without stopping is deleted.
+    if (setupCode) keepSetupCode(directory, setupCode);
+    else deleteSetupCode(directory);
     log({ step: "start", outcome: "started", version, schemaVersion: store.checkedSchemaVersion() });
   } catch (error) {
     store.close();
@@ -348,7 +356,6 @@ export function openAdministration({
     throw error;
   }
   const startedAt = now();
-  let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display. Held in memory, as sessions are: a restart
   // clears the counts.
@@ -572,7 +579,7 @@ export function openAdministration({
     const paused = refusedWhilePaused({ page: setupPage });
     if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
-      return html(setupPage("Enter the one-time setup code shown on the server console.", "setupCode"), 400);
+      return html(setupPage("Enter the one-time setup code that the setup-code command shows on the server.", "setupCode"), 400);
     }
     if (!validAdministratorPasswordLength(password) || !householdTimezones.includes(timezone)) {
       const { min, max } = administratorPasswordLength;
@@ -588,6 +595,7 @@ export function openAdministration({
         return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
       }
       setupCode = undefined;
+      deleteSetupCode(directory);
       return redirect("/sign-in");
     } finally {
       passwordTurn.pass();
@@ -1858,6 +1866,8 @@ export function openAdministration({
     close() {
       closed = true;
       scheduler?.stop();
+      // The setup code is used by this server or by none: the next start issues another.
+      if (setupCode) deleteSetupCode(directory);
       store.close();
       releaseDataDirectory();
       log({ step: "stop", outcome: "stopped" });

@@ -1,0 +1,492 @@
+// Kiosk autostart's setup command (packaging/client/openskyframe-client-kiosk-autostart), run against stand-ins for
+// the programs it runs: a service manager that keeps which units start at boot and which unit is the display manager,
+// and the account tools, which keep the machine's accounts. What a boot then starts is read from that service manager.
+// The kiosk session itself, booted in Debian 13 under systemd, is checked in CI by test/client-package/check-kiosk-in-systemd.sh.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const command = join(dirname(dirname(fileURLToPath(import.meta.url))), "packaging", "client", "openskyframe-client-kiosk-autostart");
+const kioskSession = "openskyframe-client-kiosk.service";
+
+function standIn(bin: string, name: string, body: string) {
+  writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+  chmodSync(join(bin, name), 0o755);
+}
+
+/**
+ * A machine whose boot starts the units given, with the display manager given, if any, enabled as
+ * display-manager.service, as Debian's display managers are. `root` says whether the command runs as root.
+ */
+function machine(t: TestContext, { enabled = [] as string[], displayManager = "", root = true } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-autostart-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bin = join(directory, "bin");
+  const units = join(directory, "enabled");
+  mkdirSync(bin);
+  mkdirSync(units);
+  for (const unit of enabled) writeFileSync(join(units, unit), "");
+  writeFileSync(join(directory, "display-manager"), displayManager);
+  writeFileSync(join(directory, "accounts"), "root\n");
+  standIn(bin, "id", `if [ "$1" = -u ]; then echo ${root ? 0 : 1000}; else exit 1; fi`);
+  standIn(bin, "getent", `[ "$1" = passwd ] && grep -qxF "$2" "$MACHINE/accounts"`);
+  standIn(bin, "adduser", `for name; do :; done
+echo "$name" >>"$MACHINE/accounts"
+echo "adduser $*" >>"$MACHINE/account-commands"`);
+  standIn(bin, "systemctl", `[ "$1" = --quiet ] && shift
+case $1 in
+  enable) touch "$MACHINE/enabled/$2" ;;
+  disable) rm -f "$MACHINE/enabled/$2" ;;
+  is-enabled) [ -f "$MACHINE/enabled/$2" ] ;;
+  show)
+    for unit; do :; done
+    manager=$(cat "$MACHINE/display-manager")
+    if [ "$unit" = display-manager.service ] && [ -n "$manager" ] && [ -f "$MACHINE/enabled/$manager" ]; then echo "$manager"; else echo "$unit"; fi ;;
+  *) echo "The stand-in service manager was asked: $*" >&2; exit 1 ;;
+esac`);
+  const environment = {
+    PATH: `${bin}:${process.env.PATH}`, MACHINE: directory,
+    OPENSKYFRAME_CLIENT_KIOSK_STATE: join(directory, "state", "kiosk-autostart"),
+  };
+  return {
+    run(...args: string[]) {
+      const run = spawnSync("sh", [command, ...args], { env: environment, encoding: "utf8", timeout: 30_000 });
+      return { status: run.status, output: run.stdout + run.stderr };
+    },
+    /** The units the next boot starts. */
+    bootStarts: () => readdirSync(units).sort(),
+    accounts: () => readFileSync(join(directory, "accounts"), "utf8").trim().split("\n"),
+    accountCommands: () => existsSync(join(directory, "account-commands")) ? readFileSync(join(directory, "account-commands"), "utf8").trim().split("\n") : [],
+  };
+}
+
+test("kiosk autostart is off on a machine where it was never turned on, and its status says so", (t) => {
+  const desktop = machine(t, { enabled: ["gdm.service"], displayManager: "gdm.service" });
+  assert.deepEqual(desktop.run("status"), { status: 0, output: "Kiosk autostart is off.\n" });
+  assert.deepEqual(desktop.bootStarts(), ["gdm.service"]);
+});
+
+test("turned on, kiosk autostart creates the unprivileged kiosk account and boots into the kiosk session instead of the display manager; turned off, the machine boots to the display manager again", (t) => {
+  const desktop = machine(t, { enabled: ["gdm.service", "ssh.service"], displayManager: "gdm.service" });
+  const on = desktop.run("on");
+  assert.equal(on.status, 0, on.output);
+  assert.deepEqual(desktop.bootStarts(), [kioskSession, "ssh.service"]);
+  assert.deepEqual(desktop.accounts(), ["root", "openskyframe-kiosk"]);
+  assert.match(desktop.accountCommands()[0] ?? "", /^adduser --system --group --home \/var\/lib\/openskyframe-kiosk .*openskyframe-kiosk$/);
+  assert.match(on.output, /next boot/);
+  assert.match(on.output, /Ctrl\+Alt\+F2/);
+  assert.equal(desktop.run("status").output, "Kiosk autostart is on.\n");
+
+  const off = desktop.run("off");
+  assert.equal(off.status, 0, off.output);
+  assert.deepEqual(desktop.bootStarts(), ["gdm.service", "ssh.service"]);
+  assert.match(off.output, /next boot/);
+  assert.equal(desktop.run("status").output, "Kiosk autostart is off.\n");
+});
+
+test("turned on twice, kiosk autostart still gives the display manager back when turned off, and creates the kiosk account once", (t) => {
+  const desktop = machine(t, { enabled: ["lightdm.service"], displayManager: "lightdm.service" });
+  assert.equal(desktop.run("on").status, 0);
+  assert.equal(desktop.run("on").status, 0);
+  assert.deepEqual(desktop.bootStarts(), [kioskSession]);
+  assert.equal(desktop.accountCommands().length, 1);
+  assert.equal(desktop.run("off").status, 0);
+  assert.deepEqual(desktop.bootStarts(), ["lightdm.service"]);
+  // Off a second time, nothing changes.
+  assert.equal(desktop.run("off").status, 0);
+  assert.deepEqual(desktop.bootStarts(), ["lightdm.service"]);
+});
+
+test("on a machine with no display manager, kiosk autostart turned off leaves the boot as it was: the console login", (t) => {
+  const server = machine(t, { enabled: ["ssh.service"] });
+  assert.equal(server.run("on").status, 0);
+  assert.deepEqual(server.bootStarts(), [kioskSession, "ssh.service"]);
+  assert.equal(server.run("off").status, 0);
+  assert.deepEqual(server.bootStarts(), ["ssh.service"]);
+});
+
+test("kiosk autostart is changed only by root, and only when asked on or off", (t) => {
+  const desktop = machine(t, { enabled: ["gdm.service"], displayManager: "gdm.service", root: false });
+  const refused = desktop.run("on");
+  assert.equal(refused.status, 1);
+  assert.match(refused.output, /as root/);
+  assert.deepEqual(desktop.bootStarts(), ["gdm.service"]);
+  for (const asked of [[], ["sideways"], ["on", "now"]]) {
+    const usage = desktop.run(...asked);
+    assert.equal(usage.status, 2, asked.join(" "));
+    assert.match(usage.output, /^Usage: openskyframe-client-kiosk-autostart on\|off\|status/);
+  }
+});
+
+// The kiosk session's restart loop (packaging/client/kiosk-client), run by `sh` as labwc runs it: dash on Debian and on
+// CI's runners, with LABWC_PID naming the compositor, as labwc sets it for what it starts. A stand-in client starts a
+// stand-in Firefox and waits for it, as the launcher does, and a long sleep stands in for the compositor.
+const restartLoop = join(dirname(command), "kiosk-client");
+
+/** Starts the restart loop under a stand-in compositor, with a stand-in client that records each start. */
+function restartLoopIn(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-client-"));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  standIn(bin, "openskyframe-client", `sleep 1000 &
+echo "$$ $!" >>"$MACHINE/clients"
+wait`);
+  const clients = () => existsSync(join(directory, "clients"))
+    ? readFileSync(join(directory, "clients"), "utf8").trim().split("\n").map((line) => line.split(" ").map(Number) as [number, number])
+    : [];
+  const compositor = spawn("sleep", ["1000"], { stdio: "ignore" });
+  const loop = spawn("sh", [restartLoop], {
+    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
+  });
+  t.after(() => {
+    for (const [client] of clients()) try { process.kill(-client, "SIGKILL"); } catch { /* already ended */ }
+    try { process.kill(-loop.pid!, "SIGKILL"); } catch { /* already ended */ }
+    compositor.kill("SIGKILL");
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return { clients, compositor, loop };
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function until<T>(what: string, read: () => T | undefined) {
+  for (let tries = 0; tries < 200; tries++) {
+    const value = read();
+    if (value !== undefined) return value;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail(`${what} did not happen within 10 seconds`);
+}
+
+test("in the kiosk session, a client that is killed has its Firefox ended with it before the next client starts", async (t) => {
+  const { clients } = restartLoopIn(t);
+  const [client, firefox] = await until("the first client starting", () => clients()[0]);
+  process.kill(client, "SIGKILL");
+  const [nextClient] = await until("the next client starting", () => clients()[1]);
+  assert.notEqual(nextClient, client);
+  assert.equal(alive(firefox), false, "the Firefox of the killed client still runs beside the next client");
+});
+
+test("when the kiosk session's compositor has ended, the restart loop starts no client again and ends, so that a restarted session's client is the only one", async (t) => {
+  const { clients, compositor, loop } = restartLoopIn(t);
+  const ended = new Promise((resolve) => loop.once("exit", resolve));
+  const [client] = await until("the first client starting", () => clients()[0]);
+  compositor.kill("SIGKILL");
+  await until("the compositor ending", () => compositor.exitCode !== null || compositor.signalCode !== null ? true : undefined);
+  // A client loses its display with the compositor, and exits.
+  process.kill(client, "SIGKILL");
+  await until("the restart loop ending", () => loop.exitCode !== null || loop.signalCode !== null ? true : undefined);
+  await ended;
+  assert.equal(clients().length, 1, "the restart loop started a client after its compositor had ended");
+});
+
+// The kiosk window keeper (packaging/client/kiosk-window), started by labwc's autostart: Firefox sizes a window it has
+// no saved size for to at most 1280x1040, and leaves it maximized only on a screen smaller than that, so on a 1920x1080
+// screen it ends the maximized state labwc's window rule gives the window as it is first shown (#90). Run under a
+// stand-in compositor against a stand-in wlrctl that keeps whether a Firefox window is open and whether it is
+// maximized. The real session at 1920x1080 is checked in CI by check-kiosk-in-systemd.sh.
+const windowKeeper = join(dirname(command), "kiosk-window");
+
+function firefoxWindowIn(t: TestContext, { open = true } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-window-"));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  const state = (name: "open" | "maximized", value?: boolean) => {
+    if (value !== undefined) writeFileSync(join(directory, name), value ? "1" : "0");
+    return readFileSync(join(directory, name), "utf8").trim() === "1";
+  };
+  state("open", open);
+  state("maximized", false);
+  standIn(bin, "wlrctl", `echo "wlrctl $*" >>"$MACHINE/asked"
+case "$*" in
+  "toplevel find app_id:firefox-esr")
+    [ "$(cat "$MACHINE/open")" = 1 ] ;;
+  "toplevel maximize app_id:firefox-esr")
+    [ "$(cat "$MACHINE/open")" = 1 ] || exit 1
+    echo 1 >"$MACHINE/maximized" ;;
+  *) exit 1 ;;
+esac`);
+  const compositor = spawn("sleep", ["1000"], { stdio: "ignore" });
+  const keeper = spawn("sh", [windowKeeper], {
+    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, LABWC_PID: String(compositor.pid) }, detached: true, stdio: "ignore",
+  });
+  t.after(() => {
+    try { process.kill(-keeper.pid!, "SIGKILL"); } catch { /* already ended */ }
+    compositor.kill("SIGKILL");
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const maximizeRequests = () => existsSync(join(directory, "asked"))
+    ? readFileSync(join(directory, "asked"), "utf8").split("\n").filter((line) => line === "wlrctl toplevel maximize app_id:firefox-esr").length
+    : 0;
+  return { state, maximizeRequests, compositor, keeper };
+}
+
+test("in the kiosk session, the wall display's window is maximized again after Firefox has given it a size of its own, as on a large screen, so that it covers the screen and is shrunk to the space the on-screen keyboard leaves", async (t) => {
+  const window = firefoxWindowIn(t);
+  await until("the window being maximized", () => window.state("maximized") ? true : undefined);
+  // Firefox ends the maximized state as it shows the window, which may be after the first request.
+  window.state("maximized", false);
+  await until("the window being maximized again", () => window.state("maximized") ? true : undefined);
+});
+
+test("a window of the client's Firefox started again is maximized again, once for each window and not again while it stays open", async (t) => {
+  const window = firefoxWindowIn(t, { open: false });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(window.maximizeRequests(), 0, "a maximize was asked with no window open");
+  window.state("open", true);
+  await until("the first window's three requests", () => window.maximizeRequests() === 3 ? true : undefined);
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  assert.equal(window.maximizeRequests(), 3, "the open window was asked to maximize again after its first seconds");
+  window.state("open", false);
+  window.state("maximized", false);
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  window.state("open", true);
+  await until("the next window being maximized", () => window.state("maximized") ? true : undefined);
+});
+
+test("when the kiosk session's compositor has ended, the window keeper ends", async (t) => {
+  const window = firefoxWindowIn(t, { open: false });
+  window.compositor.kill("SIGKILL");
+  await until("the window keeper ending", () => window.keeper.exitCode !== null || window.keeper.signalCode !== null ? true : undefined);
+});
+
+test("the window keeper ends with its compositor while a window is open, and asks nothing of the display that a next session's compositor would answer", async (t) => {
+  const window = firefoxWindowIn(t);
+  await until("the window being maximized", () => window.state("maximized") ? true : undefined);
+  // The next session's labwc opens its display where this one's was, so the stand-in goes on answering for a window.
+  window.compositor.kill("SIGKILL");
+  await until("the window keeper ending", () => window.keeper.exitCode !== null || window.keeper.signalCode !== null ? true : undefined);
+});
+
+// Blank after idle (#237): the kiosk session's idle watcher (packaging/client/kiosk-idle), started by labwc's autostart,
+// and what it runs on a blank and on a wake (packaging/client/display-power), run from a copy of the package's layout
+// with the Node running this test, against stand-ins for swayidle and the compositor's tools that record what they are
+// asked. The real session, its display powered down and woken, is checked in CI by check-kiosk-in-systemd.sh.
+const packagedFiles = dirname(command);
+const repository = dirname(dirname(packagedFiles));
+
+/**
+ * The kiosk account's home with the idle time given saved on the setup screen, or none saved, beside the server address
+ * given, or before any; and the package's files.
+ */
+function kioskAccount(t: TestContext, idleMinutes?: number, serverAddress: string | undefined = "https://192.168.1.20:8443") {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-idle-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const lib = join(directory, "lib");
+  const bin = join(directory, "bin");
+  const home = join(directory, "home");
+  for (const made of [join(lib, "node", "bin"), bin, home]) mkdirSync(made, { recursive: true });
+  for (const program of ["kiosk-idle", "display-power"]) {
+    writeFileSync(join(lib, program), readFileSync(join(packagedFiles, program)));
+    chmodSync(join(lib, program), 0o755);
+  }
+  symlinkSync(process.execPath, join(lib, "node", "bin", "node"));
+  cpSync(join(repository, "src"), join(lib, "app", "src"), { recursive: true });
+  if (idleMinutes !== undefined) {
+    mkdirSync(join(home, ".config", "openskyframe-client"), { recursive: true });
+    writeFileSync(join(home, ".config", "openskyframe-client", "client.json"), JSON.stringify({ serverAddress, idleMinutes }));
+  }
+  for (const tool of ["swayidle", "wlopm", "wlrctl"]) standIn(bin, tool, `echo "${tool} $*" >>"$MACHINE/asked"`);
+  const environment = { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: home };
+  return {
+    lib,
+    bin,
+    machine: directory,
+    run(program: string, ...args: string[]) {
+      const run = spawnSync(join(lib, program), args, { env: environment, encoding: "utf8", timeout: 30_000 });
+      return { status: run.status, output: run.stdout + run.stderr };
+    },
+    asked: () => existsSync(join(directory, "asked")) ? readFileSync(join(directory, "asked"), "utf8").trim().split("\n") : [],
+  };
+}
+
+test("when the kiosk session starts, it blanks the display after the idle time saved on the setup screen, 10 minutes unless another was saved, wakes it on the next input, and shows the wall display again only after 1 second with no input, counted from the last input, the lift of the waking touch", (t) => {
+  for (const [saved, seconds] of [[undefined, 600], [1, 60], [45, 2700]] as const) {
+    const session = kioskAccount(t, saved);
+    const started = session.run("kiosk-idle");
+    assert.equal(started.status, 0, started.output);
+    assert.deepEqual(session.asked(), [
+      `swayidle -w timeout ${seconds} ${session.lib}/display-power off resume ${session.lib}/display-power on timeout 1 ${session.lib}/display-power show`,
+    ], `idle minutes saved: ${saved}`);
+  }
+});
+
+test("with the idle time set to 0, the kiosk session never blanks the display", (t) => {
+  const session = kioskAccount(t, 0);
+  const started = session.run("kiosk-idle");
+  assert.equal(started.status, 0, started.output);
+  assert.deepEqual(session.asked(), []);
+});
+
+test("an idle time saved before any server address, as on a machine prepared for the kiosk, is the session's from its first start", (t) => {
+  const never = kioskAccount(t, 0, undefined);
+  const started = never.run("kiosk-idle");
+  assert.equal(started.status, 0, started.output);
+  assert.match(started.output, /the display is never blanked/);
+  assert.deepEqual(never.asked(), []);
+  const one = kioskAccount(t, 1, undefined);
+  assert.equal(one.run("kiosk-idle").status, 0);
+  assert.deepEqual(one.asked(), [`swayidle -w timeout 60 ${one.lib}/display-power off resume ${one.lib}/display-power on timeout 1 ${one.lib}/display-power show`]);
+});
+
+test("a saved configuration that cannot be read, or is not JSON, is reported as an idle time that could not be read, and the display is never blanked", (t) => {
+  for (const damage of ["not JSON", "unreadable"] as const) {
+    const session = kioskAccount(t, 10);
+    const file = join(session.machine, "home", ".config", "openskyframe-client", "client.json");
+    if (damage === "not JSON") writeFileSync(file, '{"idleMinutes": 1');
+    else {
+      rmSync(file);
+      mkdirSync(file);
+    }
+    const started = session.run("kiosk-idle");
+    assert.equal(started.status, 1, damage);
+    assert.match(started.output, /kiosk-idle: the idle time could not be read, so the display is never blanked\./, damage);
+    assert.deepEqual(session.asked(), [], damage);
+  }
+});
+
+test("blanking hides the wall display's window before the display powers down; waking powers the display up and leaves the window hidden, so that the rest of the waking touch, and any touch while the panel lights up, reaches no page; the window is shown again apart", (t) => {
+  const session = kioskAccount(t);
+  const windows = labwcWindows(session, 1);
+  assert.equal(session.run("display-power", "off").status, 0);
+  assert.equal(session.run("display-power", "on").status, 0);
+  assert.deepEqual(windows(), { shown: 0, minimized: 1 });
+  assert.equal(session.run("display-power", "show").status, 0);
+  assert.deepEqual(session.asked(), [
+    "wlrctl toplevel minimize",
+    "wlopm --off *",
+    "wlopm --on *",
+    "wlrctl toplevel find state:minimized",
+    "wlrctl toplevel focus state:minimized",
+    "wlrctl toplevel focus state:minimized",
+    "wlrctl toplevel find state:minimized",
+  ]);
+  assert.equal(session.run("display-power", "sideways").status, 2);
+});
+
+/**
+ * Makes the session's wlrctl a stand-in for labwc with the windows given, all shown: minimize minimizes every one, and
+ * focus on a minimized window shows one of them again, as wlrctl 0.2.2 activates only the first window it matches. With
+ * `stuck`, an activated window stays minimized. Returns how many windows are shown and minimized.
+ */
+function labwcWindows(session: ReturnType<typeof kioskAccount>, windows: number, stuck = false) {
+  writeFileSync(join(session.machine, "shown"), String(windows));
+  writeFileSync(join(session.machine, "minimized"), "0");
+  standIn(session.bin, "wlrctl", `echo "wlrctl $*" >>"$MACHINE/asked"
+shown=$(cat "$MACHINE/shown"); minimized=$(cat "$MACHINE/minimized")
+case "$*" in
+  "toplevel minimize")
+    [ "$shown" -gt 0 ] || exit 1
+    echo $((minimized + shown)) >"$MACHINE/minimized"; echo 0 >"$MACHINE/shown" ;;
+  "toplevel find state:minimized")
+    [ "$minimized" -gt 0 ] || exit 1 ;;
+  "toplevel focus state:minimized")
+    [ "$minimized" -gt 0 ] || exit 1
+    ${stuck ? "exit 0" : `echo $((minimized - 1)) >"$MACHINE/minimized"; echo $((shown + 1)) >"$MACHINE/shown"`} ;;
+esac`);
+  const read = (name: string) => Number(readFileSync(join(session.machine, name), "utf8"));
+  return () => ({ shown: read("shown"), minimized: read("minimized") });
+}
+
+test("showing the wall display again after a wake shows every window that blanking hid, not only the first that wlrctl finds, and says how many", (t) => {
+  const session = kioskAccount(t);
+  const windows = labwcWindows(session, 2);
+  assert.equal(session.run("display-power", "off").status, 0);
+  assert.deepEqual(windows(), { shown: 0, minimized: 2 });
+  assert.equal(session.run("display-power", "on").status, 0);
+  const woken = session.run("display-power", "show");
+  assert.equal(woken.status, 0, woken.output);
+  assert.deepEqual(windows(), { shown: 2, minimized: 0 });
+  assert.match(woken.output, /display-power: input stopped, so 2 window\(s\) shown again\./);
+});
+
+test("showing the wall display with no window minimized, as after every second without input while the display is on, does nothing and says nothing; with a window that stays minimized when activated, it says so and ends", (t) => {
+  const none = kioskAccount(t);
+  labwcWindows(none, 1);
+  const nothingHidden = none.run("display-power", "show");
+  assert.equal(nothingHidden.status, 0, nothingHidden.output);
+  assert.equal(nothingHidden.output, "");
+  assert.deepEqual(none.asked(), ["wlrctl toplevel find state:minimized"]);
+  const stuck = kioskAccount(t);
+  labwcWindows(stuck, 1, true);
+  assert.equal(stuck.run("display-power", "off").status, 0);
+  const woken = stuck.run("display-power", "show");
+  assert.equal(woken.status, 0, woken.output);
+  assert.match(woken.output, /display-power: a window is still minimized after \d+ activations\./);
+});
+
+test("the kiosk session leaves the wall display's window listed for the session's own programs, so that blanking can hide it", () => {
+  // labwc removes the foreign-toplevel handle, through which display-power's wlrctl finds the window, of every window
+  // that a rule gives skipTaskbar="yes".
+  const configuration = readFileSync(join(dirname(command), "kiosk", "rc.xml"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  assert.match(configuration, /<windowRule /);
+  assert.doesNotMatch(configuration, /skipTaskbar/i);
+});
+
+// The on-screen keyboard over the wall display (#90). labwc 0.8.3 hides its top layer, where squeekboard draws its
+// keyboard, on an output whose topmost window is full-screen (desktop_update_top_layer_visibility in labwc's
+// src/desktop.c), so the kiosk's window covers the screen as a maximized window instead: the session tells the client
+// it runs in the kiosk session, whose Firefox then keeps its --kiosk lockdown inside its window, and labwc maximizes that
+// window, which it shrinks to the space the keyboard leaves while the keyboard shows. In the booted session this is
+// checked in CI by check-kiosk-in-systemd.sh.
+const kioskConfiguration = () => readFileSync(join(dirname(command), "kiosk", "rc.xml"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+
+test("the kiosk session's labwc takes full screen back from the client's Firefox window as it is first shown, which Firefox with --kiosk asked for as it created the window, and maximizes it", () => {
+  const rules = [...kioskConfiguration().matchAll(/<windowRule ([^>]*?)(?:\/>|>([\s\S]*?)<\/windowRule>)/g)];
+  const firefox = rules.filter(([, attributes]) => /\bidentifier="firefox-esr"/.test(attributes as string));
+  const actions = firefox.flatMap(([, , inner]) => [...(inner ?? "").matchAll(/<action name="(\w+)"\s*\/>/g)].map(([, name]) => name));
+  assert.deepEqual(actions, ["ToggleFullscreen", "Maximize"]);
+  assert.doesNotMatch(kioskConfiguration(), /fixedPosition="yes"/, "a fixed window is not shrunk to the space the keyboard leaves");
+});
+
+test("the kiosk session tells the client it runs in the kiosk session, and starts labwc with the kiosk configuration", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-session-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  mkdirSync(join(directory, "home"));
+  standIn(bin, "labwc", `echo "$OPENSKYFRAME_CLIENT_KIOSK_SESSION $*" >"$MACHINE/labwc"`);
+  const run = spawnSync("sh", [join(dirname(command), "kiosk-session"), "--remote-debugging-port=9222"], {
+    env: { PATH: `${bin}:${process.env.PATH}`, MACHINE: directory, HOME: join(directory, "home") }, encoding: "utf8", timeout: 30_000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readFileSync(join(directory, "labwc"), "utf8").trim(),
+    "1 --config-dir /usr/lib/openskyframe-client/kiosk --startup /usr/lib/openskyframe-client/kiosk-client --remote-debugging-port=9222");
+});
+
+test("the kiosk session's on-screen keyboard prints what it reports where labwc's own output goes, the session's journal", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "openskyframe-kiosk-autostart-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  standIn(bin, "squeekboard", `echo "squeekboard says"; echo "squeekboard warns" >&2`);
+  // labwc runs its autostart file with sh; the idle watcher it also starts is not installed here, and its error is ignored.
+  const run = spawnSync("sh", ["-c", `. "$1"; wait`, "sh", join(dirname(command), "kiosk", "autostart")], {
+    env: { PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8", timeout: 30_000,
+  });
+  assert.match(run.stdout, /^squeekboard says$/m);
+  assert.match(run.stderr, /^squeekboard warns$/m);
+});
+
+test("the kiosk session's labwc configuration files are XML that labwc can read: no comment holds two hyphens in a row", () => {
+  // labwc reads none of a configuration file that is not well-formed XML, and runs with none of the session's
+  // keybinds and window rules: an rc.xml comment naming Firefox's --kiosk option did that (#90).
+  for (const file of ["rc.xml", "menu.xml"]) {
+    const text = readFileSync(join(dirname(command), "kiosk", file), "utf8");
+    for (const [, body] of text.matchAll(/<!--([\s\S]*?)-->/g)) {
+      assert.doesNotMatch(body as string, /--|-$/, `${file} has a comment holding "--" or ending in "-"`);
+    }
+    assert.equal(text.match(/<!--/g)?.length ?? 0, text.match(/-->/g)?.length ?? 0, `${file} has a comment that is not closed`);
+  }
+});

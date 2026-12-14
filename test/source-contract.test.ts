@@ -183,10 +183,11 @@ test("the system clock is read only where a clock is brought in or the wall cloc
 
 // The data directory's file names, each spelled once, in the module that declares it.
 const declaredFileNames: Record<string, string> = {
-  "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts", "integration-secrets.key": "integration-secret-store.ts",
+  "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts", "setup-code.txt": "setup-code.ts",
+  "integration-secrets.key": "integration-secret-store.ts",
 };
 
-test("the household database's, the server lock's and the integration secret store's key file names are spelled only where they are declared", () => {
+test("the household database's, the server lock's, the setup code's and the integration secret store's key file names are spelled only where they are declared", () => {
   const files = sourceFiles();
   const found = Object.entries(declaredFileNames).flatMap(([name, declaration]) => {
     const pattern = new RegExp(name.replaceAll(".", String.raw`\.`), "g");
@@ -194,6 +195,16 @@ test("the household database's, the server lock's and the integration secret sto
     assert.equal(spelled(declaration).length, 1, `${declaration} was expected to declare ${name}`);
     return files.filter((file) => file !== declaration).flatMap(spelled);
   });
+
+  assert.deepEqual(found, []);
+});
+
+test("a file written whole is given its part-written name only by the shared writer, which every other module uses", () => {
+  // A name of its own beside the one asked for, such as `${path}.part` or `${path}.tmp`, spelled in a string.
+  const ownPartName = /\.(?:part|partial|tmp)\b/g;
+  const inStrings = (file: string) => segments(read(file)).filter(({ kind }) => kind === "string").flatMap(({ start, text }) =>
+    [...text.matchAll(ownPartName)].map((match) => `${file}:${lineAt(read(file), start + match.index)}: ${match[0]}`));
+  const found = sourceFiles().filter((file) => file !== "part-written-file.ts").flatMap(inStrings);
 
   assert.deepEqual(found, []);
 });

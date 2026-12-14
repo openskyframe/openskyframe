@@ -8,7 +8,7 @@ import { showEventTypeFields } from "./event-type-fields.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
-import { rememberServerAddress } from "./server-address.ts";
+import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
 import { keepToolbarClear } from "./text-size-fit.ts";
 import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepWeekFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
 import { hookDataKey, hookSelector, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
@@ -21,7 +21,8 @@ type ChangingField = Field & { addEventListener(type: Change, listener: () => vo
 
 /** The parts of a browser window a live wall page uses. A page passes its own global object. */
 export type WallPageWindow = BrowserWindow & {
-  location: { origin: string };
+  location: { origin: string; pathname: string; hash: string };
+  sessionStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   fetch(path: string): Promise<{ status: number }>;
   ResizeObserver: NonNullable<BrowserWindow["ResizeObserver"]>;
 };
@@ -66,12 +67,22 @@ export function startWallPage(browser: WallPageWindow) {
     keepWeekFocusClear(centreOfPage);
   }
 
+  const addressField = find('input[name="' + wallFormFields.serverUrl + '"]') as (Field & { form: { requestSubmit(): void } | null }) | null;
   rememberServerAddress({
     origin: browser.location.origin,
     showsMonthView: find(hookSelector(wallHooks.pairedCalendar)) !== null,
-    addressField: find('input[name="' + wallFormFields.serverUrl + '"]') as Field | null,
+    addressField,
     // Reading `localStorage` itself can throw, so it is read where the behaviour expects that.
     storage: () => browser.localStorage,
+  });
+  connectHandedOverAddress({
+    origin: browser.location.origin,
+    path: browser.location.pathname,
+    fragment: browser.location.hash,
+    addressField,
+    submit: () => addressField?.form?.requestSubmit(),
+    // Reading `sessionStorage` itself can throw, so it is read where the behaviour expects that.
+    session: () => browser.sessionStorage,
   });
 
   if (find(hookSelector(wallHooks.pairingCode))) {

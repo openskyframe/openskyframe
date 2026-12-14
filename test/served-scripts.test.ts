@@ -210,6 +210,8 @@ function openLiveWallPage(script: string, page: {
   navigator?: object;
   fetch?: (path: string) => Promise<{ status: number }>;
   clock?: { now: number };
+  /** The fragment of the page's address, with its "#". */
+  hash?: string;
   /** The attributes of the page's root element, as its dataset holds them. */
   root?: Record<string, string>;
 }) {
@@ -222,7 +224,7 @@ function openLiveWallPage(script: string, page: {
     Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
     document: { documentElement: { dataset: page.root ?? {} }, querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
-    location: { search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
+    location: { search: "", hash: page.hash ?? "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
     navigator: page.navigator ?? {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -258,6 +260,19 @@ test("the wall script on the connect page clears the kept snapshot and offers th
 
   assert.equal(addressField.value, origin);
   assert.equal(stored.has(snapshotKey), false);
+});
+
+test("the wall script on the connect page opened with the address the packaged client's setup screen handed over submits it at once, and otherwise waits", async (t) => {
+  const { wallScript } = await servedToWallDisplay(t);
+  for (const [hash, submits] of [["#" + new URLSearchParams({ connect: origin }), true], ["", false], ["#" + new URLSearchParams({ connect: "https://192.0.2.1:8443" }), false]] as const) {
+    const submitted: string[] = [];
+    const addressField = { value: "", form: { requestSubmit: () => { submitted.push(addressField.value); } } };
+
+    openLiveWallPage(wallScript, { elements: { "[data-clear-calendar-snapshot]": {}, 'input[name="serverUrl"]': addressField }, hash });
+    await settled();
+
+    assert.deepEqual(submitted, submits ? [origin] : [], hash);
+  }
 });
 
 test("the wall script on the pairing code page installs the disconnected calendar page once and opens the calendar when the wall display is approved", async (t) => {
