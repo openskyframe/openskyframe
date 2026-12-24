@@ -830,7 +830,7 @@ const entries: Entry[] = [
   // An event in progress now for both profiles, stored straight into the household, so that Up next and the agenda
   // each show an entry with its profile labels, each on a surface of its own, and the month opened in a new page. The
   // walk's other events are in 2027, too far ahead for either widget. The event keeps inside the household's date
-  // whatever the time of day the walk runs at (walk-event-hours.ts), waiting for midnight when it is a minute or two away.
+  // whatever the time of day the walk runs at (walk-event-hours.ts), waiting for midnight when it is less than a minute away.
   { screen: "month view with profile labels in its widgets", sizes: { ...monthSizes, ".entries .profile-label": 14 }, async arrive(walk) {
     let hours = eventInProgressAt(Date.now(), "America/Chicago");
     if ("notBefore" in hours) {

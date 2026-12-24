@@ -10,8 +10,8 @@ const rows: { name: string; instant: string; expected: ReturnType<typeof eventIn
     expected: { startsAt: "2026-12-25T04:00:00.000Z", endsAt: "2026-12-25T06:00:00.000Z" } },
   { name: "within an hour after midnight, starting at midnight", instant: "2026-12-24T06:20:00.000Z",
     expected: { startsAt: "2026-12-24T06:00:00.000Z", endsAt: "2026-12-24T07:20:00.000Z" } },
-  { name: "within two minutes of midnight, not before midnight, so that the event is not over while the walk measures it",
-    instant: "2026-12-25T05:59:00.000Z", expected: { notBefore: "2026-12-25T06:00:00.000Z" } },
+  { name: "within a minute of midnight, not before midnight, so that the event is not over while the walk measures it",
+    instant: "2026-12-25T05:59:30.000Z", expected: { notBefore: "2026-12-25T06:00:00.000Z" } },
   { name: "on the evening before the clocks go forward, ending at a midnight still six hours behind UTC", instant: "2027-03-14T05:45:00.000Z",
     expected: { startsAt: "2027-03-14T04:00:00.000Z", endsAt: "2027-03-14T06:00:00.000Z" } },
 ];

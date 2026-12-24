@@ -8,7 +8,7 @@ import { householdPeriod } from "../../src/event-timing.ts";
 const minute = 60 * 1000;
 const hour = 60 * minute;
 /** The least time the event has left when it is stored: the walk measures the state it shows well within it. */
-const leastLeft = 2 * minute;
+const leastLeft = minute;
 
 /**
  * Two hours that hold `instant`: an hour either side of it, shifted later within an hour after midnight and earlier
