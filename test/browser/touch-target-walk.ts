@@ -12,6 +12,7 @@ import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
+import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
   allowWallEditing, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
@@ -827,15 +828,22 @@ const entries: Entry[] = [
 
   // An event in progress now for both profiles, stored straight into the household, so that Up next and the agenda
   // each show an entry with its profile labels, each on a surface of its own, and the month opened in a new page. The
-  // walk's other events are in 2027, too far ahead for either widget.
+  // walk's other events are in 2027, too far ahead for either widget. The event keeps inside the household's date
+  // whatever the time of day the walk runs at (walk-event-hours.ts), waiting for midnight when it is a minute or two away.
   { screen: "month view with profile labels in its widgets", sizes: { ...monthSizes, ".entries .profile-label": 14 }, async arrive(walk) {
+    let hours = eventInProgressAt(Date.now(), "America/Chicago");
+    if ("notBefore" in hours) {
+      const wait = Date.parse(hours.notBefore) - Date.now() + 1000;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      hours = eventInProgressAt(Date.now(), "America/Chicago");
+    }
+    assert.ok("startsAt" in hours, "Expected the walk's event to have its hours after midnight");
     const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
     try {
-      const hour = 60 * 60 * 1000;
       const id = "7a8b9c0d-0001-4f60-8a9b-1c2d3e4f5a6b";
       database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
         VALUES (?, 'timed', ?, ?, 'Family swim', '', '', 'America/Chicago')`)
-        .run(id, new Date(Date.now() - hour).toISOString(), new Date(Date.now() + hour).toISOString());
+        .run(id, hours.startsAt, hours.endsAt);
       database.prepare(`INSERT INTO native_calendar_event_profiles (event_id, profile_id) SELECT ?, id FROM household_profiles`).run(id);
     } finally {
       database.close();
