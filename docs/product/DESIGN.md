@@ -21,7 +21,7 @@ Confirmed: monthly default; widget regions configurable on all four sides; lands
 | Home | MVP | Optional standalone Home Assistant dashboard. |
 | Photos, Rewards, AI | Later | Optional features, not permanent navigation clutter. |
 
-Only show enabled modules in normal navigation. Keep administrative settings accessible but protected. Navigation location is configurable (O-19 confirmed). Confirmed locations are top or bottom; floating bottom dock and compact top navigation are proposed presentations. Default and exact interaction rules remain prototype decisions. Display one primary navigation surface at a time.
+Only show enabled modules in normal navigation. Keep administrative settings accessible but protected. Navigation location is configurable (O-19 confirmed). Confirmed locations are top or bottom. At the bottom, the default, it is a floating capsule (section 5); the presentation at the top remains a prototype decision. Display one primary navigation surface at a time.
 
 ## 3. Reference screen layout
 
@@ -42,15 +42,15 @@ Only show enabled modules in normal navigation. Keep administrative settings acc
 | +----------------------------------------------------------------------+ |
 | | Optional BOTTOM widget region                                         | |
 | +----------------------------------------------------------------------+ |
-|                   Navigation dock (candidate)                            |
+|          Navigation capsule (floats over the calendar's foot)            |
 +--------------------------------------------------------------------------+
 ```
 
-The diagram is conceptual, not to scale. Regions can be independently enabled. The top and bottom region span the available frame width in this candidate layout; left and right span the center height. Navigation must not overlap widget controls or calendar events.
+The diagram is conceptual, not to scale. Regions can be independently enabled. The top and bottom region span the available frame width in this candidate layout; left and right span the center height. The floating navigation may cover part of the calendar, and every event can be scrolled clear of it. It must not overlap widget controls. What takes keyboard focus is scrolled clear of it and of the toolbar.
 
 ### Layout rules (confirmed constrained grid; dimensions proposed)
 
-- Offer all three layout presets from the first prototype: a right widget rail with a centered editor, a top widget strip with a side editor, and a left day agenda with a bottom-sheet editor. Each preset uses the same calendar and editing behavior. Switching presets keeps the current date and data, and rails remain configurable. The final labels and default preset are open for review.
+- Offer all three layout presets from the first prototype: a right widget rail, a top widget strip, and a left day agenda. Each preset uses the same calendar and editing behavior, and in each the panel that adds, edits or deletes an event opens centered on the screen (section 5). Switching presets keeps the current date and data, and rails remain configurable. The final labels and default preset are open for review.
 - Open the prototype with a modest right rail of built-in widgets, with the other regions disabled. The prototype allows all four regions to be configured independently.
 - Initial 1920 x 1080 design targets: 24 px outer margin, 16 px inter-region gaps, 240-320 px side rails, 100-144 px top/bottom rails. Reserve a minimum central calendar width of 1,120 px and height of 620 px as initial test values. Resolve combined rail sizes against those constraints, rather than forcing every widget to fit simultaneously.
 - If a proposed arrangement exceeds capacity, prevent the change or offer removal/collapse/resizing with a clear explanation. Never shrink calendar labels below the tested legibility threshold. Smaller viewport behavior is a separate design task.
@@ -63,21 +63,61 @@ The diagram is conceptual, not to scale. Regions can be independently enabled. T
 
 Monthly layout displays seven weekday columns and the correct number of visible weeks (four to six as appropriate; a fixed six-week layout is a prototype option). Clearly distinguish current date, selected date, out-of-month dates and weekends without color alone. Week start, locale, time format and timezone need configuration. Preserve correct all-day/multi-day rendering and visually differentiate time-specific events.
 
-Authorized full-detail event cards show title, time where applicable, member association and a recognizable status when sync is pending or failed. Busy-only cards show availability and time. Hidden events are omitted from the display and its data. A private or confidential Google event is at most busy-only on the wall, including on a full-detail calendar. For overcrowded days, show a readable subset and a labelled overflow control (e.g. +3 more). Tapping the overflow opens a day agenda. Week/day views provide clear all-day and timed regions. Agenda presents a chronological list. Keep Today, next/previous and view selector in predictable locations. A calendar view's toolbar is two rows of one fixed height in every view, month and font, whether the display may edit or not, so that the calendar below it never moves: the view's heading on the top row, kept to one line, and the controls on the row below it (the view selector, Previous, Today and Next, and Add event, with room for later controls such as a meals toggle). At 1920 x 1080 the toolbar is 145 px tall at the default text size (`toolbarHeight` in `src/design-tokens.ts`), and every heading of 2027 shows in full there, with the default fonts and with DejaVu Sans. A heading too long for its row, as at a larger text size, shows instead a shorter form naming the same dates, never cut off: the months and weekdays short ("Sep 2027", "Sep 26 – Oct 2, 2027", "Wed, Sep 29, 2027"), then, where even that does not fit, the dates in figures ("9/26 – 10/2/27", "9/29/27"). The page holds every form and the stylesheet shows the longest that fits, by a container query on the heading in its own type size (`src/toolbar-heading.ts`); the heading is named, and the page titled, by its full form whichever is shown. Whether the display may edit ("Calendar editing permitted" or "Calendar read-only") holds for the whole display, so the navigation bar says it, as its last item, rather than the toolbar.
+Authorized full-detail event cards show title, time where applicable, member association and a recognizable status when sync is pending or failed. Busy-only cards show availability and time. Hidden events are omitted from the display and its data. A private or confidential Google event is at most busy-only on the wall, including on a full-detail calendar. For overcrowded days, show a readable subset and a labelled overflow control (e.g. +3 more). Tapping the overflow opens a day agenda. Week/day views provide clear all-day and timed regions. Agenda presents a chronological list. Keep Today, next/previous and view selector in predictable locations. A calendar view's toolbar is two glass capsules side by side in one row: the view's heading in the first, kept to one line, and the controls in the second (the view selector, Previous, Today and Next, and Add event). Previous and Next are arrows alone, each at least 48 px and named in full ("Previous month"). Where the centre cannot hold the longest month's heading beside the controls, as at a larger text size or between two wide side regions, the toolbar is two rows, the heading above the controls. The centre's width and the text size alone decide this, so for a given display setup the toolbar has one height in every view and month, whether the display may edit or not, and the calendar below it never moves. At 1920 x 1080 and the default text size, with the default right rail and fonts, it is one row 72 px tall, which shows in full every month's heading of 2027, 43 of its 52 weeks' and 136 of its 365 days'. A heading too long for its capsule shows instead a shorter form naming the same dates, never cut off: the months and weekdays short ("Sep 2027", "Sep 26 – Oct 2, 2027", "Wed, Sep 29, 2027"), then, where even that does not fit, the dates in figures ("9/26 – 10/2/27", "9/29/27"). The page holds every form and the stylesheet shows the longest that fits, by a container query on the heading in its own type size (`src/toolbar-heading.ts`); the heading is named, and the page titled, by its full form whichever is shown. Whether the display may edit ("Calendar editing permitted" or "Calendar read-only") holds for the whole display, so the navigation bar says it, as its last item, rather than the toolbar.
 
 Proposed editing flow: tap a day or **Add event**, open an editor, choose time/date, members, details, and recurrence, then show local save confirmation and separate sync status. The native calendar is the default destination. The person creating an event can choose another permitted calendar. The destination stays fixed after creation. Show read-only state before editing. Confirm deletion with the calendar and scope. Offer **This occurrence** and **Entire series** with administrator authorization for a series edit or deletion. Preserve work in progress and show when an edit needs review. Protected administration shows conflicting versions and resolution controls. In disconnected mode, show the authorized snapshot, last refresh time and read-only indicator until expiry. Drag-to-reschedule remains deferred pending touch and keyboard testing. See [wall editing](../adr/0002-wall-calendar-editing-permissions.md), [edit review](../adr/0004-administrator-review-for-google-calendar-edits.md), and [snapshot expiry](../adr/0003-disconnected-calendar-snapshot-expiration.md).
 
 ## 5. Visual material system
 
-Use glass primarily for floating functional layers, consistent with Apple's guidance about separating navigation and content. Use rounded translucent surfaces, soft background color, and fine edge highlights to make those layers visibly distinct. The calendar grid uses a stable opaque or near-opaque surface. Widgets use a thicker frosted material with contrast-preserving fallbacks. Use opaque surfaces when reduced transparency is enabled.
+Use glass primarily for floating functional layers, consistent with Apple's guidance about separating navigation and content. Use rounded translucent surfaces, a soft wash of color behind them, and a lens edge to make those layers visibly distinct. The calendar grid uses a stable opaque surface. Widgets use a more strongly blurred frosted material with contrast-preserving fallbacks. With reduced effects, or when reduced transparency or motion is asked for, every surface is opaque, still and unblurred, over the plain background color.
 
-The first calendar prototype review approved this visual direction across all three layout presets. Contrast, effects performance, and touch targets still require validation on the reference hardware.
+The first calendar prototype review approved this visual direction across all three layout presets. The review of #328 chose its "Floating glass" variant, and this section is the liquid glass standard. It is the approved target, with the navigation rule of section 3 and the toolbar of section 4; the application follows in later work. Contrast, effects performance, and touch targets still require validation on the reference hardware (O-24, #236).
 
 | Material | Usage | Behavior |
 | --- | --- | --- |
-| Glass | Navigation, compact toolbar, transient controls | Subtle blur and specular edge; adjusts to light/dark; fallback opaque. |
-| Frosted | Widget surfaces, popovers, secondary panels | More opacity and legibility; text contrast independent of wallpaper. |
-| Solid | Calendar grid, forms, dense information and dialogs | Stable reading surface; crisp typography, quiet dividers. |
+| Glass | Navigation, toolbar capsules, transient controls, event panels opened over the calendar | Blur and lens edge; adjusts to light/dark; fallback opaque. |
+| Frosted | Widget surfaces, popovers, secondary panels | Stronger blur and the same lens edge; text contrast independent of the wash. |
+| Solid | Calendar grid, form fields and buttons, dense information, sign-in, pairing and administration | Stable reading surface; crisp typography, quiet dividers. |
+
+**Wash.** Cool blues, sea-green and mist lie behind the wall display's main screens as still CSS gradients, with no lavender or orange and no image: a diagonal base, and a soft field of color at the lower left, at the right behind the widgets, and at the lower right.
+
+| Wash | Light | Dark |
+| --- | --- | --- |
+| Base, upper left to lower right | #94BBEB, #DCE8F4, #BCE2E2 | #1E4682, #16294C, #1F4250 |
+| Lower left | #9FD3C2 | #13544D |
+| Right | #86CDD2 | #1A626B |
+| Lower right | #98BAD2 | #27507A |
+
+**Translucent surfaces.** Each but the event panel's backdrop is color.surface.calendar at an opacity.
+
+| Surface | Light | Dark | Behind it |
+| --- | --- | --- | --- |
+| Glass | 66% | 68% | 14 px blur, 180% saturation |
+| Frosted | 66% | 68% | 24 px blur, 160% saturation |
+| Event panel | 68% | 68% | 24 px blur, 140% saturation |
+| Event panel's backdrop, over the whole screen | rgb(14 44 56) at 20% | rgb(6 10 19) at 46% | 18 px blur |
+
+**Lens edge.** Glass, frosted and the event panel share one edge: a 2 px gradient rim, a highlight inside its top and left, shading inside its foot and right, a 1 px hairline around it and a low shadow.
+
+| Part | Light | Dark |
+| --- | --- | --- |
+| Rim, upper left to lower right | White; white at 35%; color.accent at 55%; white | White at 75%; white at 12%; color.accent at 30%; white at 60% |
+| Inner highlight | White at 95% | White at 34% |
+| Inner shading | color.accent at 30% | color.accent at 22% |
+| Hairline | color.text.primary at 22% | Black at 55% |
+
+| Component | Material |
+| --- | --- |
+| Navigation bar; the toolbar's heading and controls | Glass, each a capsule |
+| Buttons and links in the toolbar and the navigation bar | Solid fills on the glass |
+| Profile filter bar | No surface of its own: solid buttons on the wash |
+| Status pills (receipts, connection messages) | Solid, in their status fill |
+| Widgets; popovers | Frosted |
+| Adding, editing and deleting an event | Glass panel centered on the screen, with solid fields and buttons, over the blurred, dimmed calendar; its heading and actions stay in view while its fields scroll |
+| Calendar; lists | Solid |
+| Sign-in, pairing and administration; the brand pill | Solid, on the plain background color |
+
+Text straight on glass is in color.text.primary, and on frosted also in color.text.secondary. Any other colored text, such as a profile's name or a link, has a solid fill under it. Text reaches 4.5:1 over whatever can pass beneath it, with the blur absent as well, since a browser without graphics acceleration may draw none. While an event panel is open, the surfaces behind its backdrop are not blurred a second time. With reduced effects its backdrop is the plain background color, and the rim and highlights give way to a solid outline.
 
 Reference: [Apple HIG: Materials](https://developer.apple.com/design/human-interface-guidelines/materials). This is inspiration for original web UI, not a requirement to use Apple platform APIs or assets.
 
@@ -97,17 +137,17 @@ Values below are starting points for the prototype, not finalized branding. Use 
 | color.warning | #815400 | #F4CB78 |
 | color.error | #AA303A | #FFAAA9 |
 
-Every colour is one of these roles or made from them, with one deliberate exception: a shadow in the dark theme is black at low opacities, since a shadow is darkness, not a colour role, and the primary text colour that shades the light theme is the lightest colour of the dark one.
+Every colour is one of these roles or made from them, with two deliberate exceptions. A shadow or a hairline in the dark theme is black at some opacity, since a shadow is darkness, not a colour role, and the primary text colour that shades the light theme is the lightest colour of the dark one. The liquid glass of section 5 has the colours it states: the wash, the event panel's backdrop, and the white of a lens edge, which is light rather than a colour role.
 
 | Token group | Initial values |
 | --- | --- |
 | Spacing | 4, 8, 12, 16, 24, 32 px |
-| Radius | 8 px compact, 16 px card, 24 px panel, pill for segmented controls |
+| Radius | 8 px compact, 16 px card, 24 px panel, 28 px calendar and widgets, 36 px event panel, pill for segmented controls, the toolbar's capsules and the navigation bar |
 | Type | Candidate Inter or system sans; sizes as drawn against the 18 px root (below): 18-20.25 px body/event text, 16.875-18 px secondary labels, 27-36 px headings, 49.5 px clock |
 | Touch | 48 x 48 CSS px preferred for frequent controls; actual physical size and browser zoom must be checked on reference screen |
 | Motion | 120-220 ms feedback/transitions, no continuous decorative motion; reduced motion alternative |
-| Glass | Candidate 12-24 px backdrop blur on limited surfaces, thin highlight, low elevation; profile performance before committing |
-| Layering | Wallpaper < content < floating controls < popovers < modal/critical alert |
+| Glass | 14-24 px backdrop blur on limited surfaces, lens edge, low elevation, as section 5 gives them; blur speed on the reference hardware is not yet validated (O-24, #236) |
+| Layering | Wash < content < floating controls < popovers < event panel's backdrop < event panel < critical alert |
 
 Type sizes are given in rem and stated here as drawn. The stylesheet sets the root element's font to the body token, 1.125 rem of the browser's 16 px default, so the root is 18 px, and on every other element 1 rem is 18 px: each token is drawn at its rem value times 18 px. Text that sets no size of its own, such as a paragraph, takes the root's 18 px. At 200% text size the root is 36 px and every size doubles. A fast test checks this table against `src/design-tokens.ts` and pins the root at 18 px.
 
@@ -122,7 +162,7 @@ Type sizes are given in rem and stated here as drawn. The stylesheet sets the ro
 | type.title | 2 rem | 36 px | A sheet's heading |
 | type.display | 2.75 rem | 49.5 px | The month's name and the pairing code: the clock size |
 
-Support family colors using a distinct accessible palette with text, avatar/initials or labels as redundant identifiers. Do not use semantic warning colors to imply a family member is in error. Color palette, typeface, icon set, logo and wallpaper direction remain unapproved.
+Support family colors using a distinct accessible palette with text, avatar/initials or labels as redundant identifiers. Do not use semantic warning colors to imply a family member is in error. Color palette, typeface, icon set and logo remain unapproved. The wash of section 5 is the approved background; wallpaper customization remains a candidate.
 
 ## 7. Widget contract (UX level)
 
@@ -169,11 +209,11 @@ Expand the review to view switching, family filters, privacy, read-only and sync
 | ID | Remaining decision | Suggested starting direction |
 | --- | --- | --- |
 | O-08b | Widget sizing, per-region behavior and defaults | Right rail by default; discrete configurable sizes; constrained layout editor; seven types confirmed |
-| O-19b | Default navigation location and presentation | Top/bottom confirmed; prototype floating bottom dock default and top alternative |
-| O-20 | Event detail and editor presentation | Keep the three preset editor placements and refine the shared fields, labels, and keyboard behavior. The native default destination and recurrence scope are confirmed. |
+| O-19b | Presentation of top navigation | Top/bottom confirmed; floating bottom capsule is the default; prototype the top alternative |
+| O-20 | Event detail and editor presentation | The panels that add, edit and delete an event open centered over the calendar (section 5). Refine the shared fields, labels, and keyboard behavior, and decide the event detail's presentation. The native default destination and recurrence scope are confirmed. |
 | O-21 | Text entry and idle behavior | Prototype OS keyboard vs in-app input; configurable idle return/sleep |
 | O-22 | Branding and visual identity | Original logo, restrained blue-neutral palette; font/icon licenses to review |
 | O-23 | Calendar density, locale and first-day convention | Locale-aware, configurable week start and time format; test 5/6-week layouts |
-| O-24 | Accessibility and effects performance | Approve contrast, touch target and reduced-effects targets after hardware test |
+| O-24 | Accessibility and effects performance | Approve contrast, touch target, blur speed (#236) and reduced-effects targets after hardware test |
 
 See [PRD.md](PRD.md) for functional and nonfunctional requirements, [FEATURES.md](FEATURES.md) for feature IDs and prioritization, [VISION.md](VISION.md) for product direction.
