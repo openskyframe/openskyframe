@@ -1241,6 +1241,26 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
 }
 
+// The screens of household administration, which the administrator's browser shows. Every other screen is one a wall
+// display's browser shows. The walk checks the page of each entry it opens against this as the entry arrives.
+const administrationScreens = new Set([
+  "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
+  "household administration with a status message", "household administration with an error", "layout editor",
+  "layout editor with every region on", "household administration with a wall PIN set",
+  "household administration with a saved appearance", "save your recovery key", "confirm your recovery key with an error",
+  "household administration with backups set up", "check your recovery key with an error", "diagnostics",
+  "profiles page", "profile deletion confirmation", "profile deletion confirmation refused by a check",
+]);
+
+/** Opens `entry`, and asserts that it arrived on the administrator's browser exactly when it is a screen of household administration. */
+async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
+  const page = await entry.arrive(walk);
+  const administration = administrationScreens.has(entry.screen);
+  assert.equal(page === walk.admin, administration,
+    `Expected ${entry.screen} on ${administration ? "the administrator's" : "a wall display's"} browser`);
+  return page;
+}
+
 /**
  * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
  * 360 s, past the 330 s at which a group is split. The second half starts at this entry.
@@ -1260,14 +1280,18 @@ export type WalkHalf = "first" | "second";
  * files of their own.
  */
 export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences, half: WalkHalf) {
+  const walkScreens = new Set(entries.map((entry) => entry.screen));
+  assert.deepEqual([...administrationScreens].filter((screen) => !walkScreens.has(screen)), [],
+    "Expected every screen of household administration to be a screen of the walk");
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences, profileDeletionChecks: [refusesTeen] });
   const secondHalf = entries.findIndex((entry) => entry.screen === secondHalfStartsAt);
   assert.ok(secondHalf > 0, `Expected the walk to hold "${secondHalfStartsAt}"`);
   const walked = half === "first" ? entries.slice(0, secondHalf) : entries.slice(secondHalf);
-  // The second half opens the first half's entries unchecked, so that it meets each of its own in the same state.
-  if (half === "second") for (const entry of entries.slice(0, secondHalf)) await entry.arrive(walk);
+  // The second half opens the first half's entries, checking only the browser each opens on, so that it meets each of
+  // its own in the same state.
+  if (half === "second") for (const entry of entries.slice(0, secondHalf)) await arriveOnItsBrowser(entry, walk);
   for (const entry of walked) {
-    const page = await entry.arrive(walk);
+    const page = await arriveOnItsBrowser(entry, walk);
     // Read first, as the page opened: where focus is when it opens with an error.
     await assertErrorLeadsToItsField(page, entry.screen, entry.fieldInError);
     await assertTheme(page, entry.screen, preferences);
