@@ -1,8 +1,13 @@
 // What a component gives diagnostics: its own section, read from the household database opened read-only, in named
 // fields whose values are versions, counts, times, outcomes and reasons from fixed lists. Each component declares its
-// section source beside its own code, and `diagnosticsSections` in `src/diagnostics.ts` lists them.
+// section source beside its own code, and `diagnosticsSections` in `src/diagnostics.ts` lists them. The addresses of
+// the Diagnostics page and report are declared here too, so that the pages linking to them load nothing of
+// `src/diagnostics.ts`, which loads every component's section source: the household store among them, whose wall PIN
+// page is drawn with the administration page's view.
 import type { DatabaseSync } from "node:sqlite";
 import type { Migration } from "./household-migrations.ts";
+
+export const diagnosticsPaths = { page: "/admin/diagnostics", report: "/admin/diagnostics/report" } as const;
 
 /** One named field: a name the code gives, and a value that is a version, a count, a time, an outcome or a reason. */
 export interface DiagnosticsField {
