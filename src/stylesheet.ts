@@ -862,6 +862,11 @@ ${schematicRules()}
 .frosted { border: 1px solid var(--glass-edge); border-radius: var(--radius-card);
   background: var(--frosted); backdrop-filter: var(--frosted-backdrop); box-shadow: var(--shadow-low); }
 
+/* The screensaver of an idle wall display (idle-display-browser.ts): a canvas over the whole page. Clear, it stays
+   until the touch that ended the picture is over. */
+.screensaver { position: fixed; inset: 0; z-index: 10; width: 100%; height: 100%; touch-action: none; cursor: none; }
+.screensaver-over { opacity: 0; }
+
 /* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
    browser that asks for reduced motion or reduced transparency as for reduced-effects mode. */
 @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {

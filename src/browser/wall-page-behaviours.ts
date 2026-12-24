@@ -5,7 +5,9 @@
 // page's script touches the browser itself. The Firefox suite is what proves it.
 import { keepAllDayLength } from "./all-day-length.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
+import { fallingPieces } from "./falling-pieces.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
+import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
@@ -15,6 +17,7 @@ import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendar
 import { hookDataKey, hookSelector, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { FocusedElement } from "./focused-field.ts";
+import type { IdleWindow } from "./idle-display-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
 type Checkbox = Field & { checked: boolean };
@@ -139,6 +142,24 @@ export function startWallPage(browser: WallPageWindow) {
       whenPageShown: (listener) => browser.addEventListener("pageshow", listener),
     });
   }
+
+  // The screensaver of a wall display that nobody touches. Every page counts touches; one with the month view starts it.
+  startBrowserIdleDisplay(browser as unknown as IdleWindow, {
+    clock: {
+      now: () => browser.Date.now(),
+      wait(delay, action) {
+        const timer = browser.setTimeout(action, delay);
+        return () => browser.clearTimeout(timer);
+      },
+    },
+    // Reading `localStorage` itself can throw, so it is read where the module expects that.
+    storage: {
+      getItem: (key) => browser.localStorage.getItem(key),
+      setItem: (key, value) => browser.localStorage.setItem(key, value),
+    },
+    displayTimeAtRefresh,
+    whenResized: (elements) => whenResized(elements as PageElement[]),
+  }, fallingPieces);
 
   connectBrowserWallDisplay(browser);
 }

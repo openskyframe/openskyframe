@@ -2,10 +2,13 @@
 // keeps a boundary on all four sides with colours removed (WCAG 1.4.11), on the live page, where the day's figure
 // is inside the link to its day view, and on the disconnected calendar page, where the links are taken out. The walk
 // of touch-target-walk.ts opens June 2027, so today is not on its screens.
+// And the screensaver of a month view that nobody touches (idle-display-browser.ts): real input of each kind wakes it
+// and reaches nothing on the page.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+import { withDatabase } from "../recorded-household.ts";
+import { pairedEditingWall, replaceWithNewPage, setWallAppearance, type HouseholdOptions } from "./support.ts";
 
 /** The style of each side of today's day with colours removed, and whether its figure sits in a link. */
 async function todayWithoutColours(page: Page) {
@@ -36,4 +39,193 @@ test("today's day in the month view has a border on all four sides with colours 
   await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.locator("td .day-number[aria-current]").waitFor();
   assert.deepEqual(await todayWithoutColours(wall), { linked: false, sides: ["solid", "solid", "solid", "solid"] });
+});
+
+const minutes = 60_000;
+/** Everything a browser tells a page of a pointer or a key. */
+const inputEvents = [
+  "pointerdown", "pointermove", "pointerup", "pointercancel", "mousedown", "mousemove", "mouseup", "touchstart", "touchmove", "touchend", "touchcancel",
+  "click", "auxclick", "dblclick", "contextmenu", "wheel", "scroll", "dragstart", "selectstart", "focusin", "input", "keydown", "keypress", "keyup",
+];
+
+/** A month view with three events today, on a wall display whose clock the test moves. */
+async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: HouseholdOptions = {}) {
+  const household = await pairedEditingWall(t, { ...options, viewport: { width: 1920, height: 1080 } });
+  const now = Date.now();
+  // Still to end by the server's clock as the test ends: an event that ends has the page opened anew.
+  withDatabase(household.dataDirectory, (database) => {
+    for (const title of ["Dentist", "Choir practice", "Bin day"]) {
+      database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')")
+        .run(title, new Date(now).toISOString(), new Date(now + 60 * minutes).toISOString(), title);
+    }
+  });
+  const wall = await replaceWithNewPage(household.wall);
+  await wall.clock.install({ time: now });
+  await wall.goto(household.origin + "/wall/calendar");
+  const event = wall.getByRole("link", { name: "Dentist" }).first();
+  await event.waitFor();
+  const canvas = wall.locator("canvas");
+  /** Everything the page is told of from now on, before any part of it is. */
+  const told = async () => wall.evaluate(() => (globalThis as unknown as { told: string[] }).told);
+  await wall.evaluate((types) => {
+    const told: string[] = [];
+    Object.assign(globalThis, { told });
+    for (const type of types) document.addEventListener(type, () => told.push(type), { capture: true });
+  }, inputEvents);
+  return {
+    ...household, wall, event, canvas, told,
+    /** Nobody touches the wall display for ten minutes. */
+    async leaveAlone() {
+      await wall.evaluate(() => { (globalThis as unknown as { told: string[] }).told.length = 0; });
+      await wall.clock.fastForward(10 * minutes);
+      await canvas.waitFor();
+    },
+    /** The middle of the event's link, on the page or under the picture. */
+    async eventAt() {
+      const box = await event.boundingBox();
+      assert.ok(box);
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    },
+    /** The calendar is on screen at once, whatever is still held down, and nothing of the touch has reached the page. */
+    async assertAwake(kind: string) {
+      assert.equal(await canvas.evaluateAll((layers) => layers.every((layer) => getComputedStyle(layer).opacity === "0")), true, `${kind}: the picture is still on screen`);
+      assert.deepEqual(await told(), [], kind);
+    },
+    /** The touch is over, and the page takes the next one. */
+    async settle() {
+      await wall.clock.runFor(1000);
+      await canvas.waitFor({ state: "detached" });
+    },
+  };
+}
+
+test("a month view nobody touches for ten minutes is covered by a picture, and the touch that ends it, however it is made, follows no link and tells the page nothing; the next touch follows the link", { timeout: 90_000 }, async (t) => {
+  const { wall, event, canvas, told, leaveAlone, eventAt, assertAwake, settle } = await idleWall(t, { hasTouch: true });
+  const address = wall.url();
+  // The page as it is: its widgets alone follow the clock.
+  const markup = () => wall.evaluate(() => [document.documentElement.cloneNode(false), document.body.cloneNode(false), document.querySelector("main")]
+    .map((element) => (element as Element | null)?.outerHTML));
+  await wall.clock.fastForward(10 * minutes - 5000);
+  assert.equal(await canvas.count(), 0);
+  const before = await markup();
+
+  await leaveAlone();
+  assert.deepEqual(await canvas.evaluate((layer) => {
+    const { x, y, width, height } = layer.getBoundingClientRect();
+    return { x, y, width, height, styled: layer.hasAttribute("style"), hidden: layer.getAttribute("aria-hidden"), focusable: layer.tabIndex >= 0, children: layer.childElementCount, onTop: document.elementFromPoint(960, 540) === layer };
+  }), { x: 0, y: 0, width: 1920, height: 1080, styled: false, hidden: "true", focusable: false, children: 0, onTop: true });
+  // The picture arrives over the page in its first second, and then nothing of the page shows through.
+  await wall.clock.runFor(1500);
+  assert.deepEqual(await canvas.evaluate((layer) => {
+    const { width, height } = layer as HTMLCanvasElement;
+    const { data } = (layer as HTMLCanvasElement).getContext("2d")?.getImageData(0, 0, width, height) ?? { data: [] };
+    let clear = 0;
+    for (let index = 3; index < data.length; index += 4) if (data[index] < 255) clear++;
+    return { pixels: data.length / 4, clear };
+  }), { pixels: 1920 * 1080, clear: 0 });
+
+  const [x, y] = await eventAt();
+  const { mouse, touchscreen, keyboard } = wall;
+  const pressed = async () => { await mouse.move(x, y); await mouse.down(); };
+  for (const [kind, wake, finish] of [
+    ["a tap", () => touchscreen.tap(x, y)],
+    ["two quick taps", () => touchscreen.tap(x, y), () => touchscreen.tap(x, y)],
+    ["a click", () => mouse.click(x, y)],
+    ["a double click", () => mouse.dblclick(x, y)],
+    ["a click of the right button", () => mouse.click(x, y, { button: "right" })],
+    ["a long press", pressed, async () => { await wall.clock.runFor(5000); await mouse.up(); }],
+    ["a drag along the link", pressed, async () => { await mouse.move(x + 60, y, { steps: 5 }); await mouse.up(); }],
+    ["a drag across the page", pressed, async () => { await mouse.move(x - 300, y - 200, { steps: 5 }); await wall.clock.runFor(2000); await mouse.move(x, y, { steps: 5 }); await mouse.up(); }],
+    ["a wheel turn", async () => { await mouse.move(x, y); await mouse.wheel(0, 400); }, () => mouse.wheel(0, 400)],
+  ] as [string, () => Promise<void>, (() => Promise<void>)?][]) {
+    await leaveAlone();
+    await wake();
+    await assertAwake(kind);
+    await finish?.();
+    await assertAwake(kind);
+    await settle();
+    assert.equal(wall.url(), address, kind);
+    assert.deepEqual(await markup(), before, kind);
+    assert.equal(await wall.evaluate(() => String(getSelection())), "", kind);
+  }
+
+  // A mouse that only moves leaves the picture where it is, and the page is not told.
+  await leaveAlone();
+  await mouse.move(x + 5, y + 5, { steps: 5 });
+  assert.equal(await canvas.evaluate((layer) => getComputedStyle(layer).opacity), "1");
+  assert.deepEqual(await told(), []);
+  await keyboard.press("Escape");
+  await canvas.waitFor({ state: "detached" });
+
+  await leaveAlone();
+  await touchscreen.tap(x, y);
+  await settle();
+  await touchscreen.tap(x, y);
+  await wall.getByRole("heading", { name: "Dentist" }).waitFor();
+  assert.notEqual(wall.url(), address);
+  assert.equal(await event.count(), 0);
+});
+
+test("a key ends the picture and does nothing else: the address, the scroll position, the focused link and a half-written field stay as they were", { timeout: 60_000 }, async (t) => {
+  const { wall, event, canvas, leaveAlone, assertAwake } = await idleWall(t);
+  // A window as low as this scrolls.
+  await wall.setViewportSize({ width: 1280, height: 420 });
+  await event.focus();
+  const state = () => wall.evaluate(() => ({
+    address: location.href, length: history.length, focused: document.activeElement?.textContent ?? "",
+    scrolled: [document.scrollingElement, ...document.querySelectorAll("main, body, .calendar")].map((element) => element?.scrollTop),
+  }));
+  const before = await state();
+  assert.match(before.focused, /Dentist/);
+  assert.ok(before.scrolled.some((top) => top), "Expected the page to be scrolled");
+  for (const key of ["Enter", "Space", "PageDown", "Tab", "ArrowDown", "a", "Shift+Tab"]) {
+    await leaveAlone();
+    await wall.keyboard.press(key);
+    await assertAwake(key);
+    assert.equal(await canvas.count(), 0, key);
+    assert.deepEqual(await state(), before, key);
+  }
+
+  // No month view has a field today, and a screensaver must be safe over one: this one is the test's own.
+  await wall.evaluate(() => {
+    const field = document.createElement("input");
+    field.id = "field";
+    document.querySelector("main")?.append(field);
+  });
+  const field = wall.locator("#field");
+  await field.pressSequentially("Buy milk");
+  for (let step = 0; step < 4; step++) await wall.keyboard.press("ArrowLeft");
+  const written = () => field.evaluate((element: HTMLInputElement) => [element.value, element.selectionStart, element.selectionEnd, document.activeElement === element]);
+  assert.deepEqual(await written(), ["Buy milk", 4, 4, true]);
+  await wall.clock.fastForward(10 * minutes);
+  await canvas.waitFor();
+  // Without focus on a field, an on-screen keyboard is not over the picture.
+  assert.deepEqual(await written(), ["Buy milk", 4, 4, false]);
+  await wall.keyboard.press("x");
+  assert.deepEqual(await written(), ["Buy milk", 4, 4, true]);
+  await wall.keyboard.press("y");
+  assert.deepEqual(await written(), ["Buy ymilk", 5, 5, true]);
+});
+
+test("with reduced effects, or in a browser that asks for less motion, a month view nobody touches stays as it is, with no canvas", { timeout: 90_000 }, async (t) => {
+  const { wall, admin, origin, canvas, leaveAlone } = await idleWall(t);
+  await leaveAlone();
+  // The browser's own setting ends a picture at once, and holds the next one off.
+  await wall.emulateMedia({ reducedMotion: "reduce" });
+  await canvas.waitFor({ state: "detached" });
+  await wall.clock.fastForward(30 * minutes);
+  await wall.clock.runFor(1000);
+  assert.equal(await canvas.count(), 0);
+  await wall.emulateMedia({ reducedMotion: "no-preference" });
+  await canvas.waitFor();
+
+  await setWallAppearance(admin, 1, { effects: "reduced" });
+  const reduced = await replaceWithNewPage(wall);
+  await reduced.clock.install();
+  await reduced.goto(origin + "/wall/calendar");
+  await reduced.getByRole("link", { name: "Dentist" }).first().waitFor();
+  assert.equal(await reduced.locator("html").getAttribute("data-effects"), "reduced");
+  await reduced.clock.fastForward(30 * minutes);
+  await reduced.clock.runFor(1000);
+  assert.equal(await reduced.locator("canvas").count(), 0);
 });
