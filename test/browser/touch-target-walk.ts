@@ -123,7 +123,7 @@ async function reflowFindings(page: Page) {
 // Each entry must still be needed.
 const wallOnlyReflowExemptions = new Set([
   "six-week month view", "month view", "month view with a profile hidden", "month view in calendar-only mode",
-  "month view with an event's details open", "month view with a series",
+  "month view with an event's details open", "month view with a series", "month view with profile labels in its widgets",
   "disconnected calendar page with its snapshot cleared",
   // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
   // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
@@ -822,6 +822,32 @@ const entries: Entry[] = [
     await wall.getByText("Event saved.", { exact: true }).waitFor();
     assert.deepEqual(await wall.getByRole("link", { name: "Chess club" }).evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")?.replace(/\s/g, " "))),
       ["Chess club, Tuesday, June 22, starting 4:00 PM", "Chess club, Wednesday, June 23, starting 4:00 PM"]);
+    return wall;
+  } },
+
+  // An event in progress now for both profiles, stored straight into the household, so that Up next and the agenda
+  // each show an entry with its profile labels, each on a surface of its own, and the month opened in a new page. The
+  // walk's other events are in 2027, too far ahead for either widget.
+  { screen: "month view with profile labels in its widgets", sizes: { ...monthSizes, ".entries .profile-label": 14 }, async arrive(walk) {
+    const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
+    try {
+      const hour = 60 * 60 * 1000;
+      const id = "7a8b9c0d-0001-4f60-8a9b-1c2d3e4f5a6b";
+      database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES (?, 'timed', ?, ?, 'Family swim', '', '', 'America/Chicago')`)
+        .run(id, new Date(Date.now() - hour).toISOString(), new Date(Date.now() + hour).toISOString());
+      database.prepare(`INSERT INTO native_calendar_event_profiles (event_id, profile_id) SELECT ?, id FROM household_profiles`).run(id);
+    } finally {
+      database.close();
+    }
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar");
+    const { wall } = walk;
+    for (const widget of ["upcoming", "agenda"]) {
+      const entry = wall.locator(`[data-widget=${widget}] li`).filter({ visible: true, has: wall.getByRole("link", { name: /Family swim/ }) });
+      await entry.waitFor();
+      assert.deepEqual(await entry.getByRole("list", { name: "For", exact: true }).getByRole("listitem").allInnerTexts(), ["Parent", "Teen"],
+        `Expected the ${widget} widget's entry to be labelled for Parent and Teen`);
+    }
     return wall;
   } },
 
