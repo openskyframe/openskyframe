@@ -84,9 +84,9 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
 /** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its timing. */
 export function cardsByDate(page: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>\s*<ul class="events">(.*?)<\/ul>/gs);
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul><\/td>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
-    title: card.match(/<(?:strong|summary)>(?:<a [^>]*>)?([^<]+)/)?.[1],
+    title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
     starts: card.match(/<time datetime="[^"]+">([^<]+)<\/time>/)?.[1].replace(/\s/g, " "),
   }))]));
@@ -97,9 +97,25 @@ export function datesShowing(page: string, title: string) {
   return Object.entries(cardsByDate(page)).filter(([, cards]) => cards.some((card) => card.title === title)).map(([date]) => date);
 }
 
-/** Every link of a page: its accessible name, which is its text, and its address. */
+/** Every link of a page: its text, and its address. An event's entry is given by its title, without the day it is on. */
 export function linksOf(page: string) {
-  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>/g), ([, href, name]) => ({ name, href: unescaped(href) }));
+  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>(?:<span class="event-title">)?([^<]+)</g), ([, href, name]) => ({ name, href: unescaped(href) }));
+}
+
+/** A calendar view's toolbar, apart from the links the regions and the navigation bar add. */
+export function toolbarOf(page: string) {
+  return page.slice(page.indexOf("<header"), page.indexOf("</header>"));
+}
+
+/**
+ * A wall page without its calendar-only switch's return address, which is the address the page was asked for
+ * (spec #82), and without the calendar view its navigation bar carries to the other destinations, which is the view
+ * that address names, with or without its date (the owner's ruling: follow today), so that two addresses of the one
+ * calendar view can be compared.
+ */
+export function withoutReturnAddress(page: string) {
+  return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/, "")
+    .replace(/<nav class="navigation-bar"[\s\S]*?<\/nav>/, (bar) => bar.replace(/href="([^"?]+)\?[^"]*"/g, 'href="$1"'));
 }
 
 function rows(directory: string, query: string) {
@@ -138,10 +154,13 @@ export const recital = { title: "Recital", startsAt: "2027-06-18T18:30", endsAt:
  * lesson, a series on Mondays and Thursdays from 4:00 PM to 5:00 PM in America/Chicago, from Thursday June 10
  * until June 30, 2027. A test of how a password check waits its turn brings the timer that runs the wait limit.
  */
-export async function seriesHousehold(t: TestContext, { passwordWaitTimer }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer"> = {}) {
+export async function seriesHousehold(
+  t: TestContext,
+  { passwordWaitTimer, profileDeletionChecks }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer" | "profileDeletionChecks"> = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
   let time = Date.UTC(2027, 0, 4, 12);
-  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer });
+  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer, profileDeletionChecks });
   let app = open();
   t.after(() => {
     app.close();
@@ -205,7 +224,7 @@ export async function seriesHousehold(t: TestContext, { passwordWaitTimer }: Pic
     return post(path, withFields(fields, { ...changes, password: typed }), display);
   }
   /** Changes the lesson's occurrence on a date, at the revision the series has now. No password is asked for. */
-  async function changeOccurrence(date: string, change: Record<string, string>, display = wall) {
+  async function changeOccurrence(date: string, change: Record<string, string | string[]>, display = wall) {
     const { path, fields } = await open_(addresses(lesson, date).occurrenceForm, display);
     assert.equal((await post(path, withFields(fields, change), display)).status, 303, date);
   }

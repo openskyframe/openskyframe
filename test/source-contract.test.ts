@@ -1,6 +1,7 @@
 // Rules about how the source is written that a reviewer would otherwise have to catch by eye: how an error is
-// recognised, where the system clock is read, where the data directory's file names are spelled, and which words
-// the glossary says to avoid. Each test reads src/ and names the file and line of each breach.
+// recognised, where the system clock is read, where the data directory's file names are spelled, where a range of
+// dates or times is written, and which words the glossary says to avoid. Each test reads src/ and names the file and
+// line of each breach.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -168,6 +169,7 @@ const readsSystemClock: Record<string, string> = {
   "part-written-file.ts": "compares the system clock with a file's modification time, which the system clock gave it",
   "command.ts": "the health command's deadline, kept by the real timer it waits on",
   "browser/wall-connection-browser.ts": "the wall display's browser adapter: the clock it hands the connection module",
+  "browser/wall-page-behaviours.ts": "where the page behaviours meet the browser: the wall display's clock the clock widget corrects",
 };
 
 test("the system clock is read only where a clock is brought in or the wall clock itself is meant", () => {
@@ -180,9 +182,11 @@ test("the system clock is read only where a clock is brought in or the wall cloc
 });
 
 // The data directory's file names, each spelled once, in the module that declares it.
-const declaredFileNames: Record<string, string> = { "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts" };
+const declaredFileNames: Record<string, string> = {
+  "household.sqlite3": "household-database.ts", "server.lock": "directory-lock.ts", "integration-secrets.key": "integration-secret-store.ts",
+};
 
-test("the household database's and the server lock's file names are spelled only where they are declared", () => {
+test("the household database's, the server lock's and the integration secret store's key file names are spelled only where they are declared", () => {
   const files = sourceFiles();
   const found = Object.entries(declaredFileNames).flatMap(([name, declaration]) => {
     const pattern = new RegExp(name.replaceAll(".", String.raw`\.`), "g");
@@ -190,6 +194,20 @@ test("the household database's and the server lock's file names are spelled only
     assert.equal(spelled(declaration).length, 1, `${declaration} was expected to declare ${name}`);
     return files.filter((file) => file !== declaration).flatMap(spelled);
   });
+
+  assert.deepEqual(found, []);
+});
+
+// The runtime's range formatter changes its whitespace between Node versions, and a range reaches the recorded wall
+// pages byte for byte, so every range of dates or times is written through the one module that evens it out.
+const rangeFormatter = /\bformatRange(?:ToParts)?\b/g;
+const writesRanges = "date-range.ts";
+
+test("a range of dates or times is written only through rangeText, which writes it the same on every Node version", () => {
+  const uses = (file: string) => matches(file, ["comment", "string"], rangeFormatter);
+  assert.notDeepEqual(uses(writesRanges), [], `${writesRanges} was expected to call the range formatter`);
+
+  const found = sourceFiles().filter((file) => file !== writesRanges).flatMap(uses);
 
   assert.deepEqual(found, []);
 });

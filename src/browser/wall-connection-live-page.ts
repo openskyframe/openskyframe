@@ -1,29 +1,42 @@
 // What every live wall page does to stay truthful: it asks the server for a snapshot every 15 seconds, applies only
-// the reply to its latest request, and stops applying anything once it has started to leave. The month view, event
-// details and the forms each say what a reply and a lost connection mean for them (wall-connection-month.ts,
+// the reply to its latest request, and stops applying anything once it has started to leave. A calendar view, event
+// details and the forms each say what a reply and a lost connection mean for them (wall-connection-calendar.ts,
 // wall-connection-event-details.ts, wall-connection-form.ts).
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
-import { wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
+import { readListsReply } from "./lists-reply.ts";
+import { wallListsReplyUrl, wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
 import { refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
+import type { ListsReply } from "./lists-reply.ts";
 import type { SnapshotReply } from "./snapshot-reply.ts";
 import type { WallDisplayAdapters } from "./wall-connection.ts";
 
 /** What becomes of a live wall page: it stays, is replaced by the server's current answer, or by another page. */
 export type PageOutcome = "stay" | "reload" | { goTo: string };
 
+/** What the lists reply says of what the index or a list's page shows: its revision now, or that the list is gone. */
+export type ListsState = ListsReply | "missing";
+
 /** What one kind of live wall page does at the points where the kinds differ. */
 export type LivePage = {
   /** What the next snapshot request says the page shows. */
   snapshotQuery(): Record<string, string>;
+  /**
+   * On the index and a list's page: what the lists reply is asked about, after each snapshot reply has been kept.
+   * The list of a list's page, and none on the index. Left out, or undefined, the page asks for the snapshot reply alone.
+   */
+  listsAbout?(): { list: string | undefined } | undefined;
   /**
    * Readies storage, then lets the household see the page. Resolves to false when the page left instead.
    * Left out, or in a browser that can never open the disconnected calendar page, the page clears what a
    * disconnection left behind and is revealed.
    */
   open?(): Promise<boolean>;
-  /** Shows what a snapshot reply means for the page, once the reply has been kept, and says what becomes of the page. */
-  afterReply(reply: SnapshotReply): PageOutcome;
+  /**
+   * Shows what a snapshot reply means for the page, once the reply has been kept, and says what becomes of the page.
+   * `lists` is what the lists reply said, on a page that asks for it.
+   */
+  afterReply(reply: SnapshotReply, lists?: ListsState): PageOutcome;
   /** Shows that the connection is lost, once the display has been marked disconnected, and says what becomes of the page. */
   afterConnectionLoss(): PageOutcome;
   /**
@@ -111,6 +124,28 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     page.goTo(wallPairingPath);
   }
 
+  /**
+   * Asks for the lists reply, on a page that asks for it. Resolves to what it says; to undefined on a page that does
+   * not ask; and to "not shown" when the page left for pairing or showed a server error instead. A request that
+   * fails rejects, as a snapshot request does.
+   */
+  async function askListsReply(isCurrent: () => boolean): Promise<ListsState | "not shown" | undefined> {
+    const about = live.listsAbout?.();
+    if (about === undefined) return undefined;
+    const reply = await network.request({ url: wallListsReplyUrl(about.list), timeout: serverAnswerTimeout });
+    const body = reply.status >= 200 && reply.status <= 299 ? await reply.text() : "";
+    if (!isCurrent()) return "not shown";
+    if (reply.status === 403) {
+      await returnToPairing();
+      return "not shown";
+    }
+    if (reply.status === 404) return "missing";
+    // Any other status, or a body that is not a lists reply: a server error, not a lost connection.
+    const lists = readListsReply(body);
+    if (lists === undefined) live.afterServerError?.();
+    return lists ?? "not shown";
+  }
+
   /** Asks the server for a snapshot. Resolves to the reply once it has been kept and shown, and to undefined otherwise. */
   async function askServer() {
     const query = new URLSearchParams(live.snapshotQuery());
@@ -119,7 +154,9 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
     const isCurrent = () => request === latestRequest && !leaving;
     const { aboutToLeaveSince, requestFailed } = sendingRequest();
     try {
-      const reply = await network.request({ url: wallSnapshotPath + "?" + query, timeout: serverAnswerTimeout });
+      // A query that names nothing is answered about the household's current month.
+      const url = String(query) === "" ? wallSnapshotPath : wallSnapshotPath + "?" + query;
+      const reply = await network.request({ url, timeout: serverAnswerTimeout });
       if (!isCurrent()) return undefined;
       if (reply.status === 403) {
         await returnToPairing();
@@ -140,7 +177,10 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
         return undefined;
       }
       if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
-      const outcome = live.afterReply(snapshot);
+      if (snapshot.appearance) page.applyAppearance(snapshot.appearance);
+      const lists = await askListsReply(isCurrent);
+      if (lists === "not shown" || !isCurrent()) return undefined;
+      const outcome = live.afterReply(snapshot, lists);
       // A reload or a move of the page's own would replace the navigation the household started; the next reply is
       // followed. An event whose details may no longer be shown leaves the screen at once all the same.
       if (aboutToLeaveSince() && snapshot.eventState !== "restricted") stayAndAskAgainSoon();

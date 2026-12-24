@@ -78,7 +78,7 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   assert.equal(await grant.isChecked(), false);
   await saveSettings();
   const fullDetails = await calendarBody();
-  await wall.getByText("Read-only", { exact: true }).waitFor();
+  await wall.getByText("Calendar read-only", { exact: true }).waitFor();
   await wall.getByText("Planning <session>", { exact: true }).click();
   await wall.getByText("Bring the household budget").waitFor();
   await wall.getByText("West meeting room").waitFor();
@@ -96,12 +96,12 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   assert.equal(deniedStatus, 403);
   await calendarBody();
   await wall.getByText("Planning <session>", { exact: true }).waitFor();
-  await wall.getByText("Read-only", { exact: true }).waitFor();
+  await wall.getByText("Calendar read-only", { exact: true }).waitFor();
 
   await grant.check();
   await saveSettings();
   await calendarBody();
-  await wall.getByText("Wall editing permitted", { exact: true }).waitFor();
+  await wall.getByText("Calendar editing permitted", { exact: true }).waitFor();
 
   const eventTiming = ["2027-05-14T15:00:00.000Z", "2027-05-14T16:00:00.000Z"];
   const privateDetails = ["private-event-id", "Planning", "household budget", "West meeting room"];
@@ -109,7 +109,7 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   await saveSettings();
   assert.equal(await grant.isChecked(), true);
   const busy = await calendarBody();
-  await wall.getByText("Read-only", { exact: true }).waitFor();
+  await wall.getByText("Calendar read-only", { exact: true }).waitFor();
   await wall.getByText("Busy", { exact: true }).waitFor();
   await wall.getByText("10:00 AM", { exact: true }).waitFor();
   await wall.getByText("11:00 AM", { exact: true }).waitFor();
@@ -120,7 +120,7 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   await saveSettings();
   assert.equal(await grant.isChecked(), true);
   const hidden = await calendarBody();
-  await wall.getByText("Read-only", { exact: true }).waitFor();
+  await wall.getByText("Calendar read-only", { exact: true }).waitFor();
   assert.equal(await wall.getByText("Busy", { exact: true }).count(), 0);
   for (const value of [...eventTiming, ...privateDetails]) assert.ok(!hidden.includes(value), value);
 
@@ -128,7 +128,7 @@ test("separate trusted browser profiles pair, enforce calendar visibility and pe
   await saveSettings();
   assert.equal(await grant.isChecked(), true);
   await calendarBody();
-  await wall.getByText("Wall editing permitted", { exact: true }).waitFor();
+  await wall.getByText("Calendar editing permitted", { exact: true }).waitFor();
   await wall.getByText("Planning <session>", { exact: true }).waitFor();
 
   wall = await replaceWithNewPage(wall, origin + "/admin");

@@ -9,8 +9,8 @@ import {
   lesson, minute, password, passwordFieldOf, postedBy, seriesHousehold, sortedFields, storedEvents, withFields, wrongPassword,
 } from "./series-fixture.ts";
 
-const busy = /<p class="error" role="alert" data-mutation-error>Another password is being checked\. Nothing was changed\. Try again\.<\/p>/;
-const wrong = /<p class="error" role="alert" data-mutation-error>The administrator password is incorrect\. Nothing was changed\.<\/p>/;
+const busy = /<p class="error" role="alert" id="page-error" data-mutation-error>Another password is being checked\. Nothing was changed\. Try again\.<\/p>/;
+const wrong = /<p class="error" role="alert" id="page-error" data-mutation-error>The administrator password is incorrect\. Nothing was changed\.<\/p>/;
 const signInBusy = /Another request is in progress\. Try again\./;
 
 /** A wait limit that never passes, and what was asked of it: each wait's limit, and whether the wait ended in time. */

@@ -77,7 +77,7 @@ const told = (moments: Moment[]) => moments.map((each) => each.told);
 /** Opens the delete confirmation of event-7, which the server rendered with the event shown for review. */
 function openDeleteConfirmation(display = wallDisplay(), browser: Browser = {}) {
   const opened = openPage(display, {
-    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress,
+    kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7" },
   }, browser);
   opened.form.currentEvent = dentist;
   return opened;
@@ -115,7 +115,7 @@ const deletionOf = (revision: string) => "month=2027-06&revision=" + revision + 
 /** A delete confirmation with nothing in the way: the reviewed event shown, the button enabled and reading "Delete event". */
 const deletingAllowed: FormState = {
   message: "", canSubmit: true, buttonReads: undefined, checksRequiredFields: true, offersReturn: false,
-  showsDraft: true, showsCurrentEvent: true, error: "",
+  showsDraft: true, showsCurrentEvent: true, error: "", subjectReplacedBy: "",
 };
 const connectionLost: FormState = {
   ...deletingAllowed, message: "Calendar connection lost. Deleting is unavailable.", canSubmit: false, showsCurrentEvent: false,
@@ -300,7 +300,7 @@ test("pressing \"Review current event\" on a delete confirmation makes exactly o
 
   // At the moment the current-event reply is applied: the event as it is now, the server's message, and the button back
   // to "Delete event". That one GET is all that was sent, and nothing was posted.
-  assert.deepEqual(told(moments).slice(toldBefore), ["put current event", "show form"]);
+  assert.deepEqual(told(moments).slice(toldBefore), ["put current", "show form"]);
   const applied = moments[toldBefore + 1];
   assert.deepEqual(applied.shown, { ...deletingAllowed, error: "Another wall display changed this event. Review it before deleting." });
   assert.equal(applied.requests, 3);
@@ -323,7 +323,7 @@ test("pressing \"Review current event\" on a delete confirmation makes exactly o
 
 test("pressing \"Review current occurrence\" on an occurrence cancellation asks its own address for the occurrence as it is now and sends no cancellation", async () => {
   const opened = openPage(wallDisplay(), {
-    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17", scope: "occurrence",
+    kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "occurrence" },
   }, {});
   const { network, page, form, deletionRequests } = opened;
   await settled();
@@ -658,8 +658,7 @@ const cancellationOf = (revision: string) => deletionOf(revision) + "&occurrence
 /** An open occurrence cancellation whose first snapshot request was answered: the occurrence is current and deleting is allowed. */
 async function connectedOccurrenceCancellation() {
   const opened = openPage(wallDisplay(), {
-    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
-    scope: "occurrence",
+    kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "occurrence" },
   }, {});
   opened.form.currentEvent = dentist;
   await settled();
@@ -728,8 +727,7 @@ test("an open occurrence cancellation reacts to a reply saying the series change
 test("the series deletion confirmation is sent by the browser as an ordinary form, after the server said the display may still delete, and its messages name the series: the script sends no deletion by fetch, and of the confirmation's fields it reads the revision alone, never the administrator password", async () => {
   const open = async () => {
     const opened = openPage(wallDisplay(), {
-      kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
-      scope: "series",
+      kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" },
     }, {});
     opened.form.fields.password = "typed at the wall display";
     await settled();
@@ -794,8 +792,7 @@ const passwordBeingChecked = "Another password is being checked. Nothing was cha
 /** Opens the series deletion confirmation as the server rendered it after refusing a deletion, with that error line. */
 function openRefusedSeriesDeletion(renderedError: string) {
   return openPage(wallDisplay(), {
-    kind: "form", action: "Deleting", month: "2027-06", event: "event-7", address: deleteAddress, occurrence: "2027-06-17",
-    scope: "series", renderedError,
+    kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", event: "event-7", occurrence: "2027-06-17", scope: "series" }, renderedError,
   }, {});
 }
 
@@ -1235,3 +1232,67 @@ test("in a browser that can never open the disconnected calendar page the event 
   assert.deepEqual(told(moments), ["reveal", "hide", "hide", "reload"]);
   assert.equal(network.requests.length, 0);
 });
+
+// --- Pages reached from the agenda (#130) ---
+
+const agendaOfJune20 = { kind: "agenda", date: "2027-06-20" } as const;
+
+/** What the server answers a snapshot request about event-7 from the agenda of June 20 with. */
+function agendaSnapshotReply(about: { eventState?: SnapshotEventState } = {}) {
+  const { month: _month, ...reply } = snapshotReply(about);
+  return { ...reply, title: "June 20 – July 17, 2027", view: "agenda", date: "2027-06-20" };
+}
+
+for (const [name, rendered] of [
+  ["an event details page", { kind: "event details", month: "2027-06", returnView: agendaOfJune20, event: "event-7", revision: "revision-1", canEdit: true }],
+  ["a delete confirmation", { kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", returnView: agendaOfJune20, event: "event-7" } }],
+] as const) {
+  test(`${name} reached from the agenda asks for the agenda's snapshot with its event, and keeps that agenda`, async () => {
+    const { network, display } = openPage(wallDisplay(), rendered, {});
+    await settled();
+
+    assert.equal(network.requests[0].url, "/wall/snapshot?view=agenda&date=2027-06-20&event=event-7&revision=revision-1");
+    network.requests[0].reply(200, agendaSnapshotReply());
+    await settled();
+    assert.deepEqual([display.snapshots.lastKept()?.view, display.snapshots.lastKept()?.date, display.snapshots.lastKept()?.month], ["agenda", "2027-06-20", undefined]);
+  });
+
+  test(`${name} reached from the agenda goes to the live agenda at its date when the event becomes restricted`, async () => {
+    const { network, moments } = openPage(wallDisplay(), rendered, {});
+    await settled();
+
+    network.requests[0].reply(200, agendaSnapshotReply({ eventState: "restricted" }));
+    await settled();
+
+    assert.deepEqual(told(moments).slice(-1), ["go to /wall/calendar?view=agenda&date=2027-06-20"]);
+  });
+}
+
+const agendaPages = [
+  ["an event details page", { kind: "event details", month: "2027-06", returnView: agendaOfJune20, event: "event-7", revision: "revision-1", canEdit: true }],
+  ["a delete confirmation", { kind: "form", action: "Deleting", address: deleteAddress, subject: { about: "event", month: "2027-06", returnView: agendaOfJune20, event: "event-7" } }],
+  ["an add form", { kind: "form", action: "Saving", address: "/wall/events", subject: { about: "event", month: "2027-06", returnView: agendaOfJune20, event: undefined } }],
+] as const;
+
+for (const [name, rendered] of agendaPages) {
+  for (const [loss, lose] of [
+    ["its snapshot request fails", (opened: ReturnType<typeof openPage>) => opened.network.requests[0].fail()],
+    ["the offline signal arrives", (opened: ReturnType<typeof openPage>) => opened.network.goOffline()],
+  ] as const) {
+    test(`when ${loss}, ${name} reached from the agenda marks the display disconnected and goes once to the disconnected agenda at its date`, async () => {
+      const opened = openPage(wallDisplay(), rendered, {});
+      await settled();
+
+      lose(opened);
+      await settled();
+
+      assert.deepEqual(told(opened.moments).filter((each) => each !== "show form"), [
+        "reveal", "hide", "go to /wall/calendar?disconnected=1&view=agenda&date=2027-06-20",
+      ]);
+      assert.equal(opened.moments.at(-1)?.markedDisconnected, true);
+      opened.display.clock.advance(60_000);
+      await settled();
+      assert.equal(opened.network.requests.length, 1);
+    });
+  }
+}

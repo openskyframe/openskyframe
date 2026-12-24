@@ -4,18 +4,32 @@
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
-  "engines": { "node": ">=22.18.0 <25" },
+  "engines": {
+    "node": ">=22.18.0 <25"
+  },
   "scripts": {
     "start": "node src/server.ts",
     "prepare": "git config core.hooksPath .githooks || exit 0",
     "check": "timeout --signal=TERM --kill-after=10s 300s sh -c 'npm run typecheck && npm test'",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "node --test --experimental-test-isolation=none test/*.test.ts .agents/skills/*/*.test.ts",
+    "ci:wait": "node scripts/ci-wait.ts",
     "record": "timeout --signal=TERM --kill-after=10s 60s node test/record.ts",
-    "test:browser": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/*.test.ts"
+    "test:browser": "npm run test:browser:pages && npm run test:browser:connection-and-dark && npm run test:browser:appearance-and-view-sizes && npm run test:browser:events && npm run test:browser:light-walk && npm run test:browser:light-walk-continued && npm run test:browser:dark-walk && npm run test:browser:dark-walk-continued && npm run test:browser:layout && npm run test:browser:lists-disconnected",
+    "test:browser:pages": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/keyboard-only.test.ts test/browser/page-semantics.test.ts test/browser/accessibility-audit.test.ts test/browser/control-states.test.ts test/browser/doubled-text.test.ts test/browser/navigation.test.ts test/browser/day-view.test.ts test/browser/week-view.test.ts test/browser/return-view.test.ts test/browser/first-administrator.test.ts test/browser/backups.test.ts test/browser/month-view.test.ts test/browser/profile-filter.test.ts test/browser/on-screen-keyboard.test.ts",
+    "test:browser:connection-and-dark": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/dark-theme.test.ts test/browser/wall-display.test.ts test/browser/disconnected-calendar.test.ts test/browser/kept-snapshot-markup.test.ts test/browser/reconnect.test.ts test/browser/review-changed-event.test.ts",
+    "test:browser:appearance-and-view-sizes": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/appearance.test.ts test/browser/calendar-view-sizes.test.ts",
+    "test:browser:events": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/native-event.test.ts test/browser/native-event-editing.test.ts test/browser/series.test.ts test/browser/series-editing.test.ts test/browser/occurrence.test.ts test/browser/all-day-length.test.ts test/browser/all-day-event-over-several-days.test.ts test/browser/list-items.test.ts test/browser/wall-headings.test.ts",
+    "test:browser:light-walk": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets.test.ts",
+    "test:browser:light-walk-continued": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-continued.test.ts",
+    "test:browser:dark-walk": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-dark.test.ts",
+    "test:browser:dark-walk-continued": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/touch-targets-dark-continued.test.ts",
+    "test:browser:layout": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/navigation-bar.test.ts test/browser/wall-regions.test.ts test/browser/layout-editor.test.ts",
+    "test:browser:lists-disconnected": "timeout --signal=TERM --kill-after=10s 600s node --test --experimental-test-isolation=none test/browser/lists-disconnected.test.ts test/browser/lists-wall-pin.test.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
+    "axe-core": "4.14.1",
     "playwright-core": "1.62.1",
     "typescript": "5.9.3"
   }

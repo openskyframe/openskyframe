@@ -11,6 +11,12 @@ import { stylesheet } from "../src/stylesheet.ts";
 const origin = "https://192.168.50.20:8443";
 const wallPages = [
   "/", "/wall", "/wall/calendar", "/wall/events/new", "/wall/events/view", "/wall/events/edit", "/wall/events/delete",
+  "/wall/lists", "/wall/lists/view", "/wall/lists/rename", "/wall/lists/items/edit", "/wall/lists/remove-checked",
+];
+/** Where the one-press controls of a list's page, and the confirmation that removes the checked items, post their forms. */
+const onePressPosts = [
+  "/wall/lists/items/check", "/wall/lists/items/uncheck", "/wall/lists/items/move-up", "/wall/lists/items/move-down",
+  "/wall/lists/items/remove", "/wall/lists/remove-checked",
 ];
 
 type WorkerEvent = { waitUntil(work: Promise<unknown>): void };
@@ -97,6 +103,10 @@ async function assertDisconnectedCalendarPage(response: Response | undefined) {
   assert.equal(scripts.length, 1);
   const [, attributes, script] = scripts[0];
   assert.equal(attributes, "");
+  // The regions' behaviours: the clock, the choice of the calendar widgets' entries, and keeping nothing tappable (#142).
+  for (const behaviour of ["runWallClock", "runWidgetEntries", "agendaChoices", "upcomingChoices", "keepRegion"]) {
+    assert.match(script, new RegExp(`^function ${behaviour}\\(`, "m"), behaviour);
+  }
   const ownScript = `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
   const policy = new Map((response.headers.get("Content-Security-Policy") ?? "").split("; ").map((directive) => {
     const [name, ...sources] = directive.split(" ");
@@ -198,6 +208,34 @@ test("the service worker leaves alone everything but a navigation to a wall page
     assert.equal(worker.answerTo(request), undefined, `The worker answered ${name}`);
   }
   assert.deepEqual(worker.network.requests, []);
+});
+
+test("a one-press control of a list's page pressed while the server is unreachable lands on the disconnected calendar page, its post sent once and not again (#173)", async (t) => {
+  const worker = await installedWorker(t);
+  worker.network.answer = unreachable;
+
+  for (const path of onePressPosts) {
+    const answer = worker.answerTo({ url: origin + path, method: "POST" });
+
+    assert.ok(answer, `The worker left the post to ${path} to the browser`);
+    await assertDisconnectedCalendarPage(await answer);
+  }
+  assert.deepEqual(worker.network.requests.map(({ request }) => [request.url, request.method]),
+    onePressPosts.map((path) => [origin + path, "POST"]));
+});
+
+test("a one-press post the server answers is passed through unchanged, and a post anywhere else on the lists is left to the browser (#173)", async (t) => {
+  const worker = await installedWorker(t);
+  const fromServer = new Response(null, { status: 303, headers: { Location: "/wall/lists/view?list=groceries" } });
+  worker.network.answer = () => Promise.resolve(fromServer);
+
+  assert.equal(await worker.answerTo({ url: origin + "/wall/lists/items/check", method: "POST" }), fromServer);
+  for (const path of ["/wall/lists", "/wall/lists/items", "/wall/lists/rename", "/wall/lists/items/edit"]) {
+    assert.equal(worker.answerTo({ url: origin + path, method: "POST" }), undefined, path);
+  }
+  // A one-press address is only ever posted to: a navigation to it is the browser's own.
+  assert.equal(worker.answerTo({ url: origin + "/wall/lists/items/move-up" }), undefined);
+  assert.equal(worker.network.requests.length, 1);
 });
 
 test("on install the service worker asks to activate immediately, and on activation it takes control of open pages", async (t) => {

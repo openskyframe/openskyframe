@@ -1,9 +1,11 @@
 // In-memory adapters for the wall display's connection module: a wall display that exists only in a test.
 // A test builds them, hands them to connectWallDisplay, says what happens, and reads what the display was told.
 // Nothing here is served to a browser; it sits beside the browser adapters because both fill the same four seams.
+import type { Appearance } from "./appearance.ts";
+import type { ListsContent } from "./lists-reply.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, MonthView, WallClock, WallNetwork,
-  WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView,
+  ListsConfirmationView, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -181,31 +183,44 @@ export function inMemoryNetwork(
 
 /**
  * What a page was told to do, in the words a test reads: "reveal", "hide", "reload", "go to <address>",
- * "show <title>: <message>" on the disconnected calendar page, and "show form", "put current event" and
- * "submit natively" on a form.
+ * "show <title>: <message>" on the disconnected calendar page, "show form", "put current", "put page" and
+ * "submit natively" on a form, and "show editor" on the layout editor.
  */
 export type PageInstruction = string;
 
-/** A form as the server rendered it. Without `renderedError` it rendered no error line. */
-type RenderedForm = Pick<FormView, "kind" | "action" | "month" | "event" | "address" | "occurrence" | "scope">
-  & Partial<Pick<FormView, "renderedError">>;
+/**
+ * A form as the server rendered it. Without `renderedError` it rendered no error line, and without `renderedCurrent`
+ * an empty current panel. `currentEvent` is what that panel holds as rendered, and `pageContent` what the page
+ * shows around the form as rendered, on the index or a list's page.
+ */
+type RenderedForm = Pick<FormView, "kind" | "action" | "subject" | "address">
+  & Partial<Pick<FormView, "renderedError" | "renderedCurrent">>
+  & { currentEvent?: string; pageContent?: ListsContent };
 
 /** A page as the server rendered it: what a test says the page is. The in-memory page adds what a page of that kind can do. */
 export type RenderedView =
-  | MonthView
+  | CalendarView
   | EventDetailsView
   | RenderedForm
-  | Pick<DisconnectedView, "kind" | "month">
+  | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
+  | ListsConfirmationView
+  | Pick<DisconnectedView, "kind" | "shows">
   | WithoutAccessView;
 
 /**
  * One page as the server rendered it (`rendered`; undefined for a page the connection module has no part in).
  * `told` is called at the moment of each instruction, so a test can record what was true just then.
+ * `stated` is the wall display's appearance as the server stated it on the page; undefined for a page that states none.
  */
-export function inMemoryPage(rendered: RenderedView | undefined, told: (instruction: PageInstruction) => void = () => undefined) {
+export function inMemoryPage(
+  rendered: RenderedView | undefined,
+  told: (instruction: PageInstruction) => void = () => undefined,
+  stated?: Appearance,
+) {
   const instructions: PageInstruction[] = [];
   const listeners: ((happened: WallPageEvent) => void)[] = [];
   let revealed = false;
+  let appearance = stated;
   let screen: DisconnectedScreen | undefined;
   const happens = (happened: WallPageEvent) => { for (const listener of listeners) listener(happened); };
   const tell = (instruction: PageInstruction) => {
@@ -220,10 +235,18 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
   const form = {
     /** The draft: what the household has typed, by field name. */
     fields: {} as Record<string, string>,
-    /** The revision the form holds. Undefined on the add form. */
-    revision: rendered?.kind === "form" && rendered.event !== undefined ? "revision-1" : undefined,
+    /**
+     * The revision the form holds. Undefined on the add form. A form about anything else the server stores holds
+     * one, as a form that changes something saved does.
+     */
+    revision: rendered?.kind === "form" && (rendered.subject.about === "stored" || rendered.subject.event !== undefined)
+      ? "revision-1" : undefined,
     /** What the "Current event" panel holds, shown or not. */
-    currentEvent: undefined as string | undefined,
+    currentEvent: rendered?.kind === "form" ? rendered.currentEvent : undefined,
+    /** On the index or a list's page: what the page holds around the form, shown or not. */
+    pageContent: rendered?.kind === "form" ? rendered.pageContent : undefined,
+    /** What the page was told to put around the form, oldest first. */
+    pagesPut: [] as ListsContent[],
     /** The state the page was last told to show. Undefined while it shows what the server rendered. */
     shown: undefined as FormState | undefined,
     /** How many times the browser sent the form its own way. */
@@ -235,36 +258,66 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
     reads: [] as string[],
   };
 
-  function formView(view: RenderedForm): FormView {
+  function formView({ currentEvent: _current, pageContent: _content, ...view }: RenderedForm): FormView {
     return {
       ...view,
       renderedError: view.renderedError ?? "",
+      renderedCurrent: view.renderedCurrent ?? false,
       show(state) { form.shown = state; tell("show form"); },
       revision() {
         form.reads.push("revision");
         return form.revision;
       },
       read() {
-        const fields: Record<string, string> = { month: view.month };
-        if (view.event !== undefined) Object.assign(fields, { revision: form.revision, event: view.event });
-        // A form about a series posts the occurrence it was reached from and the scope of its change.
-        if (view.occurrence !== undefined) Object.assign(fields, { occurrence: view.occurrence });
-        if (view.scope !== undefined) Object.assign(fields, { scope: view.scope });
+        const { subject } = view;
+        const fields: Record<string, string> = {};
+        if (subject.about === "stored") {
+          // It posts the revision it holds, and nothing that names a month or an event.
+          if (form.revision !== undefined) fields.revision = form.revision;
+        } else {
+          fields.month = subject.month;
+          // A form reached from a view other than the month view posts that view's kind and anchor date too.
+          if (subject.returnView !== undefined) Object.assign(fields, { view: subject.returnView.kind, viewDate: subject.returnView.date });
+          if (subject.event !== undefined) Object.assign(fields, { revision: form.revision, event: subject.event });
+          // A form about a series posts the occurrence it was reached from and the scope of its change.
+          if (subject.occurrence !== undefined) Object.assign(fields, { occurrence: subject.occurrence });
+          if (subject.scope !== undefined) Object.assign(fields, { scope: subject.scope });
+        }
         const posted = { ...fields, ...form.fields };
         form.reads.push(...Object.keys(posted));
         return new URLSearchParams(posted).toString();
       },
-      putCurrentEvent({ html, revision }) {
+      putCurrent({ html, revision }) {
         form.currentEvent = html;
         form.revision = revision;
-        tell("put current event");
+        tell("put current");
+      },
+      // On the rename and item forms, which are rendered holding what they change, an empty field is a draft too once it
+      // was typed into.
+      hasDraft: () => view.subject.about === "stored" && view.subject.staysOnlyWithDraft
+        ? Object.keys(form.fields).length > 0
+        : Object.values(form.fields).some((value) => value.trim() !== ""),
+      putPage(content) {
+        form.pageContent = content;
+        form.pagesPut.push(content);
+        tell("put page");
       },
       onSubmit(listener) { submitListeners.push(listener); },
       submitNatively() { form.nativeSubmissions++; tell("submit natively"); },
     };
   }
 
-  function disconnectedView(view: Pick<DisconnectedView, "kind" | "month">): DisconnectedView {
+  /**
+   * The layout editor of a page whose view is one: what it was last told to show. Its form is the browser's to send,
+   * as `form` is for a form the browser sends: a test types into `form.fields`, and the module never reads them.
+   */
+  const editor = { shown: undefined as LayoutEditorState | undefined };
+
+  function layoutEditorView(view: Pick<LayoutEditorView, "kind" | "month" | "draftChanged">): LayoutEditorView {
+    return { ...view, show(state) { editor.shown = state; tell("show editor"); } };
+  }
+
+  function disconnectedView(view: Pick<DisconnectedView, "kind" | "shows">): DisconnectedView {
     return {
       ...view,
       show(shown) {
@@ -275,10 +328,13 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
   }
 
   const view: WallView | undefined = rendered?.kind === "form" ? formView(rendered)
+    : rendered?.kind === "layout editor" ? layoutEditorView(rendered)
     : rendered?.kind === "disconnected" ? disconnectedView(rendered)
     : rendered;
   const page: WallPage = {
     view,
+    appearance: () => appearance,
+    applyAppearance(applied) { appearance = applied; },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; tell("hide"); },
     goTo(url) { tell("go to " + url); },
@@ -288,10 +344,30 @@ export function inMemoryPage(rendered: RenderedView | undefined, told: (instruct
   return {
     ...page,
     form,
+    editor,
     /** The household presses the form's button. A form nobody listens to is sent by the browser. */
     pressSubmit() {
       if (submitListeners.length === 0) form.nativeSubmissions++;
       for (const listener of submitListeners) listener();
+    },
+    /**
+     * What the household sees of the form's page now, as the browser adapter draws it: the draft's fields, the page
+     * around the form and the current panel, each replaced by what the form state says while it says so, and the
+     * status line. A panel or a page content that is not shown is undefined.
+     */
+    seen() {
+      const shown = form.shown;
+      const replaced = shown?.subjectReplacedBy || undefined;
+      const panelShown = (shown?.showsCurrentEvent ?? true) && form.currentEvent !== undefined;
+      return {
+        fields: { ...form.fields },
+        pageContent: form.pageContent === undefined ? undefined
+          : replaced === undefined ? form.pageContent
+          : { title: replaced, parts: Object.fromEntries(Object.keys(form.pageContent.parts).map((name) => [name, replaced])) },
+        currentEvent: panelShown ? replaced ?? form.currentEvent : undefined,
+        message: shown?.message ?? "",
+        canSubmit: shown?.canSubmit ?? true,
+      };
     },
     /** Every instruction so far, oldest first. */
     instructions,
