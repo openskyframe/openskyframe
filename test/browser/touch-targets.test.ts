@@ -7,6 +7,8 @@ import type { Locator, Page } from "playwright-core";
 import { contrast, materialExtremes, materials, themes } from "../../src/design-tokens.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
+import { householdDateAt } from "../../src/browser/widget-entries.ts";
+import { householdPeriod } from "../../src/event-timing.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
@@ -151,8 +153,13 @@ test("each entry of Up next is a touch-sized link, in the default right region a
 test("the agenda's title, each of its four entries and its last line are touch-sized links inside the widget, in the default right region", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t);
   const hour = 60 * 60 * 1000;
+  // The clock of the server, and so of the wall display, stands at noon of the household's date, so that the six
+  // events fall within its day at whatever time the test is run: from a few minutes before midnight some fell on the
+  // next date, and no last line was drawn.
+  const today = householdDateAt(Date.now(), "America/Chicago");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(householdPeriod(today, today, "America/Chicago").startsAt) + 12 * hour });
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
-  // Six events, one starting each minute from now: today's, unless the household's midnight comes within those minutes.
+  // Six events, one starting each minute from now, all today's: four are shown and the last line counts two more.
   withDatabase(dataDirectory, (database) => database.exec(`
     INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES
     ${Array.from({ length: 6 }, (_, index) => `('agenda-${index}', 'timed', '${at(index * 60_000)}', '${at(index * 60_000 + hour)}',
@@ -168,10 +175,10 @@ test("the agenda's title, each of its four entries and its last line are touch-s
     `Expected the ${name} ${JSON.stringify(box)} inside the agenda ${JSON.stringify(widget)}`);
 
   const shown = await agenda.locator("a.entry").filter({ visible: true }).all();
-  assert.ok(shown.length > 0 && shown.length <= 4);
+  assert.equal(shown.length, 4);
   const links: [string, Locator][] = [["title", agenda.getByRole("link", { name: "Today in the calendar" })],
-    ...shown.map((link, index): [string, Locator] => [`entry ${index}`, link])];
-  if (shown.length === 4) links.push(["last line", agenda.getByRole("link", { name: /^\d+ more today$/ })]);
+    ...shown.map((link, index): [string, Locator] => [`entry ${index}`, link]),
+    ["last line", agenda.getByRole("link", { name: "2 more today" })]];
   for (const [name, link] of links) {
     const box = await target(link);
     assertTouchSized(box);
