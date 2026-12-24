@@ -15,7 +15,7 @@ import { prepareProfileFilters, profileFilterTables, profileNamedBy, type Profil
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
 import {
-  nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
+  nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent, type WallCalendar,
 } from "./native-calendar.ts";
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
@@ -254,7 +254,7 @@ export function openHouseholdStore(
        * layout's widgets ask for, and the event asked about, all read in one transaction, so that the widgets show
        * nothing the calendar beside them does not. Only a calendar that shows full details is handed the household's
        * profiles, and with them the display's profile filter, which a household without profiles has no bar to change:
-       * no other calendar shows any profile or obeys the filter.
+       * no other calendar shows any profile or obeys the filter. The widgets' views are handed them as the calendar is.
        */
       readWallCalendar(
         display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
@@ -266,11 +266,14 @@ export function openHouseholdStore(
           const calendar = nativeCalendar.wallView(period);
           const showsDetails = nativeCalendar.settings().visibility === "public";
           const listed = showsDetails ? profiles.list() : [];
+          const filter = listed.length ? profileFilters.read(id) : undefined;
+          // The widgets' calendars are handed the same profiles and filter, so that they show what the calendar does.
+          const withProfiles = (read: WallCalendar): WallCalendar => filter ? { ...read, profiles: listed, filter } : read;
           const layout = wallLayout.read();
           return {
-            calendar: listed.length ? { ...calendar, profiles: listed, filter: profileFilters.read(id) } : calendar,
+            calendar: withProfiles(calendar),
             layout,
-            widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: nativeCalendar.wallView(asked) })),
+            widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: withProfiles(nativeCalendar.wallView(asked)) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
