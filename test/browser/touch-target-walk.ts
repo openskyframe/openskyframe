@@ -132,6 +132,8 @@ const wallOnlyReflowExemptions = new Set([
   "week view with a crowded date", "agenda view with a crowded date", "disconnected agenda view",
   "disconnected agenda view with an event's details open", "disconnected day view of a crowded date",
   "disconnected week view with a crowded date",
+  // Spec #87's month views with meals, whose toolbar is the month view's.
+  "month view with a meals widget and nothing planned", "month view with meals shown", "month view with a meals widget",
 ]);
 const reflowExemptionsUsed = new Set<string>();
 
@@ -391,6 +393,15 @@ const eventActions = (wall: Page) => [
   wall.getByRole("link", { name: "Return to calendar" }),
 ];
 const listItemField = (wall: Page) => wall.getByLabel("Item", { exact: true });
+const mealSlots = (wall: Page) => wall.locator(".meal-slots a");
+// The name aria-labelledby gives a control: the text of each referenced element, in order.
+function labelledName(control: Locator) {
+  return control.evaluate((element) => (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean)
+    .map((id) => {
+      const referenced = document.querySelectorAll(`[id="${CSS.escape(id)}"]`);
+      return referenced.length === 1 ? referenced[0].textContent?.trim() : `<${referenced.length} elements with id ${id}>`;
+    }).join(" "));
+}
 async function cancelTo(wall: Page, heading: string) {
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("heading", { name: heading }).waitFor();
@@ -1093,21 +1104,107 @@ const entries: Entry[] = [
     await wall.getByRole("link", { name: "Groceries 2 unchecked items" }).waitFor();
     return wall;
   } },
+  // The meals widget (#180): the administrator places one in the left region, and the calendar page says that nothing
+  // is planned today and leads to the meal plan; its other state is below, once a meal is planned.
+  { screen: "month view with a meals widget and nothing planned", async arrive({ admin, wall, origin }) {
+    await admin.goto(origin + "/admin/layout");
+    await admin.getByRole("button", { name: "Turn on the left region" }).click();
+    await admin.getByLabel("Widget to add to the left region").selectOption({ label: "Meals today" });
+    await admin.getByRole("button", { name: "Add widget to the left region" }).click();
+    await admin.getByRole("button", { name: "Remove Meals today from the left region" }).waitFor();
+    await admin.getByRole("button", { name: "Save wall layout" }).click();
+    await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
+    // The pointer is where it last pressed: moved off, so that no widget of the calendar page fades under it as it is read.
+    await wall.mouse.move(0, 0);
+    await wall.goto(origin + "/wall/calendar");
+    await wall.getByText("Nothing planned today.").waitFor();
+    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })), await target(wall.getByRole("link", { name: "Plan a meal" })));
+    return wall;
+  } },
+  // Meals, from the navigation bar: the week's plan, a slot's form, and the plan with the slot's meal entry.
+  { screen: "meal plan", async arrive({ wall }) {
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Meals" }).click();
+    await wall.getByRole("heading", { name: /^Meals, /, level: 1 }).waitFor();
+    const slots = mealSlots(wall);
+    assert.equal(await slots.count(), 28);
+    // The three controls that move through the weeks are shown, so the walk measures and names them.
+    const weekSteps = wall.getByRole("navigation", { name: "Meal plan navigation" }).getByRole("link");
+    assert.deepEqual(await weekSteps.allTextContents(), ["Previous week", "This week", "Next week"]);
+    for (const weekStep of await weekSteps.all()) assert.ok(await weekStep.isVisible(), await weekStep.textContent() ?? "");
+    // Each slot is named by its date and its slot name.
+    const firstDate = await wall.locator(".meal-day h2").first().textContent() ?? "";
+    assert.match(await labelledName(slots.first()), new RegExp(`^${firstDate.trim()} Breakfast Empty$`));
+    return wall;
+  } },
+  { screen: "meal slot form", async arrive({ wall }) {
+    await mealSlots(wall).nth(2).click();
+    await wall.getByLabel("Meal entry").fill("Tacos");
+    return wall;
+  } },
+  { screen: "meal plan with a meal entry", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Save meal" }).click();
+    await wall.getByRole("link", { name: /Dinner Tacos$/ }).waitFor();
+    return wall;
+  } },
+  // The meal overlay shown from the month view's toolbar, on the month of the meal entry just saved: the control says
+  // what it will do now, and the meal follows its date's events as a link to its slot's form (#177).
+  { screen: "month view with meals shown", async arrive({ wall, origin }) {
+    const date = await wall.locator(".meal-day h2 time").first().getAttribute("datetime") ?? "";
+    await wall.goto(`${origin}/wall/calendar?month=${date.slice(0, 7)}`);
+    const toolbar = wall.getByRole("navigation", { name: "Calendar navigation" });
+    const show = toolbar.getByRole("button", { name: "Meals on the calendar", exact: true, pressed: false });
+    assertTouchSized(await target(show));
+    await show.click();
+    const hide = toolbar.getByRole("button", { name: "Meals on the calendar", exact: true, pressed: true });
+    await hide.waitFor();
+    const meal = wall.getByRole("list", { name: "Meals" }).getByRole("link", { name: /^Dinner, Tacos, / });
+    await meal.waitFor();
+    assert.equal(await wall.locator(".events").getByText("Tacos").count(), 0);
+    assertTouchSized(await target(hide), await target(meal));
+    return wall;
+  } },
+  // The meals widget once one of today's slots is filled: pressed where its meal entry is, it opens the meal plan.
+  { screen: "month view with a meals widget", async arrive({ wall, origin }) {
+    await wall.goto(origin + "/wall/meals");
+    await wall.locator(".meal-day.today .meal-slots a").first().click();
+    await wall.getByLabel("Meal entry").fill("Pancakes");
+    await wall.getByRole("button", { name: "Save meal" }).click();
+    await wall.getByRole("link", { name: /Breakfast Pancakes$/ }).waitFor();
+    await wall.goto(origin + "/wall/calendar");
+    const entry = wall.getByRole("region", { name: "Meals today" }).getByText("Pancakes", { exact: true });
+    const shown = await entry.boundingBox();
+    assert.ok(shown);
+    await wall.mouse.click(shown.x + shown.width / 2, shown.y + shown.height / 2);
+    await wall.getByRole("heading", { name: /^Meals, /, level: 1 }).waitFor();
+    await wall.mouse.move(0, 0);
+    await wall.goto(origin + "/wall/calendar");
+    await entry.waitFor();
+    assertTouchSized(await target(wall.getByRole("link", { name: "Meals today, open the meal plan" })));
+    return wall;
+  } },
   // The lists widget (#174): the administrator places one for Groceries and one for a new list, Packing, in the left
-  // region, and the calendar page shows Groceries' unchecked items, each with its check-off control, and that Packing
+  // region after the meals widget, and the calendar page shows Groceries' unchecked items, each with its check-off control, and that Packing
   // has no items; then Packing is deleted, and its widget says so and offers the layout.
   { screen: "month view with lists widgets", async arrive(walk) {
     const { admin, origin } = walk;
+    await walk.wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Lists" }).click();
+    await walk.wall.getByRole("heading", { name: "Lists" }).waitFor();
     await walk.wall.getByLabel("List name").fill("Packing");
     await walk.wall.getByRole("button", { name: "Create list" }).click();
     await walk.wall.getByRole("heading", { name: "Packing" }).waitFor();
     await admin.goto(origin + "/admin/layout");
-    await admin.getByRole("button", { name: "Turn on the left region" }).click();
+    // The left region is on already, with the meals widget in it.
     for (const list of ["Groceries", "Packing"]) {
       await admin.getByLabel("Widget to add to the left region").selectOption({ label: `Shared list: ${list}` });
       await admin.getByRole("button", { name: "Add widget to the left region" }).click();
       await admin.getByRole("button", { name: `Remove Shared list: ${list} from the left region` }).waitFor();
     }
+    // The left region of the reference frame holds 8 units: the meals widget and Groceries take 3 each, and Packing,
+    // which has no items to show, is set small to take the other 2.
+    const packing = "Shared list: Packing in the left region";
+    await admin.getByLabel(`Size of ${packing}`).selectOption("small");
+    await admin.getByRole("button", { name: `Set size and options of ${packing}` }).click();
+    await admin.getByText("8 of 8 units used").waitFor();
     await admin.getByRole("button", { name: "Save wall layout" }).click();
     await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
     walk.wall = await replaceWithNewPage(walk.wall, origin + "/wall/calendar?month=2027-06");
@@ -1141,6 +1238,21 @@ const entries: Entry[] = [
     assert.equal(await wall.getByRole("button", { name: "Add item" }).isDisabled(), true);
     return wall;
   } },
+  // A meal slot's form when the wall display loses the server with a changed meal entry typed: the draft stays in its
+  // field, Save meal is disabled and the status line says saving is paused (#178).
+  { screen: "meal slot form while disconnected", async arrive({ wall, display, origin }) {
+    await display.setOffline(false);
+    await wall.goto(origin + "/wall/meals");
+    await mealSlots(wall).nth(2).click();
+    const entry = wall.getByLabel("Meal entry");
+    assert.equal(await entry.inputValue(), "Tacos");
+    await entry.fill("Tacos and rice");
+    await display.setOffline(true);
+    await wall.getByRole("status").filter({ hasText: "Server connection lost. Saving is paused." }).waitFor({ timeout: 25_000 });
+    assert.equal(await entry.inputValue(), "Tacos and rice");
+    assert.equal(await wall.getByRole("button", { name: "Save meal" }).isDisabled(), true);
+    return wall;
+  } },
 
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
   { screen: "disconnected calendar page", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
@@ -1153,12 +1265,13 @@ const entries: Entry[] = [
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
-      // The lists widgets are their title and "Unavailable while disconnected", and nothing of a list is kept (#174).
+      // The meals widget and the lists widgets are each their title and "Unavailable while disconnected", and nothing of
+      // today's plan or of a list is kept (#180, #174).
       const left = wall.getByRole("complementary", { name: "Left region" });
       assert.deepEqual((await left.locator(".widget").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
-        ["Shared list Unavailable while disconnected", "Shared list Unavailable while disconnected"]);
+        ["Meals today Unavailable while disconnected", "Shared list Unavailable while disconnected", "Shared list Unavailable while disconnected"]);
       const kept = await wall.evaluate(() => Object.values(localStorage).join(" "));
-      for (const shown of ["Groceries", "Milk", "unchecked items", "Check off"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
+      for (const shown of ["Pancakes", "Groceries", "Milk", "unchecked items", "Check off"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
       assert.deepEqual(await profileLabelsShown(wall).first().getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
       return wall;
     } },

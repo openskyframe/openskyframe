@@ -120,7 +120,7 @@ The **Calendar view** and date a person opened an event page from, to which that
 _Avoid_: Back link (for a return view), referrer (for a return view), origin (for a return view)
 
 **Disconnected calendar snapshot**
-The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server.
+The last authorized view of the calendar available on a **Wall display** that has lost contact with the local server. It includes the **Meal overlay** when the calendar showed it.
 
 **Layout**
 The **Household**'s arrangement of the **Wall display**: its regions, their widgets, the **Navigation bar**'s position and calendar-only mode. Every paired **Wall display** shows the one layout, and a **Household** that has stored none is shown the default.
@@ -144,7 +144,7 @@ _Avoid_: Tile, card (an event's entry in the calendar), gadget, add-on, plugin
 
 **Widget placement**
 One widget in one **Region** of the **Layout**, with its type, its size and its type's options. A placement whose type is not registered is kept and shown as nothing.
-_Avoid_: Instance, slot
+_Avoid_: Instance, slot (which belongs to meals)
 
 **Layout preset**
 One of three ready-made arrangements of regions and widgets ("Right rail", "Top strip", "Left agenda") that the layout editor can apply to the draft as a starting point. It leaves the **Navigation bar** where it is, and the **Layout** does not remember which preset it came from.
@@ -187,8 +187,20 @@ An overdue **Chore occurrence** the **Administrator** has marked as no longer ne
 **Archived chore**
 A **Chore definition** that the **Administrator** has retired while retaining its **Chore occurrences** through the date of archival.
 
+**Meal plan**
+The **Household**'s **Meal slots** across all dates, viewed and edited one week at a time.
+_Avoid_: Menu, meal calendar, schedule (which belongs to chores)
+
 **Meal slot**
-A place in the **Household** meal plan for breakfast, lunch, dinner, or a snack on a particular date.
+A place in the **Household**'s **Meal plan** for breakfast, lunch, dinner, or a snack on a particular date.
+
+**Meal entry**
+The one line of text a **Meal slot** holds; a slot without one is empty.
+_Avoid_: Meal on its own for the stored text, recipe, dish
+
+**Meal overlay**
+The display of **Meal entries** on their dates in a calendar view, turned on or off for the **Household** from the **Wall display**.
+_Avoid_: Meal events (meals are not **Events**), meal calendar
 
 **Doorbell overlay**
 A temporary camera view on the **Wall display** tied to a doorbell press source that the **Administrator** has mapped to an approved camera.
