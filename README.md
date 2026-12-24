@@ -65,6 +65,7 @@ Run each command from the server's shell as `node src/command.ts <command>`, wit
 - `back-up-now`: with the server stopped, writes an on-demand backup archive to the backup destination, as **Back up now** in administration does, and prints the archive's name. While the server is running it refuses: use **Back up now** in administration instead. It refuses until backups are set up.
 - `open-archive <backup archive> <output file>`: opens a backup archive with the recovery key, asked for at the prompt or read from standard input, and writes the household database it holds.
 - `restore <backup archive> [--replace-household]`: with the server stopped, restores a backup archive onto the data directory.
+- `benchmark-household [--seed <number>]`: generates the benchmark household, the synthetic household of six household profiles and 2,100 events that performance is measured against, into a fresh data directory that no server is using, from seed 91 unless another is given. The same seed generates the same household. It claims the household with the household timezone America/Chicago and the administrator password asked for at the prompt or read from standard input, and leaves no wall display paired. Its events are spread around June 15, 2027, its "today".
 - `update --to <version>`, `prepare-update`, `complete-update` and `roll-back-update --reason <reason>`: update the installation, or end an update that did not finish.
 
 ## Deploy a hosted preview with Coolify
