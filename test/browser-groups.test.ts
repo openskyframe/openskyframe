@@ -51,6 +51,16 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
 });
 
+test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {
+  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const pages = groupOf("test/browser/page-semantics.test.ts");
+  assert.ok(pages);
+  for (const file of ["test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts", "test/browser/on-screen-keyboard.test.ts"]) {
+    assert.ok(groupOf(file), `Expected ${file} in a group`);
+    assert.notEqual(groupOf(file), pages, `Expected ${file} apart from the group of the page checks`);
+  }
+});
+
 test("npm run test:browser runs every group, each under its own limit", () => {
   assert.equal(scripts["test:browser"], groups.map((group) => `npm run ${groupPrefix}${group}`).join(" && "));
 });
