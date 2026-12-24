@@ -193,6 +193,10 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   assert.ok(drawn("secondary") >= 16.875 && drawn("label") <= 18);
   assert.ok(drawn("heading") >= 27 && drawn("title") <= 36 && drawn("numeral") >= 27 && drawn("numeral") <= 36);
   assert.equal(drawn("display"), 49.5);
+  // The display type's step in a narrow window is drawn no smaller than a heading and leaves a window 600 px wide as it is.
+  const narrowDisplay = sizes.narrow.display * rootFontSize;
+  assert.equal(narrowDisplay, 36);
+  assert.ok(narrowDisplay >= drawn("heading") && narrowDisplay < drawn("display") && sizes.narrow.width < 600);
   assert.ok(sizes.touch >= 48 && sizes.control >= sizes.touch);
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
   assert.deepEqual(sizes.frame, {
@@ -242,6 +246,8 @@ test("a length given in px at the default text size is declared in rem of the 18
     "--side-region-narrow: 13.3333rem;", "--side-region-medium: 15.5556rem;", "--side-region-wide: 17.7778rem;",
     "--end-region-short: 5.5556rem;", "--end-region-medium: 6.6667rem;", "--end-region-tall: 8rem;",
     "--region-unit: 5.3333rem;", "--toolbar: calc(3.0556rem + 90px);", "--toolbar-height: var(--toolbar);",
+    // The display step in a narrow window, 2 rem of the 18 px root, drawn at 36 px.
+    "--type-display-narrow: 2rem;",
   ]) assert.ok(declarations.includes(`\n  ${line}\n`), `Expected ${line}`);
   assert.equal(rootRem(rootFontSize), "1rem");
 });
