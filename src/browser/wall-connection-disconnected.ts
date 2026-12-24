@@ -4,7 +4,9 @@
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { defaultAppearance } from "./appearance.ts";
 import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
-import { calendarViewNamed, calendarViewUrl, wallCalendarPath, wallPairingPath, wallPairingStatusPath } from "./wall-addresses.ts";
+import {
+  calendarViewNamed, calendarViewTodayUrl, calendarViewUrl, wallCalendarPath, wallPairingPath, wallPairingStatusPath,
+} from "./wall-addresses.ts";
 import { retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { CalendarSnapshot, SnapshotStore } from "./calendar-snapshot.ts";
 import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "./wall-connection.ts";
@@ -77,8 +79,12 @@ export function connectDisconnectedView(
       // The page was put away while the request was in flight: its reply draws nothing, clears nothing and goes nowhere.
       if (putAway) return;
 
-      // The view the kept snapshot shows: a snapshot kept before it named one is the page's own.
-      const shown = calendarViewNamed(snapshots.lastKept() ?? {}) ?? view.shows;
+      // A page whose address names a kind of view with no date returns to that kind's view of the household's date
+      // now, whichever date the snapshot it kept was of: the wall follows today. Otherwise the view the kept snapshot
+      // shows: a snapshot kept before it named one is the page's own.
+      const asked = view.shows;
+      const followsToday = asked !== undefined && asked.date === undefined ? asked.kind : undefined;
+      const shown = calendarViewNamed(snapshots.lastKept() ?? {}) ?? (asked?.date === undefined ? undefined : asked);
       reconnecting = true;
       stopWaitingForExpiry();
       // Nothing of the calendar stays on screen or in storage while the display finds out what it may show now.
@@ -93,6 +99,7 @@ export function connectDisconnectedView(
       await snapshots.clearDisconnected(true);
       if (putAway) return;
       if (reply.status !== 200) page.goTo(wallPairingPath);
+      else if (followsToday) page.goTo(calendarViewTodayUrl(followsToday));
       else if (shown) page.goTo(calendarViewUrl(shown));
       else page.goTo(wallCalendarPath);
     } catch {

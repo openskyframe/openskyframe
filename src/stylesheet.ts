@@ -23,6 +23,7 @@ const mutationStatus = `[${wallHooks.mutationStatus}]`;
 const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
 const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
+const storedContent = `[${wallHooks.storedContent}]`;
 const moreOnDate = `[${wallHooks.moreOnDate}]`;
 const toolbar = `[${wallHooks.toolbar}]`;
 const region = (name?: string, size?: string) =>
@@ -227,6 +228,18 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .widget-title > a:active, .entries-more:active { background: var(--fill-accent-pressed); }
 /* Reaching to the widget's edge, they draw their focus outline inside themselves, where the widget does not cut it off. */
 .widget-title > a:focus-visible, .entries-more:focus-visible { outline-offset: -3px; }
+/* The lists widget (lists-widget.ts): how many items are unchecked, then its first unchecked items, each pressed as a
+   whole to check it off, at least the touch size tall with an empty box before its text, then how many more there are. */
+.widget-list-count, .widget-list-more { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.widget-list-items { display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.widget-list-items form { display: block; }
+.widget .widget-check { justify-content: flex-start; gap: var(--space-12); width: 100%; min-height: var(--touch); padding: 0 var(--space-8);
+  border: 0; border-radius: var(--radius-compact); background: none; color: inherit; font-size: var(--type-event); text-align: left; }
+.widget .widget-check:hover { background: var(--fill-accent); }
+.widget .widget-check:active { background: var(--fill-accent-pressed); }
+.widget .widget-check:focus-visible { outline-offset: -3px; }
+.widget-check-box { flex: none; width: var(--space-24); height: var(--space-24); border: 2px solid var(--color-accent); border-radius: var(--radius-compact); }
+.widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A calendar view's toolbar, and the "Connection lost" header: two rows of a fixed height (--toolbar, toolbarHeight in
    design-tokens.ts), the heading's line over one row of controls, so that no heading, font or control moves the
    calendar. The heading keeps to one line; one too long for its row ends in an ellipsis and is still read whole. Only
@@ -261,6 +274,41 @@ ${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@contain
 .receipt { background: var(--fill-success); color: var(--color-success); }
 .connection${connectionMessage} { background: var(--fill-warning); color: var(--color-warning); }
 
+/* Lists (lists-view.ts): under the toolbar, one panel with the lists or a list's items and the form that adds to them.
+   A list's link fills its row, and its count of unchecked items is written beside its name. Each item has its
+   control at the end of its row. */
+.wall-calendar main > .lists { align-self: start; display: grid; gap: var(--space-16); }
+/* The parts of the panel that show the lists, which the wall display's script replaces while the server is lost, are
+   laid out as if what they hold stood in the panel itself. */
+.lists > ${storedContent} { display: contents; }
+/* A wall page's heading wraps between words: in a narrow window its display type steps down to a size at which a whole
+   word fits the line (design-tokens.ts), and only a word longer than the line, such as a long list name, breaks. */
+.wall-calendar h1 { overflow-wrap: anywhere; }
+@media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar h1 { font-size: var(--type-display-narrow); } }
+/* In such a window a calendar view's heading wraps between words too, rather than ending in an ellipsis: the toolbar
+   keeps its fixed two rows on the wall display's own screen, which is far wider. */
+@media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar ${toolbar} h1 { white-space: normal; } }
+.lists h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
+.shared-lists, .list-items { margin: 0; padding: 0; list-style: none; }
+.shared-lists li + li, .list-items li + li { border-top: 1px solid var(--color-border); }
+.shared-lists a { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4) var(--space-16);
+  min-height: var(--touch); padding: var(--space-12) var(--space-16); border-radius: var(--radius-compact);
+  font-size: var(--type-event); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.shared-lists a:hover { background: var(--fill-accent); }
+.shared-lists a:active { background: var(--fill-accent-pressed); }
+.unchecked-count { color: var(--color-text-secondary); font-size: var(--type-label); }
+.list-items li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-16);
+  padding: var(--space-8) var(--space-16); font-size: var(--type-event); overflow-wrap: anywhere; }
+/* An item's link to its form and its one-press controls (move, remove, check off), outlined after its text and
+   wrapping under it when the row is narrow; a checked item's text is struck through and quieter. */
+.list-items .item-text { flex: 1 1 auto; }
+.list-items a { flex: none; }
+.list-items form { display: block; flex: none; }
+.list-items button { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
+.list-items button:hover { background: var(--fill-accent); }
+.list-items button:active { background: var(--fill-accent-pressed); }
+.checked-items .item-text { color: var(--color-text-secondary); }
+
 nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with
    regions beside it at a larger text size. */
@@ -281,6 +329,11 @@ nav a, .retry { display: inline-flex; align-items: center; justify-content: cent
   font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
 .view-selector a[aria-current]:hover { background: var(--accent-hover); }
 .view-selector a[aria-current]:active { background: var(--accent-pressed); }
+/* A header's links outside the month steps sit on the calendar's surface as the month steps do, so that their text
+   keeps its contrast over the glass toolbar. */
+.wall-calendar header nav > a:not(.add-event) { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.wall-calendar header nav > a:not(.add-event):hover { background: var(--fill-accent); }
+.wall-calendar header nav > a:not(.add-event):active { background: var(--fill-accent-pressed); }
 nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; border-radius: var(--radius-pill);
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
@@ -513,11 +566,11 @@ ${reviewed} { margin-bottom: var(--space-24); padding: var(--space-24); border-r
 ${reviewed} > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
 ${reviewed} > :last-child { margin-bottom: 0; }
 
-.error, .sheet p[role="status"]:not(.help), .unmatched > li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
+.error, .sheet p[role="status"]:not(.help), .lists p${mutationStatus}, .unmatched > li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
 .error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
 .sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
-.sheet p[role="status"]${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
+.sheet p[role="status"]${mutationStatus}, .lists p${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
 .unmatched, .layout-problems { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
 .unmatched > li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
 .help { color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 400; }
@@ -573,7 +626,7 @@ ${weekdays} label.checkbox { flex-direction: column; gap: var(--space-4); font-s
 ${weekdays} .help { grid-column: 1 / -1; margin-top: 0; }
 
 /* Controls: a filled pill for what a page is for, an outlined pill for the ways out of it. */
-button, .cancel, .event-actions a, section > a, .actions a { display: inline-flex; align-items: center; justify-content: center;
+button, .cancel, .event-actions a, section > a, .actions a, .list-items a { display: inline-flex; align-items: center; justify-content: center;
   min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-32);
   border: 1.5px solid transparent; border-radius: var(--radius-pill);
   font-family: inherit; font-size: var(--type-body); font-weight: 600; line-height: 1.2; text-decoration: none; cursor: pointer; }
@@ -583,12 +636,12 @@ button:active { background: var(--accent-pressed); }
 button.delete-event, button.delete-profile { background: var(--color-error); }
 button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
 button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
-button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, .layout-editor fieldset button {
-  border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
+button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, .list-items a,
+  .layout-editor fieldset button { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
 button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover,
-  .layout-editor fieldset button:hover { background: var(--fill-accent); }
+  .list-items a:hover, .layout-editor fieldset button:hover { background: var(--fill-accent); }
 button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active,
-  .layout-editor fieldset button:active { background: var(--fill-accent-pressed); }
+  .list-items a:active, .layout-editor fieldset button:active { background: var(--fill-accent-pressed); }
 .event-actions a.delete-event { color: var(--color-error); }
 .event-actions a.delete-event:hover { background: var(--fill-error); }
 .event-actions a.delete-event:active { background: var(--fill-error-pressed); }
@@ -751,13 +804,13 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
    control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
   .events > li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched > li, .layout-problems li, ${reviewed}, output,
-  td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
+  .lists p${mutationStatus}, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
   td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
-  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more { border: 1px solid; }
+  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

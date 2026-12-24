@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { toolbarHeight } from "../../src/design-tokens.ts";
-import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
+import { allowWallEditing, pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -186,6 +186,60 @@ test("at 1920 by 1080 with text at 200%, every calendar view's heading of every 
   });
   t.diagnostic(rows.join("\n"));
   assert.deepEqual(failures, [], "Expected every heading whole on one line, in one form, named in full");
+});
+
+test("at 1920 by 1080 the lists pages' navigation bar is one row of at most 74.5 px that ends by saying whether the display may edit, editing permitted and read-only", { timeout: 120_000 }, async (t) => {
+  const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  let wall = await replaceWithNewPage(paired, `${origin}/wall/lists`);
+  await wall.getByLabel("List name").fill("Groceries");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("heading", { name: "Groceries", level: 1 }).waitFor();
+  const listAddress = wall.url();
+  for (const editing of ["Calendar editing permitted", "Calendar read-only"]) {
+    if (editing === "Calendar read-only") {
+      await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
+      await Promise.all([
+        admin.waitForResponse((response) => response.request().method() === "POST"),
+        admin.getByRole("button", { name: "Save calendar settings" }).click(),
+      ]);
+      await admin.waitForLoadState();
+    }
+    for (const address of [`${origin}/wall/lists`, listAddress]) {
+      wall = await replaceWithNewPage(wall, address);
+      const bar = wall.getByRole("navigation", { name: "Navigation bar" });
+      await bar.waitFor();
+      const { height, last } = await bar.evaluate((element) => ({
+        height: element.getBoundingClientRect().height, last: (element.lastElementChild as HTMLElement).innerText,
+      }));
+      assert.equal(last, editing, `${address}: the bar ends with ${JSON.stringify(last)}`);
+      assert.ok(height <= 74.5, `${address}, ${editing}: the navigation bar is ${height} px`);
+    }
+  }
+});
+
+test("an open list page, and then an open lists index, say the new editing state once it is changed in Household administration, without being opened again", { timeout: 120_000 }, async (t) => {
+  const { admin, wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  let wall = await replaceWithNewPage(paired, `${origin}/wall/lists`);
+  await wall.getByLabel("List name").fill("Groceries");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("heading", { name: "Groceries", level: 1 }).waitFor();
+  const state = () => wall.getByRole("navigation", { name: "Navigation bar" }).locator("p.access");
+  assert.equal(await state().innerText(), "Calendar editing permitted");
+
+  await admin.getByRole("checkbox", { name: "Allow wall editing" }).uncheck();
+  await Promise.all([
+    admin.waitForResponse((response) => response.request().method() === "POST"),
+    admin.getByRole("button", { name: "Save calendar settings" }).click(),
+  ]);
+  // Within one refresh of the wall, 15 s, and the page the reply says is out of date.
+  await state().filter({ hasText: /^Calendar read-only$/ }).waitFor({ timeout: 40_000 });
+  assert.equal(await wall.getByRole("heading", { name: "Groceries", level: 1 }).isVisible(), true);
+
+  wall = await replaceWithNewPage(wall, `${origin}/wall/lists`);
+  await wall.getByRole("heading", { name: "Lists", level: 1 }).waitFor();
+  assert.equal(await state().innerText(), "Calendar read-only");
+  await allowWallEditing(admin);
+  await state().filter({ hasText: /^Calendar editing permitted$/ }).waitFor({ timeout: 40_000 });
 });
 
 /**
