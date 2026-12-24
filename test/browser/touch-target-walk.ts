@@ -1292,7 +1292,7 @@ const entries: Entry[] = [
   { screen: "chore history", async arrive({ admin }) {
     await admin.getByRole("link", { name: "Chore history" }).click();
     await admin.getByRole("heading", { name: "Chore history", exact: true, level: 1 }).waitFor();
-    await admin.getByRole("button", { name: /^Undo the skip of Water the plants, Household, due / }).waitFor();
+    await admin.getByRole("button", { name: /^Undo skip of Water the plants, Household, due / }).waitFor();
     return admin;
   } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is

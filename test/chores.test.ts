@@ -1331,7 +1331,7 @@ test("undoing a skip returns the occurrence to open, and the chores page shows i
   assert.equal((await home.post(skipPage, { chore: cat, date: "2027-06-10" }, await home.signIn())).status, 303);
   const history = historyShown(await (await home.send(historyPage, await home.signIn())).text());
   const entry = history.entries.find(({ date }) => date === "2027-06-10");
-  assert.equal(entry?.undo, "Undo the skip of Feed the cat, Household, due Thursday, June 10, 2027");
+  assert.equal(entry?.undo, "Undo skip of Feed the cat, Household, due Thursday, June 10, 2027");
 
   const undone = await home.post(unskipPage, entry?.fields ?? {}, await home.signIn());
 

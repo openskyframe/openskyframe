@@ -375,7 +375,7 @@ export function choreHistoryPage(
         <form method="post" action="${choresPaths.unskip}">
           ${occurrenceFields(definition, date)}${narrowedTo ? `
           <input type="hidden" name="${choreSkipFields.narrowedTo}" value="${escapeHtml(narrowedTo)}">` : ""}
-          <button type="submit" aria-label="Undo the skip of ${escapeHtml(title)}, ${householdAssignment}, due ${fullDate(date)}">Undo skip</button>
+          <button type="submit" aria-label="Undo skip of ${escapeHtml(title)}, ${householdAssignment}, due ${fullDate(date)}">Undo skip</button>
         </form>`}</li>`;
   }).join("");
   const options = definitions.map(({ id, title, archivedOn }) =>
