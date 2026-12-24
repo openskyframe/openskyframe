@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 17;
+PRAGMA user_version = 19;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -228,5 +228,18 @@ CREATE TABLE shared_list_items (
     ) STRICT;
 
 CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
+
+CREATE TABLE meal_slots (
+      date TEXT NOT NULL,
+      slot TEXT NOT NULL CHECK (slot IN ('breakfast', 'lunch', 'dinner', 'snack')),
+      entry TEXT,
+      revision TEXT NOT NULL,
+      PRIMARY KEY (date, slot)
+    ) STRICT;
+
+CREATE TABLE meal_overlay (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      shown INTEGER NOT NULL CHECK (shown IN (0, 1))
+    ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

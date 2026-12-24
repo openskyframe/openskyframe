@@ -55,9 +55,9 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   // On a form about anything else the server stores: the calendar view its address carries, the view the wall left.
   const carried = view.subject.about === "stored" ? view.subject.returnView : undefined;
   // Whether a lost connection leaves for the disconnected calendar while no draft is open on it: the index, a list's
-  // page, and the rename and item forms. Every other form stays, whatever it holds. A rename or item form the server
-  // rendered with an error was refused a save of the draft it was rendered with, which is open on it whether or not it
-  // has been typed into since.
+  // page, the rename and item forms and a meal slot's form. Every other form stays, whatever it holds. A rename, item
+  // or meal slot form the server rendered with an error was refused a save of the draft it was rendered with, which
+  // is open on it whether or not it has been typed into since.
   const leavesWithoutDraft = page !== undefined
     || (view.subject.about === "stored" && view.subject.staysOnlyWithDraft === true && view.renderedError === "");
   const words = serverWordsOf(view);
@@ -208,8 +208,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
      * The draft stays as visible as it was: the household can read it and go on typing through an outage. A form about
      * an event reached from a calendar view other than the month view leaves for that view's disconnected page, as the
      * details it was reached through do. Of anything else the server stores nothing else stays: the index, a list's
-     * page, and the rename and item forms with no draft in progress leave for the disconnected calendar, and every
-     * other page says "Unavailable while disconnected" in place of its subject.
+     * page, and the rename, item and meal slot forms with no draft in progress leave for the disconnected calendar,
+     * and every other page says "Unavailable while disconnected" in place of its subject.
      */
     afterConnectionLoss() {
       losses++;

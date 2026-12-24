@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { calendarViewPage } from "../src/calendar-view.ts";
+import { mealSlotNames } from "../src/meal-plan.ts";
+import { mealsWidget } from "../src/meals-widget.ts";
 import { monthPeriod } from "../src/month-view.ts";
 import { calendarDestination, navigationBar } from "../src/navigation-bar.ts";
 import { defaultLayout, wallRegions, type RegionLayout, type RegionName } from "../src/wall-layout.ts";
@@ -47,6 +49,10 @@ function accessibleNames(markup: string) {
   return { landmarks, controls };
 }
 
+/** The meals widget, reading meals of its own: every slot of the date filled, and none. */
+const everySlot = mealsWidget({ filledSlots: (date) => mealSlotNames.map((name) => ({ date, name, entry: `A meal for ${name}` })) }, [{ state: "ready" }]);
+const noSlot = mealsWidget({ filledSlots: () => [] }, [{ state: "empty" }]);
+
 /** The lists widget, reading lists of its own: one with more unchecked items than any size shows, one with none, one with every item checked. */
 const listsFixture: ListsWidgetSource = (() => {
   const items = (texts: string[], checkedAt?: number) => texts.map((text, index) => ({ id: `item-${text}-${index}`, text, ...(checkedAt ? { checkedAt } : {}) }));
@@ -61,15 +67,19 @@ const listsFixture: ListsWidgetSource = (() => {
   };
 })();
 
-const conformed = [...registeredWidgetTypes, listsWidget(listsFixture, [
-  { state: "ready", options: { list: "groceries" } },
-  { state: "empty", options: { list: "packing" } },
-  { state: "empty", options: { list: "done" } },
-  { state: "empty", options: { list: "deleted" } },
-])];
+const conformed: readonly (readonly [string, WidgetType])[] = [
+  ...registeredWidgetTypes.map((type) => [type.title, type] as const),
+  ["Meals today", everySlot], ["Meals today with nothing planned", noSlot],
+  ["Shared list", listsWidget(listsFixture, [
+    { state: "ready", options: { list: "groceries" } },
+    { state: "empty", options: { list: "packing" } },
+    { state: "empty", options: { list: "done" } },
+    { state: "empty", options: { list: "deleted" } },
+  ])],
+];
 
-for (const type of conformed) {
-  test(`the ${type.title} widget has its title, visible text and accessible names unique on the page, in every orientation, size and state`, () => {
+for (const [subject, type] of conformed) {
+  test(`the ${subject} widget has its title, visible text and accessible names unique on the page, in every orientation, size and state`, () => {
     let checked = 0;
     for (const orientation of ["column", "row"] as const) {
       for (const size of widgetSizes) {
