@@ -1,0 +1,14 @@
+/* PROTOTYPE, throwaway: the screensaver's canvas over the page, and the switcher, which is no part of the design. */
+#proto-saver { position: fixed; inset: 0; z-index: 2147483000; width: 100vw; height: 100vh; display: block; touch-action: none; cursor: none; }
+#proto-saver.arriving { animation: proto-arrive 900ms ease-in-out both; }
+/* Awake, the canvas is clear but stays until the waking gesture is over, so that nothing of it reaches the page. */
+#proto-saver.shield { opacity: 0; animation: none; cursor: auto; }
+#proto-saver[hidden] { display: none; }
+@keyframes proto-arrive { from { opacity: 0; } to { opacity: 1; } }
+#proto-switcher { position: fixed; left: 50%; bottom: 14px; z-index: 2147483600; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
+  padding: 6px 10px; border: 2px dashed #ffd400; border-radius: 12px; background: #111; color: #fff; font: 600 14px/1.2 ui-monospace, monospace; white-space: nowrap;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.45); }
+#proto-switcher[hidden] { display: none; }
+#proto-switcher button { min-height: 36px; padding: 0 10px; border: 1px solid #666; border-radius: 7px; background: #262626; color: #fff; font: inherit; cursor: pointer; }
+#proto-switcher button:hover { background: #3a3a3a; }
+#proto-switcher output { min-width: 180px; min-height: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: #ffd400; font: inherit; text-align: center; }
