@@ -12,6 +12,7 @@ import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
+import { eventInProgressAt } from "./walk-event-hours.ts";
 import {
   allowWallEditing, pairWall, replaceWithNewPage, setWallAppearance, signInTestAdministrator, testAdministratorPassword,
   unclaimedHousehold, type BrowserPreferences,
@@ -124,7 +125,7 @@ async function reflowFindings(page: Page) {
 const wallOnlyReflowExemptions = new Set([
   "six-week month view", "month view", "month view with a profile hidden", "month view in calendar-only mode",
   "month view with an event's details open", "month view with a series", "month view with lists widgets",
-  "month view with a lists widget whose list was deleted",
+  "month view with a lists widget whose list was deleted", "month view with profile labels in its widgets",
   // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
   // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
   "agenda view", "day view", "week view", "month view with a crowded date", "day view of a crowded date",
@@ -834,6 +835,39 @@ const entries: Entry[] = [
     await wall.getByText("Event saved.", { exact: true }).waitFor();
     assert.deepEqual(await wall.getByRole("link", { name: "Chess club" }).evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")?.replace(/\s/g, " "))),
       ["Chess club, Tuesday, June 22, starting 4:00 PM", "Chess club, Wednesday, June 23, starting 4:00 PM"]);
+    return wall;
+  } },
+
+  // An event in progress now for both profiles, stored straight into the household, so that Up next and the agenda
+  // each show an entry with its profile labels, each on a surface of its own, and the month opened in a new page. The
+  // walk's other events are in 2027, too far ahead for either widget. The event keeps inside the household's date
+  // whatever the time of day the walk runs at (walk-event-hours.ts), waiting for midnight when it is less than a minute away.
+  { screen: "month view with profile labels in its widgets", sizes: { ...monthSizes, ".entries .profile-label": 14 }, async arrive(walk) {
+    let hours = eventInProgressAt(Date.now(), "America/Chicago");
+    if ("notBefore" in hours) {
+      const wait = Date.parse(hours.notBefore) - Date.now() + 1000;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      hours = eventInProgressAt(Date.now(), "America/Chicago");
+    }
+    assert.ok("startsAt" in hours, "Expected the walk's event to have its hours after midnight");
+    const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
+    try {
+      const id = "7a8b9c0d-0001-4f60-8a9b-1c2d3e4f5a6b";
+      database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES (?, 'timed', ?, ?, 'Family swim', '', '', 'America/Chicago')`)
+        .run(id, hours.startsAt, hours.endsAt);
+      database.prepare(`INSERT INTO native_calendar_event_profiles (event_id, profile_id) SELECT ?, id FROM household_profiles`).run(id);
+    } finally {
+      database.close();
+    }
+    walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar");
+    const { wall } = walk;
+    for (const widget of ["upcoming", "agenda"]) {
+      const entry = wall.locator(`[data-widget=${widget}] li`).filter({ visible: true, has: wall.getByRole("link", { name: /Family swim/ }) });
+      await entry.waitFor();
+      assert.deepEqual(await entry.getByRole("list", { name: "For", exact: true }).getByRole("listitem").allInnerTexts(), ["Parent", "Teen"],
+        `Expected the ${widget} widget's entry to be labelled for Parent and Teen`);
+    }
     return wall;
   } },
 
