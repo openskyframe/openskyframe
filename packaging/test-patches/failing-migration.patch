@@ -1,7 +1,7 @@
 diff --git i/src/household-migrations.ts w/src/household-migrations.ts
 --- i/src/household-migrations.ts
 +++ w/src/household-migrations.ts
-@@ -428,7 +428,7 @@ function wallPin(database: DatabaseSync)
+@@ -452,7 +452,7 @@ function sharedLists(database: DatabaseSync)
   * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
   * next free number when it merges.
   */
@@ -10,8 +10,8 @@ diff --git i/src/household-migrations.ts w/src/household-migrations.ts
    { number: 1, name: "baseline", change: baseline },
    { number: 2, name: "backups", change: backups },
    { number: 3, name: "updates", change: updates },
-@@ -447,6 +447,15 @@ function wallPin(database: DatabaseSync)
-   { number: 16, name: "wall PIN", change: wallPin },
+@@ -472,6 +472,15 @@ function sharedLists(database: DatabaseSync)
+   { number: 17, name: "shared lists", change: sharedLists },
  ];
  
 +// A test build's injected fault (spec #90): one more migration, which fails, so that the build does not start.

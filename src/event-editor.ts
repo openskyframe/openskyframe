@@ -1,4 +1,4 @@
-import { adminPage, errorMessage, escapeHtml, fieldErrorAttributes, pageErrorId } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage, escapeHtml, pageErrorId } from "./admin-view.ts";
 import {
   calendarViewUrl, changeScopes, returnViewParameters, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath,
   wallEventUrl, wallScriptPath, type CalendarViewAddress,
@@ -9,7 +9,7 @@ import {
   eventTimingFields, eventTimingFromFields, eventTimingText, largestCount, noSuchStartOrEnd, recurrenceRuleText,
   weekdayNames, type OccurrenceTiming, type RecurrenceFields, type UnmatchedReason,
 } from "./event-timing.ts";
-import { administratorPasswordLength, householdTimezones } from "./household.ts";
+import { householdTimezones } from "./household.ts";
 import { calendarViewShowing } from "./calendar-view.ts";
 import { profilesNamed, type HouseholdProfile } from "./household-profiles.ts";
 import { revealedWithoutScripts } from "./page-shell.ts";
@@ -25,7 +25,12 @@ const notesLimit = 500;
 /** The form field of the profile checkboxes, posted once for each profile ticked with the profile's identity. Only the server reads it. */
 const profilesField = "profiles";
 
-export function isEventRequestId(value: string) {
+/**
+ * Whether a value is a request identifier as a form that creates something is rendered with: a random UUID. The
+ * calendar's add form and the lists' create and add forms carry one, so that a second post of the same form stores
+ * nothing more.
+ */
+export function isRequestId(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 }
 
@@ -135,7 +140,7 @@ export function validateEvent(
   const title = fields.title.trim();
   const notes = fields.notes.trim();
   const location = fields.location.trim();
-  if (!saved && !isEventRequestId(requestId)) {
+  if (!saved && !isRequestId(requestId)) {
     return { error: "The save request is invalid. Try saving again." };
   }
   // Every form says who the event, the series or the occurrence is for. Said before anything else that is wrong with
@@ -290,8 +295,7 @@ function mutationFields(returnView: CalendarViewAddress, event?: SavedNativeEven
  * wall display's setup turns that off (README, "Pair a wall display").
  */
 function passwordField(authorizes: string, refused = false) {
-  return `<label>Administrator password<input type="password" name="${seriesFormFields.password}" required maxlength="${administratorPasswordLength.max}" autocomplete="new-password" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(refused, "password-help")}></label>
-      <div id="password-help" class="help">The password authorizes ${authorizes} only. It does not sign this wall display in.</div>`;
+  return administratorPasswordField(seriesFormFields.password, authorizes, refused);
 }
 
 function mutationError(error?: string) {

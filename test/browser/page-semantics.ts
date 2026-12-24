@@ -331,9 +331,10 @@ export async function assertPageStructure(page: Page, screen: string) {
         findings.push(`${describe(password)} does not tell a password manager whether it holds the current password or a new one`);
       }
       // The administrator's sign-in and claim, and the wall PIN set in administration, are kept by a password manager
-      // under an account name. The password a wall display's series form asks for, and the wall PIN its layout editor
-      // asks for, each authorize one change, and are not to be kept on a shared display.
-      if (!password.form?.matches(wallChangeForm) && !password.form?.querySelector("input[autocomplete=username]")) {
+      // under an account name. The password a wall display's series form or list deletion confirmation asks for, and
+      // the wall PIN its layout editor asks for, each authorize one change, and are not to be kept on a shared display.
+      const atWallDisplay = password.form?.matches(wallChangeForm) || new URL(password.form?.action ?? location.href).pathname.startsWith("/wall/");
+      if (!atWallDisplay && !password.form?.querySelector("input[autocomplete=username]")) {
         findings.push(`${describe(password)} has no account name for a password manager to keep it under`);
       }
       if (password.hasAttribute("onpaste") || password.hasAttribute("oncopy")) findings.push(`${describe(password)} handles pasting itself`);
