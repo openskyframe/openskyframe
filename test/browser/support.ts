@@ -78,13 +78,18 @@ export async function signInTestAdministrator(admin: Page) {
   await admin.getByRole("heading", { name: "Household administration" }).waitFor();
 }
 
-export async function claimAndPairWall(admin: Page, wall: Page, origin: string, setupCode: string) {
+/** Claims the installation with the setup code and signs the administrator in, pairing no wall display. */
+export async function claimHousehold(admin: Page, origin: string, setupCode: string) {
   await admin.goto(origin);
   await admin.getByLabel("Setup code").fill(setupCode);
   await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
   await admin.getByLabel("Household timezone").selectOption("America/Chicago");
   await admin.getByRole("button", { name: "Create administrator" }).click();
   await signInTestAdministrator(admin);
+}
+
+export async function claimAndPairWall(admin: Page, wall: Page, origin: string, setupCode: string) {
+  await claimHousehold(admin, origin, setupCode);
   await pairWall(admin, wall, origin);
 }
 
