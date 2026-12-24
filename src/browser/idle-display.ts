@@ -4,13 +4,14 @@
 // happens with the in-memory ones (idle-display-memory.ts) and read what the household would see.
 // Browser source (ADR-0013). The browser adapters are in idle-display-browser.ts.
 import { idleShows } from "./idle-timing.ts";
+import { keptLastTouch } from "./last-touch.ts";
 import type { CalendarData, PaintedCanvas, RunningScreensaver, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { WallClock, WallStorage } from "./wall-connection.ts";
 
 /** Something a person did at the wall display, as the input adapter tells it. */
 export type IdleInput =
-  /** A finger, a pen or a mouse button goes down. `first` when nothing else of its kind is down. */
-  | { kind: "press"; pointer: number; first: boolean }
+  /** A finger, a pen or a mouse button goes down. */
+  | { kind: "press"; pointer: number }
   /** It is lifted, or the browser gives it up. */
   | { kind: "lift"; pointer: number }
   | { kind: "key down"; key: string; repeats: boolean }
@@ -67,17 +68,18 @@ export type IdleDisplay = {
   screensaver: Screensaver;
 };
 
-/** When the display was last touched, by its own clock, kept from one page of it to the next. */
-const lastTouchKey = "openskyframe.lastTouch";
-
-/** The least time between two writes of the last touch: a moving mouse is told of many times a second. */
-const keepsTouchEvery = 1000;
-
 /**
  * How long after the waking touch is lifted the clear layer stays. A click, and the mouse events a browser makes of
  * a touch, come after the lift, and may not come at all, as after a long press or a drag.
  */
 const touchSettles = 300;
+
+/**
+ * How long the clear layer stays for something that is still down. A panel can go on holding a contact nobody makes,
+ * and the page is not covered for ever by one. The lift of a touch that is held for longer, and its click, are still
+ * taken.
+ */
+const longestTouch = 30_000;
 
 /** At most 30 frames a second, with room for a screen whose frames come a little early. */
 const leastFrameTime = 1000 / 30 - 4;
@@ -86,39 +88,22 @@ const leastFrameTime = 1000 / 30 - 4;
 const mostFrameTime = 100;
 
 export function startIdleDisplay({ clock, storage, inputs, page, layer, screensaver }: IdleDisplay) {
-  let lastTouch = 0;
-  let keptTouch = 0;
+  const lastTouch = keptLastTouch({ clock, storage });
   let stopWaiting: (() => void) | undefined;
   /** The picture over the page, while there is one. */
   let picture: { tell(what: (running: RunningScreensaver) => void): void; end(): void } | undefined;
   /** A screensaver that failed is not started again before the next touch. */
   let failed = false;
-  /** While the clear layer waits for the waking touch to be over: what is still down, and the wait after the last lift. */
-  let waking: { down: Set<number>; stopSettling?: () => void } | undefined;
+  /** While the clear layer waits for the waking touch to be over: what is still down, since when, and the wait. */
+  let waking: { down: Set<number>; changedAt: number; stopWaiting?: () => void } | undefined;
+  /** What was still down when the clear layer went, and when the last of it was lifted: its click is the waking touch's. */
+  const outlasting = { down: new Set<number>(), liftedAt: -Infinity };
   /** The waking key, and what is pressed while it is down, each until it is released. */
   const wakingKeys = new Set<string>();
 
-  function keepLastTouch(time: number) {
-    lastTouch = time;
-    keptTouch = time;
-    try { storage.setItem(lastTouchKey, String(time)); } catch { /* Storage can be disabled: the page remembers it alone. */ }
-  }
-
-  /** The latest touch of any page of this display. One later than the clock, which was set back, becomes now. */
-  function readLastTouch() {
-    let kept = 0;
-    try { kept = Number(storage.getItem(lastTouchKey)) || 0; } catch { /* Storage can be disabled. */ }
-    const latest = Math.max(kept, lastTouch);
-    const now = clock.now();
-    if (latest <= 0 || latest > now) keepLastTouch(now);
-    else lastTouch = latest;
-    return lastTouch;
-  }
-
   function touched() {
     failed = false;
-    lastTouch = clock.now();
-    if (Math.abs(lastTouch - keptTouch) >= keepsTouchEvery) keepLastTouch(lastTouch);
+    lastTouch.touched();
     // Otherwise the look already waited for finds the later touch and waits again.
     if (!stopWaiting) look();
   }
@@ -128,7 +113,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
     stopWaiting?.();
     stopWaiting = undefined;
     if (picture) return;
-    const { shows, lookAgainIn } = idleShows({ now: clock.now(), lastTouch: readLastTouch(), hidden: page.hidden() });
+    const { shows, lookAgainIn } = idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: page.hidden() });
     // The page says when any of this changes.
     if (failed || page.hidden() || page.wantsLessMotion()) return;
     const data = page.calendar();
@@ -196,23 +181,30 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   /** The waking touch is over, or a new picture takes the layer. */
   function letGoOfTouch() {
     if (!waking) return;
-    waking.stopSettling?.();
+    waking.stopWaiting?.();
+    for (const pointer of waking.down) outlasting.down.add(pointer);
     waking = undefined;
     layer.remove();
   }
 
   /** Follows the waking touch while the clear layer takes all of it: it is over a moment after its last lift. */
   function followWakingTouch(input: IdleInput) {
-    waking ??= { down: new Set() };
+    const now = clock.now();
+    waking ??= { down: new Set(), changedAt: now };
     if (input.kind === "press") {
-      // A lift the browser never told of does not hold the layer for ever.
-      if (input.first) waking.down.clear();
+      // A press on its own is a touch of its own. What an earlier one left down is a contact that a panel goes on
+      // holding, or whose lift the browser never told of: it does not keep this touch from being the last one taken.
+      if (Math.abs(now - waking.changedAt) >= touchSettles) {
+        for (const pointer of waking.down) outlasting.down.add(pointer);
+        waking.down.clear();
+      }
       waking.down.add(input.pointer);
     } else if (input.kind === "lift") waking.down.delete(input.pointer);
-    // A mouse that moves on after its click does not hold the layer either: only these begin the wait again.
-    if (waking.stopSettling && !["press", "lift", "wheel"].includes(input.kind)) return;
-    waking.stopSettling?.();
-    waking.stopSettling = waking.down.size === 0 ? clock.wait(touchSettles, letGoOfTouch) : undefined;
+    // Nothing else begins the wait again, such as a mouse that moves on after its click.
+    else if (waking.stopWaiting && input.kind !== "wheel") return;
+    waking.changedAt = now;
+    waking.stopWaiting?.();
+    waking.stopWaiting = clock.wait(waking.down.size === 0 ? touchSettles : longestTouch, letGoOfTouch);
   }
 
   inputs.listen((input) => {
@@ -228,11 +220,25 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
       }
       return "swallow";
     }
-    touched();
-    if (!waking || input.kind === "input") return undefined;
-    followWakingTouch(input);
-    return "swallow";
+    if (input.kind !== "echo" && input.kind !== "lift") touched();
+    if (waking && input.kind !== "input") {
+      followWakingTouch(input);
+      return "swallow";
+    }
+    return endsWakingTouch(input) ? "swallow" : undefined;
   });
+
+  /** Whether this is the end of a waking touch that the clear layer did not wait for. */
+  function endsWakingTouch(input: IdleInput) {
+    if (input.kind === "press") {
+      outlasting.down.delete(input.pointer);
+      outlasting.liftedAt = -Infinity;
+    } else if (input.kind === "lift" && outlasting.down.delete(input.pointer)) {
+      outlasting.liftedAt = clock.now();
+      return true;
+    }
+    return input.kind === "click" && Math.abs(clock.now() - outlasting.liftedAt) < touchSettles;
+  }
 
   function takeKey(input: Extract<IdleInput, { kind: "key down" | "key press" | "key up" }>) {
     if (picture) {

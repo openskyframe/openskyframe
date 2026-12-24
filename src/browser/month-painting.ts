@@ -49,6 +49,7 @@ type Writing = { size: number; weight: number; colour: string; align?: "left" | 
 
 /** Writes a line of words with its baseline at `y`. */
 export function writeLine(brush: Brush, words: string, x: number, y: number, { size, weight, colour, align = "left" }: Writing) {
+  if (words === "") return;
   brush.font = `${weight} ${size}px ${pictureFonts}`;
   brush.fillStyle = colour;
   brush.textAlign = align;

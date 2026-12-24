@@ -42,7 +42,7 @@ test("a wall display nobody has touched for ten minutes shows its screensaver, a
 });
 
 for (const [name, input] of [
-  ["a press", { kind: "press", pointer: 1, first: true }], ["a wheel turn", { kind: "wheel" }],
+  ["a press", { kind: "press", pointer: 1 }], ["a wheel turn", { kind: "wheel" }],
   ["a key", { kind: "key down", key: "KeyA", repeats: false }], ["an input into a field", { kind: "input" }],
   ["a moving mouse", { kind: "move" }],
 ] as const) {
@@ -144,7 +144,7 @@ for (const [name, act] of [
   ["a long press, with what it opens and no click", (wall, touch) => { wall.clock.advance(5 * second); touch.heldLong(); wall.clock.advance(5 * second); touch.lift({ clicks: false }); }],
   ["a drag", (wall, touch) => { for (let step = 0; step < 50; step++) { wall.clock.advance(100); touch.drag(); } touch.lift({ clicks: false }); }],
   ["a second finger that stays after the first", (wall, touch) => {
-    const other = wall.inputs.press({ first: false });
+    const other = wall.inputs.press();
     touch.lift({ clicks: false });
     wall.clock.advance(5 * second);
     assert.equal(wall.layer.over(), "clear layer");
@@ -161,7 +161,7 @@ for (const [name, act] of [
     assert.equal(wall.layer.over(), "clear layer");
     wall.clock.advance(second);
     assert.equal(wall.layer.over(), "nothing");
-    assert.equal(wall.inputs.does({ kind: "press", pointer: 90, first: true }), true);
+    assert.equal(wall.inputs.does({ kind: "press", pointer: 90 }), true);
   });
 }
 
@@ -185,6 +185,49 @@ test("a mouse that keeps moving after its waking click does not keep the page co
     wall.inputs.does({ kind: "move" });
   }
   assert.equal(wall.layer.over(), "nothing");
+});
+
+test("a contact the panel goes on holding keeps no tap from the page for long: the next tap clears it away, and the one after reaches the page", () => {
+  const wall = idle();
+  // One contact is never lifted, so that no later one is the first on the glass.
+  wall.inputs.press();
+  wall.clock.advance(second);
+  const tap = wall.inputs.press();
+  wall.clock.advance(100);
+  tap.lift();
+  assert.equal(tap.reachedPage(), false);
+  wall.clock.advance(second);
+  assert.equal(wall.layer.over(), "nothing");
+  const third = wall.inputs.press();
+  third.lift();
+  assert.equal(third.reachedPage(), true);
+
+  // The same contact is still held when the display is idle again.
+  wall.clock.advance(10 * minute);
+  assert.equal(wall.sees(), "screensaver");
+  wall.inputs.press().lift();
+  wall.clock.advance(second);
+  assert.equal(wall.layer.over(), "nothing");
+});
+
+test("with nobody touching it again, a contact that is never lifted covers the page for half a minute and no longer, moving or not", () => {
+  const wall = idle();
+  const held = wall.inputs.press();
+  const pointer = 1;
+  for (let time = 0; time < 29; time++) {
+    wall.clock.advance(second);
+    held.drag();
+  }
+  assert.equal(wall.layer.over(), "clear layer");
+  assert.equal(held.reachedPage(), false);
+  wall.clock.advance(second);
+  assert.equal(wall.layer.over(), "nothing");
+  // Its lift, and the click a browser makes of that, are still the waking touch's. The next touch is not.
+  assert.equal(wall.inputs.does({ kind: "lift", pointer }), false);
+  assert.equal(wall.inputs.does({ kind: "click" }), false);
+  const next = wall.inputs.press();
+  next.lift();
+  assert.equal(next.reachedPage(), true);
 });
 
 test("a waking touch whose lift the browser never tells of does not keep the page covered after the next one", () => {

@@ -197,6 +197,15 @@ test("a new minute changes the time and nothing else", () => {
   }
 });
 
+test("with no time and no date to tell, it draws neither, and the month as ever", () => {
+  const screen = onStandInScreen(fallingPieces, { size: wallScreen, data: june, now: { ...noon, time: "", date: "" }, theme: themeOf("light") });
+  for (const moment of [inRound(0, 1), inRound(0, heapUp)]) {
+    screen.running.frame(moment * 1000);
+    assert.deepEqual(screen.words().filter(({ text }) => text === "" || /June \d|^\d+:\d\d [AP]M$/.test(text) && text !== "June 2027"), []);
+    assert.ok(screen.words().some(({ text }) => text === "Clarinet"));
+  }
+});
+
 test("changed events, a new size and a new theme do not start it again", () => {
   const moment = inRound(1, heapUp);
   const { place } = june;

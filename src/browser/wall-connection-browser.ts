@@ -18,6 +18,7 @@ import type {
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
+import { countTouches } from "./last-touch.ts";
 
 export type PageElement = {
   dataset: Record<string, string | undefined>;
@@ -568,10 +569,9 @@ function browserPage(browser: BrowserWindow): WallPage {
 
 /** Starts the connection behaviour of the page this runs on, on the wall display it runs on. */
 export function connectBrowserWallDisplay(browser: BrowserWindow) {
-  connectWallDisplay({
-    storage: browserStorage(browser),
-    clock: browserClock(browser),
-    network: browserNetwork(browser),
-    page: browserPage(browser),
-  });
+  const [storage, clock, page] = [browserStorage(browser), browserClock(browser), browserPage(browser)];
+  connectWallDisplay({ storage, clock, network: browserNetwork(browser), page });
+  // The live pages count touches with their idle module (wall-page-behaviours.ts). This page shows no screensaver, and
+  // the live page it returns to counts the ten minutes from the last touch here.
+  if (page.view?.kind === "disconnected") countTouches(browser as unknown as Parameters<typeof countTouches>[0], { storage, clock });
 }

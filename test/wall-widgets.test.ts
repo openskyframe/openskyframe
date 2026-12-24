@@ -26,7 +26,7 @@ function pageWith(type: WidgetType, orientation: Orientation, size: WidgetSize, 
   const rendered = wallRegions(layout, [type], { householdTimezone: timezone, now, canEdit: false, returnTo: "/wall/calendar?month=2027-06",
     calendarOf: () => calendar?.(now) ?? { canEdit: false, events: [] },
   });
-  const page = calendarViewPage({ kind: "month", date: "2027-06-01" }, monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, now, undefined, {
+  const page = calendarViewPage({ kind: "month", date: "2027-06-01" }, monthPeriod("2027-06", timezone), "2027-06-10", { canEdit: false, events: [] }, { now, householdTimezone: timezone }, undefined, {
     layout, regions: rendered, navigation: navigationBar([], calendarDestination.name, layout.navigation, undefined, { canEdit: false }),
   });
   return { page, region: rendered[region] ?? "" };

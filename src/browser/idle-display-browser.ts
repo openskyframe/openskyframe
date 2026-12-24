@@ -1,13 +1,15 @@
 // Browser adapters for the idle module: what is done at the real window, the real page, and a canvas over it.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { startIdleDisplay } from "./idle-display.ts";
+import { pointerMoves, touchEvents } from "./last-touch.ts";
 import { monthCalendar } from "./screensaver-calendar.ts";
+import { screensaverNow } from "./screensaver-now.ts";
 import { calendarViewMarked } from "./wall-addresses.ts";
-import { serverClockAt } from "./wall-clock.ts";
 import { hookDataKey, hookSelector, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
 import type { CalendarPlace, PaintedCanvas, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { ReadElement } from "./screensaver-calendar.ts";
+import type { WallHook } from "./wall-markup.ts";
 
 type IdleElement = ReadElement & {
   dataset: Record<string, string | undefined>;
@@ -24,7 +26,6 @@ type InputEvent = {
   preventDefault(): void;
   stopImmediatePropagation(): void;
   pointerId: number;
-  isPrimary: boolean;
   screenX: number;
   screenY: number;
   code: string;
@@ -64,13 +65,14 @@ type OfThePage = Omit<IdleDisplay, "inputs" | "page" | "layer" | "screensaver"> 
   whenResized: (elements: unknown[]) => (action: () => void) => unknown;
 };
 
-/** What counts as a touch while the page has the screen. The page is told of all of these and waits for none. */
-const touchEvents = ["pointerdown", "pointermove", "wheel", "click", "input"];
-const keyEvents = ["keydown", "keypress", "keyup"];
+/** What the module is told of while the page has the screen: every touch, and a pointer's lift. The page waits for none. */
+const pageEvents = [...touchEvents.filter((type) => type !== "click" && type !== "keydown"), "pointerup", "pointercancel"];
+/** What it is told of first even then, since the end of a waking touch or key can still come. */
+const takenEvents = ["click", "keydown", "keypress", "keyup"];
 /** Everything a browser tells of a pointer. A layer over the page takes all of it. */
 const layerEvents = [
   "pointerdown", "pointermove", "pointerup", "pointercancel", "mousedown", "mousemove", "mouseup", "touchstart", "touchmove", "touchend",
-  "touchcancel", "click", "auxclick", "dblclick", "contextmenu", "wheel", "dragstart", "selectstart", "input",
+  "touchcancel", "auxclick", "dblclick", "contextmenu", "wheel", "dragstart", "selectstart", "input",
 ];
 
 /** The colours a screensaver is given, each with the stylesheet's own name for it (design-tokens.ts). */
@@ -102,15 +104,6 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     };
   }
 
-  /** The timezone a widget of the page shows its times in. A page without one leaves the display's own. */
-  function householdTimezone() {
-    for (const hook of [wallHooks.clock, wallHooks.entries]) {
-      const named = find(hookSelector(hook))?.dataset[hookDataKey(hook)];
-      if (named) return named;
-    }
-    return new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  }
-
   return {
     hidden: () => document.hidden,
     calendar() {
@@ -124,10 +117,11 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       return { ...monthCalendar(calendar, heading.getAttribute("aria-label") ?? heading.textContent?.trim() ?? ""), place };
     },
     time() {
-      const now = displayTime();
-      const rendered = Number(calendarOnPage()?.dataset[hookDataKey(wallHooks.refreshedAt)]) || displayTimeAtRefresh;
-      const { time, date, untilNextMinute } = serverClockAt(rendered, displayTimeAtRefresh, now, householdTimezone());
-      return { now: { instant: rendered + now - displayTimeAtRefresh, time, date }, untilNextMinute };
+      const stated = (hook: WallHook) => calendarOnPage()?.dataset[hookDataKey(hook)];
+      return screensaverNow({
+        householdTimezone: stated(wallHooks.householdTimezone), serverTime: Number(stated(wallHooks.refreshedAt)) || undefined,
+        displayTimeAtRefresh, displayTime: displayTime(),
+      });
     },
     theme(): ScreensaverTheme {
       const computed = browser.getComputedStyle(root);
@@ -162,19 +156,13 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLayer } {
   let tell: (input: IdleInput) => "swallow" | undefined = () => undefined;
   let canvas: LayerElement | undefined;
-  let pointerAt = "";
+  const moves = pointerMoves();
 
   function inputOf(event: InputEvent): IdleInput | undefined {
     switch (event.type) {
-      case "pointerdown": return { kind: "press", pointer: event.pointerId, first: event.isPrimary };
+      case "pointerdown": return { kind: "press", pointer: event.pointerId };
       case "pointerup": case "pointercancel": return { kind: "lift", pointer: event.pointerId };
-      case "pointermove": {
-        // A browser also tells of a pointer that rests while the page moves under it.
-        const at = `${event.screenX} ${event.screenY}`;
-        if (at === pointerAt) return canvas ? { kind: "echo" } : undefined;
-        pointerAt = at;
-        return { kind: "move" };
-      }
+      case "pointermove": return { kind: moves(event) ? "move" : "echo" };
       case "keydown": return { kind: "key down", key: event.code, repeats: event.repeat };
       case "keyup": return { kind: "key up", key: event.code };
       case "keypress": return { kind: "key press" };
@@ -202,8 +190,8 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
     inputs: {
       listen(listener) {
         tell = listener;
-        for (const type of touchEvents) browser.addEventListener(type, takeForPage, passive);
-        for (const type of keyEvents) browser.addEventListener(type, take, stopping);
+        for (const type of pageEvents) browser.addEventListener(type, takeForPage, passive);
+        for (const type of takenEvents) browser.addEventListener(type, take, stopping);
       },
     },
     layer: {

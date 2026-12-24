@@ -15,9 +15,9 @@ export function inMemoryInputs() {
     /** One thing the browser tells of, and whether the page is told too. */
     does: reachesPage,
     /** A finger goes down, and what then happens to it. */
-    press({ first = true } = {}) {
+    press() {
       const pointer = ++pointers;
-      const pressed = [reachesPage({ kind: "press", pointer, first }), reachesPage({ kind: "echo" })];
+      const pressed = [reachesPage({ kind: "press", pointer }), reachesPage({ kind: "echo" })];
       return {
         reachedPage: () => pressed.some(Boolean),
         drag() { pressed.push(reachesPage({ kind: "move" }), reachesPage({ kind: "echo" })); },

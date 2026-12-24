@@ -6,7 +6,7 @@
 /** The width and height in CSS px, and how many of the screen's own pixels one of them is. */
 export type ScreenSize = { width: number; height: number; pixelRatio: number };
 
-/** The time in the household timezone, as the clock widget writes it: "12:20 PM", "Thursday, June 10". */
+/** The time in the household timezone, as the clock widget writes it: "12:20 PM", "Thursday, June 10". Both are empty when it is not known. */
 export type ScreensaverNow = { instant: number; time: string; date: string };
 
 /** The theme the display is drawn in, and its colours, each as CSS writes one. */

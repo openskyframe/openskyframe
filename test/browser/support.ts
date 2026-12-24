@@ -14,11 +14,11 @@ export { testCertificates };
 
 /**
  * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
- * runs scripts, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * runs scripts, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId"> & { textSize?: number };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
@@ -76,6 +76,23 @@ export async function signInTestAdministrator(admin: Page) {
   await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
   await admin.getByRole("button", { name: "Sign in" }).click();
   await admin.getByRole("heading", { name: "Household administration" }).waitFor();
+}
+
+type Point = readonly [x: number, y: number];
+
+/**
+ * Fingers on the page's touch screen, for a browser that has one: each call names every finger there is, at its place
+ * in the window. Playwright itself offers only a tap (`touchscreen.tap`), which it makes of the same two messages to
+ * Firefox: this sends them, and the two others there are, through the Playwright version package.json pins. A panel's own
+ * gestures, such as the long press that opens something or a swipe that pans, are made below this and do not come of it.
+ */
+export function fingersOn(page: Page) {
+  type Session = { send(message: "Page.dispatchTouchEvent", touch: { type: string; modifiers: number; touchPoints: { x: number; y: number }[] }): Promise<unknown> };
+  const { _connection } = page as unknown as { _connection: { toImpl(page: Page): { delegate: { _session: Session } } } };
+  const session = _connection.toImpl(page).delegate._session;
+  const tells = (type: string) => (...fingers: Point[]) =>
+    session.send("Page.dispatchTouchEvent", { type, modifiers: 0, touchPoints: fingers.map(([x, y]) => ({ x, y })) });
+  return { press: tells("touchStart"), move: tells("touchMove"), lift: tells("touchEnd"), cancel: tells("touchCancel") };
 }
 
 /** Claims the installation with the setup code and signs the administrator in, pairing no wall display. */

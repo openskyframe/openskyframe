@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
-import { pairedEditingWall, replaceWithNewPage, setWallAppearance, type HouseholdOptions } from "./support.ts";
+import { fingersOn, pairedEditingWall, replaceWithNewPage, setWallAppearance, type HouseholdOptions } from "./support.ts";
 
 /** The style of each side of today's day with colours removed, and whether its figure sits in a link. */
 async function todayWithoutColours(page: Page) {
@@ -164,6 +164,109 @@ test("a month view nobody touches for ten minutes is covered by a picture, and t
   await wall.getByRole("heading", { name: "Dentist" }).waitFor();
   assert.notEqual(wall.url(), address);
   assert.equal(await event.count(), 0);
+});
+
+test("fingers that end the picture, tapping, held, dragging, two at once or taken off by the browser, follow no link and tell the page nothing; the next tap follows the link", { timeout: 120_000 }, async (t) => {
+  const { wall, told, leaveAlone, eventAt, assertAwake, settle } = await idleWall(t, { hasTouch: true });
+  const address = wall.url();
+  const fingers = fingersOn(wall);
+  const at = await eventAt();
+  const [x, y] = at;
+  const beside = [x + 200, y] as const;
+  // Without a picture the page is told of all this, so that what follows is not silence of the harness.
+  await fingers.press(at);
+  await fingers.move([x, y - 40]);
+  await fingers.cancel([x, y - 40]);
+  assert.deepEqual([...new Set(await told())], ["pointerdown", "touchstart", "pointermove", "touchmove", "pointercancel", "touchcancel"]);
+
+  for (const [kind, finish, both] of [
+    ["a tap", () => fingers.lift(at)],
+    ["a long press", async () => { await wall.clock.runFor(5000); await fingers.lift(at); }],
+    ["a drag", async () => {
+      for (let step = 1; step <= 10; step++) { await fingers.move([x, y - step * 30]); await wall.clock.runFor(100); }
+      await fingers.lift([x, y - 300]);
+    }],
+    ["a drag that the browser takes over", async () => { await fingers.move([x, y - 30]); await fingers.cancel([x, y - 30]); }],
+    ["two fingers", async () => { await wall.clock.runFor(1000); await fingers.lift(at, beside); }, [at, beside]],
+  ] as [string, () => Promise<unknown>, (typeof beside)[]?][]) {
+    await leaveAlone();
+    await fingers.press(...(both ?? [at]));
+    await assertAwake(kind);
+    await finish();
+    await assertAwake(kind);
+    await settle();
+    assert.deepEqual(await told(), [], kind);
+    assert.equal(wall.url(), address, kind);
+  }
+
+  // Held for longer than the page stays covered for it: the page is still not told of the lift, nor of a click.
+  await leaveAlone();
+  await fingers.press(at);
+  await wall.clock.fastForward(31_000);
+  assert.equal(await wall.locator("canvas").count(), 0);
+  await fingers.lift(at);
+  await wall.waitForTimeout(300);
+  assert.deepEqual((await told()).filter((type) => ["pointerup", "click"].includes(type)), []);
+  await leaveAlone();
+  await wall.mouse.move(x, y);
+  await wall.mouse.down();
+  await wall.clock.fastForward(31_000);
+  await wall.mouse.up();
+  await wall.waitForTimeout(300);
+  assert.deepEqual((await told()).filter((type) => ["pointerup", "click"].includes(type)), [], "a mouse button held");
+  assert.equal(wall.url(), address);
+
+  await fingers.press(at);
+  await fingers.lift(at);
+  await wall.getByRole("heading", { name: "Dentist" }).waitFor();
+});
+
+test("a wall display whose browser is in another timezone, with its widgets hidden, shows the household's time and date over the heap", { timeout: 60_000 }, async (t) => {
+  const { wall: opened, origin, display } = await idleWall(t, { timezoneId: "Asia/Tokyo" });
+  await opened.getByRole("button", { name: "Hide widgets" }).click();
+  await opened.getByRole("button", { name: "Show widgets" }).waitFor();
+  assert.equal(await opened.locator("[data-region]").count(), 0);
+  // What is written on any canvas, from before the page's script runs.
+  await display.addInitScript(() => {
+    const written: string[] = [];
+    Object.assign(globalThis, { written });
+    const { prototype } = OffscreenCanvasRenderingContext2D;
+    const { fillText } = prototype;
+    prototype.fillText = function (...line) { written.push(line[0]); fillText.apply(this, line); };
+  });
+  const wall = await replaceWithNewPage(opened);
+  const now = Date.now();
+  await wall.clock.install({ time: now });
+  await wall.goto(origin + "/wall/calendar");
+  await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
+  assert.equal(await wall.evaluate(() => new Intl.DateTimeFormat().resolvedOptions().timeZone), "Asia/Tokyo");
+  await wall.clock.fastForward(10 * minutes);
+  await wall.locator("canvas").waitFor();
+  const written = await wall.evaluate(() => (globalThis as unknown as { written: string[] }).written.map((words) => words.replace(/\s/g, " ")));
+  const reads = (timezone: string) => [9, 10, 11, 12].flatMap((after) => [{ hour: "numeric", minute: "2-digit" }, { weekday: "long", month: "long", day: "numeric" }]
+    .map((parts) => new Intl.DateTimeFormat("en-US", { timeZone: timezone, ...parts as Intl.DateTimeFormatOptions }).format(now + after * minutes).replace(/\s/g, " ")));
+  const [household, browsers] = [reads("America/Chicago"), reads("Asia/Tokyo")];
+  assert.equal(written.filter((words) => household.includes(words)).length > 1, true, written.slice(0, 5).join(", "));
+  assert.deepEqual(written.filter((words) => browsers.includes(words) && !household.includes(words)), []);
+});
+
+test("a touch while the server is lost counts: the month view the wall display returns to is not covered at once, but ten minutes after that touch", { timeout: 90_000 }, async (t) => {
+  const { wall, event, canvas, stopServer, restartServer } = await idleWall(t);
+  await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await stopServer();
+  await wall.clock.fastForward(20_000);
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.clock.fastForward(8 * minutes);
+  await wall.mouse.click(400, 400);
+  await wall.clock.fastForward(5 * minutes);
+  await restartServer();
+  await wall.clock.fastForward(minutes);
+  await event.waitFor({ timeout: 25_000 });
+  await wall.clock.runFor(1000);
+  assert.equal(await canvas.count(), 0);
+  await wall.clock.fastForward(5 * minutes);
+  await canvas.waitFor();
 });
 
 test("a key ends the picture and does nothing else: the address, the scroll position, the focused link and a half-written field stay as they were", { timeout: 60_000 }, async (t) => {
