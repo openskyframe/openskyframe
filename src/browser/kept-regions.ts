@@ -13,6 +13,7 @@ export type KeptElement = {
   className: string;
   textContent: string | null;
   hasAttribute(name: string): boolean;
+  getAttribute(name: string): string | null;
   setAttribute(name: string, value: string): void;
   querySelector(selector: string): KeptElement | null;
   querySelectorAll(selector: string): Iterable<KeptElement>;
@@ -24,7 +25,7 @@ export type KeptElement = {
 
 /**
  * Makes one region, a copy of the page's own, into what the disconnected calendar page shows: a widget whose type
- * keeps no content is its title and "Unavailable while disconnected", each form is removed, and each link becomes a
+ * keeps no content is its type's title and "Unavailable while disconnected", each form is removed, and each link becomes a
  * span that keeps its class, its hooks and its text, without its address or the accessible name that named it as a
  * link. The server renders the snapshot reply's regions the same way (`disconnectedRegions`, wall-layout.ts).
  */
@@ -32,6 +33,9 @@ export function keepRegion(region: KeptElement, create: (tag: "p" | "span") => K
   for (const widget of Array.from(region.querySelectorAll(hookSelector(wallHooks.widget)))) {
     if (widget.hasAttribute(wallHooks.widgetKept)) continue;
     const title = widget.querySelector(".widget-title");
+    // Its title on the page may name what it shows: only the type's title is kept.
+    const typeTitle = widget.getAttribute(wallHooks.widgetTitle);
+    if (title && typeTitle !== null) title.textContent = typeTitle;
     const unavailable = create("p");
     unavailable.className = "widget-unavailable";
     unavailable.textContent = unavailableWhileDisconnected;

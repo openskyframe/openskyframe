@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import {
+  carriedCalendarUrl, carriedCalendarView, carryingCalendarView, disconnectedCalendarViewUrl, disconnectedPageReturnView,
+} from "../src/browser/wall-addresses.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 import { updateHoldFile } from "../src/updates.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, recordedWall, writeDatabase } from "./recorded-household.ts";
@@ -72,6 +76,10 @@ async function listsHousehold(t: TestContext) {
     later() {
       clock += 1_000;
     },
+    /** Moves the household's clock on by the milliseconds given. */
+    advance(milliseconds: number) {
+      clock += milliseconds;
+    },
     page: async (address: string) => (await send(address, wall)).text(),
     index: async () => (await send(lists, wall)).text(),
     restart() {
@@ -105,7 +113,7 @@ function pressed(page: string, name: string) {
     .find(([, , content]) => content.includes(`aria-label="${name}"`));
   assert.ok(form, `Expected a control named ${name}`);
   const fields: Fields = Array.from(form[2].matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, field, value]) => [field, value]);
-  return { path: form[1], fields };
+  return { path: form[1].replaceAll("&amp;", "&"), fields };
 }
 
 /** The revision of every stored list, and when each stored item was checked. */
@@ -382,7 +390,7 @@ test("after the store is closed and opened again, the index and a list page are 
 
 test("a database at the schema version before shared lists is brought forward at start and then shows an empty index", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-12"));
+  writeDatabase(directory, recordedDatabase("schema-version-16"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -394,7 +402,7 @@ test("a database at the schema version before shared lists is brought forward at
 
 test("the recorded database at the schema version of shared lists serves its lists, their unchecked counts and their items in order", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-13"));
+  writeDatabase(directory, recordedDatabase("schema-version-17"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
   const send = async (path: string) => (await app.handle(new Request(origin + path, { headers: { Cookie: recordedWall } }))).text();
@@ -406,7 +414,7 @@ test("the recorded database at the schema version of shared lists serves its lis
   assert.deepEqual(itemsShown(await send(groceries)), ["Milk", "Bread"]);
 });
 
-test("the month view links to Lists in its navigation bar, and the lists pages are main screens on which Lists is the current destination", async (t) => {
+test("the month view links to Lists, with the month it shows when its address names one, in its navigation bar, and the lists pages are main screens on which Lists is the current destination", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
@@ -414,8 +422,80 @@ test("the month view links to Lists in its navigation bar, and the lists pages a
   assert.match(bar(await (await home.send("/wall/calendar", home.wall)).text()),
     /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/chores">Chores<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><form [^>]*action="\/wall\/calendar-only"/);
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
-    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>');
+    assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>'
+      + '<p class="access">Calendar read-only</p>');
   }
+});
+
+test("the lists pages' navigation bar ends by saying whether the display may edit, as the calendar's does", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const state = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>[\s\S]*<p class="access">([^<]*)<\/p><\/nav>/)?.[1];
+
+  for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) assert.equal(state(page), "Calendar read-only");
+  assert.equal((await home.post("/admin/calendar", { visibility: "public", wallEditing: "on" }, home.admin)).status, 303);
+  for (const page of [await home.index(), await (await home.send(address, home.wall)).text(), await (await home.send("/wall/calendar", home.wall)).text()]) {
+    assert.equal(state(page), "Calendar editing permitted");
+  }
+});
+
+test("the lists reply's revision changes when whether the display may edit changes, and matches the revision of the page that says it, so an open lists page is replaced with its navigation bar saying it", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const listId = new URL(address, "http://wall.test").searchParams.get("list") ?? "";
+  const shown = (page: string) => page.match(new RegExp(`${wallHooks.listsRevision}="([^"]+)"`))?.[1];
+  const replied = async (query: string) => (await (await home.send(`/wall/lists/reply${query}`, home.wall)).json()).revision;
+  const revisions = async () => ({
+    index: { page: shown(await home.index()), reply: await replied("") },
+    list: { page: shown(await (await home.send(address, home.wall)).text()), reply: await replied(`?list=${listId}`) },
+  });
+
+  const readOnly = await revisions();
+  const storedBefore = stored(home.directory).revisions;
+  for (const { page, reply } of Object.values(readOnly)) assert.equal(page, reply);
+  assert.equal((await home.post("/admin/calendar", { visibility: "public", wallEditing: "on" }, home.admin)).status, 303);
+  const permitted = await revisions();
+  for (const [name, { page, reply }] of Object.entries(permitted)) {
+    assert.equal(page, reply, name);
+    assert.notEqual(reply, readOnly[name as keyof typeof readOnly].reply, `${name}: the reply's revision did not change`);
+  }
+  // The list's stored revision, which a change posted from the page carries, does not change with it.
+  assert.deepEqual(stored(home.directory).revisions, storedBefore);
+});
+
+test("the lists reply's revision changes when a wall PIN is set and when it is removed, while no list changes, and matches the revision of the page that offers Edit layout or not, so an open lists page is replaced with its navigation bar following it (#315)", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const listId = new URL(address, "http://wall.test").searchParams.get("list") ?? "";
+  const shown = (page: string) => page.match(new RegExp(`${wallHooks.listsRevision}="([^"]+)"`))?.[1];
+  const offersEditLayout = (page: string) => page.includes('<a href="/wall/layout">Edit layout</a>');
+  const replied = async (query: string) => (await (await home.send(`/wall/lists/reply${query}`, home.wall)).json()).revision;
+  const revisions = async () => {
+    const index = await home.index(), list = await (await home.send(address, home.wall)).text();
+    return {
+      index: { page: shown(index), reply: await replied(""), offers: offersEditLayout(index) },
+      list: { page: shown(list), reply: await replied(`?list=${listId}`), offers: offersEditLayout(list) },
+    };
+  };
+  const storedBefore = stored(home.directory).revisions;
+  const withoutPin = await revisions();
+  assert.equal((await home.post("/admin/wall-pin", { pin: "2468" }, home.admin)).status, 303);
+  const withPin = await revisions();
+  assert.equal((await home.post("/admin/wall-pin/remove", {}, home.admin)).status, 303);
+  const removed = await revisions();
+
+  for (const [state, shownNow, offers] of [["no PIN", withoutPin, false], ["PIN set", withPin, true], ["PIN removed", removed, false]] as const) {
+    for (const [name, { page, reply, offers: offered }] of Object.entries(shownNow)) {
+      assert.equal(page, reply, `${state}, ${name}: the page's revision is not the reply's`);
+      assert.equal(offered, offers, `${state}, ${name}: Edit layout ${offered ? "offered" : "not offered"}`);
+    }
+  }
+  for (const name of ["index", "list"] as const) {
+    assert.notEqual(withPin[name].reply, withoutPin[name].reply, `${name}: the reply's revision did not change when the PIN was set`);
+    assert.notEqual(removed[name].reply, withPin[name].reply, `${name}: the reply's revision did not change when the PIN was removed`);
+  }
+  // No list changed: the stored revisions, which a change posted from the page carries, are as they were.
+  assert.deepEqual(stored(home.directory).revisions, storedBefore);
 });
 
 test("while a wall PIN is set, the lists pages offer Edit layout in their navigation bar, and never the calendar-only switch", async (t) => {
@@ -426,9 +506,41 @@ test("while a wall PIN is set, the lists pages offer Edit layout in their naviga
 
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
     assert.equal(bar(page),
-      '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a>'
-        + '<a href="/wall/meals">Meals</a><a href="/wall/layout">Edit layout</a>');
+      '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>'
+        + '<a href="/wall/layout">Edit layout</a><p class="access">Calendar read-only</p>');
   }
+});
+
+// The owner's ruling on spec #81's profile filter: the lists pages keep the calendar view the wall showed, and the
+// filter, which is the display's and only the calendar's, is neither shown nor changed there.
+test("with the display's profile filter hiding a profile, the lists pages show no filter bar and keep the week view the wall showed, their revision is the same whatever the filter hides, and their Calendar link returns to that week, still filtered", async (t) => {
+  const home = await listsHousehold(t);
+  assert.equal((await home.post("/admin/calendar", { visibility: "public" }, home.admin)).status, 303);
+  for (const name of ["Parent", "Teen"]) assert.equal((await home.post("/admin/profiles", { name, colour: "teal" }, home.admin)).status, 303, name);
+  const teen = (await (await home.send("/admin/profiles", home.admin)).text()).match(/profile=([0-9a-f-]+)" aria-label="Edit Teen"/)?.[1];
+  assert.ok(teen);
+  const week = "view=week&date=2027-06-10";
+  const address = await home.listAddress("Groceries");
+  const listId = new URL(address, "http://wall.test").searchParams.get("list") ?? "";
+  const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+  const replied = async () => ({
+    index: (await (await home.send(`/wall/lists/reply?${week}`, home.wall)).json()).revision,
+    list: (await (await home.send(`/wall/lists/reply?list=${listId}&${week}`, home.wall)).json()).revision,
+  });
+
+  const before = await replied();
+  const hidden = await home.post("/wall/profile-filter", { view: "week", viewDate: "2027-06-10", hide: teen }, home.wall);
+  assert.equal(hidden.status, 303);
+  assert.equal(hidden.headers.get("location"), `/wall/calendar?${week}`);
+  assert.match(await (await home.send(`/wall/calendar?${week}`, home.wall)).text(), /Hidden: events for Teen\./);
+
+  assert.deepEqual(await replied(), before);
+  for (const path of [`/wall/lists?${week}`, `/wall/lists?list=${listId}&${week}`]) {
+    const page = await (await home.send(path, home.wall)).text();
+    assert.doesNotMatch(page, /profile-filter|Hidden: /, path);
+    assert.match(bar(page), new RegExp(`<a href="/wall/calendar\\?view=week&amp;date=2027-06-10">Calendar</a>`), path);
+  }
+  assert.match(await (await home.send(`/wall/calendar?${week}`, home.wall)).text(), /Hidden: events for Teen\./);
 });
 
 test("no lists page has a style element or a style attribute, and each is served with the policy of the wall display's other pages", async (t) => {
@@ -627,6 +739,26 @@ test("checking or unchecking from a wall display whose pairing was revoked is re
   assert.deepEqual(stored(home.directory), before);
 });
 
+test("checking or unchecking an item that was removed is answered with status 404 and a link back to the list while writes are paused too, as a move or a removal is", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Bread"]);
+  await home.press(address, "Check off Bread");
+  const page = await home.page(address);
+  const database = new DatabaseSync(join(home.directory, "household.sqlite3"));
+  try {
+    database.exec("DELETE FROM shared_list_items");
+  } finally {
+    database.close();
+  }
+
+  writeFileSync(join(home.directory, updateHoldFile), JSON.stringify({ version: "0.1.0-dev", schemaVersion: 1, heldAt: Date.now() }), { mode: 0o600 });
+  for (const name of ["Check off Milk", "Uncheck Bread", "Remove Milk"]) {
+    const response = await home.press(address, name, page);
+    assert.equal(response.status, 404, name);
+    assert.deepEqual(linksOf(await response.text()), [{ name: "Return to the list", href: address }], name);
+  }
+});
+
 /** The address of the link on a page with the accessible name given, such as "Rename list" or "Edit Milk". */
 function linkNamed(page: string, name: string) {
   const link = Array.from(page.matchAll(/<a([^>]*)>([^<]*)<\/a>/g))
@@ -682,7 +814,7 @@ test("a valid item edit redirects to the list page, which shows the new text in 
   assert.equal(response.status, 303);
   assert.equal(response.headers.get("location"), address);
   assert.deepEqual(itemsShown(await home.page(address)), ["Milk", "Wholemeal bread"]);
-  const eggs = await home.open(linkNamed(await home.page(address), "Edit Eggs"));
+  const eggs = await home.open(linkNamed(await home.page(address), "Edit Eggs, checked"));
   assert.equal((await home.post(eggs.path, withFields(eggs.fields, { text: "Free range eggs" }), home.wall)).status, 303);
   assert.deepEqual(checkedShown(await home.page(address)), ["Free range eggs"]);
 });
@@ -860,6 +992,56 @@ function controlsShown(page: string, heading: string) {
     ([, text, row]) => [text, Array.from(row.matchAll(/aria-label="([^"]*)"/g), ([, name]) => name)]));
 }
 
+test("every control of a list page has a name of its own when items share a text: a checked item's controls say it is checked, and items of one section that share a text are named by their place among them, while an item whose text is its own keeps its plain name", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await listWith(home, ["Milk", "Milk", "Bread", "Milk", "Milk", "Tea"]);
+  await home.press(address, "Check off Milk, 4th");
+  await home.press(address, "Check off Milk, 3rd");
+  await home.press(address, "Check off Tea");
+
+  const page = await home.page(address);
+  const names = (heading: string) => {
+    const section = page.slice(page.indexOf(`<h2>${heading}</h2>`)).match(/<ol[^>]*>([\s\S]*?)<\/ol>/)?.[1] ?? "";
+    return Array.from(section.matchAll(/aria-label="([^"]*)"/g), ([, name]) => name);
+  };
+  assert.deepEqual(names("Unchecked items"), [
+    "Edit Milk, 1st", "Move down Milk, 1st", "Remove Milk, 1st", "Check off Milk, 1st",
+    "Edit Milk, 2nd", "Move up Milk, 2nd", "Move down Milk, 2nd", "Remove Milk, 2nd", "Check off Milk, 2nd",
+    "Edit Bread", "Move up Bread", "Remove Bread", "Check off Bread",
+  ]);
+  // Latest checked first: Tea, then the Milk checked second, which was the 3rd, then the 4th.
+  assert.deepEqual(names("Checked items"), [
+    "Edit Tea, checked", "Remove Tea, checked", "Uncheck Tea",
+    "Edit Milk, checked, 1st", "Remove Milk, checked, 1st", "Uncheck Milk, 1st",
+    "Edit Milk, checked, 2nd", "Remove Milk, checked, 2nd", "Uncheck Milk, 2nd",
+  ]);
+  const every = [...names("Unchecked items"), ...names("Checked items")];
+  assert.deepEqual(every.filter((name, at) => every.indexOf(name) !== at), []);
+
+  // Each name reaches its own item: removing the checked 2nd Milk leaves the other checked Milk, named alone again.
+  assert.equal((await home.press(address, "Remove Milk, checked, 2nd")).status, 303);
+  const after = await home.page(address);
+  assert.deepEqual(checkedShown(after), ["Tea", "Milk"]);
+  assert.match(after, /aria-label="Remove Milk, checked"/);
+  assert.deepEqual(itemsShown(after), ["Milk", "Milk", "Bread"]);
+});
+
+test("every control of a list page has a name of its own when an item's text spells the words that tell others apart", async (t) => {
+  for (const [items, checks] of [
+    [["Milk", "Milk", "Milk, 2nd"], []],
+    [["Milk", "Milk, checked"], ["Check off Milk"]],
+    [["Milk, 2nd", "Milk", "Milk"], ["Check off Milk, 1st", "Check off Milk", "Check off Milk, 2nd"]],
+  ] as const) {
+    const home = await listsHousehold(t);
+    const address = await listWith(home, [...items]);
+    for (const check of checks) assert.equal((await home.press(address, check)).status, 303, check);
+    const page = await home.page(address);
+    const names = Array.from(page.matchAll(/<(?:a|button)[^>]* aria-label="([^"]*)"/g), ([, name]) => name);
+    assert.ok(names.length >= items.length * 3, items.join("; "));
+    assert.deepEqual(names.filter((name, at) => names.indexOf(name) !== at), [], items.join("; "));
+  }
+});
+
 const listChanged = "Another wall display changed this list, so nothing was moved or removed. The list is shown as it is now.";
 
 test("moving an item up or down redirects to the list page, where it is before the nearest unchecked item above it or after the nearest below it", async (t) => {
@@ -900,7 +1082,7 @@ test("the first unchecked item has no move-up control, the last no move-down con
     Bread: ["Edit Bread", "Move up Bread", "Move down Bread", "Remove Bread", "Check off Bread"],
     Eggs: ["Edit Eggs", "Move up Eggs", "Remove Eggs", "Check off Eggs"],
   });
-  assert.deepEqual(controlsShown(page, "Checked items"), { Tea: ["Edit Tea", "Remove Tea", "Uncheck Tea"] });
+  assert.deepEqual(controlsShown(page, "Checked items"), { Tea: ["Edit Tea, checked", "Remove Tea, checked", "Uncheck Tea"] });
   assert.doesNotMatch(page, /<style|\sstyle=/i);
 });
 
@@ -926,7 +1108,7 @@ test("each move and removal replaces the list's revision", async (t) => {
   await home.press(address, "Check off C");
   const seen = [stored(home.directory).revisions[0].revision];
 
-  for (const name of ["Move down A", "Move up A", "Remove C", "Remove B"]) {
+  for (const name of ["Move down A", "Move up A", "Remove C, checked", "Remove B"]) {
     assert.equal((await home.press(address, name)).status, 303, name);
     const { revision } = stored(home.directory).revisions[0];
     assert.ok(!seen.includes(revision), name);
@@ -989,7 +1171,7 @@ test("a move, a removal or a removal of the checked items posted with a revision
   const before = stored(home.directory);
 
   for (const { path, fields } of [
-    pressed(old, "Move up Bread"), pressed(old, "Move down Milk"), pressed(old, "Remove Milk"), pressed(old, "Remove Eggs"), confirmation,
+    pressed(old, "Move up Bread"), pressed(old, "Move down Milk"), pressed(old, "Remove Milk"), pressed(old, "Remove Eggs, checked"), confirmation,
   ]) {
     const response = await home.post(path, fields, home.wall);
     assert.equal(response.status, 409, path);
@@ -1046,4 +1228,209 @@ test("a move or a removal from a wall display whose pairing was revoked is refus
   assert.equal((await home.send(linkNamed(page, "Remove checked items"), home.wall)).headers.get("location"), "/wall");
 
   assert.deepEqual(stored(home.directory), before);
+});
+
+// --- The calendar view the wall left, which every address of the lists pages carries (owner's ruling on the spec #81 flow-down) ---
+
+const weekQuery = "view=week&date=2027-06-10";
+const weekAddress = "/wall/calendar?" + weekQuery;
+
+/** A page's addresses as the browser reads them: every link's and every form's, each with what it leads to. */
+function addressesOf(page: string) {
+  const unescape = (value: string) => value.replaceAll("&amp;", "&");
+  return [
+    ...Array.from(page.matchAll(/<a[^>]*\shref="([^"]+)"/g), ([, href]) => unescape(href)),
+    ...Array.from(page.matchAll(/<form method="post" action="([^"]+)"/g), ([, action]) => unescape(action)),
+  ];
+}
+
+/** The navigation bar's links, by what each says. */
+function navigationLinks(page: string) {
+  const bar = page.match(/<nav class="navigation-bar"[\s\S]*?<\/nav>/)?.[0] ?? "";
+  return Object.fromEntries(linksOf(bar).map(({ name, href }) => [name, href]));
+}
+
+test("the navigation bar of a week view leads to Lists with that week, and every address of the lists pages carries it, back to the week", async (t) => {
+  const household = await listsHousehold(t);
+  // Chores (spec #85) and Meals (spec #87) carry the week too, as every destination but the calendar does.
+  assert.deepEqual(navigationLinks(await household.page(weekAddress)), {
+    Calendar: "/wall/calendar", Chores: "/wall/chores?" + weekQuery, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery,
+  });
+
+  const index = await household.page("/wall/lists?" + weekQuery);
+  assert.equal(navigationLinks(index).Calendar, weekAddress);
+  const { path, fields } = postedBy(index);
+  assert.equal(path.replaceAll("&amp;", "&"), "/wall/lists?" + weekQuery);
+  const created = await household.post("/wall/lists?" + weekQuery, withFields(fields, { name: "Groceries" }), household.wall);
+  assert.equal(created.status, 303);
+  const listAddress = created.headers.get("location") ?? "";
+  assert.match(listAddress, /^\/wall\/lists\/view\?list=[^&]+&view=week&date=2027-06-10$/);
+  const added = await household.post("/wall/lists/items?" + weekQuery, withFields(postedBy(await household.page(listAddress), { id: "add-item" }).fields, { text: "Milk" }), household.wall);
+  assert.equal(added.headers.get("location"), listAddress);
+  await household.post("/wall/lists/items?" + weekQuery, withFields(postedBy(await household.page(listAddress), { id: "add-item" }).fields, { text: "Eggs" }), household.wall);
+
+  // The index, the list's page and every sheet reached from it: each address on it carries the week, and the
+  // Calendar link leads back to it.
+  const listPage = await household.page(listAddress);
+  assert.equal(navigationLinks(listPage).Calendar, weekAddress);
+  const checked = await household.press(listAddress, "Check off Eggs", listPage);
+  assert.equal(checked.headers.get("location"), listAddress);
+  const shown = await household.page(listAddress);
+  const sheets = addressesOf(shown).filter((address) => /\/(rename|edit|remove-checked|delete)\?/.test(address));
+  assert.equal(sheets.length, 5, sheets.join(" "));
+  for (const page of [await household.page("/wall/lists?" + weekQuery), shown, ...await Promise.all(sheets.map((address) => household.page(address)))]) {
+    const listsAddresses = addressesOf(page).filter((address) => address.startsWith("/wall/lists"));
+    assert.ok(listsAddresses.length > 0);
+    for (const address of listsAddresses) assert.ok(address.endsWith(weekQuery), address);
+    for (const address of addressesOf(page).filter((each) => each.startsWith("/wall/calendar"))) assert.ok(address === weekAddress || address === "/wall/calendar", address);
+  }
+
+  // Deleting the list leaves for Lists with the week.
+  const deletion = await household.page(sheets.find((address) => address.includes("/delete?")) ?? "");
+  const deleted = await household.post("/wall/lists/delete?" + weekQuery, withFields(postedBy(deletion).fields, { password }), household.wall);
+  assert.equal(deleted.headers.get("location"), "/wall/lists?" + weekQuery);
+});
+
+test("a lists address that names no calendar view a wall display can show carries none, and its pages lead to the wall calendar alone, on this server", async (t) => {
+  const household = await listsHousehold(t);
+  for (const [at, query] of [
+    "view=week&date=//elsewhere.example", "view=week&date=2027-13-40", "view=../admin&date=2027-06-10", "view=year&date=2027-06-10",
+    "month=//elsewhere.example", "month=2027-06%0D%0ALocation:%20https://elsewhere.example", "date=2027-06-10",
+    "view=week%0D%0ALocation:%20https://elsewhere.example", "view=week&date=", "view=week%20&date=2027-06-10", "view=WEEK",
+  ].entries()) {
+    const index = await household.page("/wall/lists?" + query);
+    assert.equal(navigationLinks(index).Calendar, "/wall/calendar", query);
+    for (const address of addressesOf(index)) assert.ok(!/[?&](view|date|month)=/.test(address), `${query}: ${address}`);
+    const created = await household.post("/wall/lists?" + query, withFields(postedBy(index).fields, { name: "List " + at }), household.wall);
+    assert.match(created.headers.get("location") ?? "", /^\/wall\/lists\/view\?list=[^&]+$/, query);
+  }
+});
+
+test("a month view's navigation bar carries its month to Lists, which leads back to that month", async (t) => {
+  const household = await listsHousehold(t);
+  assert.equal(navigationLinks(await household.page("/wall/calendar?month=2027-08")).Lists, "/wall/lists?month=2027-08");
+  assert.equal(navigationLinks(await household.page("/wall/lists?month=2027-08")).Calendar, "/wall/calendar?month=2027-08");
+});
+
+// --- A calendar view with no date, which follows today (owner's ruling: follow today) ---
+
+test("on the calendar's default view of today the navigation bar carries only the kind of view, with no date, to Lists, and Lists leads back to that kind of view of today", async (t) => {
+  const household = await listsHousehold(t);
+  for (const [calendar, query] of [
+    ["/wall/calendar", ""], ["/wall/calendar?view=week", "view=week"], ["/wall/calendar?view=day", "view=day"], ["/wall/calendar?view=agenda", "view=agenda"],
+  ]) {
+    const listsAddress = query === "" ? "/wall/lists" : "/wall/lists?" + query;
+    const mealsAddress = query === "" ? "/wall/meals" : "/wall/meals?" + query;
+    const choresAddress = query === "" ? "/wall/chores" : "/wall/chores?" + query;
+    assert.deepEqual(navigationLinks(await household.page(calendar)), {
+      Calendar: "/wall/calendar", Chores: choresAddress, Lists: listsAddress, Meals: mealsAddress,
+    }, calendar);
+    const index = await household.page(listsAddress);
+    assert.equal(navigationLinks(index).Calendar, calendar, calendar);
+    for (const address of addressesOf(index)) assert.ok(!/[?&](date|month)=/.test(address), `${calendar}: ${address}`);
+  }
+  // A view the household paged to still carries its date.
+  assert.equal(navigationLinks(await household.page(weekAddress)).Lists, "/wall/lists?" + weekQuery);
+  assert.equal(navigationLinks(await household.page("/wall/calendar?month=2027-07")).Lists, "/wall/lists?month=2027-07");
+});
+
+test("every address of the lists pages carries the week view with no date, back to the week of today", async (t) => {
+  const household = await listsHousehold(t);
+  const index = await household.page("/wall/lists?view=week");
+  const created = await household.post(postedBy(index).path, withFields(postedBy(index).fields, { name: "Groceries" }), household.wall);
+  const listAddress = created.headers.get("location") ?? "";
+  assert.match(listAddress, /^\/wall\/lists\/view\?list=[^&]+&view=week$/);
+  for (const text of ["Milk", "Eggs"]) {
+    const added = await household.post(postedBy(await household.page(listAddress), { id: "add-item" }).path,
+      withFields(postedBy(await household.page(listAddress), { id: "add-item" }).fields, { text }), household.wall);
+    assert.equal(added.headers.get("location"), listAddress);
+  }
+  assert.equal((await household.press(listAddress, "Check off Eggs")).headers.get("location"), listAddress);
+
+  const shown = await household.page(listAddress);
+  const sheets = addressesOf(shown).filter((address) => /\/(rename|edit|remove-checked|delete)\?/.test(address));
+  assert.equal(sheets.length, 5, sheets.join(" "));
+  for (const page of [await household.page("/wall/lists?view=week"), shown, ...await Promise.all(sheets.map((address) => household.page(address)))]) {
+    assert.equal(navigationLinks(page).Calendar ?? "/wall/calendar?view=week", "/wall/calendar?view=week");
+    for (const address of addressesOf(page).filter((each) => each.startsWith("/wall/lists"))) assert.ok(address.endsWith("view=week") && !address.includes("date="), address);
+    for (const address of addressesOf(page).filter((each) => each.startsWith("/wall/calendar"))) assert.ok(["/wall/calendar?view=week", "/wall/calendar"].includes(address), address);
+  }
+  // The lists reply's content carries it too.
+  const reply = await (await household.send(listAddress.replace("/wall/lists/view?", "/wall/lists/reply?").replace("&view=week", "&content=1&view=week"), household.wall)).json();
+  assert.match(JSON.stringify(reply.content), /\/wall\/lists\/items\/check\?view=week/);
+  assert.doesNotMatch(JSON.stringify(reply.content), /date=|month=/);
+});
+
+test("of repeated calendar parameters on a lists address the first is read, as on the calendar's own address", async (t) => {
+  const household = await listsHousehold(t);
+  for (const [query, calendar] of [
+    ["view=week&view=day", "/wall/calendar?view=week"],
+    ["view=day&date=2027-06-12&date=2027-06-30", "/wall/calendar?view=day&date=2027-06-12"],
+    ["view=agenda&view=week&date=2027-06-12", "/wall/calendar?view=agenda&date=2027-06-12"],
+    ["month=2027-07&month=2027-08", "/wall/calendar?month=2027-07"],
+  ]) {
+    assert.equal(navigationLinks(await household.page("/wall/lists?" + query)).Calendar, calendar, query);
+  }
+});
+
+test("the snapshot request of a lists page that carries a view with no date is answered about that kind of view of the household's date when it is asked", async (t) => {
+  const household = await listsHousehold(t);
+  const asked = async (query: string) => {
+    const reply = await (await household.send("/wall/snapshot?" + query, household.wall)).json();
+    return { month: reply.month, view: reply.view, date: reply.date };
+  };
+  assert.deepEqual(await asked("view=week"), { month: undefined, view: "week", date: "2027-06-10" });
+  assert.deepEqual(await asked(""), { month: "2027-06", view: undefined, date: undefined });
+  // Three weeks later the same requests are about that day's week and month.
+  household.advance(21 * 24 * 60 * 60 * 1000);
+  assert.deepEqual(await asked("view=week"), { month: undefined, view: "week", date: "2027-07-01" });
+  assert.deepEqual(await asked(""), { month: "2027-07", view: undefined, date: undefined });
+});
+
+test("a carried calendar view is read from an address's query as a view at its date, a kind of view with no date, or the month of today, which carries nothing, and builds only the wall calendar's addresses", () => {
+  for (const [query, carried, calendar, lists] of [
+    ["", { kind: "month" }, "/wall/calendar", "/wall/lists"],
+    ["?view=week", { kind: "week" }, "/wall/calendar?view=week", "/wall/lists?view=week"],
+    ["?view=day", { kind: "day" }, "/wall/calendar?view=day", "/wall/lists?view=day"],
+    ["?view=agenda", { kind: "agenda" }, "/wall/calendar?view=agenda", "/wall/lists?view=agenda"],
+    ["?view=week&date=2027-06-10", { kind: "week", date: "2027-06-10" }, "/wall/calendar?view=week&date=2027-06-10", "/wall/lists?view=week&date=2027-06-10"],
+    ["?month=2027-06", { kind: "month", date: "2027-06-01" }, "/wall/calendar?month=2027-06", "/wall/lists?month=2027-06"],
+    // The first of a parameter named twice is read.
+    ["?view=day&view=week", { kind: "day" }, "/wall/calendar?view=day", "/wall/lists?view=day"],
+    ["?view=week&date=2027-06-10&date=2027-07-01", { kind: "week", date: "2027-06-10" }, "/wall/calendar?view=week&date=2027-06-10", "/wall/lists?view=week&date=2027-06-10"],
+    // Anything a wall display cannot show carries nothing: the month of today.
+    ["?view=week&date=", { kind: "month" }, "/wall/calendar", "/wall/lists"],
+    ["?view=week&date=2027-13-40", { kind: "month" }, "/wall/calendar", "/wall/lists"],
+    ["?view=week&date=//elsewhere.example", { kind: "month" }, "/wall/calendar", "/wall/lists"],
+    ["?view=week%0D%0ALocation:%20https://elsewhere.example", { kind: "month" }, "/wall/calendar", "/wall/lists"],
+    ["?view=//elsewhere.example", { kind: "month" }, "/wall/calendar", "/wall/lists"],
+    ["?month=2027-06%0D%0A", { kind: "month" }, "/wall/calendar", "/wall/lists"],
+    ["?date=2027-06-10", { kind: "month" }, "/wall/calendar", "/wall/lists"],
+  ] as const) {
+    const read = carriedCalendarView(query);
+    assert.deepEqual(read, carried, query);
+    assert.equal(carriedCalendarUrl(read), calendar, query);
+    assert.equal(carryingCalendarView("/wall/lists", read), lists, query);
+  }
+});
+
+test("the disconnected calendar page of a kind of view with no date names the kind alone, and the page reads it back, the month of today on the calendar's and the lists' addresses only", () => {
+  assert.equal(disconnectedCalendarViewUrl({ kind: "week" }), "/wall/calendar?disconnected=1&view=week");
+  assert.equal(disconnectedCalendarViewUrl({ kind: "month" }), "/wall/calendar?disconnected=1");
+  assert.equal(disconnectedCalendarViewUrl({ kind: "day", date: "2027-06-10" }), "/wall/calendar?disconnected=1&view=day&date=2027-06-10");
+  for (const [path, query, read] of [
+    ["/wall/calendar", "?disconnected=1&view=week", { kind: "week" }],
+    ["/wall/calendar", "?disconnected=1", { kind: "month" }],
+    ["/wall/calendar", "", { kind: "month" }],
+    ["/wall/lists/view", "?list=groceries", { kind: "month" }],
+    ["/wall/calendar", "?disconnected=1&view=day&date=2027-06-10", { kind: "day", date: "2027-06-10" }],
+    ["/wall/calendar", "?disconnected=1&month=2027-06", { kind: "month", date: "2027-06-01" }],
+    // An address that names none of these, or whose own query names nothing of the calendar, returns to the view kept.
+    ["/wall/calendar", "?disconnected=1&view=week&date=2027-13-40", undefined],
+    ["/wall/calendar", "?disconnected=1&month=bad", undefined],
+    ["/wall/layout", "", undefined],
+    ["/wall", "", undefined],
+  ] as const) {
+    assert.deepEqual(disconnectedPageReturnView(path, query), read, path + query);
+  }
 });

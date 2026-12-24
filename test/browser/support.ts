@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { firefox, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
+import { firefox, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
+import type { Appearance } from "../../src/browser/appearance.ts";
 import { startAdministrationServer } from "../../src/server.ts";
 
 import { testCertificates } from "../test-certificates.ts";
@@ -12,12 +13,12 @@ import { testCertificates } from "../test-certificates.ts";
 export { testCertificates };
 
 /**
- * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, and whether it
- * runs scripts. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
+ * runs scripts, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch"> & { textSize?: number };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
@@ -55,6 +56,19 @@ export async function replaceWithNewPage(page: Page, url?: string) {
   return opened;
 }
 
+/**
+ * Presses Tab until `control` has focus, as a person with a keyboard does, from wherever focus is. Fails when Tab
+ * goes round the whole page without reaching it.
+ */
+export async function tabTo(page: Page, control: Locator) {
+  await control.waitFor();
+  for (let step = 0; step < 120; step++) {
+    if (await control.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  assert.fail(`Tab did not reach ${control}`);
+}
+
 export const testAdministratorPassword = "window garden night lamp";
 
 export async function signInTestAdministrator(admin: Page) {
@@ -64,13 +78,18 @@ export async function signInTestAdministrator(admin: Page) {
   await admin.getByRole("heading", { name: "Household administration" }).waitFor();
 }
 
-export async function claimAndPairWall(admin: Page, wall: Page, origin: string, setupCode: string) {
+/** Claims the installation with the setup code and signs the administrator in, pairing no wall display. */
+export async function claimHousehold(admin: Page, origin: string, setupCode: string) {
   await admin.goto(origin);
   await admin.getByLabel("Setup code").fill(setupCode);
   await admin.getByLabel("Administrator password").fill(testAdministratorPassword);
   await admin.getByLabel("Household timezone").selectOption("America/Chicago");
   await admin.getByRole("button", { name: "Create administrator" }).click();
   await signInTestAdministrator(admin);
+}
+
+export async function claimAndPairWall(admin: Page, wall: Page, origin: string, setupCode: string) {
+  await claimHousehold(admin, origin, setupCode);
   await pairWall(admin, wall, origin);
 }
 
@@ -87,14 +106,20 @@ export async function pairWall(admin: Page, wall: Page, origin: string) {
 }
 
 /**
- * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
- * set up with `preferences`. Everything is closed and removed after the test.
+ * What a test's household is set up with: the browsers' preferences and, if it brings them, the checks asked before
+ * a household profile is deleted.
  */
-export async function unclaimedHousehold(t: TestContext, preferences: BrowserPreferences = {}) {
+export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks">;
+
+/**
+ * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
+ * set up with the preferences of `options`. Everything is closed and removed after the test.
+ */
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
-  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates };
+  const configuration = { directory: join(directory, "data"), host, port: 0, ...certificates, profileDeletionChecks };
   let server: Awaited<ReturnType<typeof startAdministrationServer>> | undefined;
   const contexts: BrowserContext[] = [];
   t.after(async () => {
@@ -136,6 +161,12 @@ export async function unclaimedHousehold(t: TestContext, preferences: BrowserPre
       await server?.close();
       server = undefined;
     },
+    /** Closes the wall display's browser and starts it again on the same profile, and returns a new page of it. */
+    async restartWallBrowser() {
+      await contexts[1].close();
+      contexts[1] = await firefox.launchPersistentContext(join(directory, "wall"), { ignoreHTTPSErrors: false });
+      return contexts[1].newPage();
+    },
     async restartServer() {
       await server?.close();
       server = undefined;
@@ -151,12 +182,29 @@ export async function allowWallEditing(admin: Page) {
   await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
 }
 
+/**
+ * Saves the appearance of a paired wall display, by its number, in Household administration, where the administrator
+ * is signed in: what `appearance` leaves out stays as it is.
+ */
+export async function setWallAppearance(admin: Page, display: number, appearance: Partial<Appearance>) {
+  const which = `wall display ${display}`;
+  if (appearance.theme) await admin.getByRole("combobox", { name: `Theme of ${which}`, exact: true }).selectOption(appearance.theme);
+  if (appearance.effects) await admin.getByRole("combobox", { name: `Effects of ${which}`, exact: true }).selectOption(appearance.effects);
+  await admin.getByRole("button", { name: `Save appearance of ${which}`, exact: true }).click();
+  // The page it was saved from may show the status message of an earlier save, so the message is waited for by what it says.
+  const chosen = Object.entries(appearance).map(([part, value]) => `${value} ${part}`).join(", ");
+  await admin.getByRole("status").filter({ hasText: new RegExp(`Appearance of ${which} saved:.*${chosen}`) }).waitFor();
+}
+
 // A server with a claimed household and one approved wall display that is allowed to edit the native calendar, in
-// browsers set up with `preferences`.
-export async function pairedEditingWall(t: TestContext, preferences: BrowserPreferences = {}) {
-  const household = await unclaimedHousehold(t, preferences);
+// browsers set up with the preferences of `options`. A wall display is drawn in its appearance, light unless the administrator
+// chooses dark, whatever its browser prefers: in browsers that prefer dark, its appearance is set to dark, so that its
+// pages are drawn in the theme the browsers ask for.
+export async function pairedEditingWall(t: TestContext, options: HouseholdOptions = {}) {
+  const household = await unclaimedHousehold(t, options);
   const { admin, wall, origin, setupCode } = household;
   await claimAndPairWall(admin, wall, origin, setupCode);
   await allowWallEditing(admin);
+  if (options.colorScheme === "dark") await setWallAppearance(admin, 1, { theme: "dark" });
   return household;
 }

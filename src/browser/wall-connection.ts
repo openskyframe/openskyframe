@@ -12,8 +12,12 @@ import type { ListsContent } from "./lists-reply.ts";
 import { connectDisconnectedView } from "./wall-connection-disconnected.ts";
 import { connectEventDetailsView } from "./wall-connection-event-details.ts";
 import { connectFormView } from "./wall-connection-form.ts";
+import { connectCalendarView } from "./wall-connection-calendar.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
-import { connectMonthView } from "./wall-connection-month.ts";
+import { connectMealPlanView } from "./wall-connection-meal-plan.ts";
+import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
+import type { Appearance } from "./appearance.ts";
+import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
 export type WallStorage = {
@@ -61,13 +65,19 @@ export type WallNetwork = {
   onConnectivity(listener: (online: boolean) => void): void;
 };
 
-/** The live month view as the server rendered it. */
-export type MonthView = {
-  kind: "month";
-  /** YYYY-MM. */
-  month: string;
+/** A live calendar view as the server rendered it, of whichever kind. */
+export type CalendarView = {
+  kind: "calendar";
+  /** The view's kind and anchor date. */
+  shows: CalendarViewAddress;
+  /**
+   * Whether the page's address names no date, so that it is the calendar's default view of today of its kind: it
+   * drops to the disconnected page of its kind with no date, which returns to the view of today, so that the wall
+   * follows today. Left out, the page drops to the view it shows, at its date.
+   */
+  followsToday?: boolean;
   title: string;
-  /** The month's calendar without its event links: a snapshot is read-only. */
+  /** The view's calendar without its event links: a snapshot is read-only. */
   calendarHtml: string;
   /**
    * The regions around the calendar as the disconnected calendar page shows them (kept-regions.ts): kept widgets
@@ -87,6 +97,8 @@ export type EventDetailsView = {
   kind: "event details";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the page leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   event: string;
   /** The revision of the event the page shows. */
   revision: string;
@@ -112,6 +124,8 @@ export type EventFormSubject = {
   about: "event";
   /** YYYY-MM: the month the household came from. */
   month: string;
+  /** The calendar view the form leads back to when it names one other than the month view of `month`. */
+  returnView?: CalendarViewAddress;
   /** The saved event it changes. Undefined on the add form, whose change the browser sends as an ordinary form. */
   event: string | undefined;
   /** On a form about a series: the date that identifies the occurrence the form was reached from (YYYY-MM-DD). */
@@ -125,15 +139,28 @@ export type EventFormSubject = {
 };
 
 /**
- * Anything else the server stores, such as a shared list. The snapshot reply says nothing about it and the
+ * Anything else the server stores, such as a shared list or a meal slot. The snapshot reply says nothing about it and the
  * calendar's permissions play no part in it: its snapshot requests name no month and no event, and tell only
  * whether the server answers, so that saving pauses while it does not. Its change is always sent by this module,
- * and the change reply alone says what became of it.
+ * and the change reply alone says what became of it. It is the one way a form keeps a draft of something the server
+ * stores other than the calendar: shared lists now, and the forms of meals and chores are meant to use it too.
  */
 export type StoredFormSubject = {
   about: "stored";
-  /** What its messages call it at the start of a sentence: "List", "Item". */
+  /** What its messages call it at the start of a sentence: "List", "Item", "Meal slot". */
   name: string;
+  /**
+   * The calendar view the page's address carries: the view the wall last showed, with or without its date. The page
+   * asks for that view's snapshot and drops to its disconnected page. Undefined carries the month of today, as the
+   * address that names nothing does.
+   */
+  returnView?: CarriedCalendarView;
+  /**
+   * On a form of its own that stays on screen when the server is lost only while a draft is open on it, as the rename
+   * and item forms and a meal slot's form: without one it leaves for the disconnected calendar, as the index and a
+   * list's page do. Left out, a form of its own stays whatever it holds.
+   */
+  staysOnlyWithDraft?: boolean;
   /**
    * On the index and a list's page, whose form creates a list or adds an item around what the page shows: the list
    * the page is about (undefined on the index) and the revision of what it shows, as the lists reply gives it. Such a
@@ -175,12 +202,17 @@ export type FormView = {
    */
   read(): string;
   /**
-   * Puts the event as it is now into the "Current event" panel, as the content the server rendered for that panel
-   * (`html`), and its revision into the form, which the next press then carries. Both come from a stale change
-   * reply, to a change or to a request for the current event. Whether the panel is shown is left to the module.
+   * Puts what the form changes as it is now, the event or the list or item, into the panel of what is reviewed, as
+   * the content the server rendered for that panel (`html`), and its revision into the form, which the next press
+   * then carries. Both come from a stale change reply, to a change or to a request for the current state; the reply's
+   * wire key for the content stays `currentEventHtml`. Whether the panel is shown is left to the module.
    */
-  putCurrentEvent(current: { html: string; revision: string }): void;
-  /** Whether the household has typed a draft: a field it types into holds more than white space. */
+  putCurrent(current: { html: string; revision: string }): void;
+  /**
+   * Whether the household has typed a draft: a field it types into holds more than white space, or, on a form that
+   * stays only with a draft open, as the rename and item forms and a meal slot's form, something other than what the
+   * form was rendered with: on a meal slot's form, a meal entry other than the one it was rendered with.
+   */
   hasDraft(): boolean;
   /**
    * Puts what the page shows around the form, its draft aside, as the lists reply gives it now: each part of the page
@@ -203,7 +235,7 @@ export type FormState = {
   buttonReads: string | undefined;
   /** Whether the browser refuses a press while a required field is empty. */
   checksRequiredFields: boolean;
-  /** Whether the link back to the calendar is offered. */
+  /** Whether the link back is offered: to the calendar on a form about an event, to Lists on a list's page. */
   offersReturn: boolean;
   showsDraft: boolean;
   /** The "Current event" panel, which the page shows only when it has an event to put in it. */
@@ -240,11 +272,29 @@ export type LayoutEditorState = {
   canSave: boolean;
 };
 
+/**
+ * The meal plan for one week, as the server rendered it. It is replaced when a meal slot of its week changes, and
+ * nothing of it is kept: it leaves for the disconnected calendar when the server is lost.
+ */
+export type MealPlanView = {
+  kind: "meal plan";
+  /** The week parameter in the page's address, as written there: null when it names none, as This week's address does. */
+  week: string | null;
+  /** The revision of the week the page shows, which the meal plan reply is compared with. */
+  revision: string;
+  /** The calendar view the page's address carries, as a lists page's has it: its snapshot is asked for and it drops to its disconnected page. */
+  returnView?: CarriedCalendarView;
+};
+
 /** The disconnected calendar page, which the wall display shows while the server cannot be reached, and what only it can do. */
 export type DisconnectedView = {
   kind: "disconnected";
-  /** The month in the page's address, as written there. Null when the address names none. */
-  month: string | null;
+  /**
+   * The calendar view the page's address names, which it returns to when the server answers again
+   * (`disconnectedPageReturnView`): a view at its date, or a kind of view with no date, which returns to that kind's
+   * view of the household's date then. Undefined when it names neither, and the page returns to the view it kept.
+   */
+  shows: CarriedCalendarView | undefined;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };
@@ -267,18 +317,34 @@ export type DisconnectedScreen = {
 };
 
 /**
+ * A confirmation about a shared list: the one that removes the checked items and the one that deletes the list with
+ * the administrator password. It holds no draft, and a typed password is none, so it leaves for the disconnected
+ * calendar page when the server is lost, and nothing of the list stays on screen or in storage.
+ */
+export type ListsConfirmationView = {
+  kind: "lists confirmation";
+  /** The calendar view the page's address carries, as a lists form's subject has it. */
+  returnView?: CarriedCalendarView;
+};
+
+/**
  * A page shown to a wall display without access: connect, pairing code, or "Display access required".
  * Nothing of the calendar may be kept once it opens.
  */
 export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
-export type WallView = MonthView | EventDetailsView | FormView | LayoutEditorView | DisconnectedView | WithoutAccessView;
+export type WallView =
+  CalendarView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
   /** What the page is, read once. Undefined on a page the module has no part in. */
   view: WallView | undefined;
+  /** The wall display's appearance as the page states it now. Undefined on a page that states none. */
+  appearance(): Appearance | undefined;
+  /** Draws the page in this appearance from now on. Undefined: in none, as the browser prefers. */
+  applyAppearance(appearance: Appearance | undefined): void;
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
@@ -317,10 +383,12 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
     now: () => clock.now(),
   });
 
-  if (view.kind === "month") connectMonthView(adapters, snapshots, view);
+  if (view.kind === "calendar") connectCalendarView(adapters, snapshots, view);
   else if (view.kind === "event details") connectEventDetailsView(adapters, snapshots, view);
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
+  else if (view.kind === "meal plan") connectMealPlanView(adapters, snapshots, view);
+  else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

@@ -1,11 +1,18 @@
 // Browser adapters for the wall display's connection module: the real storage, clock, network and page.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
-import { wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import { isAppearance } from "./appearance.ts";
+import {
+  calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath, weekParameter,
+} from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
-import { hookDataKey, hookSelector, listFormFields, wallFormFields, wallHooks } from "./wall-markup.ts";
+import {
+  focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks,
+  weekHeadingProperty,
+} from "./wall-markup.ts";
+import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
 import type {
-  DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MonthView, WallClock,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, WallClock,
   WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
@@ -22,6 +29,7 @@ export type PageElement = {
   attributes: Iterable<{ name: string; value: string }>;
   childNodes: Iterable<unknown>;
   hasAttribute(name: string): boolean;
+  getAttribute(name: string): string | null;
   append(...nodes: unknown[]): void;
   before(...nodes: unknown[]): void;
   after(...nodes: unknown[]): void;
@@ -42,7 +50,7 @@ export type PageElement = {
 
 type FormElement = PageElement & {
   action: string;
-  elements: Record<string, { value: string } | undefined>;
+  elements: Record<string, { value: string; defaultValue?: string } | undefined>;
   requestSubmit(submitter: unknown): void;
 };
 type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
@@ -50,6 +58,7 @@ type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean }
 /** The parts of a browser window the adapters use. A page passes its own global object. */
 export type BrowserWindow = {
   document: {
+    documentElement: Pick<PageElement, "dataset" | "setAttribute" | "removeAttribute">;
     querySelector(selector: string): PageElement | null;
     querySelectorAll(selector: string): Iterable<PageElement>;
     createElement(tag: string): PageElement;
@@ -61,6 +70,7 @@ export type BrowserWindow = {
   location: {
     replace(url: string): void;
     reload(): void;
+    pathname: string;
     search: string;
   };
   navigator: {
@@ -71,7 +81,7 @@ export type BrowserWindow = {
   performance: { now(): number };
   Date: { now(): number };
   /** Absent where the page's sizes are not followed, as in a test's browser. */
-  ResizeObserver?: new (callback: () => void) => { observe(target: unknown): void };
+  ResizeObserver?: new (callback: () => void) => { observe(target: unknown): void; disconnect(): void };
   AbortSignal: { timeout(duration: number): unknown };
   fetch(
     url: string,
@@ -138,7 +148,10 @@ function browserNetwork(browser: BrowserWindow): WallNetwork {
   };
 }
 
-/** A disconnected calendar snapshot is read-only, so its events do not link anywhere. */
+/**
+ * A disconnected calendar snapshot is read-only, so its events do not link anywhere. Unwrapping a link leaves what the
+ * snapshot writes: the live views put a link's words in the same element the snapshot puts them in.
+ */
 function unwrapLinks(calendar: PageElement) {
   for (const link of calendar.querySelectorAll("a")) link.replaceWith(...link.childNodes);
 }
@@ -156,13 +169,19 @@ function keptRegions(browser: BrowserWindow) {
   }).join("");
 }
 
-function monthView(browser: BrowserWindow, calendar: PageElement): MonthView {
+function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarView {
   const withoutLinks = calendar.cloneNode(true);
   unwrapLinks(withoutLinks);
+  // The sizes the page's script sets through the CSSOM (ADR-0020) are this page's measurements: the snapshot keeps the
+  // markup as the server wrote it, without a style attribute, and is measured again where it is drawn.
+  for (const sized of withoutLinks.querySelectorAll("[style]")) sized.removeAttribute("style");
   return {
-    kind: "month",
-    month: calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? "",
-    title: browser.document.querySelector("h1")?.textContent ?? "",
+    kind: "calendar",
+    shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
+    // An address that names no date is the calendar's default view of today of its kind, which the wall follows.
+    followsToday: carriedCalendarView(browser.location.search).date === undefined,
+    // A calendar view's heading holds each of its forms (toolbar-heading.ts); the snapshot keeps the full one.
+    title: (browser.document.querySelector(`h1 .${headingFormClasses[0]}`) ?? browser.document.querySelector("h1"))?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
     perimeterHtml: keptRegions(browser),
     refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),
@@ -175,6 +194,9 @@ function eventDetailsView(details: PageElement): EventDetailsView {
   return {
     kind: "event details",
     month: details.dataset[hookDataKey(wallHooks.detailsMonth)] ?? "",
+    returnView: calendarViewNamed({
+      view: details.dataset[hookDataKey(wallHooks.detailsView)], date: details.dataset[hookDataKey(wallHooks.detailsViewDate)],
+    }),
     event: details.dataset[hookDataKey(wallHooks.detailsEvent)] ?? "",
     revision: details.dataset[hookDataKey(wallHooks.detailsRevision)] ?? "",
     canEdit: details.dataset[hookDataKey(wallHooks.detailsCanEdit)] === "true",
@@ -187,6 +209,7 @@ function eventFormView(browser: BrowserWindow, form: FormElement): FormView {
   return formView(browser, form, form.dataset[hookDataKey(wallHooks.eventMutation)] ?? "", {
     about: "event",
     month: form.elements[wallFormFields.month]?.value ?? "",
+    returnView: calendarViewNamed({ view: form.elements[wallFormFields.view]?.value, date: form.elements[wallFormFields.viewDate]?.value }),
     event: form.elements[wallFormFields.event]?.value,
     occurrence: form.elements[wallFormFields.occurrence]?.value,
     scope: form.elements[wallFormFields.scope]?.value,
@@ -194,16 +217,33 @@ function eventFormView(browser: BrowserWindow, form: FormElement): FormView {
 }
 
 /**
- * A lists form with a draft: the form of the index, which creates a list, and of a list's page, which adds an item,
- * each of which carries the revision of what its page shows, and the forms that rename a list and edit an item.
+ * A form with a draft about something else the server stores: the form of the lists index, which creates a list, and
+ * of a list's page, which adds an item, each of which carries the revision of what its page shows; and the forms that
+ * rename a list and edit an item and a meal slot's form, which stay on a lost connection only with a draft open.
  */
 function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
   const pageRevision = form.dataset[hookDataKey(wallHooks.listsRevision)];
   return formView(browser, form, "Saving", {
     about: "stored",
     name: form.dataset[hookDataKey(wallHooks.storedForm)] ?? "",
-    ...(pageRevision === undefined ? {} : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
+    // The calendar view the page's address carries, which its form's address carries too.
+    returnView: carriedCalendarView(browser.location.search),
+    // The index and a list's page carry the revision of what the page shows; the rename and item forms, which are
+    // rendered holding what they change, and a meal slot's form stay on a lost connection only with a draft open.
+    ...(pageRevision === undefined
+      ? { staysOnlyWithDraft: true }
+      : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
   });
+}
+
+/** The meal plan for one week: the week its address names, and the revision of the week it shows. */
+function mealPlanView(browser: BrowserWindow, plan: PageElement): MealPlanView {
+  return {
+    kind: "meal plan",
+    week: new URLSearchParams(browser.location.search).get(weekParameter),
+    revision: plan.dataset[hookDataKey(wallHooks.mealPlanRevision)] ?? "",
+    returnView: carriedCalendarView(browser.location.search),
+  };
 }
 
 /** A form page as the server rendered it, with the DOM work of what the connection module shows on it and reads from it. */
@@ -256,14 +296,26 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
     // The one field, by its name: the form's other fields, a password among them, are not looked at.
     revision: () => form.elements[wallFormFields.revision]?.value,
     read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),
-    putCurrentEvent({ html, revision }) {
+    putCurrent({ html, revision }) {
       const revisionField = form.elements[wallFormFields.revision];
       if (reviewedEvent) reviewedEvent.innerHTML = html;
       panelHolds = html !== "";
       if (revisionField) revisionField.value = revision;
     },
-    // The fields the household types into on a lists form: a list's name and an item's text.
-    hasDraft: () => [listFormFields.name, listFormFields.text].some((name) => (form.elements[name]?.value ?? "").trim() !== ""),
+    // The fields the household types into on a lists form, a list's name and an item's text, and a meal slot's entry.
+    // A meal slot's entry is a draft once it differs from the entry the form was rendered with. On the rename and item
+    // forms, which are rendered holding the list's name or the item's text, a field is a draft once it differs from
+    // what the form was rendered with.
+    hasDraft() {
+      const entry = form.elements[mealFormFields.entry];
+      if (entry) return entry.value.trim() !== (entry.defaultValue ?? "").trim();
+      const staysOnlyWithDraft = subject.about === "stored" && subject.staysOnlyWithDraft === true;
+      return [listFormFields.name, listFormFields.text].some((name) => {
+        const field = form.elements[name];
+        if (field === undefined) return false;
+        return staysOnlyWithDraft ? field.value.trim() !== (field.defaultValue ?? "").trim() : field.value.trim() !== "";
+      });
+    },
     putPage({ title, parts }) {
       // Each part of the page is put by its name; one the server no longer renders is left empty.
       for (const part of browser.document.querySelectorAll(storedContent)) {
@@ -337,13 +389,58 @@ function drawRegions(
   });
 }
 
-/** Calls an action whenever one of the elements changes size, as when the text size or the font changes. */
+/**
+ * Calls an action whenever one of the elements changes size, as when the text size or the font changes, and gives
+ * back what stops it.
+ */
 export function resizeWatcher(browser: Pick<BrowserWindow, "ResizeObserver">) {
   return (elements: PageElement[]) => (action: () => void) => {
-    if (!browser.ResizeObserver) return;
+    if (!browser.ResizeObserver) return () => {};
     const observer = new browser.ResizeObserver(action);
     for (const element of elements) observer.observe(element);
+    return () => observer.disconnect();
   };
+}
+
+/** What stops the watch on the week headings each holder last drew: one watch for each holder, its latest drawing's. */
+const weekHeadingWatches = new WeakMap<PageElement, () => void>();
+
+type Sized = PageElement & {
+  getBoundingClientRect(): { height: number };
+  style: { setProperty(name: string, value: string): void };
+};
+
+/**
+ * Keeps the week view's row of date headings as tall as its tallest heading needs, when what is given holds a week
+ * view: the live page, or the disconnected page's kept snapshot each time it is drawn.
+ */
+export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
+  // The disconnected page draws its snapshot again into the same holder: the headings it drew before are gone.
+  weekHeadingWatches.get(within)?.();
+  weekHeadingWatches.delete(within);
+  const week = within.querySelector(".week-view") as Sized | null;
+  if (!week) return;
+  // A heading's content: its link on a live page, its date once the links are taken out of a kept snapshot.
+  const headings = Array.from(week.querySelectorAll(".week h2 > :first-child")) as Sized[];
+  const watch = resizeWatcher(browser)(headings);
+  keepWeekHeadingsWhole({
+    headings, week, property: weekHeadingProperty, outline: focusOutlineRoom,
+    whenResized: (action) => { weekHeadingWatches.set(within, watch(action)); },
+  });
+}
+
+type Focused = { target: unknown };
+type Scrollable = { scrollIntoView(options: { block: "nearest" }): void };
+
+/**
+ * Brings what takes focus in the week view whole into view below its dates and all-day lanes. Firefox moves focus
+ * into the week's scrolling region heeding only the region's edges, not its scroll padding, which is as tall as the
+ * dates and lanes that stay over it: an entry already partly in view stays with its top under them. Scrolling the
+ * entry into view heeds the padding.
+ */
+export function keepWeekFocusClear(within: PageElement) {
+  const week = within.querySelector(".week-view") as (PageElement & { addEventListener(type: "focusin", listener: (event: Focused) => void): void }) | null;
+  week?.addEventListener("focusin", (event) => (event.target as Scrollable).scrollIntoView({ block: "nearest" }));
 }
 
 /** Puts a screen of the disconnected calendar page into its markup. */
@@ -367,6 +464,7 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
     snapshotCalendar.innerHTML = screen.calendar.html;
     unwrapLinks(snapshotCalendar);
     refresh.hidden = snapshotCalendar.hidden = false;
+    fitWeekHeadings(browser, snapshotCalendar);
   } else {
     refresh.hidden = snapshotCalendar.hidden = true;
     refreshTime.removeAttribute("datetime");
@@ -380,7 +478,7 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   let drawings = 0;
   return {
     kind: "disconnected",
-    month: new URLSearchParams(browser.location.search).get("month"),
+    shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
     show(screen) {
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;
@@ -401,22 +499,43 @@ function browserPage(browser: BrowserWindow): WallPage {
   const form = eventForm ?? storedForm;
   const eventDetails = find(wallHooks.eventDetails);
   const layoutEditor = find(wallHooks.wallLayoutEditor);
+  const mealPlan = find(wallHooks.mealPlanRevision);
+  // The confirmations about a shared list, which hold no draft.
+  const listsConfirmation = find(wallHooks.listsConfirmation);
   let view: WallView | undefined;
-  if (calendar) view = monthView(browser, calendar);
+  if (calendar) view = calendarView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
   else if (withoutAccess) view = { kind: "without access" };
   else if (eventForm) view = eventFormView(browser, eventForm as FormElement);
   else if (storedForm) view = storedFormView(browser, storedForm as FormElement);
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
-  // The month view and event details are served hidden as a whole. Of the disconnected calendar page only the
+  else if (mealPlan) view = mealPlanView(browser, mealPlan);
+  else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
+  // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor is served shown: it is hidden only as it leaves.
-  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main");
+  // The layout editor, the meal plan and the confirmations about a shared list are served shown: each is hidden only
+  // as it leaves.
+  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
+    ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main");
   const formPage = form?.closest("main");
   return {
     view,
+    appearance() {
+      const { dataset } = browser.document.documentElement;
+      const stated = {
+        theme: dataset[hookDataKey(wallHooks.appearanceTheme)], effects: dataset[hookDataKey(wallHooks.appearanceEffects)],
+      };
+      return isAppearance(stated) ? stated : undefined;
+    },
+    applyAppearance(appearance) {
+      const root = browser.document.documentElement;
+      for (const [hook, value] of [[wallHooks.appearanceTheme, appearance?.theme], [wallHooks.appearanceEffects, appearance?.effects]] as const) {
+        if (value === undefined) root.removeAttribute(hook);
+        else root.setAttribute(hook, value);
+      }
+    },
     reveal() {
       if (form) {
         form.hidden = false;

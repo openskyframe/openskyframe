@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { removeCredentials } from "../src/credential-registry.ts";
-import { credentialRegistry, openHouseholdStore } from "../src/household-store.ts";
 import { supportedSchemaVersion } from "../src/household-migrations.ts";
+import { credentialRegistry, openHouseholdStore } from "../src/household-store.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { databaseFile, privateDataDirectory, withDatabase, writeDatabase } from "./recorded-household.ts";
 
@@ -206,9 +206,9 @@ test("the copy of the household database that a backup archive is made from hold
   assert.notDeepEqual(readFileSync(keyFile(restoredDirectory)), readFileSync(keyFile(directory)));
 });
 
-test("a household database from before the store, at schema version 7, is brought forward at start and then stores and returns a secret", (t) => {
+test("a household database from before the store, at schema version 10, is brought forward at start and then stores and returns a secret", (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-7"));
+  writeDatabase(directory, recordedDatabase("schema-version-10"));
 
   const household = opened(t, directory);
   household.store.integrationSecrets().write("test-integration.token", "MARKER-SECRET-c4d5");

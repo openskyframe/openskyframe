@@ -125,14 +125,36 @@ test("a household that has stored no layout gets the calendar page with one navi
   assert.equal(bar.place, "after the calendar");
   assert.deepEqual(bar.links, [
     { href: "/wall/calendar", label: "Calendar", current: true },
-    { href: "/wall/chores", label: "Chores", current: false },
-    { href: "/wall/lists", label: "Lists", current: false },
-    { href: "/wall/meals", label: "Meals", current: false },
+    // Chores, Lists and Meals carry the view the calendar shows, which their pages lead back to.
+    { href: "/wall/chores?month=2027-06", label: "Chores", current: false },
+    { href: "/wall/lists?month=2027-06", label: "Lists", current: false },
+    { href: "/wall/meals?month=2027-06", label: "Meals", current: false },
   ]);
   const calendarNavigation = page.match(/<nav aria-label="([^"]*)">/)?.[1];
   assert.equal(calendarNavigation, "Calendar navigation");
   assert.ok(bar.name);
   assert.notEqual(bar.name, calendarNavigation);
+});
+
+test("the navigation bar says whether wall editing is permitted, as text after its controls, in every calendar view, and the calendar's toolbar says neither", async (t) => {
+  const home = await household(t);
+  const views = ["/wall/calendar?month=2027-06", "/wall/calendar?view=week&date=2027-06-09", "/wall/calendar?view=day&date=2027-06-09", "/wall/calendar?view=agenda&date=2027-06-09"];
+  const states = [["Calendar read-only", {}], ["Calendar editing permitted", { visibility: "public", wallEditing: "on" }]] as const;
+
+  for (const [state, settings] of states) {
+    if (Object.keys(settings).length) await home.post("/admin/calendar", settings, home.admin);
+    for (const path of views) {
+      const page = await home.calendar(path);
+      const bar = navigationBarOf(page);
+      // The state is the bar's last text, after its links and the calendar-only switch, and is no live region: it
+      // does not change while the page is shown, since a change to it changes the page's revision and the page is
+      // loaded again.
+      assert.match(bar.markup, new RegExp(`</form><p class="access">${state}</p></nav>$`), `${path}: ${bar.markup}`);
+      const toolbar = page.match(/<header data-toolbar>[\s\S]*?<\/header>/)?.[0] ?? "";
+      assert.ok(toolbar, `${path}: expected the calendar's toolbar`);
+      assert.doesNotMatch(toolbar, /Calendar read-only|Calendar editing permitted|class="access"/, path);
+    }
+  }
 });
 
 test("the first focusable element of the calendar page is a skip link whose target is the centre", async (t) => {
@@ -217,14 +239,14 @@ test("a destination registered as turned off is absent from the navigation bar, 
 
   assert.deepEqual(navigationBarOf(await home.calendar()).links, [
     { href: "/wall/calendar", label: "Calendar", current: true },
-    { href: "/wall/chores", label: "Chores", current: false },
-    { href: "/wall/meals", label: "Meals", current: false },
+    { href: "/wall/chores?month=2027-06", label: "Chores", current: false },
+    { href: "/wall/meals?month=2027-06", label: "Meals", current: false },
   ]);
 });
 
 test("a database at the schema version before the layout is brought forward at start and shows the navigation bar at the bottom", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-8"));
+  writeDatabase(directory, recordedDatabase("schema-version-12"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -297,6 +319,24 @@ test("storing regions changes the revision the calendar page and the snapshot re
   assert.match(await home.calendar(), new RegExp(`data-calendar-revision="${after.revision}"`));
 });
 
+// The merge of #138 into spec #81: the regions are rendered once for the page and the reply with the view's full
+// address to return to, so that an agenda's page and its snapshot reply agree and a wall display does not reload.
+test("an agenda's page and its snapshot reply carry the same revision when a widget links back to the view it is shown on", async (t) => {
+  const backLink: WidgetType = {
+    type: "back-link", title: "Back", fits: { column: { small: 1 } }, options: [], available: () => true, keptWhileDisconnected: false,
+    examples: [], render: ({ returnTo }) => ({ state: "ready", content: `<a href="${returnTo.replaceAll("&", "&amp;")}">Back</a>` }),
+  };
+  const home = await household(t, { widgetTypes: [backLink], now: () => Date.UTC(2027, 5, 10, 17) });
+  home.storeRegions({ right: { on: true, size: "medium", placements: [{ type: "back-link", size: "small", options: {} }] } });
+
+  const page = await home.calendar("/wall/calendar?view=agenda&date=2027-06-20");
+  const reply = await (await home.send("/wall/snapshot?view=agenda&date=2027-06-20", home.wall)).json() as { revision: string };
+
+  const [{ widgets: [widget] }] = regionsOf(page);
+  assert.equal(widget.body, '<a href="/wall/calendar?view=agenda&amp;date=2027-06-20">Back</a>');
+  assert.equal(page.match(/data-calendar-revision="([^"]+)"/)?.[1], reply.revision);
+});
+
 test("the calendar page with its regions has no style attribute and no style block beyond those it has without them, and the same content security policy", async (t) => {
   const home = await household(t);
   const withRegions = await home.send("/wall/calendar?month=2027-06", home.wall);
@@ -315,7 +355,7 @@ test("the calendar page with its regions has no style attribute and no style blo
 
 test("a household database from before the regions is brought forward at start, keeps its navigation bar at the top and shows the default right region", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-9"));
+  writeDatabase(directory, recordedDatabase("schema-version-13"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -601,7 +641,7 @@ test("pressing Hide widgets at a paired wall display turns calendar-only mode on
   const calendarOnly = await home.calendar("/wall/calendar?month=2027-07");
   assert.deepEqual(regionsOf(calendarOnly), []);
   assert.equal(calendarOnlySwitchOf(calendarOnly).button, "Show widgets");
-  assert.match(calendarOnly, /<h1[^>]*>July 2027<\/h1>/);
+  assert.match(calendarOnly, /<h1 aria-label="July 2027"/);
   assert.equal(home.layoutNow().calendarOnly, true);
 });
 
@@ -723,7 +763,7 @@ test("calendar-only mode survives closing and reopening the household's data", a
 
 test("a household database from before calendar-only mode is brought forward at start with it off and its arrangement unchanged", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-10"));
+  writeDatabase(directory, recordedDatabase("schema-version-14"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -750,7 +790,7 @@ test("a household database from before calendar-only mode is brought forward at 
 
 test("a household database at the schema version of calendar-only mode shows the calendar without regions when it was stored on", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-11"));
+  writeDatabase(directory, recordedDatabase("schema-version-15"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 

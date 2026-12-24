@@ -139,8 +139,9 @@ export function prepareSharedLists(database: DatabaseSync) {
   }
 
   /**
-   * The list and the item a move or a removal is about, from a page that held the revision given: a missing list,
-   * then a missing item, then a list that changed since that page was drawn, are answered in that order.
+   * The list and the item an item's edit, a move or a removal is about, from a form or a page that held the revision
+   * given: a missing list, then a missing item, then a list that changed since it was drawn, are answered in that
+   * order. Undefined when all three are as they should be.
    */
   function current(listId: string, itemId: string, revision: string) {
     const list = readList.get(listId);
@@ -217,14 +218,11 @@ export function prepareSharedLists(database: DatabaseSync) {
      */
     editItem(listId: string, itemId: string, revision: string, typedText: string) {
       inTransaction();
-      const list = readList.get(listId);
-      if (!list) return { status: "missing" } as const;
-      const item = readItem.get(itemId);
-      if (!item || item.list_id !== listId) return { status: "item-missing" } as const;
-      if (list.revision !== revision) return { status: "stale" } as const;
+      const refused = current(listId, itemId, revision);
+      if (refused) return refused;
       const text = normalisedListText(typedText);
       if (!lengthWithin(text, itemTextLength)) return { status: "refused", refusal: { reason: "text-length" } } as const;
-      if (text === item.text) return { status: "unchanged" } as const;
+      if (text === readItem.get(itemId)?.text) return { status: "unchanged" } as const;
       writeText.run(text, itemId);
       revise.run(randomUUID(), listId);
       return { status: "edited" } as const;
@@ -289,13 +287,6 @@ export function prepareSharedLists(database: DatabaseSync) {
       deleteList.run(listId);
       return { status: "deleted" } as const;
     },
-    /** Checks an item of a list off at the time given. Checking an item that is checked already stores nothing. */
-    check(listId: string, itemId: string, at: number) {
-      return mark(listId, itemId, at);
-    },
-    /** Unchecks an item of a list. Unchecking an item that is not checked stores nothing. */
-    uncheck(listId: string, itemId: string) {
-      return mark(listId, itemId, undefined);
-    },
+    mark,
   };
 }

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page, Request } from "playwright-core";
+import { assertAuditedInEveryAppearance } from "./accessibility-audit.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
 
 const june = "/wall/calendar?month=2027-06";
@@ -72,6 +73,8 @@ test("pressing \"Review current event\" after a second wall display changed the 
     return element.innerHTML === reviewed.innerHTML;
   }, currentEvent.currentEventHtml), true, "The panel does not hold the reply's current event");
   await wall.getByRole("button", { name: "Save event" }).waitFor();
+  // A state the walk of every page does not reach: the edit form with the current event beside the draft.
+  await assertAuditedInEveryAppearance(wall, "edit form with the current event");
   assert.equal(await title.isVisible(), true);
   assert.equal(await title.inputValue(), "Dentist, moved");
   assert.equal(await wall.getByLabel("Notes").inputValue(), "Bring the referral");

@@ -38,7 +38,11 @@ const index: ListsContent = { title: "Lists · OpenSkyframe", parts: { lists: "<
 /** The words of the household's lists, none of which may be kept or shown while the server is lost. */
 const listWords = ["Groceries", "Packing", "Milk", "Bread", "Eggs", "Tea", "unchecked", "Oat"];
 
-/** The four lists forms with a draft, as the server renders each, and what the household typed into each. */
+/**
+ * The four lists forms with a draft, as the server renders each, and what the household typed into each. The rename
+ * and item forms are rendered holding the list's name and the item's text, and stay when the server is lost only once
+ * they hold a draft: something other than what they were rendered with.
+ */
 const forms = {
   "create list": {
     subject: { about: "stored", name: "List", page: { list: undefined, revision: "index-1" } },
@@ -49,11 +53,11 @@ const forms = {
     address: "/wall/lists/items", pageContent: groceries, typed: { text: "Oat milk" }, listsReply: "/wall/lists/reply?list=groceries",
   },
   rename: {
-    subject: { about: "stored", name: "List" },
+    subject: { about: "stored", name: "List", staysOnlyWithDraft: true },
     address: "/wall/lists/rename?list=groceries", pageContent: undefined, typed: { name: "Weekly groceries" }, listsReply: undefined,
   },
   "edit item": {
-    subject: { about: "stored", name: "Item" },
+    subject: { about: "stored", name: "Item", staysOnlyWithDraft: true },
     address: "/wall/lists/items/edit?list=groceries&item=milk", pageContent: undefined, typed: { text: "Oat milk" }, listsReply: undefined,
   },
 } satisfies Record<string, {
@@ -227,16 +231,91 @@ test("a list's page with an empty add field leaves for the disconnected calendar
 
   // The disconnected calendar page the browser opens there: the server answers its next look.
   const network = inMemoryNetwork(display.clock);
-  const disconnected = inMemoryPage({ kind: "disconnected", month: null });
+  // Its address names no view: the month view of today, which the browser reads as the month with no date.
+  const disconnected = inMemoryPage({ kind: "disconnected", shows: { kind: "month" } });
   connectWallDisplay({ storage: display.storage, clock: display.clock, network, page: disconnected });
   await settled();
   assert.match(disconnected.screen()?.calendar?.html ?? "", /Dentist/);
   assertNoListShown({ fields: {}, ...disconnected.screen() } as never);
   network.requests[0].reply(200);
   await settled();
-  assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?month=2027-06");
+  // The calendar's own address, the month of whatever date it is then: the wall follows today (owner's ruling).
+  assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar");
   assertNoListKept(display);
 });
+
+test("an item form posted through the module and answered missing says the item is no longer available, and the list when the reply says the list is gone, with the draft kept", async () => {
+  for (const [reply, words] of [
+    [{ outcome: "missing" }, "Item no longer available."],
+    [{ outcome: "missing", message: "List no longer available." }, "List no longer available."],
+  ] as const) {
+    const opened = await connected("edit item");
+    opened.page.pressSubmit();
+    await settled();
+    opened.latest().reply(200, snapshotReply());
+    await settled();
+    assert.equal(opened.latest().method, "POST");
+    opened.latest().reply(404, changeReply(reply));
+    await settled();
+
+    assert.equal(opened.form.shown?.error, words);
+    assert.deepEqual(opened.page.seen().fields, { text: "Oat milk" });
+  }
+});
+
+for (const name of ["rename", "edit item"] as const) {
+  test(`the ${name} form untouched since the server rendered it leaves for the disconnected calendar, hidden first, when the server is lost, and keeps nothing of the list`, async () => {
+    const opened = await connected(name, { typed: {} });
+
+    await loseServer(opened);
+
+    assert.deepEqual(opened.page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1"]);
+    assert.equal(opened.moments.at(-1)?.revealed, false);
+    assertNoListKept(opened.display);
+  });
+
+  test(`the ${name} form untouched since the server rendered it leaves for the disconnected calendar when the browser goes offline`, async () => {
+    const { network, page } = await connected(name, { typed: {} });
+
+    network.goOffline();
+    await settled();
+
+    assert.equal(page.instructions.at(-1), "go to /wall/calendar?disconnected=1");
+  });
+
+  test(`the ${name} form whose field was emptied holds a draft and stays when the server is lost, with saving paused`, async () => {
+    const field = Object.keys(forms[name].typed)[0];
+    const opened = await connected(name, { typed: { [field]: "" } });
+
+    await loseServer(opened);
+
+    assert.ok(!opened.page.instructions.some((instruction) => instruction.startsWith("go to")), opened.page.instructions.join());
+    assert.equal(opened.page.seen().message, paused);
+    assert.deepEqual(opened.page.seen().fields, { [field]: "" });
+  });
+
+  test(`the ${name} form the server rendered with a refused draft stays when the server is lost, though nothing has been typed into it since`, async () => {
+    const display = wallDisplay();
+    const network = inMemoryNetwork(display.clock);
+    const page = inMemoryPage({
+      kind: "form", action: "Saving", subject: forms[name].subject, address: forms[name].address,
+      renderedError: "Another wall display changed this list.",
+    });
+    connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+    const latest = () => network.requests.at(-1) as InMemoryRequest;
+    await settled();
+    latest().reply(200, snapshotReply());
+    await settled();
+
+    display.clock.advance(15_000);
+    await settled();
+    latest().fail();
+    await settled();
+
+    assert.ok(!page.instructions.some((instruction) => instruction.startsWith("go to")), page.instructions.join());
+    assert.equal(page.seen().message, paused);
+  });
+}
 
 test("the index with an empty create field leaves for the disconnected calendar when the browser goes offline", async () => {
   const { network, page } = await connected("create list", { typed: { name: "   " } });
@@ -338,7 +417,7 @@ test("a list's page with no draft is replaced by the list as it is now when the 
   assert.equal(blank.page.instructions.at(-1), "reload");
 });
 
-test("a list's page with no draft whose list is gone is replaced by the server's answer, and one with a draft that stayed through a loss says the list is no longer available, with the draft kept", async () => {
+test("a list's page with no draft whose list is gone is replaced by the server's answer, and one with a draft that stayed through a loss says the list is no longer available and offers the way back to Lists, with the draft kept", async () => {
   const empty = await connected("add item", { typed: { text: "" } });
   empty.display.clock.advance(15_000);
   await settled();
@@ -357,10 +436,24 @@ test("a list's page with no draft whose list is gone is replaced by the server's
   typing.latest().reply(404);
   await settled();
   const seen = typing.page.seen();
-  assert.equal(typing.form.shown?.error, "Item no longer available.");
+  assert.equal(seen.message, "List no longer available.");
+  assert.equal(typing.form.shown?.offersReturn, true);
+  assert.equal(seen.canSubmit, false);
+  assert.equal(typing.form.shown?.error, "");
   assert.deepEqual(seen.fields, { text: "Oat milk" });
   assert.equal(seen.pageContent?.parts.items, unavailable);
   assert.equal(typing.network.requests.at(-1)?.url, "/wall/lists/reply?list=groceries");
+
+  // The next answer says so again, and the page stays for the draft.
+  typing.display.clock.advance(3_000);
+  await settled();
+  typing.latest().reply(200, snapshotReply());
+  await settled();
+  typing.latest().reply(404);
+  await settled();
+  assert.equal(typing.page.seen().message, "List no longer available.");
+  assert.equal(typing.form.shown?.offersReturn, true);
+  assert.ok(!typing.page.instructions.includes("reload"));
 });
 
 test("a lists reply that is a server error, or a body that is not a lists reply, pauses saving as a server error does, and the page stays", async () => {
@@ -566,4 +659,290 @@ test("the add form of a list's page is sent by the browser once the server and t
   assert.equal(opened.form.nativeSubmissions, 1);
   assert.deepEqual(opened.network.requests.filter((request) => request.method === "POST"), []);
   assert.ok(!opened.page.instructions.includes("reload"));
+});
+
+/** A confirmation about a list, open on a display: the one that removes the checked items, or the one that deletes the list. */
+async function openConfirmation(display = wallDisplay()) {
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({ kind: "lists confirmation" });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  const latest = () => network.requests.at(-1) as InMemoryRequest;
+  return { display, network, page, latest };
+}
+
+test("a confirmation about a list is shown, asks the server every 15 seconds whether it answers, naming no month, no event and no list, and stays while it does (#172)", async () => {
+  const { display, page, latest, network } = await openConfirmation();
+  assert.equal(page.revealed(), true);
+  assert.equal(latest().url, "/wall/snapshot");
+  latest().reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  assert.equal(network.requests.length, 2);
+  assert.equal(latest().url, "/wall/snapshot");
+  latest().reply(200, snapshotReply());
+  await settled();
+  assert.deepEqual(page.instructions, ["reveal"]);
+});
+
+test("a confirmation about a list leaves for the disconnected calendar, hidden first, when the server is lost, and keeps nothing of the list (#172)", async () => {
+  const { display, page, latest } = await openConfirmation();
+  latest().reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  latest().fail();
+  await settled();
+  assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1"]);
+  assert.equal(page.revealed(), false);
+  assertNoListKept(display);
+});
+
+test("a confirmation about a list leaves for the disconnected calendar when the browser goes offline (#172)", async () => {
+  const { network, page, latest } = await openConfirmation();
+  latest().reply(200, snapshotReply());
+  await settled();
+  network.goOffline();
+  await settled();
+  assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1"]);
+});
+
+test("a confirmation about a list that the browser is sending stays for the answer when the browser cancels the request in flight (#172)", async () => {
+  const { display, page, latest } = await openConfirmation();
+  latest().reply(200, snapshotReply());
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  // Confirm is pressed, so the browser starts to leave for the server's answer and cancels the snapshot request.
+  page.startLeaving();
+  latest().cancel();
+  await settled();
+  assert.ok(!page.instructions.some((instruction) => instruction.startsWith("go to")));
+});
+
+// --- The calendar view the wall left, which a lists page's address carries (owner's ruling on the spec #81 flow-down) ---
+
+const weekOfJune10 = { kind: "week", date: "2027-06-10" } as const;
+const dayOfJune10 = { kind: "day", date: "2027-06-10" } as const;
+
+/** What the server answers a snapshot request about a calendar view other than the month view with. */
+function viewSnapshotReply(view: { kind: string; date: string }) {
+  const { month: _month, ...reply } = snapshotReply();
+  return { ...reply, title: "A view of June 2027", view: view.kind, date: view.date };
+}
+
+/** The view of the snapshot the display keeps, as the snapshot names it. */
+function keptView(display: ReturnType<typeof wallDisplay>) {
+  const kept = display.snapshots.lastKept();
+  return { month: kept?.month, view: kept?.view, date: kept?.date };
+}
+
+for (const name of Object.keys(forms) as FormName[]) {
+  test(`the ${name} form, its address carrying a week view, asks for that week's snapshot and keeps it, and with no draft leaves for the disconnected week`, async () => {
+    const display = wallDisplay();
+    const shape = forms[name];
+    const network = inMemoryNetwork(display.clock);
+    const page = inMemoryPage({
+      kind: "form", action: "Saving", subject: { ...shape.subject, returnView: weekOfJune10 }, address: shape.address,
+      ...(shape.pageContent === undefined ? {} : { pageContent: shape.pageContent }),
+    });
+    connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+    await settled();
+    const latest = () => network.requests.at(-1) as InMemoryRequest;
+
+    assert.equal(latest().url, "/wall/snapshot?view=week&date=2027-06-10");
+    latest().reply(200, viewSnapshotReply(weekOfJune10));
+    await settled();
+    if (shape.listsReply !== undefined) {
+      assert.equal(latest().url, shape.listsReply);
+      latest().reply(200, listsReply({ revision: (shape.subject as { page: { revision: string } }).page.revision }));
+      await settled();
+    }
+    assert.deepEqual(keptView(display), { month: undefined, view: "week", date: "2027-06-10" });
+
+    display.clock.advance(15_000);
+    await settled();
+    assert.equal(latest().url, "/wall/snapshot?view=week&date=2027-06-10");
+    latest().fail();
+    await settled();
+    assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1&view=week&date=2027-06-10"]);
+    assertNoListKept(display);
+  });
+}
+
+test("a list's page carrying a week view asks the lists reply for its content with that view when the server answers again, so that its links go on carrying it", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({
+    kind: "form", action: "Saving", address: "/wall/lists/items?view=week&date=2027-06-10", pageContent: groceries,
+    subject: { ...forms["add item"].subject, returnView: weekOfJune10 },
+  });
+  Object.assign(page.form.fields, { text: "Oat milk" });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  const latest = () => network.requests.at(-1) as InMemoryRequest;
+  latest().reply(200, viewSnapshotReply(weekOfJune10));
+  await settled();
+  latest().reply(200, listsReply({ revision: "list-1" }));
+  await settled();
+
+  display.clock.advance(15_000);
+  await settled();
+  latest().fail();
+  await settled();
+  assert.equal(page.form.shown?.subjectReplacedBy, unavailable);
+  display.clock.advance(3_000);
+  await settled();
+  latest().reply(200, viewSnapshotReply(weekOfJune10));
+  await settled();
+  latest().reply(200, listsReply({ revision: "list-1" }));
+  await settled();
+
+  assert.equal(latest().url, "/wall/lists/reply?list=groceries&content=1&view=week&date=2027-06-10");
+});
+
+test("a confirmation about a list, its address carrying a day view, asks for that day's snapshot and keeps it, and leaves for the disconnected day when the server is lost", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({ kind: "lists confirmation", returnView: dayOfJune10 });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  const latest = () => network.requests.at(-1) as InMemoryRequest;
+
+  assert.equal(latest().url, "/wall/snapshot?view=day&date=2027-06-10");
+  latest().reply(200, viewSnapshotReply(dayOfJune10));
+  await settled();
+  assert.deepEqual(keptView(display), { month: undefined, view: "day", date: "2027-06-10" });
+
+  network.goOffline();
+  await settled();
+  assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1&view=day&date=2027-06-10"]);
+  assertNoListKept(display);
+});
+
+// --- A calendar view with no date, which follows today (owner's ruling: follow today) ---
+
+const weekWithNoDate = { kind: "week" } as const;
+
+for (const name of Object.keys(forms) as FormName[]) {
+  test(`the ${name} form, its address carrying the week view with no date, asks for the snapshot of the week with no date, and with no draft leaves for the disconnected week with no date`, async () => {
+    const display = wallDisplay();
+    const shape = forms[name];
+    const network = inMemoryNetwork(display.clock);
+    const page = inMemoryPage({
+      kind: "form", action: "Saving", subject: { ...shape.subject, returnView: weekWithNoDate }, address: shape.address,
+      ...(shape.pageContent === undefined ? {} : { pageContent: shape.pageContent }),
+    });
+    connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+    await settled();
+    const latest = () => network.requests.at(-1) as InMemoryRequest;
+
+    // The server answers about the week of its current date, which the display keeps as it names it.
+    assert.equal(latest().url, "/wall/snapshot?view=week");
+    latest().reply(200, viewSnapshotReply(weekOfJune10));
+    await settled();
+    if (shape.listsReply !== undefined) {
+      latest().reply(200, listsReply({ revision: (shape.subject as { page: { revision: string } }).page.revision }));
+      await settled();
+    }
+    assert.deepEqual(keptView(display), { month: undefined, view: "week", date: "2027-06-10" });
+
+    display.clock.advance(15_000);
+    await settled();
+    assert.equal(latest().url, "/wall/snapshot?view=week");
+    latest().fail();
+    await settled();
+    assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1&view=week"]);
+    assertNoListKept(display);
+  });
+}
+
+test("a list's page carrying the week view with no date asks the lists reply for its content with the week and no date", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({
+    kind: "form", action: "Saving", address: "/wall/lists/items?view=week", pageContent: groceries,
+    subject: { ...forms["add item"].subject, returnView: weekWithNoDate },
+  });
+  Object.assign(page.form.fields, { text: "Oat milk" });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  const latest = () => network.requests.at(-1) as InMemoryRequest;
+  latest().reply(200, viewSnapshotReply(weekOfJune10));
+  await settled();
+  latest().reply(200, listsReply({ revision: "list-1" }));
+  await settled();
+  display.clock.advance(15_000);
+  await settled();
+  latest().fail();
+  await settled();
+  display.clock.advance(3_000);
+  await settled();
+  latest().reply(200, viewSnapshotReply(weekOfJune10));
+  await settled();
+  latest().reply(200, listsReply({ revision: "list-1" }));
+  await settled();
+
+  assert.equal(latest().url, "/wall/lists/reply?list=groceries&content=1&view=week");
+});
+
+test("a confirmation about a list carrying the day view with no date asks for the snapshot of the day with no date, and leaves for the disconnected day with no date", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const page = inMemoryPage({ kind: "lists confirmation", returnView: { kind: "day" } });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page });
+  await settled();
+  const latest = () => network.requests.at(-1) as InMemoryRequest;
+
+  assert.equal(latest().url, "/wall/snapshot?view=day");
+  latest().reply(200, viewSnapshotReply(dayOfJune10));
+  await settled();
+  assert.deepEqual(keptView(display), { month: undefined, view: "day", date: "2027-06-10" });
+
+  network.goOffline();
+  await settled();
+  assert.deepEqual(page.instructions.slice(-2), ["hide", "go to /wall/calendar?disconnected=1&view=day"]);
+});
+
+test("the disconnected page of the week with no date shows the week the display kept, from a request the day before, and when the server answers again goes to the week with no date, not to the week it kept", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const confirmation = inMemoryPage({ kind: "lists confirmation", returnView: weekWithNoDate });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page: confirmation });
+  await settled();
+  network.requests.at(-1)?.reply(200, { ...viewSnapshotReply(weekOfJune10), title: "June 6 – 12, 2027" });
+  await settled();
+  network.goOffline();
+  await settled();
+  assert.equal(confirmation.instructions.at(-1), "go to /wall/calendar?disconnected=1&view=week");
+
+  // Into the next day, and the next week, within the snapshot's 24 hours.
+  display.clock.advance(20 * 60 * 60 * 1000);
+  const disconnectedNetwork = inMemoryNetwork(display.clock);
+  const disconnected = inMemoryPage({ kind: "disconnected", shows: weekWithNoDate });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network: disconnectedNetwork, page: disconnected });
+  await settled();
+  assert.equal(disconnected.screen()?.title, "June 6 – 12, 2027");
+  disconnectedNetwork.requests[0].reply(200);
+  await settled();
+  assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?view=week");
+});
+
+test("the disconnected page of a week with its date still goes back to the week the display kept", async () => {
+  const display = wallDisplay();
+  const network = inMemoryNetwork(display.clock);
+  const confirmation = inMemoryPage({ kind: "lists confirmation", returnView: weekOfJune10 });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network, page: confirmation });
+  await settled();
+  network.requests.at(-1)?.reply(200, viewSnapshotReply(weekOfJune10));
+  await settled();
+
+  const disconnectedNetwork = inMemoryNetwork(display.clock);
+  const disconnected = inMemoryPage({ kind: "disconnected", shows: weekOfJune10 });
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network: disconnectedNetwork, page: disconnected });
+  await settled();
+  disconnectedNetwork.requests[0].reply(200);
+  await settled();
+  assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?view=week&date=2027-06-10");
 });

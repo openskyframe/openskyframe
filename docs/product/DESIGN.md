@@ -32,9 +32,9 @@ Only show enabled modules in normal navigation. Keep administrative settings acc
 | | Optional TOP widget region                                            | |
 | +----------------------------------------------------------------------+ |
 | +----------+ +-------------------------------------------+ +-----------+ |
-| | LEFT     | | Month/year   Today   < >   View   + Event  | | RIGHT     | |
-| | widgets  | | Family member filters                     | | widgets   | |
-| | optional | |                                           | | optional  | |
+| | LEFT     | | Month/year                                | | RIGHT     | |
+| | widgets  | | View   < Today >   + Event                | | widgets   | |
+| | optional | | Family member filters                     | | optional  | |
 | |          | |       PRIMARY CALENDAR                    | |           | |
 | |          | |       MONTH GRID                          | |           | |
 | |          | |                                           | |           | |
@@ -63,7 +63,7 @@ The diagram is conceptual, not to scale. Regions can be independently enabled. T
 
 Monthly layout displays seven weekday columns and the correct number of visible weeks (four to six as appropriate; a fixed six-week layout is a prototype option). Clearly distinguish current date, selected date, out-of-month dates and weekends without color alone. Week start, locale, time format and timezone need configuration. Preserve correct all-day/multi-day rendering and visually differentiate time-specific events.
 
-Authorized full-detail event cards show title, time where applicable, member association and a recognizable status when sync is pending or failed. Busy-only cards show availability and time. Hidden events are omitted from the display and its data. A private or confidential Google event is at most busy-only on the wall, including on a full-detail calendar. For overcrowded days, show a readable subset and a labelled overflow control (e.g. +3 more). Tapping the overflow opens a day agenda. Week/day views provide clear all-day and timed regions. Agenda presents a chronological list. Keep Today, next/previous and view selector in predictable locations.
+Authorized full-detail event cards show title, time where applicable, member association and a recognizable status when sync is pending or failed. Busy-only cards show availability and time. Hidden events are omitted from the display and its data. A private or confidential Google event is at most busy-only on the wall, including on a full-detail calendar. For overcrowded days, show a readable subset and a labelled overflow control (e.g. +3 more). Tapping the overflow opens a day agenda. Week/day views provide clear all-day and timed regions. Agenda presents a chronological list. Keep Today, next/previous and view selector in predictable locations. A calendar view's toolbar is two rows of one fixed height in every view, month and font, whether the display may edit or not, so that the calendar below it never moves: the view's heading on the top row, kept to one line, and the controls on the row below it (the view selector, Previous, Today and Next, and Add event, with room for later controls such as a meals toggle). At 1920 x 1080 the toolbar is 145 px tall at the default text size (`toolbarHeight` in `src/design-tokens.ts`), and every heading of 2027 shows in full there, with the default fonts and with DejaVu Sans. A heading too long for its row, as at a larger text size, shows instead a shorter form naming the same dates, never cut off: the months and weekdays short ("Sep 2027", "Sep 26 – Oct 2, 2027", "Wed, Sep 29, 2027"), then, where even that does not fit, the dates in figures ("9/26 – 10/2/27", "9/29/27"). The page holds every form and the stylesheet shows the longest that fits, by a container query on the heading in its own type size (`src/toolbar-heading.ts`); the heading is named, and the page titled, by its full form whichever is shown. Whether the display may edit ("Calendar editing permitted" or "Calendar read-only") holds for the whole display, so the navigation bar says it, as its last item, rather than the toolbar.
 
 Proposed editing flow: tap a day or **Add event**, open an editor, choose time/date, members, details, and recurrence, then show local save confirmation and separate sync status. The native calendar is the default destination. The person creating an event can choose another permitted calendar. The destination stays fixed after creation. Show read-only state before editing. Confirm deletion with the calendar and scope. Offer **This occurrence** and **Entire series** with administrator authorization for a series edit or deletion. Preserve work in progress and show when an edit needs review. Protected administration shows conflicting versions and resolution controls. In disconnected mode, show the authorized snapshot, last refresh time and read-only indicator until expiry. Drag-to-reschedule remains deferred pending touch and keyboard testing. See [wall editing](../adr/0002-wall-calendar-editing-permissions.md), [edit review](../adr/0004-administrator-review-for-google-calendar-edits.md), and [snapshot expiry](../adr/0003-disconnected-calendar-snapshot-expiration.md).
 
@@ -97,15 +97,30 @@ Values below are starting points for the prototype, not finalized branding. Use 
 | color.warning | #815400 | #F4CB78 |
 | color.error | #AA303A | #FFAAA9 |
 
+Every colour is one of these roles or made from them, with one deliberate exception: a shadow in the dark theme is black at low opacities, since a shadow is darkness, not a colour role, and the primary text colour that shades the light theme is the lightest colour of the dark one.
+
 | Token group | Initial values |
 | --- | --- |
 | Spacing | 4, 8, 12, 16, 24, 32 px |
 | Radius | 8 px compact, 16 px card, 24 px panel, pill for segmented controls |
-| Type | Candidate Inter or system sans; 16-18 px body/event text, 14-16 px secondary labels, 24-32 px headings, 36-48 px clock |
+| Type | Candidate Inter or system sans; sizes as drawn against the 18 px root (below): 18-20.25 px body/event text, 16.875-18 px secondary labels, 27-36 px headings, 49.5 px clock |
 | Touch | 48 x 48 CSS px preferred for frequent controls; actual physical size and browser zoom must be checked on reference screen |
 | Motion | 120-220 ms feedback/transitions, no continuous decorative motion; reduced motion alternative |
 | Glass | Candidate 12-24 px backdrop blur on limited surfaces, thin highlight, low elevation; profile performance before committing |
 | Layering | Wallpaper < content < floating controls < popovers < modal/critical alert |
+
+Type sizes are given in rem and stated here as drawn. The stylesheet sets the root element's font to the body token, 1.125 rem of the browser's 16 px default, so the root is 18 px, and on every other element 1 rem is 18 px: each token is drawn at its rem value times 18 px. Text that sets no size of its own, such as a paragraph, takes the root's 18 px. At 200% text size the root is 36 px and every size doubles. A fast test checks this table against `src/design-tokens.ts` and pins the root at 18 px.
+
+| Type token | rem | Drawn | Used for |
+| --- | --- | --- | --- |
+| type.secondary | 0.9375 rem | 16.875 px | An event's time, its Details disclosure, help text, the weekdays of a series |
+| type.label | 1 rem | 18 px | Field labels, legends, weekday headings, the brand mark, the navigation bar's calendar editing state, the "Connection lost" header's connection lines, receipts, an event's calendar and details text |
+| type.event | 1.0625 rem | 19.125 px | An event's entry in the month |
+| type.body | 1.125 rem | 20.25 px | Fields, checkboxes, buttons and links drawn as controls, a recovery key |
+| type.heading | 1.5 rem | 27 px | A section heading on a sheet, an event's time on its details page |
+| type.numeral | 1.75 rem | 31.5 px | A day's number |
+| type.title | 2 rem | 36 px | A sheet's heading |
+| type.display | 2.75 rem | 49.5 px | The month's name and the pairing code: the clock size |
 
 Support family colors using a distinct accessible palette with text, avatar/initials or labels as redundant identifiers. Do not use semantic warning colors to imply a family member is in error. Color palette, typeface, icon set, logo and wallpaper direction remain unapproved.
 

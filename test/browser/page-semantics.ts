@@ -27,7 +27,15 @@ function markControls(page: Page, attribute: string) {
       element.setAttribute(attribute, String(index));
       const field = ["input", "select", "textarea"].includes(element.localName);
       const text = (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50);
-      return { index, control: field ? `${element.localName}[name=${element.getAttribute("name")}]` : `${element.localName} "${text}"`, tabIndex: element.tabIndex };
+      // A radio group is one stop for Tab, which arrow keys move within: its checked radio, or its first when none is.
+      const radio = element instanceof HTMLInputElement && element.type === "radio" && element.name ? element : undefined;
+      const group = radio ? focusable.filter((other) => other instanceof HTMLInputElement && other.type === "radio"
+        && other.name === radio.name && other.form === radio.form) as HTMLInputElement[] : [];
+      const tabStop = !radio || radio === (group.find((other) => other.checked) ?? group[0]);
+      return {
+        index, control: field ? `${element.localName}[name=${element.getAttribute("name")}]` : `${element.localName} "${text}"`,
+        tabIndex: element.tabIndex, tabStop,
+      };
     });
   }, { selector: controlSelector, attribute });
 }
@@ -37,8 +45,8 @@ type FocusStop = {
   index: number | null; control: string; focusVisible: boolean; outlineStyle: string; outlineWidth: number; outlineAlpha: number;
   rect: { left: number; top: number; right: number; bottom: number }; covered: string[];
   // A box that scrolls what it holds, which Firefox gives a stop of its own so that its content can be scrolled from
-  // the keyboard. It is not a control. The wall frame's centre is not one: it takes focus from the skip link alone
-  // (wall-frame.ts).
+  // the keyboard: the day view's timed region. It is not a control. The wall frame's centre is not one: it takes focus
+  // from the skip link alone (wall-frame.ts).
   scrolls: boolean;
 };
 
@@ -111,9 +119,17 @@ function readFocus(page: Page, attribute: string) {
       control: `${element.localName} "${(element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50)}"`,
       focusVisible: element.matches(":focus-visible"),
       outlineStyle: style.outlineStyle, outlineWidth: width, outlineAlpha: alpha ? Number(alpha[1]) : 1,
-      // Where it is on the page, which Tab scrolls: the window and each scrolling ancestor.
+      // Where it is on the page, which Tab scrolls: the window and each scrolling ancestor. What sticks in place in
+      // a scrolling ancestor, as a date's heading does in the week view, does not move with what is scrolled there.
       rect: (() => {
-        const [dx, dy] = scrollers.reduce(([x, y], scroller) => [x + scroller.scrollLeft, y + scroller.scrollTop], [scrollX, scrollY]);
+        const sticks = (scroller: Element) => {
+          for (let at: Element | null = element; at && at !== scroller; at = at.parentElement) {
+            if (getComputedStyle(at).position === "sticky") return true;
+          }
+          return false;
+        };
+        const [dx, dy] = scrollers.filter((scroller, at) => at > 0 || !sticks(scroller))
+          .reduce(([x, y], scroller) => [x + scroller.scrollLeft, y + scroller.scrollTop], [scrollX, scrollY]);
         return { left: box.left + dx, top: box.top + dy, right: box.right + dx, bottom: box.bottom + dy };
       })(),
       covered,
@@ -151,7 +167,7 @@ function scrollingAtRest(page: Page) {
 
 /**
  * Tabs through the page from its start, as a person with a keyboard does, and checks that Tab reaches every control
- * once, in the order the page has them, which is the order it reads; that no step goes back up the page against the
+ * once, a radio group once, in the order the page has them, which is the order it reads; that no step goes back up the page against the
  * reading order; and that every control shows an outline of at least 3 px, whole, when it has focus. Focus starts
  * from a stop put before the page's first element: Firefox shows keyboard focus for Tab, not for a script's focus
  * on a button after a pointer press.
@@ -192,8 +208,8 @@ export async function assertKeyboardReachesEveryControl(page: Page, screen: stri
     await page.evaluate(() => document.querySelector("[data-keyboard-start]")?.remove());
   }
   // A control a page takes out of the order on purpose (tabindex -1), such as the layout editor's drag handle, whose
-  // move buttons are the keyboard's way to do the same, is not a stop.
-  const inOrder = controls.filter(({ tabIndex }) => tabIndex !== -1);
+  // move buttons are the keyboard's way to do the same, is not a stop, and a radio group is one stop, as Firefox has it.
+  const inOrder = controls.filter(({ tabIndex, tabStop }) => tabIndex !== -1 && tabStop);
   assert.deepEqual(stops.map(({ index, control }) => index === null ? `unlisted ${control}` : controls[index].control),
     inOrder.map(({ control }) => control), `${screen}: expected Tab to reach every control once, in the order the page has them`);
 
@@ -242,7 +258,9 @@ export async function assertControlsAreNamed(page: Page, screen: string) {
   const named = await Promise.all(targets.map(async ({ index, target, summary }) => {
     if (summary || controls[index].control.startsWith("summary")) return { index, target, role: "disclosure", name: summary };
     const snapshot = await page.locator(`[${attribute}="${index}"]`).ariaSnapshot();
-    const line = snapshot.split("\n")[0].match(/^- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?/);
+    // A line whose name holds ": " is quoted whole as YAML, as in - 'button "Move later: Teen"': Move later, and is unwrapped first.
+    const first = snapshot.split("\n")[0].replace(/^- '((?:[^']|'')*)'(:.*)?$/, (_, quoted: string, rest = "") => `- ${quoted.replaceAll("''", "'")}${rest}`);
+    const line = first.match(/^- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?/);
     return { index, target, role: line?.[1] ?? "none", name: line?.[2] ? JSON.parse(`"${line[2]}"`) as string : "" };
   }));
   const findings: string[] = named.filter(({ name }) => !name.trim()).map(({ index, role }) => `${controls[index].control} (${role}) has no name`);
@@ -281,7 +299,9 @@ export async function assertPageStructure(page: Page, screen: string) {
     const findings: string[] = [];
     const headings = shown("h1");
     if (headings.length !== 1) findings.push(`expected one main heading, found ${headings.length}`);
-    if (document.title !== `${text(headings[0])} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${text(headings[0])}"`);
+    // A calendar view's heading holds each of its forms and is named by its full one (toolbar-heading.ts).
+    const headingName = headings[0]?.getAttribute("aria-label") ?? text(headings[0]);
+    if (document.title !== `${headingName} · OpenSkyframe`) findings.push(`the title "${document.title}" does not name the page "${headingName}"`);
     if (document.querySelectorAll("main").length !== 1) findings.push(`expected one main landmark, found ${document.querySelectorAll("main").length}`);
     for (const nav of shown("nav")) {
       const name = nav.getAttribute("aria-label") ?? text(document.getElementById(nav.getAttribute("aria-labelledby") ?? ""));

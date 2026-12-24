@@ -6,16 +6,17 @@ import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { contrast, materialExtremes, materials, themes } from "../../src/design-tokens.ts";
 import { startAdministrationServer } from "../../src/server.ts";
-import { reducedEffectsClass } from "../../src/stylesheet.ts";
+import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates } from "./support.ts";
 import { assertEveryControlIsTouchSized, assertTouchSized, referenceScreen, target, walkEveryEntry } from "./touch-target-walk.ts";
 
-// The same walk in a dark colour scheme is touch-targets-dark.test.ts, in another group of the Firefox suite.
-test("every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls and a whole focus outline on each control Tab reaches in reading order", { timeout: 180_000 }, async (t) => {
-  await walkEveryEntry(t, {});
+// The walk's second half is touch-targets-continued.test.ts, and the walk in a dark colour scheme is
+// touch-targets-dark.test.ts and touch-targets-dark-continued.test.ts, each in a group of its own of the Firefox suite.
+test("in the walk's first half, every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls, a whole focus outline on each control Tab reaches in reading order and no WCAG 2.2 A or AA violation the automated audit finds, with full effects and in reduced-effects mode", { timeout: 450_000 }, async (t) => {
+  await walkEveryEntry(t, {}, "first");
 });
 
 test("the measurement of rendered contrast fails a text or a boundary drawn below its ratio, with text on glass measured over the darkest backdrop the material declares", { timeout: 60_000 }, async (t) => {
@@ -91,7 +92,7 @@ test("the frosted surface, which no page draws yet, is drawn translucent and blu
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.deepEqual(await surface(), opaque);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.evaluate((name) => document.documentElement.classList.add(name), reducedEffectsClass);
+  await page.evaluate((hook) => document.documentElement.setAttribute(hook, "reduced"), wallHooks.appearanceEffects);
   assert.deepEqual(await surface(), opaque);
   assert.deepEqual(describeShortContrast("frosted surface in reduced-effects mode", (await measureContrast(page)).short), []);
 });

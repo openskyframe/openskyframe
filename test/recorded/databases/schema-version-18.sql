@@ -1,6 +1,6 @@
 -- A household database at schema version 18: the recorded database at schema version 17, brought forward by migration
--- 18 (skipped chore occurrences), which leaves every occurrence unskipped, with the overdue occurrence of Feed the
--- cat on June 9, 2027 then skipped at 9:00 AM on June 10 in America/Chicago. Recorded once, and never recorded again: every later migration is tried on it.
+-- 18 (meal plan), with three saved meal slots in the week of June 6, 2027: breakfast on June 6, Pancakes, dinner on
+-- June 10, Tacos, rice and salad, and lunch on June 10, which was filled and then cleared. Recorded once, and never recorded again: every later migration is tried on it.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 18;
 
@@ -15,7 +15,7 @@ CREATE TABLE wall_display (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       credential_hash TEXT NOT NULL UNIQUE,
       pairing_code TEXT UNIQUE,
-      pairing_expires_at INTEGER,
+      pairing_expires_at INTEGER, theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')), effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced')),
       CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
     ) STRICT;
 
@@ -154,6 +154,34 @@ CREATE TABLE household_profiles (
       position INTEGER NOT NULL UNIQUE
     ) STRICT;
 
+CREATE TABLE native_calendar_event_profiles (
+      event_id TEXT NOT NULL REFERENCES native_calendar_events (id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (event_id, profile_id)
+    ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX native_calendar_events_of_profile ON native_calendar_event_profiles (profile_id);
+
+CREATE TABLE native_calendar_exception_profiles (
+      series_id TEXT NOT NULL,
+      original_date TEXT NOT NULL,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (series_id, original_date, profile_id),
+      FOREIGN KEY (series_id, original_date)
+        REFERENCES native_calendar_recurrence_exceptions (series_id, original_date) ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX native_calendar_exceptions_of_profile ON native_calendar_exception_profiles (profile_id);
+
+CREATE TABLE wall_display_hidden_profiles (
+      display_id INTEGER NOT NULL REFERENCES wall_display (id) ON DELETE CASCADE,
+      profile_id TEXT REFERENCES household_profiles (id) ON DELETE CASCADE
+    ) STRICT;
+
+CREATE UNIQUE INDEX wall_display_hidden_profiles_once ON wall_display_hidden_profiles (display_id, IFNULL(profile_id, ''));
+
+CREATE INDEX wall_display_hidden_profiles_of_profile ON wall_display_hidden_profiles (profile_id);
+
 CREATE TABLE integration_secrets (
       name TEXT PRIMARY KEY,
       live_credential TEXT,
@@ -212,24 +240,8 @@ CREATE TABLE meal_slots (
       PRIMARY KEY (date, slot)
     ) STRICT;
 
-CREATE TABLE chore_definitions (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      notes TEXT NOT NULL,
-      first_date TEXT NOT NULL,
-      caught_up_to TEXT,
-      revision TEXT NOT NULL
-    , schedule TEXT NOT NULL DEFAULT 'daily' CHECK (schedule IN ('once', 'daily', 'weekly')), weekdays TEXT NOT NULL DEFAULT '', archived_on TEXT) STRICT;
-
-CREATE TABLE chore_occurrences (
-      definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
-      due_date TEXT NOT NULL,
-      completed_at INTEGER, skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL),
-      PRIMARY KEY (definition_id, due_date)
-    ) STRICT;
-
 INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone) VALUES (1, '63d49878f9996540d79208daac64070b5b7ff9292d129af7eb90be58b009eb5a907c96648dcb7210a3e6525d4108fab3ca7802659564cdcd87d1fe9ab849cf60', '72b3a18c612efd9d1a520cc4c349ba52', 'America/Chicago');
-INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL);
+INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at, theme, effects) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL, 'light', 'full');
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 1);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'timed', '2027-06-11T14:30:00.000Z', '2027-06-11T15:15:00.000Z', 'Dentist', 'Bring the forms', 'Main Street', 'America/Chicago', '1efd58ea-3876-4ca1-8b49-62069a7d99c8', NULL, NULL, NULL, NULL);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('77777777-7777-4777-8777-777777777771', 'timed', '2027-06-10T21:00:00.000Z', '2027-06-10T22:00:00.000Z', 'Piano lesson', 'Bring the blue book', '', 'America/Chicago', '26144864-776a-4ff0-bfcb-89667932d360', 'weekly', 'monday,thursday', '2027-06-30', NULL);
@@ -245,7 +257,12 @@ INSERT INTO recovery_key_checks (id, checked_at, outcome) VALUES (1, 17960004000
 INSERT INTO backup_destination_confirmations (path, confirmed_at) VALUES ('/mnt/household-backups', 1796000500000);
 INSERT INTO restored_household (singleton, archive_name, archive_made_at, restored_at, settings_put_back_at, dismissed_at) VALUES (1, 'openskyframe-scheduled-2026-11-30T09-00-00.000Z.sqlite3.gz.age', 1796000400000, 1796000600000, 1796000700000, NULL);
 INSERT INTO household_profiles (id, name, colour, position) VALUES ('3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57', 'Parent', 'teal', 1);
+INSERT INTO household_profiles (id, name, colour, position) VALUES ('9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e', 'Grandparent', 'slate', 3);
 INSERT INTO household_profiles (id, name, colour, position) VALUES ('c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71', 'Teen', 'rose', 2);
+INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71');
+INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('77777777-7777-4777-8777-777777777771', '3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57');
+INSERT INTO native_calendar_exception_profiles (series_id, original_date, profile_id) VALUES ('77777777-7777-4777-8777-777777777771', '2027-06-14', 'c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71');
+INSERT INTO wall_display_hidden_profiles (display_id, profile_id) VALUES (1, '9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e');
 INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.client-secret', NULL, 'ln03NSz7JDws3FiXs5dXN7U+15V1l16V83k9ESTfj8n85zyiGuIwA1J/PyvKl4wRm3PQFxi+LS3L/u9te0j/hsDVrGrK4p7fpg==');
 INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.token', '1DJe5ft0PzksURN1IoSiYCBnFTSDZV7pz1otsD5Kn6Xky5eNLEyQN9M6QK1l/lRGpMMPd8Ovoam6MuRup2txEiw=', NULL);
 INSERT INTO wall_layout (singleton, navigation_position, revision, calendar_only) VALUES (1, 'top', '9d4c1e7a-2f38-4b65-8a90-3e5f7c1b2d64', 1);
@@ -264,10 +281,3 @@ INSERT INTO shared_list_items (id, list_id, text, position, checked_at) VALUES (
 INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-06', 'breakfast', 'Pancakes', '3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a');
 INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-10', 'dinner', 'Tacos, rice and salad', '5f6a7b8c-9d0e-4f1a-9b2c-3d4e5f6a7b8c');
 INSERT INTO meal_slots (date, slot, entry, revision) VALUES ('2027-06-10', 'lunch', NULL, '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e');
-INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision, schedule, weekdays, archived_on) VALUES ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', 'Take the bins out', '', '2027-06-08', '2027-06-10', '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b', 'weekly', 'monday,thursday', '2027-06-10');
-INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision, schedule, weekdays, archived_on) VALUES ('3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f', 'Tidy the spare room', 'Fresh sheets', '2027-06-13', '2027-06-10', '4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a', 'once', '', NULL);
-INSERT INTO chore_definitions (id, title, notes, first_date, caught_up_to, revision, schedule, weekdays, archived_on) VALUES ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', 'Feed the cat', 'Half a scoop', '2027-06-08', '2027-06-10', '8f9a0b1c-2d3e-4f4a-9b5c-6d7e8f9a0b1c', 'daily', '', NULL);
-INSERT INTO chore_occurrences (definition_id, due_date, completed_at, skipped_at) VALUES ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', '2027-06-10', NULL, NULL);
-INSERT INTO chore_occurrences (definition_id, due_date, completed_at, skipped_at) VALUES ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-08', 1812459600000, NULL);
-INSERT INTO chore_occurrences (definition_id, due_date, completed_at, skipped_at) VALUES ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-09', NULL, 1812636000000);
-INSERT INTO chore_occurrences (definition_id, due_date, completed_at, skipped_at) VALUES ('6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a', '2027-06-10', NULL, NULL);

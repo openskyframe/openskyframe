@@ -26,12 +26,29 @@ test("every file of the Firefox suite is in exactly one group, and each group st
   assert.deepEqual(grouped.filter((file, at) => grouped.indexOf(file) !== at), [], "Expected no file in more than one group");
 });
 
-test("the walk of every page in a light colour scheme and the walk in a dark one are in different groups", () => {
+test("each half of the walk of every page, in a light colour scheme and in a dark one, is a group of its own, so each stays well under the limit", () => {
+  const walks = ["test/browser/touch-targets.test.ts", "test/browser/touch-targets-continued.test.ts", "test/browser/touch-targets-dark.test.ts", "test/browser/touch-targets-dark-continued.test.ts"];
+  for (const walk of walks) {
+    const group = groups.find((each) => filesOf(each).includes(walk));
+    assert.ok(group, `Expected ${walk} in a group`);
+    assert.deepEqual(filesOf(group), [walk]);
+  }
+});
+
+test("the navigation bar, the regions and the layout editor are a group of their own, apart from the walk of every page in a light colour scheme, so that group stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
-  const light = groupOf("test/browser/touch-targets.test.ts");
-  const dark = groupOf("test/browser/touch-targets-dark.test.ts");
-  assert.ok(light && dark);
-  assert.notEqual(light, dark);
+  const layout = groupOf("test/browser/layout-editor.test.ts");
+  assert.ok(layout);
+  assert.deepEqual(filesOf(layout), ["test/browser/navigation-bar.test.ts", "test/browser/wall-regions.test.ts", "test/browser/layout-editor.test.ts"]);
+  assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
+});
+
+test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), and the meals pages when the server is lost, are a group of their own, apart from the navigation bar, so the layout group stays well under the limit", () => {
+  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const lists = groupOf("test/browser/lists-wall-pin.test.ts");
+  assert.ok(lists);
+  assert.deepEqual(filesOf(lists), ["test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts", "test/browser/meals-disconnected.test.ts"]);
+  assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {

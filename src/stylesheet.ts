@@ -2,17 +2,21 @@
 // the disconnected calendar page, which cannot ask the server for anything, carries the same text inline.
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
-import { toolbarHeightProperty, wallHooks } from "./browser/wall-markup.ts";
-import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations } from "./design-tokens.ts";
+import {
+  headingFormClasses, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty, wallHooks, weekHeadingProperty, weekLimits,
+  weekViewHookValues,
+} from "./browser/wall-markup.ts";
+import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
 /** Where the stylesheet is served: outside the wall display's addresses, to anyone, since it holds no household data. */
 export const stylesheetPath = "/styles.css";
 
 /**
- * The class the root element of a page carries in reduced-effects mode: every surface opaque, nothing blurred and
- * nothing moving, as for a browser that asks for reduced motion or reduced transparency.
+ * What selects the root element of a page in reduced-effects mode, the appearance of a paired wall display that
+ * states reduced effects: every surface opaque, nothing blurred and nothing moving, as for a browser that asks for
+ * reduced motion or reduced transparency. It is as specific as :root, and comes after the theme a page states.
  */
-export const reducedEffectsClass = "reduced-effects";
+export const reducedEffectsRoot = `[${wallHooks.appearanceEffects}="reduced"]`;
 
 const reviewed = `[${wallHooks.reviewedEvent}]`;
 const mutationStatus = `[${wallHooks.mutationStatus}]`;
@@ -20,11 +24,51 @@ const weekdays = `[${wallHooks.recurrenceWeekdays}]`;
 const eventDetails = `[${wallHooks.eventDetails}]`;
 const connectionMessage = `[${wallHooks.connectionMessage}]`;
 const storedContent = `[${wallHooks.storedContent}]`;
+const moreOnDate = `[${wallHooks.moreOnDate}]`;
+const toolbar = `[${wallHooks.toolbar}]`;
 const region = (name?: string, size?: string) =>
   `[${wallHooks.region}${name ? `="${name}"` : ""}]${size ? `[${wallHooks.regionSize}="${size}"]` : ""}`;
 const units = (count: number) => `[${wallHooks.widgetUnits}="${count}"]`;
 const frame = sizes.frame;
 
+// The timed region's grid: the hour axis, then as many tracks as every column count divides, and a row for each step.
+// Each value a hook can carry has its rule (timedRegionHookValues), so that no place is written as a style: markup
+// carries no style attribute, and a script sets only a sizing custom property through the CSSOM (ADR-0020).
+const stepsInAnHour = 60 / timedRegion.stepMinutes;
+const columnCounts = timedRegionHookValues[wallHooks.columns];
+const tracks = columnCounts.reduce((lcm, count) => { let [a, b] = [lcm, count]; while (b) [a, b] = [b, a % b]; return lcm / a * count; }, 1);
+const hook = (name: string, value: number) => `[${name}="${value}"]`;
+const timedRegionPlaces = [
+  ...timedRegionHookValues[wallHooks.firstHour].map((hour) => `${hook(wallHooks.firstHour, hour)} { grid-template-rows: ${hour ? `repeat(${hour * stepsInAnHour}, 0)` : "none"}; }`),
+  ...timedRegionHookValues[wallHooks.startStep].map((step) => `${hook(wallHooks.startStep, step)} { grid-row-start: ${step + 1}; }`),
+  ...timedRegionHookValues[wallHooks.endStep].map((step) => `${hook(wallHooks.endStep, step)} { grid-row-end: ${step + 1}; }`),
+  ...columnCounts.flatMap((count) => timedRegionHookValues[wallHooks.column].filter((column) => column < count).map((column) =>
+    `${hook(wallHooks.columns, count)}${hook(wallHooks.column, column)} { grid-column: ${2 + column * tracks / count} / span ${tracks / count}; }`)),
+].join("\n");
+
+// The week view's grid: the hour axis, then a column for each date; a row for the dates' headings, one for each lane
+// its all-day region draws, then one for the dates' timed regions. The headings and the lanes stay in place while the
+// timed regions scroll under them. Each value a hook can carry has its rule (weekViewHookValues).
+// The row of the week's date headings: its least height, or taller when a heading needs more, as the page's script
+// measures it (text-size-fit.ts), so that a date of three lines and its focus outline stay whole. One row for all seven
+// dates; the lanes, the timed regions and the band under the headings follow it. Without the script the row stays at
+// its least height, 88 px, and a date that takes a third line, as with DejaVu Sans, runs past it: a case accepted in
+// F12 of the accessibility record, as a wall page always runs its script and keeps its centre hidden until
+// the script has run; with the default fonts every date takes at most two lines and fits (calendar-view-sizes.test.ts).
+const weekDateRow = `max(var(--week-date-heading), var(${weekHeadingProperty}))`;
+const weekDates = weekLimits.daysInAWeek;
+const weekPlaces = [
+  ...weekViewHookValues[wallHooks.lanes].map((lanes) => `.week-view${hook(wallHooks.lanes, lanes)} { grid-template-rows: ${weekDateRow} ${lanes ? `repeat(${lanes}, var(--week-lane)) ` : ""}auto; }
+.week-view${hook(wallHooks.lanes, lanes)} { scroll-padding-top: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }
+.week-view${hook(wallHooks.lanes, lanes)}::before { height: calc(${weekDateRow} + ${lanes} * var(--week-lane)); }`),
+  ...weekViewHookValues[wallHooks.dayOfWeek].map((day) => {
+    const date = hook(wallHooks.dayOfWeek, day);
+    return `${date} > h2, ${date} > .blocks, ${date} > .lanes > li { grid-column-start: ${day + 2}; }`;
+  }),
+  ...weekViewHookValues[wallHooks.lane].map((lane) => `.lanes > ${hook(wallHooks.lane, lane)} { grid-row: ${lane + 2} / -1; top: calc(${weekDateRow} + ${lane} * var(--week-lane)); }`),
+  ...weekViewHookValues[wallHooks.days].map((days) => `.lanes > ${hook(wallHooks.days, days)} { grid-column-end: span ${days}; }`),
+].join("\n");
+const weekend = [0, weekDates - 1].map((day) => hook(wallHooks.dayOfWeek, day));
 // The layout editor's schematic draws the reference frame at the width of its figure: a length in the frame is that
 // share of the figure's inline size. A row's unit is the frame's width, less its margins and the 11 gaps, over 12.
 const inSchematic = (px: number) => `calc(${px} / ${frame.width} * 100cqi)`;
@@ -93,18 +137,26 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
   background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
 .skip-link:focus { position: static; transform: none; align-self: flex-start; justify-self: start; grid-area: skip; }
 /* The navigation bar, at the top or the bottom of the frame and never over the centre. The current destination is
-   filled and heavier, so it is told by more than its colour, and says so to assistive technology. */
-.navigation-bar { flex: none; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
+   filled and heavier, so it is told by more than its colour, and says so to assistive technology. Its destinations
+   keep one row on the wall display and wrap to more in a narrow window, which no row of them fits. */
+.navigation-bar { flex: none; flex-wrap: wrap; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
 .navigation-bar a { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 .navigation-bar a:hover { background: var(--fill-accent); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* Whether the display may edit, last in the bar: quiet text, which no one presses. In a window too narrow for the
+   bar's one row, as at 200% text or as the lists' pages and the meal plan reflow to 320 CSS px, the bar wraps it onto
+   a row of its own, and only where that row cannot hold it either, as "Calendar editing permitted" at 200% text, does
+   it wrap between its words. */
+.navigation-bar { flex-wrap: wrap; }
+.navigation-bar .access { margin-left: var(--space-8); }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
-   calendar is shown with and leads nowhere. */
+   calendar is shown with and leads nowhere. Where a row of the bar cannot hold its label, as at 320 px wide with 200%
+   text, the label wraps between its words and the button grows taller, so that it stays inside the bar. */
 .navigation-bar form { display: flex; margin: 0; }
-.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); white-space: nowrap; }
+.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
 .navigation-bar button:hover { background: var(--fill-accent); }
 .navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* The regions around the centre (wall-layout.ts). With any region in it, the frame is a grid that holds the viewport:
@@ -115,6 +167,9 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
   grid-template-areas: "skip skip skip" "top-bar top-bar top-bar" "top top top" "left centre right" "bottom bottom bottom" "bottom-bar bottom-bar bottom-bar"; }
 .wall-calendar:has(> ${region()}) > main { grid-area: centre; min-height: 0; overflow: auto; grid-template-columns: minmax(0, 1fr);
   scroll-padding: calc(var(--space-12) + var(${toolbarHeightProperty})) 0 var(--space-24); }
+/* The toolbar's margin is its sticky offset, so that at rest it lies where it is drawn, not that far down over the
+   frame's gap to what follows it, such as the profile filter bar, whose focus outline would else be under it. */
+.wall-calendar:has(> ${region()}) > main > header { margin-top: var(--space-12); }
 .wall-calendar:has(> ${region()}) > .navigation-bar { grid-area: top-bar; margin-bottom: var(--frame-gap); }
 .wall-calendar:has(> ${region()}) > .skip-link:focus { margin-bottom: var(--frame-gap); }
 .wall-calendar:has(> ${region()}) > main ~ .navigation-bar { grid-area: bottom-bar; margin: var(--frame-gap) 0 0; }
@@ -175,13 +230,60 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .widget-title > a:active, .entries-more:active { background: var(--fill-accent-pressed); }
 /* Reaching to the widget's edge, they draw their focus outline inside themselves, where the widget does not cut it off. */
 .widget-title > a:focus-visible, .entries-more:focus-visible { outline-offset: -3px; }
+/* The meals widget (meals-widget.ts): today's filled meal slots, each its slot name above its meal entry, on one line
+   in the medium widget and up to three in the large one. Its title's link reaches over the whole widget, so that the
+   widget is pressed as a whole; with nothing planned, a link to the meal plan stands under the words that say so. */
+.widget[${wallHooks.widget}="meals"] { position: relative; }
+.widget[${wallHooks.widget}="meals"] > .widget-title > a::after { content: ""; position: absolute; inset: 0; }
+.widget-meals { display: grid; align-content: start; gap: var(--space-8); min-height: 0; margin: 0; padding: 0; list-style: none; }
+.widget-meals li { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.widget-meals .meal-entry { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
+${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
+.widget-plan-meal { position: relative; display: flex; align-items: center; align-self: flex-start; min-height: var(--touch); padding: 0 var(--space-16);
+  border: 1px solid var(--color-text-secondary); border-radius: var(--radius-pill); color: var(--color-accent); font-weight: 600; text-decoration: none; }
+.widget-plan-meal:hover { background: var(--fill-accent); }
+.widget-plan-meal:active { background: var(--fill-accent-pressed); }
+.widget-plan-meal:focus-visible { outline-offset: -3px; }
+/* The lists widget (lists-widget.ts): how many items are unchecked, then its first unchecked items, each pressed as a
+   whole to check it off, at least the touch size tall with an empty box before its text, then how many more there are. */
+.widget-list-count, .widget-list-more { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.widget-list-items { display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.widget-list-items form { display: block; }
+.widget .widget-check { justify-content: flex-start; gap: var(--space-12); width: 100%; min-height: var(--touch); padding: 0 var(--space-8);
+  border: 0; border-radius: var(--radius-compact); background: none; color: inherit; font-size: var(--type-event); text-align: left; }
+.widget .widget-check:hover { background: var(--fill-accent); }
+.widget .widget-check:active { background: var(--fill-accent-pressed); }
+.widget .widget-check:focus-visible { outline-offset: -3px; }
+.widget-check-box { flex: none; width: var(--space-24); height: var(--space-24); border: 2px solid var(--color-accent); border-radius: var(--radius-compact); }
+.widget-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A calendar view's toolbar, and the "Connection lost" header: two rows of a fixed height (--toolbar, toolbarHeight in
+   design-tokens.ts), the heading's line over one row of controls, so that no heading, font or control moves the
+   calendar. The heading keeps to one line; one too long for its row ends in an ellipsis and is still read whole. Only
+   controls that do not fit their row, as at a larger text size, make it taller. The rows' content gives the height,
+   rather than a least height, which a grid row of the centre would hold the toolbar to when its controls wrap. */
 .wall-calendar header { position: sticky; top: var(--space-12); z-index: 2;
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12) var(--space-32);
-  padding: var(--space-16) var(--space-16) var(--space-16) var(--space-32);
-  border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-${sizes.toolbar.rowGap});
+  padding: var(--space-${sizes.toolbar.padding}) var(--space-16) var(--space-${sizes.toolbar.padding}) var(--space-32);
+  border: ${sizes.toolbar.edge}px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
-.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-24); }
-.wall-calendar h1 { font-size: var(--type-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+.wall-calendar header > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-24); max-width: 100%; }
+.wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${toolbarHeadingLineHeight}; letter-spacing: -0.02em; }
+/* A calendar view's heading takes the toolbar's top row beside any receipt and keeps to one line, showing the longest
+   of its forms that fits (toolbar-heading.ts): the heading is the container its width is queried on, in its own type
+   size, against the width each form needs, so that a larger text size asks for more room. Should even its shortest
+   form not fit, it ends in an ellipsis. */
+.wall-calendar ${toolbar} > div { align-self: stretch; flex-wrap: nowrap; }
+.wall-calendar ${toolbar} h1 { flex: 1 1 0; container-type: inline-size; white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
+.wall-calendar ${toolbar} .receipt { flex: none; }
+${toolbar} h1 > .${headingFormClasses[1]}, ${toolbar} h1 > .${headingFormClasses[2]} { display: none; }
+${toolbarHeadingHookValues[wallHooks.headingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
+  ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[0]} { display: none; }
+  ${toolbar} h1${hook(wallHooks.headingNeeds, needs)} > .${headingFormClasses[1]} { display: inline; }
+}`).join("\n")}
+${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@container (width < ${needs / 2}em) {
+  ${toolbar} h1${hook(wallHooks.shortHeadingNeeds, needs)} > .${headingFormClasses[1]} { display: none; }
+  ${toolbar} h1${hook(wallHooks.shortHeadingNeeds, needs)} > .${headingFormClasses[2]} { display: inline; }
+}`).join("\n")}
 .access, .connection { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 .connection time { font-variant-numeric: tabular-nums; }
 .receipt, .connection${connectionMessage} { padding: var(--space-4) var(--space-16); border-radius: var(--radius-pill); font-size: var(--type-label); font-weight: 600; }
@@ -195,7 +297,13 @@ a.entry:active { background: var(--fill-accent-pressed); }
 /* The parts of the panel that show the lists, which the wall display's script replaces while the server is lost, are
    laid out as if what they hold stood in the panel itself. */
 .lists > ${storedContent} { display: contents; }
+/* A wall page's heading wraps between words: in a narrow window its display type steps down to a size at which a whole
+   word fits the line (design-tokens.ts), and only a word longer than the line, such as a long list name, breaks. */
 .wall-calendar h1 { overflow-wrap: anywhere; }
+@media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar h1 { font-size: var(--type-display-narrow); } }
+/* In such a window a calendar view's heading wraps between words too, rather than ending in an ellipsis: the toolbar
+   keeps its fixed two rows on the wall display's own screen, which is far wider. */
+@media (max-width: ${sizes.narrow.width / 16}em) { .wall-calendar ${toolbar} h1 { white-space: normal; } }
 .lists h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
 .shared-lists, .list-items { margin: 0; padding: 0; list-style: none; }
 .shared-lists li + li, .list-items li + li { border-top: 1px solid var(--color-border); }
@@ -220,11 +328,12 @@ a.entry:active { background: var(--fill-accent-pressed); }
 /* Meals (meals-view.ts): under the toolbar, the week's seven dates side by side as the month view's row runs, each a
    column of its four meal slots. Today's date is headed in the accent with the word Today and a bar above it, so it is
    told by more than its colour. Each slot fills its row and is pressable whether or not it holds a meal entry. */
-.wall-calendar main > .meal-plan { align-self: start; display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-12); }
+.wall-calendar main > .meal-plan { align-self: start; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: var(--space-12); }
 .meal-day { display: grid; align-content: start; gap: var(--space-8); padding: var(--space-12); border-radius: var(--radius-card);
   background: var(--color-surface-calendar); box-shadow: var(--shadow-low); }
 .meal-day.today { box-shadow: inset 0 4px 0 var(--color-accent), var(--shadow-low); }
-.meal-day h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
+/* A day's heading wraps within a word only when the word is wider than the day, as at doubled text in a narrow window. */
+.meal-day h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
 .today-label { color: var(--color-accent); }
 .meal-slots { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
 .meal-slots a { display: flex; flex-direction: column; justify-content: center; min-height: var(--touch); padding: var(--space-8) var(--space-12);
@@ -266,33 +375,60 @@ a.entry:active { background: var(--fill-accent-pressed); }
 nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with
    regions beside it at a larger text size. */
-.wall-calendar header nav { flex-wrap: wrap; }
-.month-steps, .week-steps { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.wall-calendar header nav { flex-wrap: wrap; max-width: 100%; }
+/* Previous, Today and Next, the meal plan's week steps, and the view selector: each a segmented control. In the
+   selector the open view is told by a filled segment, heavier type and an underline. */
+:is(.month-steps, .week-steps, .view-selector) { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
   min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-24);
   border: 1.5px solid var(--color-text-secondary); font-weight: 600; text-decoration: none; white-space: nowrap; }
-:is(.month-steps, .week-steps) a { margin-left: -1.5px; background: var(--color-surface-calendar); }
-:is(.month-steps, .week-steps) a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
-:is(.month-steps, .week-steps) a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
-:is(.month-steps, .week-steps) a:hover { background: var(--fill-accent); }
-:is(.month-steps, .week-steps) a:active { background: var(--fill-accent-pressed); }
-:is(.month-steps, .week-steps) a:focus-visible { position: relative; z-index: 1; }
+:is(.month-steps, .week-steps, .view-selector) a { margin-left: -1.5px; background: var(--color-surface-calendar); }
+:is(.month-steps, .week-steps, .view-selector) a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+:is(.month-steps, .week-steps, .view-selector) a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+:is(.month-steps, .week-steps, .view-selector) a:hover { background: var(--fill-accent); }
+:is(.month-steps, .week-steps, .view-selector) a:active { background: var(--fill-accent-pressed); }
+:is(.month-steps, .week-steps, .view-selector) a:focus-visible { position: relative; z-index: 1; }
+.view-selector a[aria-current] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar);
+  font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.view-selector a[aria-current]:hover { background: var(--accent-hover); }
+.view-selector a[aria-current]:active { background: var(--accent-pressed); }
+/* The meal plan's week steps, in a window too narrow for their joined row, are three pills apart and wrap, as the
+   navigation bar's destinations do, and a pill wraps between its words, and within a word that is wider than the line,
+   when a line is too narrow for it, as at doubled text in a narrow window. The breakpoint is their own, taken from the
+   joined row's width, and grows with the text size as the row does. The month steps and the view selector keep their
+   row: the calendar views are shown only on the wall display. */
+@media (max-width: ${sizes.weekSteps.width / 16}em) {
+  .week-steps { flex-wrap: wrap; gap: var(--space-8); background: none; }
+  .week-steps a, .week-steps a:first-child, .week-steps a:last-child { flex: 0 1 auto; margin-left: 0; border-radius: var(--radius-pill);
+    white-space: normal; text-align: center; overflow-wrap: anywhere; }
+}
 /* A header's links outside the month steps sit on the calendar's surface as the month steps do, so that their text
    keeps its contrast over the glass toolbar. */
 .wall-calendar header nav > a:not(.add-event) { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 .wall-calendar header nav > a:not(.add-event):hover { background: var(--fill-accent); }
 .wall-calendar header nav > a:not(.add-event):active { background: var(--fill-accent-pressed); }
+/* The meal overlay's toggle (meals-view.ts), beside the view selector: an outlined pill, as a segment of the selector
+   is, since it changes what the month shows and leads nowhere. Pressed, it is filled, bolder and underlined, as the
+   open view's segment is, so that its state shows by more than colour. */
+.meal-overlay-switch { display: flex; margin: 0; }
+.meal-overlay-switch button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); color: var(--color-accent); font-weight: 600; white-space: nowrap; }
+.meal-overlay-switch button:hover { background: var(--fill-accent); }
+.meal-overlay-switch button:active { background: var(--fill-accent-pressed); }
+.meal-overlay-switch button[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar);
+  font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.meal-overlay-switch button[aria-pressed="true"]:hover { background: var(--accent-hover); }
+.meal-overlay-switch button[aria-pressed="true"]:active { background: var(--accent-pressed); }
 nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; border-radius: var(--radius-pill);
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
 nav .add-event:active, .retry:active { background: var(--accent-pressed); }
-.retry[aria-disabled="true"] { border-style: dashed; border-color: var(--color-text-secondary);
-  background: var(--fill-disabled); color: var(--color-text-secondary); cursor: default; }
+.retry[aria-disabled="true"] { background: var(--fill-disabled); color: var(--color-text-secondary); }
 
 /* The calendar cuts off what lies outside its rounded corners. It clips without becoming a scroll container, so it is
-   never shorter than what it holds: in a frame with regions, whose centre has a fixed height, a month taller than the
-   centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as before, so that
-   a month fits the centre's width. */
+   never shorter than what it holds: in a frame with regions, whose centre has a fixed height, a month or an agenda
+   taller than the centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as
+   before, so that a month fits the centre's width. The day view scrolls its own timed region (below). */
 .calendar { display: flex; flex-direction: column; overflow: clip; min-width: 0;
   border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface-calendar); }
 table { flex: 1; width: 100%; table-layout: fixed; border-collapse: collapse; }
@@ -304,12 +440,18 @@ th + th, td + td { border-left: 1px solid var(--color-border); }
 th:first-child, th:last-child, td:first-child, td:last-child { background: var(--fill-weekend); }
 th:first-child, th:last-child { font-weight: 400; }
 td.outside { background: var(--color-background); }
-.day-number { display: inline-grid; place-items: center; min-width: 44px; height: 44px; padding: 0 var(--space-8);
+.day-number { display: inline-grid; place-items: center; min-width: var(--touch); height: var(--touch); padding: 0 var(--space-8);
   border-radius: var(--radius-pill); font-size: var(--type-numeral); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 td:first-child .day-number, td:last-child .day-number { color: var(--color-text-secondary); font-weight: 400; }
 /* Today is told by a filled figure, heavier type and a bar across the top of its day. */
-td:has(> .day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
+td:has(.day-number[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
 td .day-number[aria-current] { border: 2px solid transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+/* A date's number, a date's heading in the week and in the agenda each open the date's day view: they look as they
+   would without the link, are touch sized, and are underlined under the pointer. */
+td > a, .week h2 a, .agenda h2 a { border-radius: var(--radius-pill); color: inherit; text-decoration: none; }
+td > a { display: inline-block; vertical-align: top; }
+.week h2 a, .agenda h2 a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); max-width: 100%; }
+td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration: underline; }
 
 /* An event's entry: its time above its title. A timed event is a tinted entry with a bar. An all-day event, whose
    entry gives no clock time, is filled. The time is the entry's first row and the title its second; the title, and
@@ -317,42 +459,184 @@ td .day-number[aria-current] { border: 2px solid transparent; background: var(--
    needs, at any text size, pushing the title down rather than running under it. */
 .events { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: 0; list-style: none;
   font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
-.events li { position: relative; display: grid; grid-template-rows: auto auto; border-radius: var(--radius-compact);
+.events > li { position: relative; display: grid; grid-template-rows: auto auto; border-radius: var(--radius-compact);
   background: var(--fill-accent); box-shadow: inset 4px 0 0 var(--color-accent); }
-.events li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
+.events > li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
 .event-timing { grid-area: 1 / 1; padding: 7px var(--space-8) 0 var(--space-16);
   color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums;
   pointer-events: none; }
-.events li:not(:has(time)) .event-timing { color: inherit; }
-.events li > strong { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: subgrid; min-height: var(--touch);
+.events > li:not(:has(time)) .event-timing { color: inherit; }
+.events > li > strong { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: subgrid; min-height: var(--touch);
   padding: 0 var(--space-8) 6px var(--space-16); font-weight: 600; }
-.events li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
+.events > li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
   margin: 0 calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16)); padding: inherit;
   border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
-.event-title { grid-row: 2; padding-top: 3.5px; }
-.events li > details { grid-row: 3; }
-.events li > strong > a:hover, .events summary:hover { text-decoration: underline; }
+.events .event-title { grid-row: 2; padding-top: 3.5px; }
+/* Who the event is for comes under its title, and its details after that. */
+.events > li > .profile-labels { grid-row: 3; }
+.events > li > details { grid-row: 4; }
+.events > li > strong > a:hover, .events summary:hover { text-decoration: underline; }
 /* A pressed title or disclosure darkens its part of the entry; a timed event keeps its bar. */
-.events li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
-.events li > strong > a:active { box-shadow: inset 4px 0 0 var(--color-accent); }
-.events li:not(:has(time)) > strong > a:active, .events li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
+.events > li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
+.events > li > strong > a:active { box-shadow: inset 4px 0 0 var(--color-accent); }
+.events > li:not(:has(time)) > strong > a:active, .events > li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
 .events summary { position: relative; cursor: pointer; list-style: none; }
 .events summary::-webkit-details-marker { display: none; }
 .events summary::after { content: ""; position: absolute; right: var(--space-16); top: 50%; width: 9px; height: 9px; margin-top: -7px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion); }
 .events details[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
-.events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
+.events > li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
 /* On a filled entry the disclosure takes the entry's own text colour, over the accent the rule above gives it. */
-.events li:not(:has(time)) details summary { color: inherit; }
+.events > li:not(:has(time)) details summary { color: inherit; }
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
-.events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+.events > li:not(:has(time)) a:focus-visible, .events > li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+/* A date's "+N more" in the month view: an outlined entry, as the week's "N more" is, no taller than a card, which
+   opens the date's day view. It is told from a card by its outline, its centred words and having no time. */
+.events > li${moreOnDate} { display: block; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
+  color: var(--color-text-primary); font-weight: 600; }
+.events > li${moreOnDate} > a, .events > li${moreOnDate} > span { display: flex; align-items: center; justify-content: center; min-height: var(--touch);
+  padding: 0 var(--space-16); border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.events > li${moreOnDate} > a:hover { background: var(--fill-accent); text-decoration: underline; }
+.events > li${moreOnDate} > a:active { background: var(--fill-accent-pressed); }
+.events > li${moreOnDate} > a:focus-visible { outline-color: var(--color-accent); outline-offset: 2px; }
+/* The meal overlay in a day (meals-view.ts): after the day's events, a list of its own under a dashed rule, each meal
+   its slot name above its meal entry on the calendar's surface, with neither the fill nor the bar of an event, so a
+   meal is told from an event by its words and its place and never taken for one. */
+.meals { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: var(--space-4) 0 0; border-top: 1px dashed var(--color-border);
+  list-style: none; font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
+.meals li { display: flex; flex-direction: column; padding: var(--space-4) var(--space-8); }
+.meals li:has(> a) { padding: 0; }
+.meals a { display: flex; flex-direction: column; justify-content: center; min-height: var(--touch); padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-compact); text-decoration: none; }
+.meals a:hover { background: var(--fill-accent); }
+.meals a:active { background: var(--fill-accent-pressed); }
+.meals a:focus-visible { outline-offset: 2px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
+
+/* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
+   down its side, and says so in words when nothing is on it. */
+.agenda { margin: 0; padding: 0; list-style: none; }
+.agenda > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); align-items: start; gap: var(--space-8) var(--space-24);
+  padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); }
+.agenda > li:first-child { border-top: 0; }
+.agenda h2 { font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.agenda h2 time { display: inline-block; padding: var(--space-4) 0; }
+.agenda > li:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
+.agenda .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
+.nothing-scheduled { padding: var(--space-8) 0; color: var(--color-text-secondary); }
+
+/* The day view: its date, its all-day region, and its timed region, which scrolls under them when it is taller than
+   its space and opens at its first hour. Today's date is filled and heavier, with a bar down its side, as in the agenda. */
+.calendar:has(> .day-view) { min-height: 0; }
+.day-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.day-view h2 { padding: var(--space-16) var(--space-24) var(--space-8); font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.day-view h2 time { display: inline-block; padding: var(--space-4) 0; }
+.day-view h2:has(time[aria-current]) { box-shadow: inset 4px 0 0 var(--color-accent); }
+.all-day-region { display: grid; grid-template-columns: var(--hour-axis) minmax(0, 1fr); align-items: start; gap: var(--space-8);
+  padding: var(--space-8) var(--space-24) var(--space-16) var(--space-24); border-bottom: 2px solid var(--color-border); }
+.all-day-region h3 { margin: 0; padding: var(--space-12) 0; color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.all-day-region .events { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin: 0; }
+.timed-region { flex: 1; min-height: 0; overflow-y: auto; display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
+  grid-template-columns: var(--hour-axis) repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
+/* The timed region is a keyboard stop of its own: its outline is drawn inside it, where nothing around it cuts it off. */
+.timed-region:focus-visible, .week-view:focus-visible { outline-offset: -3px; }
+.timed-region > ol { display: contents; }
+.timed-region li { display: block; }
+/* An hour: its label in the axis and a line across the region. A skipped hour is an empty band. */
+.hours > li { grid-column: 1 / -1; grid-row-end: span ${stepsInAnHour}; padding: 0 var(--space-8); border-top: 1px solid var(--color-border);
+  color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* A block: a timed event's tinted entry with its bar, cut short visibly when it is narrow; and a group's "N more". */
+.blocks > li { position: relative; z-index: 1; min-width: 0; margin: 1px 2px; overflow: hidden; padding: var(--space-4) var(--space-8) var(--space-4) var(--space-16);
+  border-radius: var(--radius-compact); background: var(--fill-accent); box-shadow: inset 4px 0 0 var(--color-accent);
+  font-size: var(--type-event); line-height: 1.25; }
+/* A block's or a bar's text that its width cannot hold is cut short with an ellipsis; its link's name and its event's
+   details still give it whole. */
+.blocks .event-title, .blocks .event-timing, .blocks p, .lanes .event-title, .lanes .event-timing, .lanes p {
+  display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.blocks .event-timing { position: static; color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.blocks p { color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.blocks .continues { font-style: italic; }
+/* A block's link is its title, laid over the whole block so that the whole block is pressed to follow it. */
+.blocks > li > strong, .lanes > li > strong { display: block; height: 1.25em; }
+.blocks > li > strong > a { position: absolute; inset: 0; overflow: hidden; padding: var(--space-4) var(--space-8) var(--space-4) var(--space-16); border-radius: var(--radius-compact);
+  color: inherit; text-decoration: none; text-overflow: ellipsis; }
+.blocks > li > strong > a:hover { text-decoration: underline; }
+.blocks > li > strong > a:focus-visible { outline-offset: -3px; }
+.blocks > li.more { display: flex; align-items: center; justify-content: center; padding: 0; background: var(--color-surface-calendar);
+  box-shadow: inset 0 0 0 1.5px var(--color-text-secondary); font-weight: 600; }
+.blocks > li.more > a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; text-decoration: none; }
+.blocks > li.more > a:hover { background: var(--fill-accent); }
+.blocks > li.more > a:focus-visible, .lanes > li.more > a:focus-visible { outline-offset: -3px; }
+${timedRegionPlaces}
+
+/* The week view: its seven columns share the calendar's width, each as wide as the least a date's column is given or,
+   where the text is so large that seven of those do not fit, a seventh of what there is, so it never scrolls sideways.
+   The dates' headings and the all-day region's lanes stay in place on a solid sheet while the dates' timed regions
+   scroll under them, and it opens at its first hour. What is focused there is scrolled clear of them. Each date's
+   timed region is the day view's grid of steps, and the hours are labelled once across the week. A weekend is told
+   by its tint and its lighter heading, and today by a filled date, heavier type and a bar across the top of its
+   heading, as in the month. */
+.calendar:has(> .week-view) { min-height: 0; }
+.week-view { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-bottom: var(--space-16); display: grid; padding: 0 var(--space-24) var(--space-16) var(--space-24);
+  grid-template-columns: var(--hour-axis) repeat(${weekDates}, minmax(min(var(--week-date-column), calc((100% - var(--hour-axis)) / ${weekDates})), 1fr)); }
+.week-view::before { content: ""; position: sticky; top: 0; z-index: 2; grid-column: 1 / -1; grid-row: 1 / -1; align-self: start;
+  border-bottom: 2px solid var(--color-border); background: var(--color-surface-calendar); }
+.week, .week > li, .lanes { display: contents; }
+.week h2 { position: sticky; top: 0; z-index: 3; grid-row: 1 / -1; align-self: start; display: flex; align-items: center;
+  height: ${weekDateRow}; min-width: 0; padding: 0 var(--space-8); overflow: hidden; background: var(--color-surface-calendar);
+  font-size: var(--type-heading); font-weight: 600; line-height: 1.2; }
+.week h2:has(time[aria-current]) { box-shadow: inset 0 4px 0 var(--color-accent); }
+/* A date's heading shows its weekday and date in full, on two lines, where its column has room for its longest weekday
+   ("Wednesday," in heavier type with today's mark): the heading is the container its width is queried on, in its own
+   type size, so that larger text asks for a wider column. In a narrower column it shows the short form, "Wed 9", which
+   wraps its weekday above its day where even that does not fit. */
+.week h2 { container-type: inline-size; }
+.week h2 time { padding: var(--space-4) 0; }
+.week h2 .short-date { display: none; }
+@container (max-width: 6.9em) {
+  .week h2 .full-date { display: none; }
+  .week h2 .short-date { display: inline; }
+}
+/* Today's date in the agenda, the day view and the week view: filled, in heavier type, and in a week's column slim at
+   its sides, so that a long date such as "September 30" keeps to the heading's two lines. */
+.agenda h2 time[aria-current], .day-view h2 time[aria-current], .week h2 time[aria-current] { padding: var(--space-4) var(--space-16);
+  border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
+.week h2 time[aria-current] { padding-inline: var(--space-4); }
+${weekend.map((date) => `${date} > h2`).join(", ")} { background: var(--fill-weekend); color: var(--color-text-secondary); font-weight: 400; }
+${weekend.map((date) => `${date} > .blocks`).join(", ")} { background: var(--fill-weekend); }
+.week .blocks { grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--color-border);
+  grid-template-columns: 0 repeat(${tracks}, minmax(0, 1fr)); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
+.week-view > .hours { grid-column: 1 / -1; grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none;
+  grid-template-columns: minmax(0, 1fr); grid-auto-rows: calc(var(--hour-height) / ${stepsInAnHour}); }
+/* An entry of the all-day region: a bar across its dates, filled for an all-day event and tinted with a bar for a long
+   timed one, its title, timing and words side by side as far as they fit; and a date's "N more". */
+.lanes > li { position: sticky; z-index: 3; align-self: start; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-content: center; column-gap: var(--space-8); min-width: 0; height: calc(var(--week-lane) - 4px); margin: 2px;
+  padding: 0 var(--space-8) 0 var(--space-16); overflow: hidden; border-radius: var(--radius-compact); background: var(--fill-accent);
+  box-shadow: inset 4px 0 0 var(--color-accent); font-size: var(--type-event); line-height: 1.25; }
+.lanes > li > strong { grid-area: 1 / 1 / 2 / -1; }
+.lanes > li > :not(strong) { grid-row: 2; }
+.lanes > li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
+.lanes .event-timing { position: static; color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.lanes > li:not(:has(time)) .event-timing { color: inherit; }
+.lanes .continues { font-size: var(--type-secondary); font-style: italic; }
+.lanes > li > strong > a { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; overflow: hidden;
+  padding: 0 var(--space-8) 0 var(--space-16); border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
+.lanes > li > strong > a::after { content: ""; height: calc(var(--type-secondary) * 1.25); }
+.lanes > li > strong > a:hover { text-decoration: underline; }
+.lanes > li > strong > a:focus-visible { outline-offset: -3px; }
+.lanes > li:not(:has(time)) > strong > a:focus-visible { outline-color: var(--color-surface-calendar); }
+.lanes > li.more { display: flex; justify-content: center; padding: 0; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
+  color: var(--color-text-primary); font-weight: 600; }
+.lanes > li.more > a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; text-decoration: none; }
+.lanes > li.more > a:hover { background: var(--fill-accent); }
+${weekPlaces}
 
 /* Every other page: one solid sheet, as wide as a form reads well, in the middle of the frame. */
 .sheet { display: grid; justify-items: center; align-content: center; }
-.sheet main { width: min(100%, 760px); }
+.sheet main { width: min(100%, 760px); min-width: 0; }
 .brand { width: fit-content; margin-bottom: var(--space-16); padding: var(--space-8) var(--space-24);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-pill);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low);
@@ -379,13 +663,13 @@ ${reviewed}, .current-meal { margin-bottom: var(--space-24); padding: var(--spac
 ${reviewed} > h2, .current-meal > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
 ${reviewed} > :last-child, .current-meal > :last-child { margin-bottom: 0; }
 
-.error, .sheet p[role="status"]:not(.help), .lists p${mutationStatus}, .unmatched li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
+.error, .sheet p[role="status"]:not(.help), .lists p${mutationStatus}, .unmatched > li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
 .error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
 .sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
 .sheet p[role="status"]${mutationStatus}, .lists p${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
 .unmatched, .layout-problems { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
-.unmatched li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
+.unmatched > li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
 .help { color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 400; }
 
 /* Forms. */
@@ -396,7 +680,7 @@ form > button, form > .cancel { grid-column: auto; margin-top: var(--space-8); }
 .event-fields > p, .event-fields > .unmatched { margin-bottom: 0; }
 label { display: grid; gap: var(--space-8); font-size: var(--type-label); font-weight: 600; }
 form .help { margin-top: calc(-1 * var(--space-16)); }
-input, select, textarea { width: 100%; min-height: var(--control); padding: 0 var(--space-16);
+input, select, textarea { width: 100%; min-width: 0; min-height: var(--control); padding: 0 var(--space-16);
   border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-compact);
   background-color: var(--color-surface-calendar); color: var(--color-text-primary);
   font-family: inherit; font-size: var(--type-body); font-weight: 400; }
@@ -404,8 +688,7 @@ input:hover, select:hover, textarea:hover { border-color: var(--color-accent); }
 /* A field that cannot be changed answers no pointer. A disabled one is dashed, on the page's colour, with lighter text;
    a read-only one keeps its text, dotted, on a quiet tint. A select cannot be read-only in HTML, so it says so with ARIA. */
 input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover, textarea:disabled:hover {
-  border-style: dashed; border-color: var(--color-text-secondary); background-color: var(--color-background);
-  color: var(--color-text-secondary); cursor: default; }
+  background-color: var(--color-background); color: var(--color-text-secondary); }
 input[readonly], textarea[readonly], select[aria-readonly="true"], input[readonly]:hover, textarea[readonly]:hover, select[aria-readonly="true"]:hover {
   border-style: dotted; border-color: var(--color-text-secondary); background-color: var(--fill-weekend); cursor: default; }
 textarea { min-height: 112px; padding: var(--space-12) var(--space-16); line-height: 1.45; resize: vertical; }
@@ -431,8 +714,7 @@ input[type="checkbox"]:checked:hover { border-color: var(--accent-hover); backgr
 input[type="checkbox"]:checked:active { border-color: var(--accent-pressed); background-color: var(--accent-pressed); }
 /* A checkbox that cannot be changed, such as the start date's weekday of a weekly series, is a dashed box on the page's
    colour with a lighter tick, beside a lighter label: not the filled box of a choice that can be undone. */
-input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover {
-  border-style: dashed; border-color: var(--color-text-secondary); background-color: var(--color-background); cursor: default; }
+input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover { background-color: var(--color-background); }
 input[type="checkbox"]:checked:disabled::before { border-color: var(--color-text-secondary); }
 label.checkbox:has(> input:disabled) { color: var(--color-text-secondary); cursor: default; }
 /* The weekdays of a weekly series, laid out as the week is in the calendar. */
@@ -448,9 +730,9 @@ button, .cancel, .event-actions a, section > a, .actions a, .list-items a { disp
 button { background: var(--color-accent); color: var(--color-surface-calendar); }
 button:hover { background: var(--accent-hover); }
 button:active { background: var(--accent-pressed); }
-button.delete-event { background: var(--color-error); }
-button.delete-event:hover { background: var(--error-hover); }
-button.delete-event:active { background: var(--error-pressed); }
+button.delete-event, button.delete-profile { background: var(--color-error); }
+button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
+button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
 button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, .list-items a,
   .layout-editor fieldset button, button.undo { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
 button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover,
@@ -460,8 +742,13 @@ button.cancel:active, a.cancel:active, .event-actions a:active, section > a:acti
 .event-actions a.delete-event { color: var(--color-error); }
 .event-actions a.delete-event:hover { background: var(--fill-error); }
 .event-actions a.delete-event:active { background: var(--fill-error-pressed); }
-button:disabled, button:disabled:hover { border-style: dashed; border-color: var(--color-text-secondary);
-  background: var(--fill-disabled); color: var(--color-text-secondary); cursor: default; }
+button:disabled, button:disabled:hover { background: var(--fill-disabled); color: var(--color-text-secondary); }
+/* Whatever cannot be used now, a button, Retry, a field or a checkbox, has a dashed boundary in the secondary text
+   colour and answers no pointer, so that it differs from a ready control by more than colour. This comes after every
+   rule above that draws those controls' boundaries. */
+.retry[aria-disabled="true"], input:disabled, select:disabled, textarea:disabled, input:disabled:hover, select:disabled:hover,
+textarea:disabled:hover, input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover, button:disabled, button:disabled:hover {
+  border-style: dashed; border-color: var(--color-text-secondary); cursor: default; }
 .event-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); margin-top: var(--space-24); }
 .sheet p.event-actions { margin-bottom: 0; }
 .event-actions + .event-actions { margin-top: var(--space-16); }
@@ -477,33 +764,83 @@ output { display: block; margin-bottom: var(--space-24); padding: var(--space-32
   background: var(--fill-weekend); text-align: center; }
 output code { font: 700 var(--type-display)/1 ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   letter-spacing: 0.08em; font-variant-numeric: slashed-zero; }
+/* A code, key or fingerprint has no spaces to wrap at: on a narrow window it wraps anywhere rather than run off the sheet. */
+.sheet code { overflow-wrap: anywhere; }
 /* A recovery key is read once, to be copied whole: it wraps anywhere rather than run off the sheet. */
 output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overflow-wrap: anywhere; }
 .archives { display: grid; gap: var(--space-12); margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .archives li { display: grid; gap: var(--space-4); padding-top: var(--space-12); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .archive-name { font-weight: 600; }
 .displays { margin: var(--space-24) 0 0; padding: 0; list-style: none; }
-.displays li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
-  padding: var(--space-12) 0; border-top: 1px solid var(--color-border); font-weight: 600; }
+/* Each paired wall display: its name, its appearance with the control that saves it, and the control that revokes it. */
+.displays li { display: grid; justify-items: start; gap: var(--space-16); padding: var(--space-16) 0; border-top: 1px solid var(--color-border); }
+.displays .display-name { font-weight: 600; }
 .displays form { display: block; }
+.displays form.appearance { display: flex; flex-wrap: wrap; justify-self: stretch; align-items: end; gap: var(--space-16); }
+.displays form.appearance > label { flex: 1 1 8em; }
+.displays form.appearance > button { flex: none; max-width: 100%; margin-top: 0; }
 
 /* A profile label: the profile's name in its colour, beside a swatch of it. The name is always there, so the colour
    tells nothing the text does not. A palette option shows the same swatch beside the colour's name. */
 .profile-label { display: inline-flex; align-items: center; gap: var(--space-8); font-weight: 600; overflow-wrap: anywhere; }
 .profile-label::before, .profile-swatch { content: ""; flex: none; width: 16px; height: 16px; border-radius: var(--radius-pill); background: currentColor; }
 ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).join("\n")}
+/* Who an event is for. On an entry of the month each label has a surface of its own, so that its colour reads on the
+   fill of an all-day event as it does on a timed event's. */
+.profile-labels { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-16); margin: 0; padding: 0; list-style: none; }
+.sheet .profile-labels { margin-bottom: var(--space-16); }
+.unmatched .profile-labels { margin: var(--space-8) 0 0; }
+.events .profile-labels { gap: var(--space-4); padding: 0 var(--space-8) var(--space-8) var(--space-16); font-size: var(--type-secondary); }
+.events .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
+/* In a block of a timed region, on a bar of the all-day region and under an entry of a calendar widget the labels keep
+   to one line, as the rest of its text does, each on its own surface, and what the block's, the bar's or the widget's
+   width cannot hold is cut off at its edge. */
+.blocks .profile-labels, .lanes .profile-labels, .entries .profile-labels { flex-wrap: nowrap; gap: var(--space-4); min-width: 0; overflow: hidden;
+  font-size: var(--type-secondary); }
+.entries .profile-labels { padding: 0 var(--space-8) var(--space-4); }
+.blocks .profile-label, .lanes .profile-label, .entries .profile-label { flex: none; padding: 0 var(--space-8); border-radius: var(--radius-card);
+  background: var(--color-surface-calendar); white-space: nowrap; }
+/* The profile filter under a calendar view's toolbar: a toggle for each profile and for events with no profile, outlined while its
+   events are shown and dashed on the page's own background while they are hidden, where its text also says hidden;
+   Show everyone is filled, as the one way out of the filter. The words that say what is hidden open the calendar. */
+.wall-calendar main:has(> .profile-filter) { grid-template-rows: auto auto 1fr; }
+/* The bar takes a row of the frame, so a day's least height gives way to it, and the table still stretches its weeks
+   to fill what is left. Six weeks no longer fit whole at 1920 by 1080, with or without the bar, nor five with a
+   profile hidden: see ticket 134. */
+.wall-calendar main:has(> .profile-filter) td { height: 120px; }
+form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
+.profile-filter > button { margin-top: 0; padding: 0 var(--space-24); }
+.profile-filter > button[aria-pressed] { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-text-primary); }
+.profile-filter > button[aria-pressed]:hover { background: var(--fill-accent); }
+.profile-filter > button[aria-pressed]:active { background: var(--fill-accent-pressed); }
+.profile-filter > button[aria-pressed="false"] { border-style: dashed; background: var(--color-background); }
+.profile-filter-hidden { margin-left: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.profile-filter-status { padding: var(--space-12) var(--space-24); border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .profiles li, .chore-definitions li, .chore-overdue-occurrences li, .chore-history li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); }
-/* A row's actions, the Edit of a profile and the Edit and Archive of a chore, are outlined controls at its end. The
-   Skip of an overdue chore occurrence and the Undo skip of a skipped one are at its end too. */
+/* A profile's controls sit at the end of its line, outlined, with Delete in the error colour. */
+.profile-actions, .profile-actions form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.profile-actions { margin-left: auto; }
+.profile-actions a, .profile-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  margin: 0; padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); color: var(--color-accent); font-size: var(--type-body); font-weight: 600; text-decoration: none; }
+.profile-actions a:hover, .profile-actions button:hover { background: var(--fill-accent); }
+.profile-actions a:active, .profile-actions button:active { background: var(--fill-accent-pressed); }
+.profile-actions a.delete-profile { color: var(--color-error); }
+.profile-actions a.delete-profile:hover, .profile-actions a.delete-profile:active { background: var(--fill-error); }
+.refusals { margin: 0 0 var(--space-24); padding-left: var(--space-24); }
+/* A chore's actions, its Edit and Archive, are outlined controls at its end. The Skip of an overdue chore occurrence
+   and the Undo skip of a skipped one are at its end too. */
 .chore-overdue-occurrences li > form, .chore-history li > form { margin-left: auto; }
-.profiles li > a, .chore-definitions li > a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+.chore-definitions li > a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
   padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
   background: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
-.profiles li > a:first-of-type, .chore-definitions li > a:first-of-type { margin-left: auto; }
-.profiles li > a:hover, .chore-definitions li > a:hover { background: var(--fill-accent); }
-.profiles li > a:active, .chore-definitions li > a:active { background: var(--fill-accent-pressed); }
+.chore-definitions li > a:first-of-type { margin-left: auto; }
+.chore-definitions li > a:hover { background: var(--fill-accent); }
+.chore-definitions li > a:active { background: var(--fill-accent-pressed); }
 fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
@@ -512,6 +849,8 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
    applies it, and a schematic of the frame drawn from the draft, with every length a share of the reference frame. */
 .sheet main:has(.layout-editor) { width: min(100%, 1120px); }
 .layout-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* One region a row in a narrow window, as at 400% zoom, where two columns leave a region no room for its controls. */
+@media (max-width: 40rem) { .layout-editor { grid-template-columns: minmax(0, 1fr); } }
 .layout-editor > fieldset { grid-column: auto; grid-template-columns: minmax(0, 1fr) auto; align-items: end; align-content: start; }
 .layout-editor > fieldset:is(.layout-navigation, .layout-presets) { grid-column: 1 / -1; }
 .layout-editor > fieldset.layout-presets { display: flex; flex-wrap: wrap; gap: var(--space-12); }
@@ -557,7 +896,7 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 ${schematicRules()}
 
 /* A surface for widgets and popovers: frosted, thicker than glass, so that text on it reads whatever lies under it. */
-.frosted { border: 1px solid var(--color-surface-calendar); border-radius: var(--radius-card);
+.frosted { border: 1px solid var(--glass-edge); border-radius: var(--radius-card);
   background: var(--frosted); backdrop-filter: var(--frosted-backdrop); box-shadow: var(--shadow-low); }
 
 /* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
@@ -565,16 +904,19 @@ ${schematicRules()}
 @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
   :root { ${reducedEffectsDeclarations()} }
 }
-:root.${reducedEffectsClass} { ${reducedEffectsDeclarations()} }
+${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
 
 /* Forced colours draw no fills and no shadows: what a fill or a bar told apart keeps a boundary, and so does every
    control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, .layout-problems li, ${reviewed}, output,
-  .lists p${mutationStatus}, .current-meal, .meal-day, td:has(> .day-number[aria-current]) { border: 1px solid; }
-  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary { border: 1px solid; }
+  .events > li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched > li, .layout-problems li, ${reviewed}, output,
+  .lists p${mutationStatus}, .current-meal, .meal-day, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
+  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
+  td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
+  .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
-  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .meal-slots a { border: 1px solid; }
+  .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
+  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check, .meal-slots a, .meals a { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

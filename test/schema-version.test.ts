@@ -124,7 +124,7 @@ for (const shape of earlierShapes) {
     writeEarlierShape(directory, shape);
     const held = () => withDatabase(directory, (database) => [
       `SELECT ${shape.eventColumns} FROM native_calendar_events ORDER BY id`,
-      "SELECT * FROM household", "SELECT * FROM wall_display ORDER BY id", "SELECT * FROM native_calendar",
+      "SELECT * FROM household", "SELECT id, credential_hash, pairing_code, pairing_expires_at FROM wall_display ORDER BY id", "SELECT * FROM native_calendar",
       ...(shape.absent.some((table) => table === "native_calendar_deleted_events") ? [] : ["SELECT * FROM native_calendar_deleted_events"]),
     ].map((query) => database.prepare(query).all().map((row) => ({ ...row }))));
     const before = held();

@@ -304,6 +304,19 @@ test("the command run as a program opens an archive from standard input and exit
   assert.ok(!(refused.stdout + refused.stderr).includes(another));
 });
 
+// A fresh process loads prepare-update's modules on demand in the order the packaged update command does, starting from
+// the household store, where this test file has long since loaded them all.
+test("the command run as a program prepares an update of a stopped household and exits zero", { skip: nodeVersionRefusal(process.versions.node) }, async (t) => {
+  const { directory } = await stoppedHousehold(t);
+  const program = fileURLToPath(new URL("../src/command.ts", import.meta.url));
+
+  const prepared = spawnSync(process.execPath, [program, "prepare-update"], {
+    env: { PATH: process.env.PATH, OPENSKYFRAME_DATA_DIR: directory }, encoding: "utf8", timeout: 20_000,
+  });
+
+  assert.equal(prepared.status, 0, prepared.stdout + prepared.stderr);
+});
+
 /** Runs back-up-now on a data directory, and keeps the lines of the operational log it writes, without their times. */
 async function backUpNow(directory: string, args: string[] = []) {
   const lines: string[] = [];

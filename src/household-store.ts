@@ -6,21 +6,22 @@ import { backupTables, prepareBackups } from "./backups.ts";
 import type { TableDeclaration } from "./credential-registry.ts";
 import { holdsTable, type DiagnosticsSectionSource } from "./diagnostics-fields.ts";
 import { displayPairingTables, pairedDisplayCount, prepareDisplayPairing } from "./display-pairing.ts";
-import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf } from "./household-database.ts";
+import { householdDatabaseFile, passesIntegrityCheck, schemaVersionOf, transaction as inTransaction } from "./household-database.ts";
 import { householdMigrations, migrateHouseholdDatabase, type Migration } from "./household-migrations.ts";
-import { householdProfileTables, prepareHouseholdProfiles } from "./household-profiles.ts";
+import { householdProfileTables, prepareHouseholdProfiles, type ProfileDeletionCheck } from "./household-profiles.ts";
 import { integrationSecretTables, prepareIntegrationSecretStore } from "./integration-secret-store.ts";
 import { supportedNodeRange } from "./node-runtime.ts";
+import { prepareProfileFilters, profileFilterTables, profileNamedBy, type ProfileFilterChange } from "./profile-filter.ts";
 import type { Period } from "./event-timing.ts";
 import type { OperationalLog } from "./operational-log.ts";
 import {
-  nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent,
+  nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent, type WallCalendar,
 } from "./native-calendar.ts";
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
-import { mealPlanTables, prepareMealPlan, type MealSlotName } from "./meal-plan.ts";
+import { mealPlanTables, prepareMealPlan, type MealOverlayState, type MealSlotName } from "./meal-plan.ts";
 import { choreTables, prepareChores, type ChoreDraft, type CompletionState, type HouseholdToday } from "./chores.ts";
 import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
 import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
@@ -67,6 +68,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...backupDestinationTables,
   ...restoredHouseholdTables,
   ...householdProfileTables,
+  ...profileFilterTables,
   ...integrationSecretTables,
   ...wallLayoutTables,
   ...sharedListTables,
@@ -95,8 +97,10 @@ export function requireOnlineBackup(runtime: { backup?: unknown } = sqlite) {
  */
 export function openHouseholdStore(
   directory: string,
-  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now }: {
+  { migrations = householdMigrations, log, credentials = credentialRegistry, now = Date.now, profileDeletionChecks = [] }: {
     migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
+    /** The checks asked before a household profile is deleted, each of which may refuse with a reason. */
+    profileDeletionChecks?: readonly ProfileDeletionCheck[];
     /** The clock that pairing codes expire by and a restore's settings are recorded as put back at. */
     now?: () => number;
   } = {},
@@ -140,7 +144,8 @@ export function openHouseholdStore(
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
-    const profiles = prepareHouseholdProfiles(database);
+    const profiles = prepareHouseholdProfiles(database, profileDeletionChecks);
+    const profileFilters = prepareProfileFilters(database);
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
     const wallLayout = prepareWallLayout(database);
     const sharedLists = prepareSharedLists(database);
@@ -149,17 +154,7 @@ export function openHouseholdStore(
     const wallPin = prepareWallPin(database);
     restored.putSettingsBack(credentials, directory, now());
 
-    function transaction<Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
-      database.exec(`BEGIN ${mode}`);
-      try {
-        const result = operation();
-        database.exec("COMMIT");
-        return result;
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    }
+    const transaction = <Result>(mode: "DEFERRED" | "IMMEDIATE", operation: () => Result) => inTransaction(database, mode, operation);
 
     /**
      * The event as a paired wall display may see it. The caller has found the display paired, in the same
@@ -174,21 +169,25 @@ export function openHouseholdStore(
       if (!stored) return { status: "missing", canEdit } as const;
       const exception = stored.recurrence && occurrenceDate ? nativeCalendar.findException(id, occurrenceDate) : undefined;
       const event: SavedNativeEvent = exception ? { ...stored, exceptions: [exception] } : stored;
-      return { status: "visible", event, canEdit } as const;
+      return { status: "visible", event, canEdit, profiles: profiles.list() } as const;
     }
 
     function readWallEvent(display: string, id: string, occurrenceDate?: string | null) {
       return displays.paired(display) ? readEventForPairedDisplay(id, occurrenceDate) : { status: "unpaired" } as const;
     }
 
-    function changeWallEvent(display: string, id: string, applyChange: () => boolean) {
-      // Pairing, permissions and the revision check stay in the same transaction as the change.
+    function changeWallEvent(display: string, id: string, applyChange: () => boolean, assigns: readonly string[] = []) {
+      // Pairing, permissions, the revision check and the profiles the change assigns stay in the same transaction as
+      // the change.
       return transaction("IMMEDIATE", () => {
         const access = readWallEvent(display, id);
         if (access.status === "unpaired" || access.status === "restricted" || !access.canEdit) {
           return { status: "denied" } as const;
         }
         if (access.status === "missing") return access;
+        if (!assigns.every((profile) => access.profiles.some((stored) => stored.id === profile))) {
+          return { status: "removed profile", profiles: access.profiles } as const;
+        }
         return applyChange() ? { status: "applied" } as const : { status: "stale", event: access.event } as const;
       });
     }
@@ -260,25 +259,43 @@ export function openHouseholdStore(
         return sqlite.backup(database, to);
       },
       /**
-       * The calendar a paired wall display may see for the period, the layout, and the authorized view of each period
-       * the layout's widgets ask for, all read in one transaction, so that the widgets show nothing the calendar
-       * beside them does not.
+       * The calendar of a period as a paired wall display sees it, the layout, the authorized view of each period the
+       * layout's widgets ask for, and the event asked about, all read in one transaction, so that the widgets show
+       * nothing the calendar beside them does not. Only a calendar that shows full details is handed the household's
+       * profiles, and with them the display's profile filter, which a household without profiles has no bar to change:
+       * no other calendar shows any profile or obeys the filter. The widgets' views are handed them as the calendar is.
+       * With them, whether the meal overlay is shown, and when it is, the filled meal slots of the period, which no
+       * calendar visibility, profile filter or wall editing permission governs.
        */
       readWallCalendar(
         display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
         widgetPeriods: (layout: WallLayout) => readonly Period[] = () => [],
       ) {
         return transaction("DEFERRED", () => {
-          if (!displays.paired(display)) return undefined;
+          const id = displays.pairedId(display);
+          if (id === undefined) return undefined;
+          const calendar = nativeCalendar.wallView(period);
+          const showsDetails = nativeCalendar.settings().visibility === "public";
+          const listed = showsDetails ? profiles.list() : [];
+          const filter = listed.length ? profileFilters.read(id) : undefined;
+          // The widgets' calendars are handed the same profiles and filter, so that they show what the calendar does.
+          const withProfiles = (read: WallCalendar): WallCalendar => filter ? { ...read, profiles: listed, filter } : read;
           const layout = wallLayout.read();
+          const mealOverlayShown = mealPlan.overlayShown();
           return {
-            calendar: nativeCalendar.wallView(period),
+            calendar: withProfiles(calendar),
+            meals: mealOverlayShown ? mealPlan.filledSlots(period.firstDate, period.lastDate) : undefined,
             layout,
-            widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: nativeCalendar.wallView(asked) })),
+            widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: withProfiles(nativeCalendar.wallView(asked)) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
           };
         });
       },
+      /**
+       * The household's shared lists as the lists widget reads them, beside the calendar a paired wall display was
+       * found to see: every list with its count of unchecked items, and one list with its items.
+       */
+      sharedLists: { lists: () => sharedLists.lists(), find: (id: string) => sharedLists.find(id) },
       /**
        * The household's shared lists and the layout their pages are drawn in, as a paired wall display may see them,
        * or nothing when the display is not paired. With a list's identity, that list too, which is absent when there
@@ -290,14 +307,6 @@ export function openHouseholdStore(
           return { lists: sharedLists.lists(), layout: wallLayout.read(), list: listId === undefined ? undefined : sharedLists.find(listId) };
         });
       },
-      /** Creates a shared list for a paired wall display: the pairing check and the change are one transaction. */
-      createWallList(display: string, id: string, name: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.create(id, name) : { status: "unpaired" } as const);
-      },
-      /** Adds an item to a shared list for a paired wall display: the pairing check and the change are one transaction. */
-      addWallListItem(display: string, listId: string, id: string, text: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.addItem(listId, id, text) : { status: "unpaired" } as const);
-      },
       /**
        * The week of the meal plan that contains a date and the layout its page is drawn in, as a paired wall display
        * may see them, or nothing when the display is not paired.
@@ -305,6 +314,8 @@ export function openHouseholdStore(
       readWallMealWeek(display: string, date: string) {
         return transaction("DEFERRED", () => displays.paired(display) ? { week: mealPlan.week(date), layout: wallLayout.read() } : undefined);
       },
+      /** The household's meal plan as the meals widget reads it, beside the calendar a paired wall display was found to see. */
+      plannedMeals: { filledSlots: (first: string, last: string) => mealPlan.filledSlots(first, last) },
       /** One meal slot as it is stored now, as a paired wall display may see it, or nothing when the display is not paired. */
       readWallMealSlot(display: string, date: string, slot: MealSlotName) {
         return transaction("DEFERRED", () => displays.paired(display) ? mealPlan.slot(date, slot) : undefined);
@@ -364,44 +375,39 @@ export function openHouseholdStore(
           ? chores.setCompletion(definition, date, state, household, instant) : { status: "unpaired" } as const);
       },
       /**
-       * Checks an item of a shared list off at the time given, or unchecks it with none, for a paired wall display:
-       * the pairing check and the change are one transaction.
+       * Shows or hides the meal overlay for the household, for a paired wall display: the pairing check, the comparison
+       * with the stored state and the change are one transaction.
        */
-      markWallListItem(display: string, listId: string, itemId: string, checkedAt: number | undefined) {
-        return transaction("IMMEDIATE", () => !displays.paired(display) ? { status: "unpaired" } as const
-          : checkedAt === undefined ? sharedLists.uncheck(listId, itemId) : sharedLists.check(listId, itemId, checkedAt));
+      showWallMealOverlay(display: string, state: MealOverlayState) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.showOverlay(state) : { status: "unpaired" } as const);
       },
       /**
-       * Renames a shared list from a form rendered at the revision given, for a paired wall display: the pairing
-       * check, the revision check and the change are one transaction.
+       * Makes a change to the shared lists for a paired wall display: creating a list, adding, checking, unchecking,
+       * editing, moving or removing items, renaming or deleting a list. The pairing check and the change are one
+       * transaction, so a display whose pairing was revoked changes nothing, and is answered `unpaired`. A change
+       * from a form or a page that held a revision of the list checks it in the same transaction.
        */
-      renameWallList(display: string, listId: string, revision: string, name: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.rename(listId, revision, name) : { status: "unpaired" } as const);
+      forPairedDisplay<Result>(display: string, change: (lists: typeof sharedLists) => Result) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? change(sharedLists) : { status: "unpaired" } as const);
       },
       /**
-       * Edits the text of an item of a shared list from a form rendered at the revision given, for a paired wall
-       * display: the pairing check, the revision check and the change are one transaction.
+       * Changes a paired wall display's profile filter. A change that names a profile the household does not have, or
+       * any change while the household has no profiles, stores nothing. Neither wall editing permission nor the calendar's visibility is asked: the filter is what one
+       * display shows, not the calendar.
        */
-      editWallListItem(display: string, listId: string, itemId: string, revision: string, text: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.editItem(listId, itemId, revision, text) : { status: "unpaired" } as const);
-      },
-      /**
-       * Moves an item of a shared list up or down among the unchecked items, from a page rendered at the revision
-       * given, for a paired wall display: the pairing check, the revision check and the move are one transaction.
-       */
-      moveWallListItem(display: string, listId: string, itemId: string, revision: string, direction: "up" | "down") {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.move(listId, itemId, revision, direction) : { status: "unpaired" } as const);
-      },
-      /** Removes an item of a shared list from a page rendered at the revision given, for a paired wall display, in one transaction. */
-      removeWallListItem(display: string, listId: string, itemId: string, revision: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.remove(listId, itemId, revision) : { status: "unpaired" } as const);
-      },
-      /** Removes every checked item of a shared list from a confirmation rendered at the revision given, for a paired wall display, in one transaction. */
-      removeCheckedWallListItems(display: string, listId: string, revision: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.removeChecked(listId, revision) : { status: "unpaired" } as const);
-      },
-      deleteWallList(display: string, listId: string, revision: string) {
-        return transaction("IMMEDIATE", () => displays.paired(display) ? sharedLists.delete(listId, revision) : { status: "unpaired" } as const);
+      changeWallProfileFilter(display: string, change: ProfileFilterChange) {
+        return transaction("IMMEDIATE", () => {
+          const id = displays.pairedId(display);
+          if (id === undefined) return { status: "unpaired" } as const;
+          // A household with no profiles has no filter bar, so nothing it could store would be seen or undone.
+          const stored = profiles.list();
+          const named = profileNamedBy(change);
+          if (!stored.length || (named !== undefined && !stored.some(({ id: profile }) => profile === named))) {
+            return { status: "refused" } as const;
+          }
+          profileFilters.change(id, change);
+          return { status: "changed" } as const;
+        });
       },
       readWallEvent(display: string, id: string, occurrenceDate: string | null) {
         return transaction("DEFERRED", () => readWallEvent(display, id, occurrenceDate));
@@ -431,10 +437,34 @@ export function openHouseholdStore(
       /**
        * Stores a series edit of an event that is at the revision given, and removes the recurrence exceptions on
        * the dates the edit left unmatched. The caller found them at that revision, and a series has one revision
-       * for itself and every occurrence, so they are still what the edit leaves unmatched when the revision is.
+       * for itself and every occurrence, so they are still what the edit leaves unmatched when the revision is. The
+       * caller found the profiles the edit assigns too, but waited for the administrator password since, so they
+       * are looked for again here: a profile deleted meanwhile is answered with the profiles there are now.
        */
       editWallSeries(display: string, event: NativeEvent, revision: string, unmatchedDates: readonly string[]) {
-        return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates));
+        return changeWallEvent(display, event.id, () => nativeCalendar.saveSeriesEdit(event, revision, unmatchedDates), event.profiles);
+      },
+      /**
+       * Deletes a profile unless a check refuses, in one transaction. When it was the last profile, every wall
+       * display's hidden "No profile" goes with it: with no profiles there is no filter bar to show those events
+       * again, and a profile added later would bring the bar back with them still hidden.
+       */
+      deleteProfile(id: string) {
+        return transaction("IMMEDIATE", () => {
+          const deleted = profiles.delete(id);
+          if (deleted.status === "deleted" && !profiles.list().length) profileFilters.showNoProfileEverywhere();
+          return deleted;
+        });
+      },
+      /**
+       * A profile as its deletion confirmation shows it: how many single events, series and changed occurrences it
+       * is assigned to, and the reasons the checks give for not deleting it now. Nothing when it is not there.
+       */
+      readProfileDeletion(id: string) {
+        return transaction("DEFERRED", () => {
+          const profile = profiles.find(id);
+          return profile && { profile, assigned: nativeCalendar.profileAssignments(id), refusals: profiles.deletionRefusals(profile) };
+        });
       },
       /**
        * The schema version, read from the database file now and given only when the database passes its quick

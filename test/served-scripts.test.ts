@@ -151,7 +151,7 @@ function openDisconnectedPage(
       textContent: "",
       innerHTML: "",
       hidden: true,
-      querySelector: (inner: string) => element(selector + " " + inner),
+      querySelector: (inner: string) => absent.some((start) => inner.startsWith(start)) ? null : element(selector + " " + inner),
       querySelectorAll: () => [],
       attributes: {},
       listeners: {},
@@ -165,15 +165,18 @@ function openDisconnectedPage(
     elements.set(selector, found);
     return found;
   };
-  const absent = ["[data-paired", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input"];
+  // What the pages run here do not hold: the month view's snapshot holds no week view, for one.
+  const absent = ["[data-paired", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input", ".week-view"];
+  const root = { dataset: {}, ...element("html") };
   const page = createContext({
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },
     document: {
+      documentElement: root,
       querySelector: (selector: string) => absent.some((start) => selector.startsWith(start)) ? null : element(selector),
       addEventListener() {},
     },
-    location: { search, origin },
+    location: { pathname: "/wall/calendar", search, origin },
     navigator: {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -187,7 +190,7 @@ function openDisconnectedPage(
     fetch,
   });
   runInContext(script, page);
-  return { page, element };
+  return { page, element, root };
 }
 
 const juneSnapshot = {
@@ -207,6 +210,8 @@ function openLiveWallPage(script: string, page: {
   navigator?: object;
   fetch?: (path: string) => Promise<{ status: number }>;
   clock?: { now: number };
+  /** The attributes of the page's root element, as its dataset holds them. */
+  root?: Record<string, string>;
 }) {
   const clock = page.clock;
   const stored = page.stored ?? new Map<string, string>();
@@ -216,8 +221,8 @@ function openLiveWallPage(script: string, page: {
   const browser: Record<string, unknown> = {
     Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
-    document: { querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
-    location: { search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
+    document: { documentElement: { dataset: page.root ?? {} }, querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
+    location: { pathname: "/wall/calendar", search: "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
     navigator: page.navigator ?? {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -420,16 +425,19 @@ test("the script served with the month view keeps the calendar that page shows, 
     elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
     navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
     clock,
+    root: { theme: "dark", effects: "reduced" },
   });
   await settled();
 
   // The keep: the served month view script stored the page's own calendar, then left for the disconnected calendar.
   // A page whose body has no region keeps no region.
-  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, perimeterHtml: "", requestedAt: noon + 1_500, checkedAt: noon + 1_500 });
-  assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1&month=2027-06"]);
+  const kept = { ...juneSnapshot, perimeterHtml: "", appearance: { theme: "dark", effects: "reduced" }, requestedAt: noon + 1_500 };
+  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 1_500 });
+  // The page's address, the calendar's own, names no month: it is the month of today, which the wall follows.
+  assert.deepEqual(monthView.opened, ["/wall/calendar?disconnected=1"]);
 
   clock.now = noon + 2_000;
-  const { element } = openDisconnectedPage(disconnectedPageScript, clock, monthView.stored, new URL(monthView.opened[0], origin).search);
+  const { element, root } = openDisconnectedPage(disconnectedPageScript, clock, monthView.stored, new URL(monthView.opened[0], origin).search);
   await settled();
 
   // The read: the served disconnected calendar page script got that snapshot back and shows it.
@@ -437,7 +445,16 @@ test("the script served with the month view keeps the calendar that page shows, 
   assert.equal(element("[data-snapshot-calendar]").innerHTML, "<table>Dentist</table>");
   assert.equal(element("[data-snapshot-calendar]").hidden, false);
   assert.equal(element("[data-refresh] time").dateTime, new Date(noon + 1_000).toISOString());
-  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...juneSnapshot, perimeterHtml: "", requestedAt: noon + 1_500, checkedAt: noon + 2_000 });
+  assert.deepEqual(JSON.parse(monthView.stored.get(snapshotKey) ?? "null"), { ...kept, checkedAt: noon + 2_000 });
+  // It is drawn in the appearance the month view stated, which the snapshot kept.
+  assert.deepEqual(root.attributes, { "data-theme": "dark", "data-effects": "reduced" });
+
+  // Once the snapshot's 24 hours are up, the page states no appearance and follows the browser's preference.
+  clock.now = noon + 1_500 + day;
+  const expired = openDisconnectedPage(disconnectedPageScript, clock, monthView.stored);
+  await settled();
+  assert.equal(expired.element("h1").textContent, "Connection lost");
+  assert.deepEqual(expired.root.attributes, {});
 });
 
 test("the script of the disconnected calendar page the service worker delivers shows the kept snapshot and records that it looked", async (t) => {
@@ -449,7 +466,7 @@ test("the script of the disconnected calendar page the service worker delivers s
   await settled();
 
   assert.equal(element("h1").textContent, "June 2027");
-  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Read-only");
+  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Calendar read-only");
   assert.equal(element("[data-refresh] time").dateTime, new Date(noon + 1_000).toISOString());
   assert.equal(element("[data-snapshot-calendar]").innerHTML, "<table>Dentist</table>");
   assert.equal(element("[data-snapshot-calendar]").hidden, false);
@@ -490,7 +507,7 @@ test("on the disconnected calendar page the \"Try again\" link carries aria-disa
   attempts[0].fail();
   await settled();
   assert.equal("aria-disabled" in link.attributes, false);
-  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Read-only");
+  assert.equal(element("[data-connection-message]").textContent, "Disconnected \u00b7 Calendar read-only");
   // The link never takes the wall display anywhere by itself.
   assert.equal(navigated, 0);
 });

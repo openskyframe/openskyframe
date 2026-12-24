@@ -1,8 +1,10 @@
 // The one declaration of OpenSkyframe's design tokens: every colour, size and duration a page is drawn with.
 // The colour roles are the light and dark starting values of docs/product/DESIGN.md §6, unchanged. Every other colour
 // is made from one theme's roles here, as a mix, a translucent material or a shadow, so the stylesheet holds no colour
-// of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme.
-import { toolbarHeightProperty } from "./browser/wall-markup.ts";
+// of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
+// a page for a paired wall display in the theme of the display's appearance.
+
+import { toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -32,6 +34,7 @@ export const themes = {
   },
 } as const;
 export type Theme = keyof typeof themes;
+const themeNames = Object.keys(themes) as Theme[];
 export type ColourRole = keyof typeof themes.light;
 
 function rgb(hex: string): Rgb {
@@ -93,21 +96,20 @@ export type Mix = keyof typeof mixes;
 
 /**
  * The palette a household profile's colour is chosen from: eight keys, each with its name in words, which the
- * administrator is shown, and its value in each theme. A profile stores the key, so a key never changes, and each theme
- * gives every key a value that keeps its contrast. The dark values keep each light value's hue and are lighter, so they
- * reach 4.5:1 on the dark surfaces a label sits on. Both columns are provisional until the palette is approved
- * (DESIGN.md §6). Each is a text colour on every surface a profile label sits on, and none is the success, warning or
- * error colour.
+ * administrator is shown, and its value in each theme. A profile stores the key, so a key never changes. The values
+ * are provisional until the palette is approved (DESIGN.md §6); each dark value is its light value's hue, lightened
+ * until it reaches text contrast on the dark surfaces. Each is a text colour on every surface a profile label sits on,
+ * in its theme, and none is the success, warning or error colour.
  */
 export const profilePalette = {
-  sky: { name: "Sky", light: "#1D6290", dark: "#51A4DC" },
-  teal: { name: "Teal", light: "#0F6B66", dark: "#19B0A8" },
-  violet: { name: "Violet", light: "#6A3D9E", dark: "#AF8FD4" },
-  rose: { name: "Rose", light: "#A12E66", dark: "#DB80AC" },
-  indigo: { name: "Indigo", light: "#3A47A3", dark: "#919AD8" },
-  moss: { name: "Moss", light: "#4A6620", dark: "#7DAC36" },
-  clay: { name: "Clay", light: "#9C4222", dark: "#DE8667" },
-  slate: { name: "Slate", light: "#505D6C", dark: "#919EAD" },
+  sky: { name: "Sky", light: "#1D6290", dark: "#70B5E2" },
+  teal: { name: "Teal", light: "#0F6B66", dark: "#1BC2B9" },
+  violet: { name: "Violet", light: "#6A3D9E", dark: "#BDA3DB" },
+  rose: { name: "Rose", light: "#A12E66", dark: "#E298BC" },
+  indigo: { name: "Indigo", light: "#3A47A3", dark: "#A2AADE" },
+  moss: { name: "Moss", light: "#4A6620", dark: "#89BD3B" },
+  clay: { name: "Clay", light: "#9C4222", dark: "#E49C82" },
+  slate: { name: "Slate", light: "#505D6C", dark: "#A4AFBB" },
 } as const satisfies Record<string, { name: string } & Record<Theme, string>>;
 export type PaletteKey = keyof typeof profilePalette;
 /** The token of a palette key's colour. */
@@ -154,18 +156,20 @@ export function materialExtremes(name: Material, theme: Theme) {
 }
 
 /**
- * What lies outside a surface in each theme. A shadow is a colour at two layered opacities for a low and a raised
- * surface; in the dark theme it is black, since the primary text colour that shades the light theme is the lightest
- * colour there. The edge of a glass surface is a fine line in a role that sets it apart from the page behind it.
+ * How a surface stands off the page in each theme: its shadows and the edge of a translucent surface. A shadow is a
+ * colour at two layered opacities for a low and a raised surface. In the dark theme it is black, the one colour here
+ * that is not a role, and deliberately so: a shadow is darkness, not a colour role, and the primary text colour that
+ * shades the light theme is the lightest colour of the dark one (DESIGN.md §6). The edge of a glass or frosted surface
+ * is a fine line in a role that sets it apart from the page behind it.
  */
-export const outlines = {
+export const depth = {
   light: { shadow: "color.text.primary", low: [0.08, 0.08], raised: [0.08, 0.14], glassEdge: "color.surface.calendar" },
   dark: { shadow: "black", low: [0.32, 0.32], raised: [0.32, 0.48], glassEdge: "color.border" },
 } as const satisfies Record<Theme, { shadow: ColourRole | "black"; low: readonly [number, number]; raised: readonly [number, number]; glassEdge: ColourRole }>;
 
 /** The opaque colour a theme's shadows are made of. */
 export function shadowColour(theme: Theme) {
-  const { shadow } = outlines[theme];
+  const { shadow } = depth[theme];
   return shadow === "black" ? "#000000" : themes[theme][shadow];
 }
 
@@ -173,11 +177,67 @@ const text = 4.5;
 // Large text, control boundaries, focus indicators and meaningful graphics.
 const graphic = 3;
 
+/** What is drawn, on what, and the WCAG contrast it must reach. */
+type Pairing = { what: string; colour: Opaque; on: Opaque | Material; atLeast: number };
+
+// What a block of the timed region draws, whether or not it gives the event's details.
+const block: Pairing[] = [
+  { what: "the title of a block", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+  { what: "the time and the location of a block", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  { what: "the bar and the focus outline of a block", colour: "color.accent", on: "fill.accent", atLeast: graphic },
+];
+// The words on a block or on a bar that its event continues past what the view shows.
+const continues: Pairing[] = [
+  { what: "a continues mark on a block", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  { what: "a continues mark on the bar of an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+  { what: "a continues mark on the bar of a long timed event", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+];
+
+/**
+ * The roles the week, day and agenda views and their selector are drawn in: the pairings of each, which are the same
+ * roles and mixes in every theme, and what tells it apart besides its colour.
+ */
+export const viewRoles = {
+  "full-detail block": { toldBy: "its event's title", draws: block },
+  "busy-only block": { toldBy: "the word Busy in place of a title", draws: block },
+  "all-day entry": { toldBy: "its place in the all-day region, and having no clock time", draws: [
+    { what: "the title, the dates and the focus outline of an all-day entry", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the title of a long timed entry", colour: "color.text.primary", on: "fill.accent", atLeast: text },
+    { what: "the time of a long timed entry", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
+  ] },
+  "N more entry": { toldBy: "its words and its outline", draws: [
+    { what: "the link of an N more entry", colour: "color.accent", on: "color.surface.calendar", atLeast: text },
+    { what: "the link of a hovered N more entry", colour: "color.accent", on: "fill.accent", atLeast: text },
+    { what: "the words of an N more entry in a snapshot", colour: "color.text.primary", on: "color.surface.calendar", atLeast: text },
+    { what: "the outline of an N more entry", colour: "color.text.secondary", on: "color.surface.calendar", atLeast: graphic },
+  ] },
+  "continues-before mark": { toldBy: "its words", draws: continues },
+  "continues-after mark": { toldBy: "its words", draws: continues },
+  "current date": { toldBy: "a bar beside its date, and heavier type", draws: [
+    { what: "the date of the current date", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the bar of the current date", colour: "color.accent", on: "color.surface.calendar", atLeast: graphic },
+    { what: "the bar of the current date at a weekend", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
+  ] },
+  weekend: { toldBy: "its place in the week, and lighter type", draws: [
+    { what: "the heading of a weekend date", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
+  ] },
+  "selected view": { toldBy: "an underline, and heavier type", draws: [
+    { what: "the selected view", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+    { what: "the selected view, hovered", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
+    { what: "the selected view, pressed", colour: "color.surface.calendar", on: "accent.pressed", atLeast: text },
+  ] },
+} as const satisfies Record<string, { toldBy: string; draws: readonly Pairing[] }>;
+
+/** Every surface a profile label sits on. */
+const profileLabelSurfaces = [
+  "color.surface.calendar", "color.background", "fill.accent", "fill.accent.pressed", "fill.weekend", "fill.warning",
+] as const;
+
 /**
  * Every pairing the stylesheet uses: what is drawn, on what, and the WCAG contrast it must reach. A fast test
  * computes each one; a translucent material is checked over its lightest and darkest backdrops.
  */
-export const pairings: { what: string; colour: Opaque; on: Opaque | Material; atLeast: number }[] = [
+export const pairings: Pairing[] = [
   { what: "text on the page", colour: "color.text.primary", on: "color.background", atLeast: text },
   { what: "secondary text on the page", colour: "color.text.secondary", on: "color.background", atLeast: text },
   { what: "a link on the page", colour: "color.accent", on: "color.background", atLeast: text },
@@ -188,8 +248,9 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the focus outline on a solid surface", colour: "color.accent", on: "color.surface.calendar", atLeast: graphic },
   { what: "the focus outline on the page", colour: "color.accent", on: "color.background", atLeast: graphic },
   { what: "the focus outline in a weekend column", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
+  { what: "the focus outline on the glass toolbar", colour: "color.accent", on: "glass", atLeast: graphic },
   { what: "a day number in a weekend column", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
-  { what: "the label of a primary control, today's day number, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
+  { what: "the label of a primary control, today's day number or date, the selected view, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
   { what: "the label of a hovered primary control", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
   { what: "the label of a pressed primary control", colour: "color.surface.calendar", on: "accent.pressed", atLeast: text },
   { what: "the label of a destructive control", colour: "color.surface.calendar", on: "color.error", atLeast: text },
@@ -197,6 +258,8 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "the label of a pressed destructive control", colour: "color.surface.calendar", on: "error.pressed", atLeast: text },
   { what: "the label of a hovered outlined control", colour: "color.accent", on: "fill.accent", atLeast: text },
   { what: "the label of a pressed outlined control", colour: "color.accent", on: "fill.accent.pressed", atLeast: text },
+  { what: "the label of a pressed filter button", colour: "color.text.primary", on: "fill.accent.pressed", atLeast: text },
+  { what: "the word hidden on a pressed filter button", colour: "color.text.secondary", on: "fill.accent.pressed", atLeast: text },
   { what: "the title of a timed event", colour: "color.text.primary", on: "fill.accent", atLeast: text },
   { what: "the time of a timed event", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
   { what: "the bar that marks a timed event", colour: "color.accent", on: "fill.accent", atLeast: graphic },
@@ -219,16 +282,20 @@ export const pairings: { what: string; colour: Opaque; on: Opaque | Material; at
   { what: "a pressed title or disclosure of an all-day event", colour: "color.surface.calendar", on: "accent.pressed", atLeast: text },
   { what: "the label of a hovered outlined destructive control", colour: "color.error", on: "fill.error", atLeast: text },
   { what: "the label of a pressed outlined destructive control", colour: "color.error", on: "fill.error.pressed", atLeast: text },
+  { what: "a delete link on a solid surface", colour: "color.error", on: "color.surface.calendar", atLeast: text },
   { what: "an error message", colour: "color.error", on: "fill.error", atLeast: text },
   { what: "the bar that marks an error message", colour: "color.error", on: "fill.error", atLeast: graphic },
   { what: "a receipt or a status message", colour: "color.success", on: "fill.success", atLeast: text },
   { what: "a connection message", colour: "color.warning", on: "fill.warning", atLeast: text },
+  { what: "the text of an unmatched entry on its warning fill", colour: "color.text.primary", on: "fill.warning", atLeast: text },
   { what: "a heading on glass", colour: "color.text.primary", on: "glass", atLeast: text },
   { what: "secondary text on glass", colour: "color.text.secondary", on: "glass", atLeast: text },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
-  // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page or on a timed event.
-  ...paletteKeys.flatMap((key) => (["color.surface.calendar", "color.background", "fill.accent", "fill.weekend"] as const).map((on) =>
+  ...new Set<Pairing>(Object.values(viewRoles).flatMap(({ draws }): readonly Pairing[] => draws)),
+  // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page, on a timed event
+  // or a hovered filter button, on a pressed filter button, or on a changed occurrence the series review lists.
+  ...paletteKeys.flatMap((key) => profileLabelSurfaces.map((on) =>
     ({ what: `a profile label in ${profilePalette[key].name}`, colour: `profile.${key}` as const, on, atLeast: text }))),
 ];
 
@@ -238,23 +305,59 @@ export function pairingContrast({ colour: drawn, on }: (typeof pairings)[number]
   return Math.min(...surfaces.map((surface) => contrast(colour(drawn, theme), surface)));
 }
 
-/** DESIGN.md §6: spacing, radius, type sizes, touch size, motion and the frame of the 1920 x 1080 reference screen, in CSS px and ms. */
+/**
+ * The root element's font size, in CSS px. The stylesheet sets the root's font to the body token, 1.125 rem of the
+ * browser's 16 px default, so the root is 18 px, and on every other element 1 rem is 18 px. A test pins it here.
+ */
+export const rootFontSize = 18;
+
+/**
+ * DESIGN.md §6: spacing, radius, type sizes, touch size, motion and the frame of the 1920 x 1080 reference screen, in
+ * CSS px and ms, except type, which is in rem of the 18 px root (drawnTypeSize).
+ */
 export const sizes = {
   space: [4, 8, 12, 16, 24, 32],
   radius: { compact: 8, card: 16, panel: 24, pill: 999 },
-  // Body and event text 16-18, secondary labels 14-16, headings 24-32 (a day's number is one), and the 36-48 clock
-  // size, which the month's name and the pairing code take: each is what its page is read for from across the room.
-  type: { secondary: 15, label: 16, event: 17, body: 18, heading: 24, numeral: 28, title: 32, display: 44 },
+  // In rem, drawn against the 18 px root: secondary 16.875 px, label 18, event 19.125, body 20.25 (text that sets no
+  // size of its own takes the root's 18), headings 27 and 36 with a day's number at 31.5 between them, and the clock
+  // size, 49.5 px, which the month's name and the pairing code take: each is what its page is read for from across the room.
+  type: { secondary: 0.9375, label: 1, event: 1.0625, body: 1.125, heading: 1.5, numeral: 1.75, title: 2, display: 2.75 },
+  // A narrow window, at most this wide in CSS px, as at 400% zoom of a 1280 px window; its media query is in em of the
+  // browser's 16 px default, which a media query measures by rather than the root. There the wall pages' display headings
+  // step down to this size, in rem of the 18 px root like the type sizes: 2 rem, drawn at 36 px, the title size, at
+  // which a whole word of a heading fits the line.
+  narrow: { width: 480, display: 2 },
+  // The meal plan's week steps are three pills apart in a window at most this wide in CSS px (37.5 em of the browser's
+  // 16 px default, by which its media query measures): their joined row is 502 px wide with DejaVu Sans, as on the CI
+  // runners, and 446 px with a narrower font, and the glass toolbar's padding and the frame's margins add 96 px, so a
+  // narrower window would scroll sideways to show it.
+  weekSteps: { width: 600 },
   touch: 48,
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
   motion: 140,
+  // The timed region of the day view: the height of one hour, at least the touch size so that every block, drawn at
+  // least one hour tall, can be pressed, and the width of the column that labels the hours. Proposed values.
+  timedRegion: { hour: 64, hourAxis: 88 },
+  // The week view: the least height of a date's heading, which holds its full date ("Wednesday, / June 23") on two lines at
+  // the heading size with its link's focus outline whole (88, raised from 80 for F12 of the accessibility record; the row grows where a font needs a third line), and
+  // of a lane of its all-day region, each at least the touch size, and the least width of a date's column,
+  // in which two blocks side by side are each wider than the touch size at the calendar's least width (1120 less the
+  // hour axis and the padding, over seven dates). Proposed values.
+  weekView: { dateHeading: 88, lane: 56, dateColumn: 136 },
   // The reference frame of DESIGN.md §3, which a layout's fit is decided against: its outer margin and gaps, the
   // navigation bar's height, the calendar's least size, a side region's three widths and a top or bottom region's three
   // heights, a side region's unit (a top or bottom region has 12 across its width). All are proposed values, to be
   // checked on the reference hardware. The regions' sizes and the unit are given here at the default text size and
   // declared in rem, so that a widget keeps its proportions when the text is larger: a larger text size fits fewer
   // widgets in a side region of a short screen.
+  // A calendar view's toolbar: two rows, the view's heading on one line over its controls, one control tall, inside
+  // the toolbar's padding and its 1 px edge, with a gap between the rows. The heading's line is 55 px at the default
+  // text size, 10/9 of the display size, and grows with the text; nothing else, not the heading's length, its font or
+  // the controls it holds, changes the toolbar's height (toolbarHeight). The height is a whole number of px, 145, so
+  // that the calendar below it starts on a whole pixel and a control 48 px tall in it is drawn 48 px tall, not a
+  // sixtieth of a pixel short.
+  toolbar: { padding: 12, rowGap: 8, edge: 1, headingLine: 55 },
   frame: {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
     calendar: { width: 1120, height: 620 },
@@ -264,17 +367,32 @@ export const sizes = {
   },
 } as const;
 
+export type TypeToken = keyof typeof sizes.type;
+
+/** The size a type token is drawn at, in CSS px: its rem value times the 18 px root. */
+export function drawnTypeSize(name: TypeToken) {
+  return sizes.type[name] * rootFontSize;
+}
+
 /**
- * A length given in px at the default text size, as rem of the root element, whose text is the body size: so it is
+ * A length given in px at the default text size, as rem of the root element, whose font size is rootFontSize: so it is
  * those px at the default text size and grows with a larger one. (A media query's rem is the browser's default text
  * size instead, 16 px at the default; see regionsHiddenBelow in stylesheet.ts.)
  */
-// The fallback of toolbarHeightProperty, in px at the default text size.
-const toolbarHeightBeforeMeasured = 160;
-
 export function rootRem(px: number) {
-  return `${Math.round(px / sizes.type.body * 10000) / 10000}rem`;
+  return `${Math.round(px / rootFontSize * 10000) / 10000}rem`;
 }
+
+// The toolbar's height in px apart from its heading's line, which is in rem: its edges, padding, row gap and controls.
+const toolbarFixedPart = 2 * sizes.toolbar.edge + 2 * sizes.toolbar.padding + sizes.toolbar.rowGap + sizes.control;
+
+/** A calendar view's toolbar's height in CSS px, with text `textScale` times its default size. */
+export function toolbarHeight(textScale = 1) {
+  return toolbarFixedPart + sizes.toolbar.headingLine * textScale;
+}
+
+/** The heading's line height in a calendar view's toolbar, as a multiple of its display size. */
+export const toolbarHeadingLineHeight = sizes.toolbar.headingLine / (sizes.type.display * rootFontSize);
 
 function customProperty(name: string) {
   return "--" + name.replaceAll(".", "-");
@@ -283,12 +401,12 @@ function customProperty(name: string) {
 // The colours of one theme, as custom properties.
 function themeDeclarations(theme: Theme) {
   const roles = themes[theme];
-  const { low, raised, glassEdge } = outlines[theme];
+  const { low, raised, glassEdge } = depth[theme];
   const shadow = (opacity: number) => `rgb(${rgb(shadowColour(theme)).join(" ")} / ${opacity})`;
   return [
     ...Object.entries(roles).map(([name, value]) => `${customProperty(name)}: ${value};`),
     ...Object.keys(mixes).map((name) => `${customProperty(name)}: ${colour(name as Mix, theme)};`),
-    ...paletteKeys.map((key) => `${customProperty(`profile.${key}`)}: ${profilePalette[key][theme]};`),
+    ...Object.entries(profilePalette).map(([key, values]) => `${customProperty(`profile.${key}`)}: ${values[theme]};`),
     ...Object.entries(materials).flatMap(([name, { surface, opacity }]) => [
       `--${name}: rgb(${rgb(roles[surface]).join(" ")} / ${opacity});`,
       `--${name}-opaque: ${roles[surface]};`,
@@ -302,7 +420,8 @@ function themeDeclarations(theme: Theme) {
 /**
  * The CSS declaration of every token, which the stylesheet opens with. Nothing else in the stylesheet names a colour.
  * The light theme is declared for every browser; a browser that asks for a dark colour scheme has the dark theme's
- * colours declared over it, and its own controls, such as a date picker, drawn dark.
+ * colours declared over it, and its own controls, such as a date picker, drawn dark. A page that states a wall
+ * display's theme on its root element is drawn in that theme, whatever the browser asks for.
  */
 export function tokenDeclarations() {
   const lines = [
@@ -310,23 +429,42 @@ export function tokenDeclarations() {
     ...Object.entries(materials).map(([name, { blur }]) => `--${name}-backdrop: blur(${blur}px) saturate(140%);`),
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
-    ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value / 16}rem;`),
+    ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value}rem;`),
+    `--type-display-narrow: ${sizes.narrow.display}rem;`,
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,
+    `--hour-height: ${rootRem(sizes.timedRegion.hour)};`,
+    `--hour-axis: ${rootRem(sizes.timedRegion.hourAxis)};`,
+    `--week-date-heading: ${rootRem(sizes.weekView.dateHeading)};`,
+    `--week-lane: ${rootRem(sizes.weekView.lane)};`,
+    `--week-date-column: ${rootRem(sizes.weekView.dateColumn)};`,
     `--frame-margin: ${sizes.frame.margin}px;`,
     `--frame-gap: ${sizes.frame.gap}px;`,
     `--navigation-bar: ${sizes.frame.navigationBar}px;`,
-    // In rem of the root's text, which is the body size: the same px at the default text size, scaled with it.
+    // In rem of the 18 px root (rootFontSize): the same px at the default text size, scaled with it.
     ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${rootRem(value)};`),
     ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${rootRem(value)};`),
     `--region-unit: ${rootRem(sizes.frame.unit)};`,
-    // A calendar view's toolbar, about as tall as it is drawn at the default text size and scaled with the text: what
-    // a scrolling centre keeps clear of it until the wall page's script gives the centre its measured height.
-    `${toolbarHeightProperty}: ${rootRem(toolbarHeightBeforeMeasured)};`,
+    // A calendar view's toolbar, whose height is fixed (toolbarHeight), and what a scrolling centre keeps clear of it
+    // until the wall page's script gives the centre its measured height, which is the same unless the controls wrap.
+    `--toolbar: calc(${rootRem(toolbarHeight() - toolbarFixedPart)} + ${toolbarFixedPart}px);`,
+    `${toolbarHeightProperty}: var(--toolbar);`,
+    // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
+    // row of headings is its least height, --week-date-heading, until then.
+    `${weekHeadingProperty}: 0px;`,
   ];
-  const dark = ["color-scheme: dark;", ...themeDeclarations("dark")];
-  return `:root {\n  ${lines.join("\n  ")}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    ${dark.join("\n    ")}\n  }\n}`;
+  const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
+  // A page for a paired wall display states its appearance's theme on its root element, which wins over the
+  // browser's preference: the selector is as specific as :root and comes after it, and the rules for reduced effects
+  // come after both, so that a theme's translucent materials do not win over them.
+  const appearance = themeNames.map((theme) =>
+    `[${wallHooks.appearanceTheme}="${theme}"] {\n  ${scheme(theme).join("\n  ")}\n}`);
+  return [
+    `:root {\n  ${lines.join("\n  ")}\n}`,
+    `@media (prefers-color-scheme: dark) {\n  :root {\n    ${scheme("dark").join("\n    ")}\n  }\n}`,
+    ...appearance,
+  ].join("\n");
 }
 
 /**

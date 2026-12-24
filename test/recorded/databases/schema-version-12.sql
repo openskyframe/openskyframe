@@ -1,7 +1,7 @@
--- A household database at schema version 12: the recorded database at schema version 11, brought forward by migration
--- 12 (wall PIN), with the wall PIN 2468 set, hashed as the administrator password is at the recorded cost: the layout,
--- calendar-only mode stored on, and everything else are kept as they were. Recorded once, and never recorded again:
--- every later migration is tried on it.
+-- A household database at schema version 12: the recorded database at schema version 11, brought forward by
+-- migration 12 (wall display appearance), with its paired wall display at the light theme and full effects, as the
+-- migration leaves every wall display paired before it. Recorded once, and never recorded again: every later migration
+-- is tried on it. It holds the household of the recording at schema version 11.
 PRAGMA application_id = 1330858822;
 PRAGMA user_version = 12;
 
@@ -16,7 +16,7 @@ CREATE TABLE wall_display (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       credential_hash TEXT NOT NULL UNIQUE,
       pairing_code TEXT UNIQUE,
-      pairing_expires_at INTEGER,
+      pairing_expires_at INTEGER, theme TEXT NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')), effects TEXT NOT NULL DEFAULT 'full' CHECK (effects IN ('full', 'reduced')),
       CHECK ((pairing_code IS NULL) = (pairing_expires_at IS NULL))
     ) STRICT;
 
@@ -155,6 +155,34 @@ CREATE TABLE household_profiles (
       position INTEGER NOT NULL UNIQUE
     ) STRICT;
 
+CREATE TABLE native_calendar_event_profiles (
+      event_id TEXT NOT NULL REFERENCES native_calendar_events (id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (event_id, profile_id)
+    ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX native_calendar_events_of_profile ON native_calendar_event_profiles (profile_id);
+
+CREATE TABLE native_calendar_exception_profiles (
+      series_id TEXT NOT NULL,
+      original_date TEXT NOT NULL,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (series_id, original_date, profile_id),
+      FOREIGN KEY (series_id, original_date)
+        REFERENCES native_calendar_recurrence_exceptions (series_id, original_date) ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX native_calendar_exceptions_of_profile ON native_calendar_exception_profiles (profile_id);
+
+CREATE TABLE wall_display_hidden_profiles (
+      display_id INTEGER NOT NULL REFERENCES wall_display (id) ON DELETE CASCADE,
+      profile_id TEXT REFERENCES household_profiles (id) ON DELETE CASCADE
+    ) STRICT;
+
+CREATE UNIQUE INDEX wall_display_hidden_profiles_once ON wall_display_hidden_profiles (display_id, IFNULL(profile_id, ''));
+
+CREATE INDEX wall_display_hidden_profiles_of_profile ON wall_display_hidden_profiles (profile_id);
+
 CREATE TABLE integration_secrets (
       name TEXT PRIMARY KEY,
       live_credential TEXT,
@@ -162,35 +190,8 @@ CREATE TABLE integration_secrets (
       CHECK (live_credential IS NULL OR setting_to_keep IS NULL)
     ) STRICT;
 
-CREATE TABLE wall_layout (
-      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-      navigation_position TEXT NOT NULL CHECK (navigation_position IN ('top', 'bottom')),
-      revision TEXT NOT NULL
-    , calendar_only INTEGER NOT NULL DEFAULT 0 CHECK (calendar_only IN (0, 1))) STRICT;
-
-CREATE TABLE wall_layout_region (
-      region TEXT PRIMARY KEY CHECK (region IN ('top', 'right', 'bottom', 'left')),
-      turned_on INTEGER NOT NULL CHECK (turned_on IN (0, 1)),
-      size TEXT NOT NULL CHECK (size IN ('narrow', 'medium', 'wide', 'short', 'tall'))
-    ) STRICT;
-
-CREATE TABLE wall_widget_placement (
-      region TEXT NOT NULL REFERENCES wall_layout_region (region),
-      position INTEGER NOT NULL CHECK (position >= 0),
-      type TEXT NOT NULL,
-      size TEXT NOT NULL CHECK (size IN ('small', 'medium', 'large')),
-      options TEXT NOT NULL,
-      PRIMARY KEY (region, position)
-    ) STRICT;
-
-CREATE TABLE wall_pin (
-      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-      pin_hash TEXT NOT NULL,
-      pin_salt TEXT NOT NULL
-    ) STRICT;
-
 INSERT INTO household (singleton, administrator_hash, administrator_salt, timezone) VALUES (1, '63d49878f9996540d79208daac64070b5b7ff9292d129af7eb90be58b009eb5a907c96648dcb7210a3e6525d4108fab3ca7802659564cdcd87d1fe9ab849cf60', '72b3a18c612efd9d1a520cc4c349ba52', 'America/Chicago');
-INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL);
+INSERT INTO wall_display (id, credential_hash, pairing_code, pairing_expires_at, theme, effects) VALUES (1, 'c3b09f883f51e1f65ecfb61d1ba7d1f6a3ea23e7c85d1e79c43d099cec961397', NULL, NULL, 'light', 'full');
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 1);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'timed', '2027-06-11T14:30:00.000Z', '2027-06-11T15:15:00.000Z', 'Dentist', 'Bring the forms', 'Main Street', 'America/Chicago', '1efd58ea-3876-4ca1-8b49-62069a7d99c8', NULL, NULL, NULL, NULL);
 INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone, revision, recurrence_frequency, recurrence_weekdays, recurrence_end_date, recurrence_count) VALUES ('77777777-7777-4777-8777-777777777771', 'timed', '2027-06-10T21:00:00.000Z', '2027-06-10T22:00:00.000Z', 'Piano lesson', 'Bring the blue book', '', 'America/Chicago', '26144864-776a-4ff0-bfcb-89667932d360', 'weekly', 'monday,thursday', '2027-06-30', NULL);
@@ -206,14 +207,11 @@ INSERT INTO recovery_key_checks (id, checked_at, outcome) VALUES (1, 17960004000
 INSERT INTO backup_destination_confirmations (path, confirmed_at) VALUES ('/mnt/household-backups', 1796000500000);
 INSERT INTO restored_household (singleton, archive_name, archive_made_at, restored_at, settings_put_back_at, dismissed_at) VALUES (1, 'openskyframe-scheduled-2026-11-30T09-00-00.000Z.sqlite3.gz.age', 1796000400000, 1796000600000, 1796000700000, NULL);
 INSERT INTO household_profiles (id, name, colour, position) VALUES ('3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57', 'Parent', 'teal', 1);
+INSERT INTO household_profiles (id, name, colour, position) VALUES ('9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e', 'Grandparent', 'slate', 3);
 INSERT INTO household_profiles (id, name, colour, position) VALUES ('c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71', 'Teen', 'rose', 2);
+INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('5c0e7a52-3d1b-4f86-9a47-6e2f1b0c8d93', 'c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71');
+INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('77777777-7777-4777-8777-777777777771', '3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57');
+INSERT INTO native_calendar_exception_profiles (series_id, original_date, profile_id) VALUES ('77777777-7777-4777-8777-777777777771', '2027-06-14', 'c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71');
+INSERT INTO wall_display_hidden_profiles (display_id, profile_id) VALUES (1, '9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e');
 INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.client-secret', NULL, 'ln03NSz7JDws3FiXs5dXN7U+15V1l16V83k9ESTfj8n85zyiGuIwA1J/PyvKl4wRm3PQFxi+LS3L/u9te0j/hsDVrGrK4p7fpg==');
 INSERT INTO integration_secrets (name, live_credential, setting_to_keep) VALUES ('recorded-integration.token', '1DJe5ft0PzksURN1IoSiYCBnFTSDZV7pz1otsD5Kn6Xky5eNLEyQN9M6QK1l/lRGpMMPd8Ovoam6MuRup2txEiw=', NULL);
-INSERT INTO wall_layout (singleton, navigation_position, revision, calendar_only) VALUES (1, 'top', '9d4c1e7a-2f38-4b65-8a90-3e5f7c1b2d64', 1);
-INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('bottom', 0, 'medium');
-INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('left', 1, 'wide');
-INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('right', 0, 'medium');
-INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medium');
-INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 0, 'clock', 'medium', '{"tapReturnsToToday":"off"}');
-INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 1, 'chores', 'small', '{}');
-INSERT INTO wall_pin (singleton, pin_hash, pin_salt) VALUES (1, '02240f554e1e64305b9778341b7dea09efdd21a267b61590ede158bab011c549896f479179b3802e7ce0cf05f295395f2b3c61e9eb62be3651c3331f00bd7fa6', '5f1e9a3c7b2d4e6f8a0c1b3d5e7f9a2b');

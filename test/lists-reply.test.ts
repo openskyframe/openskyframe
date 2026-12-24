@@ -59,6 +59,8 @@ async function listsReplyOf(response: Response) {
 
 /** The value of a hook attribute on a page. */
 const listsRevisionOf = (page: string) => page.match(/data-lists-revision="([^"]+)"/)?.[1];
+/** The list's own revision, which a change posted from its page carries in its controls' forms. */
+const storedRevisionOf = (page: string) => page.match(/name="revision" value="([^"]+)"/)?.[1];
 /** Each part of a page that shows the lists, by its name, as the page renders it. */
 const partsOf = (page: string) => Object.fromEntries([
   // A list's heading and its count of unchecked items, each in an element of its own.
@@ -138,7 +140,7 @@ test("the rename and item forms sent asking for JSON are answered with change re
   const { revision, currentEventHtml, outcome } = await current.json() as { revision: string; currentEventHtml: string; outcome: string };
   assert.equal(outcome, "stale");
   assert.match(currentEventHtml, /Current name<\/h2>\s*<p>Groceries<\/p>/);
-  assert.equal(revision, listsRevisionOf(await page(list)));
+  assert.equal(revision, storedRevisionOf(await page(list)));
 
   const stale = await post(itemAddress, { list: listId, item: milk, revision: "out-of-date", text: "Oat milk" }, wall, json);
   assert.equal(stale.status, 409);
@@ -152,6 +154,27 @@ test("the rename and item forms sent asking for JSON are answered with change re
   assert.deepEqual([gone.status, await gone.json()], [404, { outcome: "missing" }]);
   const goneItem = await send(`/wall/lists/items/edit?list=${listId}&item=${listId}`, wall, json);
   assert.deepEqual([goneItem.status, await goneItem.json()], [404, { outcome: "missing" }]);
+});
+
+test("an item form or a rename form sent asking for JSON about a list that was deleted is answered missing with the words that the list is no longer available, and one about a removed item of a list still there without them", async (t) => {
+  const { wall, send, post, page, list, listId, milk } = await householdWithGroceries(t);
+  const json = { Accept: "application/json" };
+  const revision = storedRevisionOf(await page(list)) ?? "";
+  const itemAddress = `/wall/lists/items/edit?list=${listId}&item=${milk}`;
+  const itemGone = `/wall/lists/items/edit?list=${listId}&item=${listId}`;
+  const removedItem = await post(itemGone, { list: listId, item: listId, revision, text: "Tea" }, wall, json);
+  assert.deepEqual([removedItem.status, await removedItem.json()], [404, { outcome: "missing" }]);
+
+  const deletion = postedBy(await page(`/wall/lists/delete?list=${listId}`));
+  assert.equal((await post(deletion.path, withFields(deletion.fields, { password }), wall)).status, 303);
+
+  const listGone = { outcome: "missing", message: "List no longer available." };
+  const item = await post(itemAddress, { list: listId, item: milk, revision, text: "Oat milk" }, wall, json);
+  assert.deepEqual([item.status, await item.json()], [404, listGone]);
+  const itemAsked = await send(itemAddress, wall, json);
+  assert.deepEqual([itemAsked.status, await itemAsked.json()], [404, listGone]);
+  const rename = await post("/wall/lists/rename?list=" + listId, { list: listId, revision, name: "Weekly groceries" }, wall, json);
+  assert.deepEqual([rename.status, await rename.json()], [404, listGone]);
 });
 
 test("a rename or item form sent asking for JSON by a display that is not paired is answered as not permitted", async (t) => {
@@ -179,5 +202,5 @@ test("neither the snapshot reply nor the disconnected calendar page the service 
     for (const word of ["Groceries", "Milk", "Bread"]) assert.ok(!text.includes(word), `${word} in the ${name}`);
   }
   assert.deepEqual(Object.keys(JSON.parse(snapshot)).sort(),
-    ["calendarHtml", "canEdit", "expiresAt", "month", "perimeterHtml", "refreshedAt", "revision", "title", "version"]);
+    ["appearance", "calendarHtml", "canEdit", "expiresAt", "month", "perimeterHtml", "refreshedAt", "revision", "title", "version"]);
 });

@@ -8,7 +8,15 @@
  * A test refuses any of these names written anywhere else under src/.
  */
 export const wallHooks = {
-  // Month view. The calendar element: its value is the month, and its content is the snapshot's calendar.
+  // Every page rendered for a paired wall display, on its root element: the display's appearance, its theme ("light"
+  // or "dark") and its effects ("full" or "reduced"). The stylesheet draws the page by them; a page without them
+  // follows the browser's preferences. The wall scripts set them again from a snapshot reply, and on the disconnected
+  // calendar page from the kept snapshot.
+  appearanceTheme: "data-theme",
+  appearanceEffects: "data-effects",
+
+  // A calendar view. The calendar element: its value names the view (calendarViewMark in wall-addresses.ts), which for
+  // the month view is its month and for another view its kind and anchor date, and its content is the snapshot's calendar.
   pairedCalendar: "data-paired-calendar",
   // On the calendar element: the server's clock when the page was rendered.
   refreshedAt: "data-refreshed-at",
@@ -35,20 +43,29 @@ export const wallHooks = {
   reviewedEvent: "data-reviewed-event",
   // The status line, holding a `span` for its message.
   mutationStatus: "data-mutation-status",
-  // The link inside the status line that is offered when the event no longer exists.
+  // The link inside the status line that is offered when what the form is about no longer exists: back to the
+  // calendar from an event's form, and back to Lists from a list's page.
   returnToCalendar: "data-return-to-calendar",
   // The error line, which shows the message of a refused change.
   mutationError: "data-mutation-error",
 
-  // The lists forms with a draft: create a list, add an item, rename a list and edit an item. The form: its value is
-  // what its messages call what it changes ("List", "Item"). They share the status line, the error line and the
-  // panel of what is reviewed with the calendar's forms.
+  // The forms with a draft about something else the server stores: the lists forms (create a list, add an item,
+  // rename a list and edit an item) and a meal slot's form. The form: its value is what its messages call what it
+  // changes ("List", "Item", "Meal slot"). They share the status line, the error line and the panel of what is
+  // reviewed with the calendar's forms. With storedContent, the shared hooks of a form about anything the server
+  // stores other than the calendar, which the forms of chores are meant to use too.
   storedForm: "data-stored-form",
   // On the form of the index or of a list's page: the revision of what the page shows, as the lists reply gives it.
   listsRevision: "data-lists-revision",
   // An element that shows a list, or the lists, beside a form's draft: replaced by "Unavailable while disconnected"
-  // while the server is lost, and asked for afresh when it answers again.
+  // while the server is lost, and asked for afresh when it answers again. Shared, as storedForm is: meals and chores
+  // are meant to mark what their pages show beside a draft with it too.
   storedContent: "data-stored-content",
+  // The meal plan's week: its value is the revision of the week the page shows, as the meal plan reply gives it.
+  mealPlanRevision: "data-meal-plan-revision",
+  // The form of a confirmation about a shared list, which holds no draft: the one that removes the checked items and
+  // the one that deletes the list. Such a page leaves for the disconnected calendar page when the server is lost.
+  listsConfirmation: "data-lists-confirmation",
 
   // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
   // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
@@ -59,6 +76,9 @@ export const wallHooks = {
   // On a widget whose type keeps its content in the disconnected calendar snapshot (kept-regions.ts). Any other widget
   // is kept as its title and "Unavailable while disconnected".
   widgetKept: "data-widget-kept",
+  // On a widget whose type keeps no content: its value is the type's title, which is all the disconnected calendar
+  // shows of its title, since the title on the page may name what it shows, such as a shared list's name.
+  widgetTitle: "data-widget-title",
   widgetUnits: "data-widget-units",
   widgetState: "data-widget-state",
   // The clock widget: its value is the household timezone it shows. Inside it, the time, empty and hidden until the
@@ -91,7 +111,30 @@ export const wallHooks = {
   // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps its
   // height in toolbarHeightProperty on the toolbar's scrolling centre, which the stylesheet keeps clear of it.
   toolbar: "data-toolbar",
+  // On a calendar view's heading, in half ems of its own type size: the width its full form needs, and, when it has a
+  // third form, the width its short form needs (toolbar-heading.ts). The stylesheet shows the longest form that fits.
+  headingNeeds: "data-heading-needs",
+  shortHeadingNeeds: "data-short-heading-needs",
 
+  // The timed region of the day view and of each date of the week view, which the one stylesheet lays out as a grid
+  // of steps (timedRegion below) and no script reads. On the region: the first clock hour it shows. On a block, and on a "N more" entry: the step it
+  // starts on, the step it ends on, its column and its group's column count. On an hour's label: the step it starts on.
+  firstHour: "data-first-hour",
+  startStep: "data-start-step",
+  endStep: "data-end-step",
+  column: "data-column",
+  columns: "data-columns",
+  // The week view, which the one stylesheet lays out as a grid of its dates (weekViewHookValues below) and no script
+  // reads. On the week: how many lanes its all-day region draws. On a date: its place in the week, counted from 0 on
+  // the week's first day. On an entry of the all-day region, and on its "N more" entry: its lane, and how many of
+  // the week's dates it spans.
+  lanes: "data-lanes",
+  dayOfWeek: "data-day-of-week",
+  lane: "data-lane",
+  days: "data-days",
+  // The month view's "+N more", the last entry of a day's cell that has more occurrences than the cell draws
+  // (monthCell below), which the one stylesheet draws and no script reads.
+  moreOnDate: "data-more-on-date",
   // The layout editor, whose script adds a drag handle to each widget of the draft. A region's fieldset: its value is
   // the region's name. A widget of the draft, in order: its value is its name as the editor lists it, and beside it the
   // names of the other regions it can be moved to, separated by spaces.
@@ -112,6 +155,10 @@ export const wallHooks = {
   detailsEvent: "data-event",
   detailsRevision: "data-revision",
   detailsMonth: "data-month",
+  // Only on the details reached from a calendar view other than the month view: the return view's kind and anchor
+  // date, as an event page's address names them in `view` and `date`.
+  detailsView: "data-view",
+  detailsViewDate: "data-view-date",
   detailsCanEdit: "data-can-edit",
   // Only on the details of an occurrence of a series: the date that identifies the occurrence.
   detailsOccurrence: "data-occurrence",
@@ -131,8 +178,69 @@ export const wallHooks = {
 
 /** The custom property in which the script gives a calendar view's centre its toolbar's height, in px. */
 export const toolbarHeightProperty = "--toolbar-height";
+/**
+ * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
+ * the row of headings is the larger of this and its least height.
+ */
+export const weekHeadingProperty = "--week-date-heading-needed";
+/** The room a focus outline takes on each side of what it surrounds: 3 px wide, 3 px from it. */
+export const focusOutlineRoom = 6;
 
 export type WallHook = (typeof wallHooks)[keyof typeof wallHooks];
+
+/**
+ * The grid of the timed region (GLOSSARY.md), in the day view and in each date of the week view: a household date's
+ * clock cut into steps of a quarter of an hour, numbered from 0 at midnight to 96 at the next. A block is drawn at
+ * least one hour, four steps, tall, and in at most six columns, which is the day view's limit and the most any view
+ * draws. The hours shown run from 7:00 to 21:00, widened in whole hours to hold every block.
+ */
+export const timedRegion = { stepMinutes: 15, steps: 96, leastSteps: 4, mostColumns: 6, usualHours: { first: 7, last: 21 } } as const;
+
+function fromTo(first: number, last: number) {
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
+/** Every value the timed region's hooks can carry, for each of them. The stylesheet has a rule for each one. */
+export const timedRegionHookValues = {
+  [wallHooks.firstHour]: fromTo(0, timedRegion.usualHours.first),
+  [wallHooks.startStep]: fromTo(0, timedRegion.steps - 1),
+  [wallHooks.endStep]: fromTo(1, timedRegion.steps),
+  [wallHooks.column]: fromTo(0, timedRegion.mostColumns - 1),
+  [wallHooks.columns]: fromTo(1, timedRegion.mostColumns),
+} as const;
+
+/**
+ * The limits of the week view: at most two columns of blocks in a date's timed region, at most three lanes in its
+ * all-day region, the last of which holds a date's "N more" entry when the date has more entries than that, and
+ * the seven dates of a week.
+ */
+export const weekLimits = { mostColumns: 2, mostLanes: 3, daysInAWeek: 7 } as const;
+
+/**
+ * A day's cell in the month view: at most three entries. A date with more occurrences draws its first two and, as
+ * its third entry, "+N more" for the rest.
+ */
+export const monthCell = { mostEntries: 3 } as const;
+
+/** The classes of a calendar view's heading's forms, longest first, by which the stylesheet shows one. */
+export const headingFormClasses = ["heading-full", "heading-short", "heading-shortest"] as const;
+
+/** The widest a calendar view's heading form is taken to need, in half ems: wider than any toolbar's row. */
+export const mostHeadingNeeds = 80;
+
+/** Every value a calendar view's heading's hooks can carry. The stylesheet has a rule for each one. */
+export const toolbarHeadingHookValues = {
+  [wallHooks.headingNeeds]: fromTo(1, mostHeadingNeeds),
+  [wallHooks.shortHeadingNeeds]: fromTo(1, mostHeadingNeeds),
+} as const;
+
+/** Every value the week view's hooks can carry, for each of them. The stylesheet has a rule for each one. */
+export const weekViewHookValues = {
+  [wallHooks.lanes]: fromTo(0, weekLimits.mostLanes),
+  [wallHooks.dayOfWeek]: fromTo(0, weekLimits.daysInAWeek - 1),
+  [wallHooks.lane]: fromTo(0, weekLimits.mostLanes - 1),
+  [wallHooks.days]: fromTo(1, weekLimits.daysInAWeek),
+} as const;
 
 /**
  * The form fields that the wall scripts find by name and the server reads back under the same name.
@@ -142,6 +250,11 @@ export const wallFormFields = {
   // Hidden fields of the add, edit and delete forms. `event` and `revision` exist only for a saved event; the
   // scripts tell the add form by the absence of `event`.
   month: "month",
+  // Hidden fields of every form reached from a calendar view other than the month view: the return view's kind
+  // (`view`, as in an event page's address) and its anchor date. The anchor date is not called `date`, as it is in
+  // the address, because `date` is already the field of an all-day event's first day.
+  view: "view",
+  viewDate: "viewDate",
   event: "event",
   revision: "revision",
   // Hidden fields of the pages about a series: the date that identifies the occurrence the page was reached from,
@@ -211,11 +324,15 @@ export const listFormFields = {
 } as const;
 
 /**
- * The form field of a meal slot's form that only the server reads so far: the meal entry as typed. The form also
- * carries the slot's revision as it was when the page was rendered, in `wallFormFields.revision`.
+ * The form fields of the meals pages: the meal entry as typed, which the wall scripts read to tell whether a draft is
+ * open on a slot's form, and the state the meal overlay's control asks for, `shown` or `hidden`, which only the server
+ * reads. The slot form also carries the slot's revision as it was when the page was rendered, in
+ * `wallFormFields.revision`, and the overlay's control the calendar address it was pressed on, in
+ * `wallFormFields.returnTo`.
  */
 export const mealFormFields = {
   entry: "entry",
+  overlay: "overlay",
 } as const;
 
 /**

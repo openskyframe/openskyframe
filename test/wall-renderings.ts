@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { openAdministration } from "../src/administration.ts";
-import { disconnectedMonthPage } from "../src/month-view.ts";
+import { disconnectedCalendarPage } from "../src/calendar-view.ts";
 import { updateHoldFile } from "../src/updates.ts";
 import { pressed } from "./layout-editor-form.ts";
 
@@ -17,6 +17,10 @@ const lesson = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
 const occurrenceQuery = `event=${lesson}&month=2027-07&occurrence=2027-07-14`;
 const noEvent = "00000000-0000-4000-8000-000000000000";
 const noEventQuery = `event=${noEvent}&month=2027-06`;
+const swimming = "8e7d6c5b-4a3f-4e2d-9c1b-0a9f8e7d6c5b";
+const parent = "3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57";
+const teen = "c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71";
+const grandparent = "9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e";
 const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
 const wateredPlants = "a7b8c9d0-e1f2-4a3b-9c4d-5e6f7a8b9c0d";
 const sweptKitchen = "d0e1f2a3-b4c5-4d6e-8f7a-8b9c0d1e2f3a";
@@ -24,8 +28,8 @@ const sweptKitchen = "d0e1f2a3-b4c5-4d6e-8f7a-8b9c0d1e2f3a";
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
  * script nor a styling change touches a recorded page, and the values the server draws at random, which
- * are an add form's request id, a pairing code, a chore definition's identity, and the revision of an event or a list that
- * was changed through the server.
+ * are an add form's request id, a pairing code, a chore definition's identity, the revision of an event or a list that
+ * was changed through the server, and the revision of a week of the meal plan, which is drawn from its slots' revisions.
  */
 export function comparable(page: string) {
   return page
@@ -33,7 +37,8 @@ export function comparable(page: string) {
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
     .replace(/(name="chore" value=")[0-9a-f-]{36}"/g, '$1random"')
-    .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}"/g, '$1random"')
+    .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}(?=[".])/g, "$1random")
+    .replace(/(data-meal-plan-revision=")[\w-]{43}(?=[".])/g, "$1random")
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
 }
 
@@ -46,7 +51,8 @@ export function comparableChangeReply(reply: string) {
 }
 
 /**
- * Every wall page, every kind of snapshot reply, every change reply and one current-event reply, for one fixed household on one fixed day,
+ * Every wall page, every kind of snapshot reply, every change reply and the current-state reply of an event, a list
+ * and a meal slot, for one fixed household on one fixed day,
  * each exactly as the server sends it apart from what `comparable` and `comparableChangeReply` remove.
  */
 export async function wallRenderings() {
@@ -107,6 +113,25 @@ export async function wallRenderings() {
         VALUES ('${dentist}', 'timed', '2027-06-10T19:00:00.000Z', '2027-06-10T20:00:00.000Z',
                 'Dentist & "checkup"', 'Bring <forms>', 'Main Street', 'America/Chicago'),
                ('${holiday}', 'all-day', '2027-06-21', '2027-06-22', 'School holiday', '', '', NULL);
+        -- Thursday August 12, 2027, for the day view: three timed events that chain, a night shift that continues
+        -- from the day before, stargazing that continues into the next day, a fair all day and a camping trip of 30 hours.
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('1a2b3c4d-0001-4e5f-8a9b-0c1d2e3f4a51', 'timed', '2027-08-12T14:00:00.000Z', '2027-08-12T15:30:00.000Z', 'Swimming', 'Bring goggles', '', 'America/Chicago'),
+               ('1a2b3c4d-0002-4e5f-8a9b-0c1d2e3f4a52', 'timed', '2027-08-12T15:00:00.000Z', '2027-08-12T16:00:00.000Z', 'Optician', '', 'Main Street', 'America/Chicago'),
+               ('1a2b3c4d-0003-4e5f-8a9b-0c1d2e3f4a53', 'timed', '2027-08-12T15:15:00.000Z', '2027-08-12T15:45:00.000Z', 'Call with school', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0004-4e5f-8a9b-0c1d2e3f4a54', 'timed', '2027-08-12T03:00:00.000Z', '2027-08-12T06:00:00.000Z', 'Night shift', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0005-4e5f-8a9b-0c1d2e3f4a55', 'timed', '2027-08-13T04:00:00.000Z', '2027-08-13T06:00:00.000Z', 'Stargazing', '', '', 'America/Chicago'),
+               ('1a2b3c4d-0006-4e5f-8a9b-0c1d2e3f4a56', 'all-day', '2027-08-12', '2027-08-13', 'Summer fair', '', '', NULL),
+               ('1a2b3c4d-0007-4e5f-8a9b-0c1d2e3f4a57', 'timed', '2027-08-12T13:00:00.000Z', '2027-08-13T19:00:00.000Z', 'Camping trip', '', 'Lake', 'America/Chicago');
+        -- The rest of the week of August 8, 2027, for the week view: a beach holiday that began the week before, a
+        -- visit from Monday to Wednesday, and four more all-day events on Tuesday, which has five.
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('1a2b3c4d-0008-4e5f-8a9b-0c1d2e3f4a58', 'all-day', '2027-08-06', '2027-08-10', 'Beach holiday', '', '', NULL),
+               ('1a2b3c4d-0009-4e5f-8a9b-0c1d2e3f4a59', 'all-day', '2027-08-09', '2027-08-12', 'Grandparents visit', '', '', NULL),
+               ('1a2b3c4d-0010-4e5f-8a9b-0c1d2e3f4a60', 'all-day', '2027-08-10', '2027-08-11', 'Bin day', '', '', NULL),
+               ('1a2b3c4d-0011-4e5f-8a9b-0c1d2e3f4a61', 'all-day', '2027-08-10', '2027-08-11', 'Library books due', '', '', NULL),
+               ('1a2b3c4d-0012-4e5f-8a9b-0c1d2e3f4a62', 'all-day', '2027-08-10', '2027-08-11', 'Plant sale', '', '', NULL),
+               ('1a2b3c4d-0013-4e5f-8a9b-0c1d2e3f4a63', 'all-day', '2027-08-10', '2027-08-11', 'Street party', '', '', NULL);
         -- Two series, both from July 2027 so that June shows single events only: a lesson on Mondays and Wednesdays
         -- from 4:00 PM to 5:00 PM in America/Chicago until July 21, and a birthday every year.
         INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone,
@@ -149,6 +174,19 @@ export async function wallRenderings() {
     assert.equal((await post("/wall/lists/items/check", { list: groceries, item: eggs }, wall)).status, 303);
     await page("lists-index", send("/wall/lists", wall));
     await page("list-page", send(`/wall/lists/view?list=${groceries}`, wall));
+    // The lists widget, stored directly under a fixed revision: in the left region, one for Groceries, one for Packing,
+    // which has no items, and one for a list that was deleted; and the snapshot reply, which holds nothing of them
+    // but their title. Then the household has stored no layout again, as before.
+    layoutTable(`
+      INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 0, 'lists-widget');
+      INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medium'), ('right', 0, 'medium'), ('bottom', 0, 'medium'), ('left', 1, 'medium');
+      INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES
+        ('left', 0, 'lists', 'medium', '{"list":"${groceries}"}'),
+        ('left', 1, 'lists', 'small', '{"list":"1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b"}'),
+        ('left', 2, 'lists', 'small', '{"list":"${noEvent}"}');`);
+    await page("month-view-with-lists-widgets", send("/wall/calendar?month=2027-06", wall));
+    await reply("lists-widgets", "month=2027-06");
+    layoutTable("DELETE FROM wall_widget_placement; DELETE FROM wall_layout_region; DELETE FROM wall_layout");
     // The forms that rename a list and edit an item, then each after a save from a page that held an older revision.
     const milk = "3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d";
     await page("rename-list-form", send(`/wall/lists/rename?list=${groceries}`, wall));
@@ -192,17 +230,47 @@ export async function wallRenderings() {
     await page("layout-editor-after-refused-save", post("/admin/layout", pressed(opened, "Save wall layout", { "top.on": "on", "bottom.on": "on" }), admin), 400);
     // Meals: a slot's form, then the week with entries and empty slots, then the form after a stale save against an
     // entry changed since it was opened and against a slot cleared since then.
-    const dinner = "/wall/meals/slot?date=2027-06-10&slot=dinner";
-    const lunch = "/wall/meals/slot?date=2027-06-10&slot=lunch";
+    const dinner = "/wall/meals/slot?meal-date=2027-06-10&slot=dinner";
+    const lunch = "/wall/meals/slot?meal-date=2027-06-10&slot=lunch";
     await page("meal-slot-form", send(dinner, wall));
-    for (const [address, entry] of [[dinner, "Tacos & \"rice\""], [lunch, "Soup <tomato>"], ["/wall/meals/slot?date=2027-06-06&slot=breakfast", "Pancakes"]]) {
+    for (const [address, entry] of [[dinner, "Tacos & \"rice\""], [lunch, "Soup <tomato>"], ["/wall/meals/slot?meal-date=2027-06-06&slot=breakfast", "Pancakes"]]) {
       assert.equal((await post(address, { revision: "initial", entry }, wall)).status, 303, entry);
     }
     await page("meal-plan", send("/wall/meals", wall));
     await page("meal-slot-form-after-stale-save", post(dinner, { revision: "initial", entry: "Pizza" }, wall), 409);
+    // The slot's form as the wall display's script sends it (#178): refused because the slot changed, refused as
+    // invalid, and about an address that names no slot; and its request for the slot as it is now.
+    const dinnerRevisionNow = async () => (await (await app.handle(new Request(origin + dinner, {
+      headers: { Cookie: wall, Accept: "application/json" },
+    }))).json()).revision as string;
+    await change("meal-slot-form-stale", dinner, { revision: "initial", entry: "Pizza" }, 409);
+    await askForCurrentEvent("meal-slot-form-current-entry", dinner);
+    await change("meal-slot-form-invalid", dinner, { revision: await dinnerRevisionNow(), entry: "Pizza\nand salad" }, 400);
+    await change("meal-slot-form-missing", "/wall/meals/slot?meal-date=2027-02-30&slot=dinner", { revision: "initial", entry: "Pizza" }, 404);
     const lunchRevision = (await (await send(lunch, wall)).text()).match(/name="revision" value="([^"]+)"/)?.[1] ?? "";
     assert.equal((await post(lunch, { revision: lunchRevision, entry: "" }, wall)).status, 303);
     await page("meal-slot-form-after-stale-save-against-a-cleared-slot", post(lunch, { revision: lunchRevision, entry: "Salad" }, wall), 409);
+    // The meal overlay shown: the month view with each date's filled meal slots after its events, and the snapshot
+    // reply whose calendar content carries them without links; then hidden again, so that no other page shows them.
+    // June 10 has an event, the dinner and a snack, which follow it in slot order.
+    assert.equal((await post("/wall/meals/slot?meal-date=2027-06-10&slot=snack", { revision: "initial", entry: "Apples" }, wall)).status, 303);
+    assert.equal((await post("/wall/meals/overlay", { overlay: "shown", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
+    await page("month-view-with-meals", send("/wall/calendar?month=2027-06", wall));
+    await reply("meals-shown", "month=2027-06");
+    assert.equal((await post("/wall/meals/overlay", { overlay: "hidden", returnTo: "/wall/calendar?month=2027-06" }, wall)).status, 303);
+    // The meals widget, stored directly under a fixed revision, in the left region: on June 10, the recorded
+    // household's date, with that date's meals, and the snapshot reply, which holds nothing of it but its title; then
+    // with those meals moved to the day before, so that nothing is planned today, and back again, and the household's layout as it was, as before.
+    layoutTable(`
+      INSERT INTO wall_layout (singleton, navigation_position, calendar_only, revision) VALUES (1, 'bottom', 0, 'meals-widget');
+      INSERT INTO wall_layout_region (region, turned_on, size) VALUES ('top', 0, 'medium'), ('right', 0, 'medium'), ('bottom', 0, 'medium'), ('left', 1, 'medium');
+      INSERT INTO wall_widget_placement (region, position, type, size, options) VALUES ('left', 0, 'meals', 'medium', '{}');`);
+    await page("month-view-with-meals-widget", send("/wall/calendar?month=2027-06", wall));
+    await reply("meals-widget", "month=2027-06");
+    layoutTable("UPDATE meal_slots SET date = '2027-06-09' WHERE date = '2027-06-10'");
+    await page("month-view-with-empty-meals-widget", send("/wall/calendar?month=2027-06", wall));
+    layoutTable("UPDATE meal_slots SET date = '2027-06-10' WHERE date = '2027-06-09'");
+    layoutTable("DELETE FROM wall_widget_placement; DELETE FROM wall_layout_region; DELETE FROM wall_layout");
     // Chores: the page with none, then with an open occurrence of a chore whose title and notes need escaping, then
     // with it completed at noon in the household timezone.
     await page("chores-empty", send("/wall/chores", wall));
@@ -272,7 +340,7 @@ export async function wallRenderings() {
       timezone: "America/Chicago", startsAt: "2027-07-31T09:00", endsAt: "2027-07-31T09:30",
       repeats: "monthly", weekdays: "friday", ends: "after-count", endDate: "", count: "1000",
     }, wall), 400);
-    pages["disconnected-calendar"] = comparable(disconnectedMonthPage("the page's script", "the stylesheet"));
+    pages["disconnected-calendar"] = comparable(disconnectedCalendarPage("the page's script", "the stylesheet"));
 
     await reply("no-event", "month=2027-06");
     await reply("event-current", eventQuery + "&revision=initial");
@@ -334,6 +402,27 @@ export async function wallRenderings() {
     }, wall);
     assert.equal(cancellation.status, 303, "the cancelled occurrence");
     await page("month-view-with-recurrence-exceptions", send("/wall/calendar?month=2027-07", wall));
+    // The agenda of the four weeks from June 20: the holiday, the lesson's occurrences with the recital in place of
+    // July 7's, and the birthday. The lesson cancelled on July 19 is outside them.
+    await page("agenda-view", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
+    // The snapshot reply for that agenda, which names it by its view and date.
+    await reply("agenda", "view=agenda&date=2027-06-20");
+    // An occurrence's details and the holiday's edit form, each opened from that agenda: they lead back to it.
+    const fromAgenda = "month=2027-06&view=agenda&date=2027-06-20";
+    await page("occurrence-details-from-agenda", send(`/wall/events/view?event=${lesson}&${fromAgenda}&occurrence=2027-07-05`, wall));
+    await page("edit-form-from-agenda", send(`/wall/events/edit?event=${holiday}&${fromAgenda}`, wall));
+    // The day view of August 12: overlapping blocks, parts that cross midnight, and an all-day region holding the
+    // fair and the camping trip; and its snapshot reply, which contains no link.
+    await page("day-view", send("/wall/calendar?view=day&date=2027-08-12", wall));
+    await reply("day", "view=day&date=2027-08-12");
+    // The week of August 8: a spanning all-day entry, one from the week before, Tuesday's "3 more", and on Thursday
+    // three overlapping blocks drawn as one and "2 more"; and its snapshot reply, which contains no link.
+    await page("week-view", send("/wall/calendar?view=week&date=2027-08-11", wall));
+    await reply("week", "view=week&date=2027-08-11");
+    // The month of August: Tuesday the 10th has six all-day events and Thursday the 12th eight occurrences, each
+    // drawn as its first two and "+N more"; and its snapshot reply, in which "+N more" is text.
+    await page("month-view-with-crowded-dates", send("/wall/calendar?month=2027-08", wall));
+    await reply("month-with-crowded-dates", "month=2027-08");
     await page("changed-occurrence-details", send(`/wall/events/view?event=${lesson}&month=2027-07&occurrence=2027-07-07`, wall));
     await reply("occurrence-missing-after-cancellation", `event=${lesson}&month=2027-07&occurrence=2027-07-19&revision=initial`);
     // The series form opened from that cancelled occurrence: its Cancel leads to the month view, as the occurrence
@@ -368,6 +457,9 @@ export async function wallRenderings() {
       post("/wall/lists/delete", { list: groceries, revision: await listRevisionNow(), password }, wall), 429);
     await post("/admin/calendar", { visibility: "busy-only", wallEditing: "on" }, admin);
     await reply("event-restricted", eventQuery + "&revision=initial");
+    await page("agenda-view-busy-only", send("/wall/calendar?view=agenda&date=2027-06-20", wall));
+    await page("day-view-busy-only", send("/wall/calendar?view=day&date=2027-08-12", wall));
+    await page("week-view-busy-only", send("/wall/calendar?view=week&date=2027-08-11", wall));
     // The four changes the wall display's script sends, each refused because event details are restricted now, and
     // then each applied once the calendar may be edited again. They are sent last: every page and every other reply
     // above was rendered before any of them changed the calendar.
@@ -394,9 +486,63 @@ export async function wallRenderings() {
         { list: groceries, item: milk, revision: await listRevisionNow(), text: "Oat milk" }, status);
     };
     await listChanges("paused", 503);
+    const mealChange = async (outcome: string, status: number) =>
+      change(`meal-slot-form-${outcome}`, dinner, { revision: await dinnerRevisionNow(), entry: "Pizza" }, status);
+    await mealChange("paused", 503);
     rmSync(join(directory, updateHoldFile));
     await changes("applied", 200);
+    // Last of all, the household gains three profiles, and August an event for two of them, an all-day event for one
+    // and an event for none: everything above was rendered for a household without profiles.
+    const profiled = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      profiled.exec(`
+        INSERT INTO household_profiles (id, name, colour, position)
+        VALUES ('${parent}', 'Parent', 'teal', 1), ('${teen}', 'Teen & "co"', 'rose', 2), ('${grandparent}', 'Grandparent', 'slate', 3);
+        INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES ('${swimming}', 'timed', '2027-08-10T21:00:00.000Z', '2027-08-10T22:00:00.000Z', 'Swimming', 'Bring towels', 'Pool', 'America/Chicago'),
+               ('6d5c4b3a-2f1e-4d0c-9b8a-7f6e5d4c3b2a', 'all-day', '2027-08-11', '2027-08-12', 'Camp', '', '', NULL),
+               ('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', 'timed', '2027-08-12T14:00:00.000Z', '2027-08-12T15:00:00.000Z', 'Plumber', '', '', 'America/Chicago');
+        INSERT INTO native_calendar_event_profiles (event_id, profile_id)
+        VALUES ('${swimming}', '${teen}'), ('${swimming}', '${parent}'), ('6d5c4b3a-2f1e-4d0c-9b8a-7f6e5d4c3b2a', '${grandparent}');
+      `);
+    } finally {
+      profiled.close();
+    }
+    await page("month-view-with-profiles", send("/wall/calendar?month=2027-08", wall));
+    // The same profiles in the other calendar views: the week of the swimming block and the camp's bar, the camp's
+    // date in the day view's all-day region, and the agenda over them.
+    await page("week-view-with-profiles", send("/wall/calendar?view=week&date=2027-08-10", wall));
+    await page("day-view-with-profiles", send("/wall/calendar?view=day&date=2027-08-10", wall));
+    await page("agenda-view-with-profiles", send("/wall/calendar?view=agenda&date=2027-08-10", wall));
+    await page("add-form-with-profiles", send("/wall/events/new?month=2027-08", wall));
+    await page("event-details-with-profiles", send(`/wall/events/view?event=${swimming}&month=2027-08`, wall));
+    // Then the lesson is for Parent and its recital of July 7, a changed occurrence, for Teen: the series form, the
+    // recital's occurrence form, and the review of an edit on Tuesdays only, drafted for Grandparent, which lists the
+    // recital with its own profile.
+    const assigned = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      assigned.exec(`
+        INSERT INTO native_calendar_event_profiles (event_id, profile_id) VALUES ('${lesson}', '${parent}');
+        INSERT INTO native_calendar_exception_profiles (series_id, original_date, profile_id) VALUES ('${lesson}', '2027-07-07', '${teen}');
+      `);
+    } finally {
+      assigned.close();
+    }
+    await page("series-form-with-profiles", send("/wall/events/edit?" + seriesChange, wall));
+    await page("occurrence-form-with-profiles", send(`/wall/events/edit?event=${lesson}&month=2027-07&occurrence=2027-07-07&scope=occurrence`, wall));
+    await page("series-review-with-profiles", post("/wall/events/edit?" + seriesChange, {
+      ...tuesdays, revision: await revisionNow(), profiles: grandparent, password: "",
+    }, wall), 428);
+    // Last, the profile filter on July, where the lesson is for Parent, its recital for Teen and the birthday for no
+    // one: the month with the filter bar and nothing hidden, the same month with Parent hidden, which leaves the
+    // recital and the birthday, and the snapshot reply of the display so filtered.
+    await page("month-view-with-profile-filter", send("/wall/calendar?month=2027-07", wall));
+    assert.equal((await post("/wall/profile-filter", { month: "2027-07", hide: parent }, wall)).status, 303, "the filter hides Parent");
+    await page("month-view-with-profile-hidden", send("/wall/calendar?month=2027-07", wall));
+    await page("week-view-with-profile-hidden", send("/wall/calendar?view=week&date=2027-07-07", wall));
+    await reply("filtered-display", "month=2027-07");
     await listChanges("applied", 200);
+    await mealChange("applied", 200);
     return { pages, replies, changeReplies };
   } finally {
     app.close();

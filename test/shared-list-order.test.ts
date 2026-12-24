@@ -29,8 +29,8 @@ function sharedListsFixture(t: TestContext) {
   // Each item's identity is its text, so that a row reads as the list does.
   const steps = {
     add: (text: string) => inTransaction(() => sharedLists.addItem(list, text, text)),
-    check: (text: string, at: number) => inTransaction(() => sharedLists.check(list, text, at)),
-    uncheck: (text: string) => inTransaction(() => sharedLists.uncheck(list, text)),
+    check: (text: string, at: number) => inTransaction(() => sharedLists.mark(list, text, at)),
+    uncheck: (text: string) => inTransaction(() => sharedLists.mark(list, text, undefined)),
     up: (text: string) => inTransaction(() => sharedLists.move(list, text, sharedLists.find(list)?.revision ?? "", "up")),
     down: (text: string) => inTransaction(() => sharedLists.move(list, text, sharedLists.find(list)?.revision ?? "", "down")),
     remove: (text: string) => inTransaction(() => sharedLists.remove(list, text, sharedLists.find(list)?.revision ?? "")),
@@ -161,7 +161,7 @@ test("checking or unchecking an item the list does not have, or on a list there 
 
   assert.deepEqual(steps.check("Nothing", 2_000), { status: "item-missing" });
   assert.deepEqual(steps.uncheck("Passport"), { status: "item-missing" });
-  assert.deepEqual(inTransaction(() => sharedLists.check("00000000-0000-4000-8000-000000000000", "A", 2_000)), { status: "missing" });
+  assert.deepEqual(inTransaction(() => sharedLists.mark("00000000-0000-4000-8000-000000000000", "A", 2_000)), { status: "missing" });
   assert.deepEqual(sharedLists.find(other)?.unchecked.map(({ text }) => text), ["Passport"]);
 });
 
@@ -169,8 +169,8 @@ test("checking or unchecking an item outside a transaction is refused", (t) => {
   const { sharedLists, steps } = sharedListsFixture(t);
   steps.add("A");
 
-  assert.throws(() => sharedLists.check(list, "A", 2_000), /inside a transaction/);
-  assert.throws(() => sharedLists.uncheck(list, "A"), /inside a transaction/);
+  assert.throws(() => sharedLists.mark(list, "A", 2_000), /inside a transaction/);
+  assert.throws(() => sharedLists.mark(list, "A", undefined), /inside a transaction/);
 });
 
 test("every stored change to a list or to one of its items replaces the list's revision: add, check, uncheck, rename and edit", (t) => {
