@@ -137,8 +137,9 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
   background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
 .skip-link:focus { position: static; transform: none; align-self: flex-start; justify-self: start; grid-area: skip; }
 /* The navigation bar, at the top or the bottom of the frame and never over the centre. The current destination is
-   filled and heavier, so it is told by more than its colour, and says so to assistive technology. */
-.navigation-bar { flex: none; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
+   filled and heavier, so it is told by more than its colour, and says so to assistive technology. Its destinations
+   keep one row on the wall display and wrap to more in a narrow window, which no row of them fits. */
+.navigation-bar { flex: none; flex-wrap: wrap; justify-content: center; min-height: var(--navigation-bar); padding: var(--space-8) var(--space-16);
   border: 1px solid var(--glass-edge); border-radius: var(--radius-panel);
   background: var(--glass); backdrop-filter: var(--glass-backdrop); box-shadow: var(--shadow-low); }
 .navigation-bar a { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
@@ -146,8 +147,9 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 /* Whether the display may edit, last in the bar: quiet text, which no one presses. In a window too narrow for the
-   bar's one row, as at 200% text, the bar wraps it onto a row of its own, and only where that row cannot hold it
-   either does it wrap between its words. */
+   bar's one row, as at 200% text or as the lists' pages and the meal plan reflow to 320 CSS px, the bar wraps it onto
+   a row of its own, and only where that row cannot hold it either, as "Calendar editing permitted" at 200% text, does
+   it wrap between its words. */
 .navigation-bar { flex-wrap: wrap; }
 .navigation-bar .access { margin-left: var(--space-8); }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
@@ -228,6 +230,20 @@ a.entry:active { background: var(--fill-accent-pressed); }
 .widget-title > a:active, .entries-more:active { background: var(--fill-accent-pressed); }
 /* Reaching to the widget's edge, they draw their focus outline inside themselves, where the widget does not cut it off. */
 .widget-title > a:focus-visible, .entries-more:focus-visible { outline-offset: -3px; }
+/* The meals widget (meals-widget.ts): today's filled meal slots, each its slot name above its meal entry, on one line
+   in the medium widget and up to three in the large one. Its title's link reaches over the whole widget, so that the
+   widget is pressed as a whole; with nothing planned, a link to the meal plan stands under the words that say so. */
+.widget[${wallHooks.widget}="meals"] { position: relative; }
+.widget[${wallHooks.widget}="meals"] > .widget-title > a::after { content: ""; position: absolute; inset: 0; }
+.widget-meals { display: grid; align-content: start; gap: var(--space-8); min-height: 0; margin: 0; padding: 0; list-style: none; }
+.widget-meals li { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.widget-meals .meal-entry { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
+${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
+.widget-plan-meal { position: relative; display: flex; align-items: center; align-self: flex-start; min-height: var(--touch); padding: 0 var(--space-16);
+  border: 1px solid var(--color-text-secondary); border-radius: var(--radius-pill); color: var(--color-accent); font-weight: 600; text-decoration: none; }
+.widget-plan-meal:hover { background: var(--fill-accent); }
+.widget-plan-meal:active { background: var(--fill-accent-pressed); }
+.widget-plan-meal:focus-visible { outline-offset: -3px; }
 /* The lists widget (lists-widget.ts): how many items are unchecked, then its first unchecked items, each pressed as a
    whole to check it off, at least the touch size tall with an empty box before its text, then how many more there are. */
 .widget-list-count, .widget-list-more { color: var(--color-text-secondary); font-size: var(--type-secondary); }
@@ -309,31 +325,72 @@ ${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@contain
 .list-items button:active { background: var(--fill-accent-pressed); }
 .checked-items .item-text { color: var(--color-text-secondary); }
 
+/* Meals (meals-view.ts): under the toolbar, the week's seven dates side by side as the month view's row runs, each a
+   column of its four meal slots. Today's date is headed in the accent with the word Today and a bar above it, so it is
+   told by more than its colour. Each slot fills its row and is pressable whether or not it holds a meal entry. */
+.wall-calendar main > .meal-plan { align-self: start; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: var(--space-12); }
+.meal-day { display: grid; align-content: start; gap: var(--space-8); padding: var(--space-12); border-radius: var(--radius-card);
+  background: var(--color-surface-calendar); box-shadow: var(--shadow-low); }
+.meal-day.today { box-shadow: inset 0 4px 0 var(--color-accent), var(--shadow-low); }
+/* A day's heading wraps within a word only when the word is wider than the day, as at doubled text in a narrow window. */
+.meal-day h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.today-label { color: var(--color-accent); }
+.meal-slots { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+.meal-slots a { display: flex; flex-direction: column; justify-content: center; min-height: var(--touch); padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-compact); text-decoration: none; overflow-wrap: anywhere; }
+.meal-slots a:hover { background: var(--fill-accent); }
+.meal-slots a:active { background: var(--fill-accent-pressed); }
+.meal-slot-name { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.meal-entry { font-size: var(--type-event); font-weight: 600; }
+.meal-entry.empty { color: var(--color-text-secondary); font-weight: 400; }
+
 nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with
    regions beside it at a larger text size. */
 .wall-calendar header nav { flex-wrap: wrap; max-width: 100%; }
-/* Previous, Today and Next, and the view selector: each a segmented control. In the selector the open view is told
-   by a filled segment, heavier type and an underline. */
-.month-steps, .view-selector { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+/* Previous, Today and Next, the meal plan's week steps, and the view selector: each a segmented control. In the
+   selector the open view is told by a filled segment, heavier type and an underline. */
+:is(.month-steps, .week-steps, .view-selector) { display: flex; border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 nav a, .retry { display: inline-flex; align-items: center; justify-content: center; flex: none;
   min-width: var(--touch); min-height: var(--control); padding: 0 var(--space-24);
   border: 1.5px solid var(--color-text-secondary); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.month-steps a, .view-selector a { margin-left: -1.5px; background: var(--color-surface-calendar); }
-.month-steps a:first-child, .view-selector a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
-.month-steps a:last-child, .view-selector a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
-.month-steps a:hover, .view-selector a:hover { background: var(--fill-accent); }
-.month-steps a:active, .view-selector a:active { background: var(--fill-accent-pressed); }
-.month-steps a:focus-visible, .view-selector a:focus-visible { position: relative; z-index: 1; }
+:is(.month-steps, .week-steps, .view-selector) a { margin-left: -1.5px; background: var(--color-surface-calendar); }
+:is(.month-steps, .week-steps, .view-selector) a:first-child { margin-left: 0; border-top-left-radius: var(--radius-pill); border-bottom-left-radius: var(--radius-pill); }
+:is(.month-steps, .week-steps, .view-selector) a:last-child { border-top-right-radius: var(--radius-pill); border-bottom-right-radius: var(--radius-pill); }
+:is(.month-steps, .week-steps, .view-selector) a:hover { background: var(--fill-accent); }
+:is(.month-steps, .week-steps, .view-selector) a:active { background: var(--fill-accent-pressed); }
+:is(.month-steps, .week-steps, .view-selector) a:focus-visible { position: relative; z-index: 1; }
 .view-selector a[aria-current] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar);
   font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
 .view-selector a[aria-current]:hover { background: var(--accent-hover); }
 .view-selector a[aria-current]:active { background: var(--accent-pressed); }
+/* The meal plan's week steps, in a window too narrow for their joined row, are three pills apart and wrap, as the
+   navigation bar's destinations do, and a pill wraps between its words, and within a word that is wider than the line,
+   when a line is too narrow for it, as at doubled text in a narrow window. The breakpoint is their own, taken from the
+   joined row's width, and grows with the text size as the row does. The month steps and the view selector keep their
+   row: the calendar views are shown only on the wall display. */
+@media (max-width: ${sizes.weekSteps.width / 16}em) {
+  .week-steps { flex-wrap: wrap; gap: var(--space-8); background: none; }
+  .week-steps a, .week-steps a:first-child, .week-steps a:last-child { flex: 0 1 auto; margin-left: 0; border-radius: var(--radius-pill);
+    white-space: normal; text-align: center; overflow-wrap: anywhere; }
+}
 /* A header's links outside the month steps sit on the calendar's surface as the month steps do, so that their text
    keeps its contrast over the glass toolbar. */
 .wall-calendar header nav > a:not(.add-event) { border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
 .wall-calendar header nav > a:not(.add-event):hover { background: var(--fill-accent); }
 .wall-calendar header nav > a:not(.add-event):active { background: var(--fill-accent-pressed); }
+/* The meal overlay's toggle (meals-view.ts), beside the view selector: an outlined pill, as a segment of the selector
+   is, since it changes what the month shows and leads nowhere. Pressed, it is filled, bolder and underlined, as the
+   open view's segment is, so that its state shows by more than colour. */
+.meal-overlay-switch { display: flex; margin: 0; }
+.meal-overlay-switch button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); color: var(--color-accent); font-weight: 600; white-space: nowrap; }
+.meal-overlay-switch button:hover { background: var(--fill-accent); }
+.meal-overlay-switch button:active { background: var(--fill-accent-pressed); }
+.meal-overlay-switch button[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar);
+  font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.meal-overlay-switch button[aria-pressed="true"]:hover { background: var(--accent-hover); }
+.meal-overlay-switch button[aria-pressed="true"]:active { background: var(--accent-pressed); }
 nav .add-event, .retry { padding: 0 var(--space-32); border-color: transparent; border-radius: var(--radius-pill);
   background: var(--color-accent); color: var(--color-surface-calendar); }
 nav .add-event:hover, .retry:hover { background: var(--accent-hover); }
@@ -416,6 +473,18 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .events > li${moreOnDate} > a:hover { background: var(--fill-accent); text-decoration: underline; }
 .events > li${moreOnDate} > a:active { background: var(--fill-accent-pressed); }
 .events > li${moreOnDate} > a:focus-visible { outline-color: var(--color-accent); outline-offset: 2px; }
+/* The meal overlay in a day (meals-view.ts): after the day's events, a list of its own under a dashed rule, each meal
+   its slot name above its meal entry on the calendar's surface, with neither the fill nor the bar of an event, so a
+   meal is told from an event by its words and its place and never taken for one. */
+.meals { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: var(--space-4) 0 0; border-top: 1px dashed var(--color-border);
+  list-style: none; font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
+.meals li { display: flex; flex-direction: column; padding: var(--space-4) var(--space-8); }
+.meals li:has(> a) { padding: 0; }
+.meals a { display: flex; flex-direction: column; justify-content: center; min-height: var(--touch); padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-compact); text-decoration: none; }
+.meals a:hover { background: var(--fill-accent); }
+.meals a:active { background: var(--fill-accent-pressed); }
+.meals a:focus-visible { outline-offset: 2px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
 
 /* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
@@ -562,9 +631,9 @@ section > :last-child { margin-bottom: 0; }
 .sheet ${eventDetails} > p:first-child + p { font-size: var(--type-heading); font-weight: 600; line-height: 1.25; }
 .notes { white-space: pre-wrap; }
 /* The event, occurrence or series as it is now, shown for review beside the change that is asked for. */
-${reviewed} { margin-bottom: var(--space-24); padding: var(--space-24); border-radius: var(--radius-card); background: var(--fill-weekend); }
-${reviewed} > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
-${reviewed} > :last-child { margin-bottom: 0; }
+${reviewed}, .current-meal { margin-bottom: var(--space-24); padding: var(--space-24); border-radius: var(--radius-card); background: var(--fill-weekend); }
+${reviewed} > h2, .current-meal > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
+${reviewed} > :last-child, .current-meal > :last-child { margin-bottom: 0; }
 
 .error, .sheet p[role="status"]:not(.help), .lists p${mutationStatus}, .unmatched > li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
@@ -804,13 +873,13 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
    control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
   .events > li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched > li, .layout-problems li, ${reviewed}, output,
-  .lists p${mutationStatus}, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
+  .lists p${mutationStatus}, .current-meal, .meal-day, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
   .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
   td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
   .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
-  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check { border: 1px solid; }
+  .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check, .meal-slots a, .meals a { border: 1px solid; }
 }
 
 /* A hidden element stays hidden whatever lays it out. The two noscript blocks, which reveal a page without scripts, outrank this. */

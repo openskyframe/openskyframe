@@ -21,6 +21,7 @@ import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
+import { mealPlanTables, prepareMealPlan, type MealOverlayState, type MealSlotName } from "./meal-plan.ts";
 import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
 import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
 import type { WidgetType } from "./wall-widgets.ts";
@@ -70,6 +71,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...integrationSecretTables,
   ...wallLayoutTables,
   ...sharedListTables,
+  ...mealPlanTables,
   ...wallPinTables,
 ];
 
@@ -145,6 +147,7 @@ export function openHouseholdStore(
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
     const wallLayout = prepareWallLayout(database);
     const sharedLists = prepareSharedLists(database);
+    const mealPlan = prepareMealPlan(database);
     const wallPin = prepareWallPin(database);
     restored.putSettingsBack(credentials, directory, now());
 
@@ -258,6 +261,8 @@ export function openHouseholdStore(
        * nothing the calendar beside them does not. Only a calendar that shows full details is handed the household's
        * profiles, and with them the display's profile filter, which a household without profiles has no bar to change:
        * no other calendar shows any profile or obeys the filter. The widgets' views are handed them as the calendar is.
+       * With them, whether the meal overlay is shown, and when it is, the filled meal slots of the period, which no
+       * calendar visibility, profile filter or wall editing permission governs.
        */
       readWallCalendar(
         display: string, period: Period, eventId: string | null, occurrenceDate: string | null,
@@ -273,8 +278,10 @@ export function openHouseholdStore(
           // The widgets' calendars are handed the same profiles and filter, so that they show what the calendar does.
           const withProfiles = (read: WallCalendar): WallCalendar => filter ? { ...read, profiles: listed, filter } : read;
           const layout = wallLayout.read();
+          const mealOverlayShown = mealPlan.overlayShown();
           return {
             calendar: withProfiles(calendar),
+            meals: mealOverlayShown ? mealPlan.filledSlots(period.firstDate, period.lastDate) : undefined,
             layout,
             widgetCalendars: widgetPeriods(layout).map((asked) => ({ period: asked, calendar: withProfiles(nativeCalendar.wallView(asked)) })),
             event: eventId === null ? undefined : readEventForPairedDisplay(eventId, occurrenceDate),
@@ -296,6 +303,30 @@ export function openHouseholdStore(
           if (!displays.paired(display)) return undefined;
           return { lists: sharedLists.lists(), layout: wallLayout.read(), list: listId === undefined ? undefined : sharedLists.find(listId) };
         });
+      },
+      /**
+       * The week of the meal plan that contains a date and the layout its page is drawn in, as a paired wall display
+       * may see them, or nothing when the display is not paired.
+       */
+      readWallMealWeek(display: string, date: string) {
+        return transaction("DEFERRED", () => displays.paired(display) ? { week: mealPlan.week(date), layout: wallLayout.read() } : undefined);
+      },
+      /** The household's meal plan as the meals widget reads it, beside the calendar a paired wall display was found to see. */
+      plannedMeals: { filledSlots: (first: string, last: string) => mealPlan.filledSlots(first, last) },
+      /** One meal slot as it is stored now, as a paired wall display may see it, or nothing when the display is not paired. */
+      readWallMealSlot(display: string, date: string, slot: MealSlotName) {
+        return transaction("DEFERRED", () => displays.paired(display) ? mealPlan.slot(date, slot) : undefined);
+      },
+      /** Saves a meal slot for a paired wall display: the pairing check, the revision check and the change are one transaction. */
+      saveWallMealSlot(display: string, date: string, slot: MealSlotName, revision: string, typed: string) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.save(date, slot, revision, typed) : { status: "unpaired" } as const);
+      },
+      /**
+       * Shows or hides the meal overlay for the household, for a paired wall display: the pairing check, the comparison
+       * with the stored state and the change are one transaction.
+       */
+      showWallMealOverlay(display: string, state: MealOverlayState) {
+        return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.showOverlay(state) : { status: "unpaired" } as const);
       },
       /**
        * Makes a change to the shared lists for a paired wall display: creating a list, adding, checking, unchecking,

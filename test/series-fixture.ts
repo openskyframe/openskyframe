@@ -82,9 +82,9 @@ export function passwordFieldOf(page: string) {
 
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
-/** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its timing. */
+/** The cards in each day's cell that has any, by date, without the meals the meal overlay lists after them: each card's title, whether it carries the repeat marker, and its timing. */
 export function cardsByDate(page: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul><\/td>/gs);
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul>(?:<ul class="meals"[^>]*>.*?<\/ul>)?<\/td>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
@@ -114,7 +114,7 @@ export function toolbarOf(page: string) {
  * calendar view can be compared.
  */
 export function withoutReturnAddress(page: string) {
-  return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/, "")
+  return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/g, "")
     .replace(/<nav class="navigation-bar"[\s\S]*?<\/nav>/, (bar) => bar.replace(/href="([^"?]+)\?[^"]*"/g, 'href="$1"'));
 }
 

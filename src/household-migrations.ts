@@ -448,6 +448,38 @@ function sharedLists(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 18: the household's meal plan. One record for each meal slot that has ever been saved, by its
+ * calendar date and its slot name, holding its meal entry, or nothing once the slot was cleared, and the revision
+ * that every stored change to it replaces. A slot without a record is empty at the initial revision, which is how a
+ * household from before is shown every slot.
+ */
+function mealPlan(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE meal_slots (
+      date TEXT NOT NULL,
+      slot TEXT NOT NULL CHECK (slot IN ('breakfast', 'lunch', 'dinner', 'snack')),
+      entry TEXT,
+      revision TEXT NOT NULL,
+      PRIMARY KEY (date, slot)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 19: the meal overlay, one record beside the household record that says whether the calendar shows
+ * meal entries on their dates. A household from before has none, which is the overlay hidden, and keeps every meal
+ * entry it holds.
+ */
+function mealOverlay(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE meal_overlay (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      shown INTEGER NOT NULL CHECK (shown IN (0, 1))
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -470,6 +502,8 @@ export const householdMigrations: readonly Migration[] = [
   { number: 15, name: "calendar-only mode", change: wallLayoutCalendarOnly },
   { number: 16, name: "wall PIN", change: wallPin },
   { number: 17, name: "shared lists", change: sharedLists },
+  { number: 18, name: "meal plan", change: mealPlan },
+  { number: 19, name: "meal overlay", change: mealOverlay },
 ];
 
 /**

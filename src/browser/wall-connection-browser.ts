@@ -3,13 +3,16 @@
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import {
-  calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath,
+  calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
-import { focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
+import {
+  focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks,
+  weekHeadingProperty,
+} from "./wall-markup.ts";
 import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, WallClock,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, WallClock,
   WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
@@ -214,9 +217,9 @@ function eventFormView(browser: BrowserWindow, form: FormElement): FormView {
 }
 
 /**
- * A lists form with a draft: the form of the index, which creates a list, and of a list's page, which adds an item,
- * each of which carries the revision of what its page shows, and the forms that rename a list and edit an item, which
- * stay on a lost connection only with a draft open.
+ * A form with a draft about something else the server stores: the form of the lists index, which creates a list, and
+ * of a list's page, which adds an item, each of which carries the revision of what its page shows; and the forms that
+ * rename a list and edit an item and a meal slot's form, which stay on a lost connection only with a draft open.
  */
 function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
   const pageRevision = form.dataset[hookDataKey(wallHooks.listsRevision)];
@@ -226,11 +229,21 @@ function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
     // The calendar view the page's address carries, which its form's address carries too.
     returnView: carriedCalendarView(browser.location.search),
     // The index and a list's page carry the revision of what the page shows; the rename and item forms, which are
-    // rendered holding what they change, stay on a lost connection only with a draft open.
+    // rendered holding what they change, and a meal slot's form stay on a lost connection only with a draft open.
     ...(pageRevision === undefined
       ? { staysOnlyWithDraft: true }
       : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
   });
+}
+
+/** The meal plan for one week: the week its address names, and the revision of the week it shows. */
+function mealPlanView(browser: BrowserWindow, plan: PageElement): MealPlanView {
+  return {
+    kind: "meal plan",
+    week: new URLSearchParams(browser.location.search).get(weekParameter),
+    revision: plan.dataset[hookDataKey(wallHooks.mealPlanRevision)] ?? "",
+    returnView: carriedCalendarView(browser.location.search),
+  };
 }
 
 /** A form page as the server rendered it, with the DOM work of what the connection module shows on it and reads from it. */
@@ -289,10 +302,13 @@ function formView(browser: BrowserWindow, form: FormElement, action: string, sub
       panelHolds = html !== "";
       if (revisionField) revisionField.value = revision;
     },
-    // The fields the household types into on a lists form: a list's name and an item's text. On the rename and item
+    // The fields the household types into on a lists form, a list's name and an item's text, and a meal slot's entry.
+    // A meal slot's entry is a draft once it differs from the entry the form was rendered with. On the rename and item
     // forms, which are rendered holding the list's name or the item's text, a field is a draft once it differs from
     // what the form was rendered with.
     hasDraft() {
+      const entry = form.elements[mealFormFields.entry];
+      if (entry) return entry.value.trim() !== (entry.defaultValue ?? "").trim();
       const staysOnlyWithDraft = subject.about === "stored" && subject.staysOnlyWithDraft === true;
       return [listFormFields.name, listFormFields.text].some((name) => {
         const field = form.elements[name];
@@ -483,6 +499,7 @@ function browserPage(browser: BrowserWindow): WallPage {
   const form = eventForm ?? storedForm;
   const eventDetails = find(wallHooks.eventDetails);
   const layoutEditor = find(wallHooks.wallLayoutEditor);
+  const mealPlan = find(wallHooks.mealPlanRevision);
   // The confirmations about a shared list, which hold no draft.
   const listsConfirmation = find(wallHooks.listsConfirmation);
   let view: WallView | undefined;
@@ -493,13 +510,15 @@ function browserPage(browser: BrowserWindow): WallPage {
   else if (storedForm) view = storedFormView(browser, storedForm as FormElement);
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
+  else if (mealPlan) view = mealPlanView(browser, mealPlan);
   else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
   // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor and the confirmations about a shared list are served shown: each is hidden only as it leaves.
+  // The layout editor, the meal plan and the confirmations about a shared list are served shown: each is hidden only
+  // as it leaves.
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
-    ?? listsConfirmation?.closest("main");
+    ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main");
   const formPage = form?.closest("main");
   return {
     view,

@@ -116,7 +116,7 @@ function navigationBarOf(page: string) {
   };
 }
 
-test("a household that has stored no layout gets the calendar page with one navigation bar after the calendar, holding the calendar marked as current and the registered Lists, named apart from the calendar's own navigation", async (t) => {
+test("a household that has stored no layout gets the calendar page with one navigation bar after the calendar, holding the calendar marked as current and the registered Lists and Meals, named apart from the calendar's own navigation", async (t) => {
   const home = await household(t);
 
   const page = await home.calendar();
@@ -127,6 +127,7 @@ test("a household that has stored no layout gets the calendar page with one navi
     { href: "/wall/calendar", label: "Calendar", current: true },
     // Lists carries the view the calendar shows, which the lists pages lead back to.
     { href: "/wall/lists?month=2027-06", label: "Lists", current: false },
+    { href: "/wall/meals?month=2027-06", label: "Meals", current: false },
   ]);
   const calendarNavigation = page.match(/<nav aria-label="([^"]*)">/)?.[1];
   assert.equal(calendarNavigation, "Calendar navigation");

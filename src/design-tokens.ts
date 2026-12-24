@@ -327,6 +327,11 @@ export const sizes = {
   // step down to this size, in rem of the 18 px root like the type sizes: 2 rem, drawn at 36 px, the title size, at
   // which a whole word of a heading fits the line.
   narrow: { width: 480, display: 2 },
+  // The meal plan's week steps are three pills apart in a window at most this wide in CSS px (37.5 em of the browser's
+  // 16 px default, by which its media query measures): their joined row is 502 px wide with DejaVu Sans, as on the CI
+  // runners, and 446 px with a narrower font, and the glass toolbar's padding and the frame's margins add 96 px, so a
+  // narrower window would scroll sideways to show it.
+  weekSteps: { width: 600 },
   touch: 48,
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
