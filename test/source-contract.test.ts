@@ -276,3 +276,19 @@ test("no comment or user-visible string in the source uses a term the glossary s
   assert.deepEqual(found, []);
   assert.deepEqual(otherSenses.map(({ phrase }) => phrase).filter((phrase) => !usedSenses.has(phrase)), [], "An allowed sense no longer occurs");
 });
+
+test("the benchmark household generator writes nothing except through the household store's interfaces that the request handlers use", () => {
+  const generator = read("benchmark-household.ts");
+  const handlers = read("administration.ts");
+  const imports = Array.from(generator.matchAll(/^import [^;]*? from "([^"]+)";$/gms), ([, module]) => module).sort();
+  // The household store is the one way in to stored data; the rest is what the events and the password are made with.
+  assert.deepEqual(imports, [
+    "./administration.ts", "./design-tokens.ts", "./directory-lock.ts", "./event-timing.ts", "./household-store.ts", "./household.ts",
+    "./native-calendar.ts", "node:crypto",
+  ]);
+  const storeCalls = new Set(Array.from(generator.matchAll(/\bstore\.((?:\w+\.)*\w+)\(/g), ([, call]) => call));
+  assert.ok(storeCalls.size > 0);
+  const handled = [...storeCalls].filter((call) => !handlers.includes(`store.${call}(`));
+  assert.deepEqual(handled, [], "household store calls of the generator that no request handler makes");
+  assert.doesNotMatch(generator, /\bprepare\w*\(|\.exec\(|DatabaseSync/);
+});

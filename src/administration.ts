@@ -227,6 +227,16 @@ function passwordHash(password: string, salt: Buffer, cost: number) {
   });
 }
 
+/**
+ * The administrator record a household is claimed with: the password's hash and its salt, as the setup page stores
+ * them. The password goes nowhere but into the hash.
+ */
+export async function administratorRecord(password: string, cost = administratorPasswordCost) {
+  const salt = randomBytes(16);
+  const hash = await passwordHash(password, salt, cost);
+  return { passwordHash: hash.toString("hex"), salt: salt.toString("hex") };
+}
+
 // How many checks of a wall display's administrator password may wait their turn, how long one waits at most, and
 // the wait that a wall display which is told to try again is told, in seconds: about what the checks ahead of it
 // take, one running and four waiting, on a slow server.
@@ -640,9 +650,7 @@ export function openAdministration({
     if (!passwordTurn.takeIfFree()) return html(setupPage("Another setup request is in progress. Try again."), 429);
 
     try {
-      const salt = randomBytes(16);
-      const hash = await passwordHash(password, salt, passwordCost);
-      const claimed = store.claim({ administrator: { passwordHash: hash.toString("hex"), salt: salt.toString("hex") }, timezone });
+      const claimed = store.claim({ administrator: await administratorRecord(password, passwordCost), timezone });
       if (!claimed) {
         return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
       }
