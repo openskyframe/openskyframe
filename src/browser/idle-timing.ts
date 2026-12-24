@@ -3,9 +3,9 @@
 // Browser source (ADR-0013). Part of the idle module (idle-display.ts).
 
 /** How long nobody has touched a wall display before its screensaver starts. */
-export const screensaverAfter = 10 * 60 * 1000;
+const screensaverAfter = 10 * 60 * 1000;
 
-export type IdleShows = "calendar" | "screensaver";
+type IdleShows = "calendar" | "screensaver";
 
 /**
  * What a wall display shows at `now` when it was last touched at `lastTouch`, both on its own clock, and how long

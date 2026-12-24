@@ -7,13 +7,13 @@ import type { Brush, CalendarData, CalendarDay, CalendarEntry, PaintedCanvas, Sc
 declare const OffscreenCanvas: new (width: number, height: number) => PaintedCanvas;
 
 /** The stylesheet's own fonts. */
-export const pictureFonts = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif';
+const pictureFonts = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif';
 
 /** Room round a loose piece for the shadow it casts. */
 const shadowRoom = 14;
 
 /** How an entry is coloured: as the page draws it, or filled with the colours of whom it is for. */
-export type EntryLook = "plain" | "coloured";
+type EntryLook = "plain" | "coloured";
 
 /** A date, an entry or a "+N more", with its place in the painting in CSS px. */
 export type Piece = {
@@ -287,5 +287,3 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme) {
     },
   };
 }
-
-export type PaintedMonth = ReturnType<typeof paintedMonth>;

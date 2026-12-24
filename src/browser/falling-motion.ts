@@ -20,7 +20,7 @@ const manners = ["tumble", "leaves", "tumble", "people"] as const;
 export type Spot = { x: number; y: number };
 
 /** What the motion needs to know of a piece: its middle in the month it leaves and in the one it is dealt back to. */
-export type FallingPiece = {
+type FallingPiece = {
   kind: "date" | "entry" | "more";
   dayIndex: number;
   width: number;
