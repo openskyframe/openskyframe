@@ -1,0 +1,69 @@
+/* PROTOTYPE, throwaway. Variant C, "Floating glass": another layout. The calendar runs the whole height of the screen.
+   The toolbar is two capsules in one row and the navigation bar is a third, and all three float over the calendar,
+   which passes beneath them. Each is a lens: a gradient rim, a bright upper lip and a shaded, tinted lower one. */
+[data-variant="C"][data-theme="light"] {
+  --wash: radial-gradient(70% 62% at 88% 112%, #98BAD2 0 58%, transparent 74%), radial-gradient(58% 60% at 104% 46%, #86CDD2 0 40%, transparent 78%),
+    radial-gradient(64% 58% at -4% 104%, #9FD3C2 0 46%, transparent 76%), linear-gradient(115deg, #94BBEB, #DCE8F4 46%, #BCE2E2);
+  --hairline: rgb(23 35 55 / .22); --lip: rgb(255 255 255 / .95); --under: rgb(40 94 159 / .30); --edge-solid: #8FA5BF;
+  --rim: linear-gradient(150deg, #fff 0%, rgb(255 255 255 / .35) 32%, rgb(40 94 159 / .55) 62%, #fff 100%);
+  --lift: 0 2px 4px rgb(23 35 55 / .12), 0 12px 24px -6px rgb(23 35 55 / .24);
+}
+[data-variant="C"][data-theme="dark"] {
+  --wash: radial-gradient(70% 62% at 88% 112%, #27507A 0 58%, transparent 74%), radial-gradient(58% 60% at 104% 46%, #1A626B 0 40%, transparent 78%),
+    radial-gradient(64% 58% at -4% 104%, #13544D 0 46%, transparent 76%), linear-gradient(115deg, #1E4682, #16294C 46%, #1F4250);
+  --hairline: rgb(0 0 0 / .55); --lip: rgb(255 255 255 / .34); --under: rgb(144 189 244 / .22); --edge-solid: #6A7FA3;
+  --rim: linear-gradient(150deg, rgb(255 255 255 / .75) 0%, rgb(255 255 255 / .12) 34%, rgb(144 189 244 / .30) 64%, rgb(255 255 255 / .60) 100%);
+  --lift: 0 2px 4px rgb(0 0 0 / .4), 0 12px 26px -6px rgb(0 0 0 / .55);
+}
+[data-variant="C"][data-effects="full"][data-theme="light"] { --glass: rgb(250 252 255 / .66); --frosted: rgb(250 252 255 / .66); }
+[data-variant="C"][data-effects="full"][data-theme="dark"] { --glass: rgb(28 38 54 / .68); --frosted: rgb(28 38 54 / .68); }
+[data-variant="C"][data-effects="full"] { --glass-backdrop: blur(14px) saturate(180%); --frosted-backdrop: blur(24px) saturate(160%);
+  background: var(--wash) fixed; }
+
+/* The layout, the same with reduced effects. */
+[data-variant="C"] .wall-calendar:has(> .region) > main { grid-row: centre-start / bottom-bar-end; grid-template-rows: auto auto 1fr;
+  margin: calc(-1 * var(--frame-margin)) calc(-1 * var(--frame-gap)) calc(-1 * var(--frame-margin)) calc(-1 * var(--frame-margin));
+  padding: var(--frame-margin) var(--frame-gap) 0 var(--frame-margin); scrollbar-width: none;
+  scroll-padding-bottom: 120px; }
+/* Room to scroll the last week clear of the navigation bar: a box, since Firefox leaves the centre's own padding out. */
+[data-variant="C"] .wall-calendar > main:not(:has(.week-view))::after { content: ""; height: 92px; }
+[data-variant="C"] .wall-calendar > main:not(:has(> .profile-filter)) { grid-template-rows: auto 1fr; }
+[data-variant="C"] .wall-calendar > .region { grid-row: centre-start / bottom-bar-end; overflow: visible; }
+[data-variant="C"] .wall-calendar:has(> .region) > main ~ .navigation-bar { grid-area: bottom-bar; grid-column: centre; z-index: 4; }
+[data-variant="C"] .navigation-bar { position: relative; justify-self: center; align-self: center; padding: 8px; border-radius: var(--radius-pill); }
+[data-variant="C"] .navigation-bar .access { margin: 0 var(--space-16) 0 0; color: var(--color-text-primary); }
+[data-variant="C"] .wall-calendar header { top: 0; flex-direction: row; align-items: stretch; gap: var(--space-16); margin-top: 0;
+  padding: 0; border: 0; border-radius: 0; background: none; backdrop-filter: none; box-shadow: none; }
+[data-variant="C"] .wall-calendar header > * { position: relative; min-height: 72px; padding: 8px; border-radius: 36px; flex-wrap: nowrap; }
+[data-variant="C"] .wall-calendar header > div { flex: 1 1 0; min-width: 0; padding-left: var(--space-32); }
+[data-variant="C"] .wall-calendar header > nav { flex: none; }
+/* Previous and Next are arrows alone: their words stay in the page as their accessible names, and are not drawn. */
+[data-variant="C"] .month-steps a:is(:first-child, :last-child) { width: var(--control); padding: 0; font-size: 0; }
+[data-variant="C"] .month-steps a:is(:first-child, :last-child)::before { content: ""; width: 13px; height: 13px; border: solid currentColor;
+  border-width: 0 0 3px 3px; transform: translateX(3px) rotate(45deg); }
+[data-variant="C"] .month-steps a:last-child::before { transform: translateX(-3px) rotate(225deg); }
+/* Where the centre is too narrow, for its text size, to hold the longest month's heading beside the controls, the heading
+   takes a row of its own. The centre's width alone decides it, so it is the same in every view and month. */
+[data-variant="C"] .wall-calendar > main { container: centre / inline-size; }
+@container centre (width < 69rem) {
+  [data-variant="C"] .wall-calendar header { flex-direction: column; gap: var(--space-8); }
+  [data-variant="C"] .wall-calendar header > div { flex: none; }
+  [data-variant="C"] .wall-calendar header > nav { align-self: flex-start; flex-wrap: wrap; }
+}
+/* A week scrolls inside its own calendar, so that calendar reaches the foot of the screen and its hours pass the bar. */
+[data-variant="C"] .wall-calendar > main:has(.week-view) { padding-bottom: var(--frame-margin); }
+[data-variant="C"] .week-view { scroll-padding-bottom: 120px; }
+[data-variant="C"] .week-view > .hours { margin-bottom: 92px; }
+
+/* The lens. */
+[data-variant="C"] :is(.wall-calendar header > *, .navigation-bar) { border: 0; background: var(--glass); backdrop-filter: var(--glass-backdrop); }
+[data-variant="C"] .widget { position: relative; border: 0; border-radius: 28px; background: var(--frosted); backdrop-filter: var(--frosted-backdrop); }
+[data-variant="C"][data-effects="full"] :is(.wall-calendar header > *, .navigation-bar, .widget) {
+  box-shadow: 0 0 0 1px var(--hairline), inset 0 3px 4px -1px var(--lip), inset 0 -12px 18px -10px var(--under), inset 10px 0 14px -12px var(--lip),
+    inset -10px 0 14px -12px var(--under), var(--lift); }
+[data-variant="C"][data-effects="full"] :is(.wall-calendar header > *, .navigation-bar, .widget)::before { content: ""; position: absolute; inset: 0;
+  padding: 2px; border-radius: inherit; background: var(--rim); pointer-events: none;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+[data-variant="C"][data-effects="reduced"] :is(.wall-calendar header > *, .navigation-bar, .widget) { box-shadow: 0 0 0 2px var(--edge-solid); }
+/* The calendar stays solid. */
+[data-variant="C"] .calendar { border-radius: 28px; }

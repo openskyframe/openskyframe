@@ -1,0 +1,47 @@
+/* PROTOTYPE, throwaway: Add event as a glass panel over the blurred calendar, in variants B and C. The dialog itself is
+   an empty sheet the size of the screen; the veil in it blurs and dims the page, and the panel is glass over the veil. */
+[data-variant="B"][data-theme="light"] { --veil: rgb(14 44 56 / .26); --panel: rgb(250 252 255 / .74); }
+[data-variant="B"][data-theme="dark"] { --veil: rgb(6 10 19 / .52); --panel: rgb(28 38 54 / .74); }
+[data-variant="C"][data-theme="light"] { --veil: rgb(14 44 56 / .20); --panel: rgb(250 252 255 / .68); }
+[data-variant="C"][data-theme="dark"] { --veil: rgb(6 10 19 / .46); --panel: rgb(28 38 54 / .68); }
+:is([data-variant="B"], [data-variant="C"]) { --veil-backdrop: blur(18px); --panel-backdrop: blur(24px) saturate(140%); }
+:is([data-variant="B"], [data-variant="C"])[data-effects="reduced"][data-theme] { --veil: var(--color-background); --panel: var(--color-surface-calendar);
+  --veil-backdrop: none; --panel-backdrop: none; }
+/* What lies behind the veil is blurred by the veil: its own glass need not blur too, so two layers blur and not seven. */
+[data-variant][data-effects="full"]:has(#proto-dialog[open]) { --glass-backdrop: none; --frosted-backdrop: none; }
+
+#proto-dialog { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  overflow: hidden; background: none; color: inherit; }
+#proto-dialog::backdrop { background: none; }
+.proto-veil { position: absolute; inset: 0; background: var(--veil); backdrop-filter: var(--veil-backdrop); animation: proto-in var(--motion) ease-out; }
+@keyframes proto-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .proto-veil, #proto-dialog > section { animation: none; } }
+
+#proto-dialog > section { position: absolute; display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden;
+  background: var(--panel); backdrop-filter: var(--panel-backdrop); animation: proto-in var(--motion) ease-out; }
+#proto-dialog > section { inset: 0; margin: auto; width: 760px; height: min(920px, 100dvh - 48px); }
+[data-variant="B"] #proto-dialog > section { border: 1px solid var(--edge); border-radius: 28px;
+  box-shadow: inset 0 1px 0 var(--highlight), inset 0 0 0 1px color-mix(in srgb, var(--highlight) 45%, transparent), 0 24px 64px rgb(0 0 0 / .28); }
+[data-variant="C"] #proto-dialog > section { border: 0; border-radius: 36px;
+  box-shadow: 0 0 0 1px var(--hairline), inset 0 3px 4px -1px var(--lip), inset 0 -12px 18px -10px var(--under), inset 10px 0 14px -12px var(--lip),
+    inset -10px 0 14px -12px var(--under), var(--lift); }
+[data-variant="C"][data-effects="full"] #proto-dialog > section::before { content: ""; position: absolute; inset: 0; z-index: 1; padding: 2px;
+  border-radius: inherit; background: var(--rim); pointer-events: none; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+[data-variant][data-effects="reduced"] #proto-dialog > section { border: 2px solid var(--edge-solid); box-shadow: none; }
+
+/* Heading and actions stay; the fields scroll between them. */
+#proto-dialog h1 { padding: 20px 32px 0; font-size: var(--type-title); line-height: 1.15; letter-spacing: -0.015em; outline: none; }
+#proto-dialog > section > p:not([hidden]) { padding: 4px 32px 14px; color: var(--color-text-primary); font-size: var(--type-label); font-weight: 600; }
+#proto-dialog form { flex: 1; min-height: 0; gap: 0 var(--space-12); grid-template-rows: minmax(0, 1fr) auto auto; }
+#proto-dialog .event-fields { min-height: 0; overflow-y: auto; align-content: start; padding: 20px 32px 24px; scroll-padding: 24px 0;
+  border-block: 1px solid color-mix(in srgb, var(--color-text-secondary) 45%, transparent); }
+#proto-dialog form > button { margin: 16px 0 16px 32px; }
+#proto-dialog form > .cancel { margin: 16px 0; justify-self: start; }
+#proto-dialog fieldset { border-color: color-mix(in srgb, var(--color-text-secondary) 55%, transparent); }
+/* Text straight on the glass is in the primary colour; a name in its own colour has a solid surface under it. */
+#proto-dialog :is(legend, .help, label.checkbox:has(> input:disabled)) { color: var(--color-text-primary); }
+#proto-dialog .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-pill); background: var(--color-surface-calendar); }
+.proto-saved { margin: 14px 32px 0 !important; padding: var(--space-12) var(--space-16); border-radius: var(--radius-compact); background: var(--fill-warning);
+  color: var(--color-warning); font-size: var(--type-label); font-weight: 600; }
+/* The switcher, out of the panel's way while it is open. */
+#proto-dialog #proto-switcher { left: 24px; bottom: 24px; transform: none; flex-direction: column; align-items: stretch; }
