@@ -124,8 +124,8 @@ async function reflowFindings(page: Page) {
 // Each entry must still be needed.
 const wallOnlyReflowExemptions = new Set([
   "six-week month view", "month view", "month view with a profile hidden", "month view in calendar-only mode",
-  "month view with an event's details open", "month view with a series", "month view with profile labels in its widgets",
-  "disconnected calendar page with its snapshot cleared",
+  "month view with an event's details open", "month view with a series", "month view with lists widgets",
+  "month view with a lists widget whose list was deleted", "month view with profile labels in its widgets",
   // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
   // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
   "agenda view", "day view", "week view", "month view with a crowded date", "day view of a crowded date",
@@ -390,6 +390,7 @@ const eventActions = (wall: Page) => [
   wall.getByRole("link", { name: "Edit", exact: true }), wall.getByRole("link", { name: "Delete", exact: true }),
   wall.getByRole("link", { name: "Return to calendar" }),
 ];
+const listItemField = (wall: Page) => wall.getByLabel("Item", { exact: true });
 async function cancelTo(wall: Page, heading: string) {
   await wall.getByRole("link", { name: "Cancel" }).click();
   await wall.getByRole("heading", { name: heading }).waitFor();
@@ -1020,17 +1021,144 @@ const entries: Entry[] = [
     await walk.wall.getByRole("heading", { name: "Event no longer available" }).waitFor();
     return walk.wall;
   } },
+  // Lists, from the navigation bar: the index with no list, the list's page with an item, then with unchecked and
+  // checked ones, the confirmation that removes the checked items, the forms that rename the list and edit an item,
+  // the confirmation that deletes the list, as opened and with a refused password, and the index with the list.
+  { screen: "lists index without lists", async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Return to calendar" }).press("Enter");
+    await wall.getByRole("heading", { name: "June 2027" }).waitFor();
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Lists" }).click();
+    await wall.getByText("The household has no lists yet.").waitFor();
+    return wall;
+  } },
+  { screen: "list page", async arrive({ wall }) {
+    await wall.getByLabel("List name").fill("Groceries");
+    await wall.getByRole("button", { name: "Create list" }).click();
+    await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+    await listItemField(wall).fill("Milk");
+    await wall.getByRole("button", { name: "Add item" }).click();
+    await wall.getByRole("listitem").filter({ hasText: "Milk" }).waitFor();
+    assert.equal(await listItemField(wall).inputValue(), "");
+    return wall;
+  } },
+  // A second item checked off, so that the page holds a check-off control and an uncheck control at once, and a third
+  // unchecked one, so that it holds move controls too.
+  { screen: "list page with a checked item", async arrive({ wall }) {
+    for (const text of ["Bread", "Tea"]) {
+      await listItemField(wall).fill(text);
+      await wall.getByRole("button", { name: "Add item" }).click();
+      await wall.getByRole("button", { name: `Check off ${text}` }).waitFor();
+    }
+    await wall.getByRole("button", { name: "Check off Bread" }).click();
+    await wall.getByRole("heading", { name: "Checked items", exact: true }).waitFor();
+    await wall.getByRole("button", { name: "Uncheck Bread" }).waitFor();
+    await wall.getByRole("button", { name: "Move up Tea" }).waitFor();
+    return wall;
+  } },
+  { screen: "remove checked items confirmation", async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Remove checked items" }).click();
+    await wall.getByRole("heading", { name: "Remove checked items" }).waitFor();
+    return wall;
+  } },
+  { screen: "rename list form", async arrive({ wall }) {
+    await cancelTo(wall, "Groceries");
+    await wall.getByRole("link", { name: "Rename list" }).click();
+    await wall.getByRole("heading", { name: "Rename list" }).waitFor();
+    return wall;
+  } },
+  { screen: "item form", async arrive({ wall }) {
+    await cancelTo(wall, "Groceries");
+    await wall.getByRole("link", { name: "Edit Milk" }).click();
+    await wall.getByRole("heading", { name: "Edit item" }).waitFor();
+    return wall;
+  } },
+  { screen: "list deletion confirmation", async arrive({ wall }) {
+    await cancelTo(wall, "Groceries");
+    await wall.getByRole("link", { name: "Delete list" }).click();
+    await wall.getByRole("heading", { name: "Delete list" }).waitFor();
+    return wall;
+  } },
+  // Posted with a wrong password, which the browser sends itself: the page it is answered with refuses the password,
+  // and the password field has focus.
+  { screen: "list deletion confirmation with a refused password", fieldInError: "password", async arrive({ wall }) {
+    await wall.getByLabel("Administrator password").fill("not the administrator password");
+    await wall.getByRole("button", { name: "Delete list" }).click();
+    await wall.getByText("The administrator password is incorrect. Nothing was deleted.").waitFor();
+    return wall;
+  } },
+  { screen: "lists index", async arrive({ wall }) {
+    await cancelTo(wall, "Groceries");
+    await wall.getByRole("button", { name: "Uncheck Bread" }).waitFor();
+    await wall.getByRole("link", { name: "All lists" }).click();
+    await wall.getByRole("link", { name: "Groceries 2 unchecked items" }).waitFor();
+    return wall;
+  } },
+  // The lists widget (#174): the administrator places one for Groceries and one for a new list, Packing, in the left
+  // region, and the calendar page shows Groceries' unchecked items, each with its check-off control, and that Packing
+  // has no items; then Packing is deleted, and its widget says so and offers the layout.
+  { screen: "month view with lists widgets", async arrive(walk) {
+    const { admin, origin } = walk;
+    await walk.wall.getByLabel("List name").fill("Packing");
+    await walk.wall.getByRole("button", { name: "Create list" }).click();
+    await walk.wall.getByRole("heading", { name: "Packing" }).waitFor();
+    await admin.goto(origin + "/admin/layout");
+    await admin.getByRole("button", { name: "Turn on the left region" }).click();
+    for (const list of ["Groceries", "Packing"]) {
+      await admin.getByLabel("Widget to add to the left region").selectOption({ label: `Shared list: ${list}` });
+      await admin.getByRole("button", { name: "Add widget to the left region" }).click();
+      await admin.getByRole("button", { name: `Remove Shared list: ${list} from the left region` }).waitFor();
+    }
+    await admin.getByRole("button", { name: "Save wall layout" }).click();
+    await admin.getByText("Wall layout saved.", { exact: false }).waitFor();
+    walk.wall = await replaceWithNewPage(walk.wall, origin + "/wall/calendar?month=2027-06");
+    const { wall } = walk;
+    await wall.getByRole("button", { name: "Check off Milk in Groceries" }).waitFor();
+    await wall.getByRole("button", { name: "Check off Tea in Groceries" }).waitFor();
+    await wall.getByText("This list has no items.").waitFor();
+    return wall;
+  } },
+  { screen: "month view with a lists widget whose list was deleted", async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Shared list: Packing, open the list" }).click();
+    await wall.getByRole("heading", { name: "Packing" }).waitFor();
+    await wall.getByRole("link", { name: "Delete list" }).click();
+    await wall.getByLabel("Administrator password").fill(testAdministratorPassword);
+    await wall.getByRole("button", { name: "Delete list" }).click();
+    await wall.getByRole("heading", { name: "Lists" }).waitFor();
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Calendar" }).click();
+    await wall.getByText("The list this widget showed was deleted.").waitFor();
+    await wall.getByRole("link", { name: "Choose a list" }).waitFor();
+    return wall;
+  } },
+  // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
+  // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
+  { screen: "list page while disconnected", async arrive({ wall, display }) {
+    await wall.getByRole("link", { name: "Shared list: Groceries, open the list" }).click();
+    await wall.getByRole("heading", { name: "Groceries" }).waitFor();
+    await listItemField(wall).fill("Oat milk, 2 litres");
+    await display.setOffline(true);
+    await wall.getByText("Unavailable while disconnected", { exact: true }).first().waitFor({ timeout: 25_000 });
+    assert.equal(await listItemField(wall).inputValue(), "Oat milk, 2 litres");
+    assert.equal(await wall.getByRole("button", { name: "Add item" }).isDisabled(), true);
+    return wall;
+  } },
 
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
   { screen: "disconnected calendar page", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
-    async arrive({ wall, display }) {
-      await wall.getByRole("link", { name: "Return to calendar" }).press("Enter");
+    async arrive({ wall, display, origin }) {
+      await display.setOffline(false);
+      await wall.goto(origin + "/wall/calendar?month=2027-06");
       await wall.getByRole("heading", { name: "June 2027" }).waitFor();
       await display.setOffline(true);
       await wall.getByText("Disconnected · Calendar read-only").waitFor({ timeout: 25_000 });
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
+      // The lists widgets are their title and "Unavailable while disconnected", and nothing of a list is kept (#174).
+      const left = wall.getByRole("complementary", { name: "Left region" });
+      assert.deepEqual((await left.locator(".widget").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
+        ["Shared list Unavailable while disconnected", "Shared list Unavailable while disconnected"]);
+      const kept = await wall.evaluate(() => Object.values(localStorage).join(" "));
+      for (const shown of ["Groceries", "Milk", "unchecked items", "Check off"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
       assert.deepEqual(await profileLabelsShown(wall).first().getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
       return wall;
     } },
@@ -1147,6 +1275,26 @@ async function assertInReducedEffectsMode(page: Page, entry: string, preferences
   await page.emulateMedia({ reducedMotion: preferences.reducedMotion ?? "no-preference" });
 }
 
+// The screens of household administration, which the administrator's browser shows. Every other screen is one a wall
+// display's browser shows. The walk checks the page of each entry it opens against this as the entry arrives.
+const administrationScreens = new Set([
+  "claim", "claim with an error", "sign-in", "sign-in with an error", "household administration",
+  "household administration with a status message", "household administration with an error", "layout editor",
+  "layout editor with every region on", "household administration with a wall PIN set",
+  "household administration with a saved appearance", "save your recovery key", "confirm your recovery key with an error",
+  "household administration with backups set up", "check your recovery key with an error", "diagnostics",
+  "profiles page", "profile deletion confirmation", "profile deletion confirmation refused by a check",
+]);
+
+/** Opens `entry`, and asserts that it arrived on the administrator's browser exactly when it is a screen of household administration. */
+async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
+  const page = await entry.arrive(walk);
+  const administration = administrationScreens.has(entry.screen);
+  assert.equal(page === walk.admin, administration,
+    `Expected ${entry.screen} on ${administration ? "the administrator's" : "a wall display's"} browser`);
+  return page;
+}
+
 /**
  * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
  * 360 s, past the 330 s at which a group is split. The second half starts at this entry.
@@ -1166,14 +1314,18 @@ export type WalkHalf = "first" | "second";
  * files of their own.
  */
 export async function walkEveryEntry(t: TestContext, preferences: BrowserPreferences, half: WalkHalf) {
+  const walkScreens = new Set(entries.map((entry) => entry.screen));
+  assert.deepEqual([...administrationScreens].filter((screen) => !walkScreens.has(screen)), [],
+    "Expected every screen of household administration to be a screen of the walk");
   const walk: Walk = await unclaimedHousehold(t, { viewport: referenceScreen, ...preferences, profileDeletionChecks: [refusesTeen] });
   const secondHalf = entries.findIndex((entry) => entry.screen === secondHalfStartsAt);
   assert.ok(secondHalf > 0, `Expected the walk to hold "${secondHalfStartsAt}"`);
   const walked = half === "first" ? entries.slice(0, secondHalf) : entries.slice(secondHalf);
-  // The second half opens the first half's entries unchecked, so that it meets each of its own in the same state.
-  if (half === "second") for (const entry of entries.slice(0, secondHalf)) await entry.arrive(walk);
+  // The second half opens the first half's entries, checking only the browser each opens on, so that it meets each of
+  // its own in the same state.
+  if (half === "second") for (const entry of entries.slice(0, secondHalf)) await arriveOnItsBrowser(entry, walk);
   for (const entry of walked) {
-    const page = await entry.arrive(walk);
+    const page = await arriveOnItsBrowser(entry, walk);
     // Read first, as the page opened: where focus is when it opens with an error.
     await assertErrorLeadsToItsField(page, entry.screen, entry.fieldInError);
     await assertTheme(page, entry.screen, preferences);

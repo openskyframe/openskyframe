@@ -1847,7 +1847,7 @@ const everyView: { view: object; told: string[]; requests: string[] }[] = [
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
   {
-    view: { kind: "form", action: "Saving", month: "2027-06", event: "event-7", address: "/wall/events/edit" },
+    view: { kind: "form", action: "Saving", address: "/wall/events/edit", subject: { about: "event", month: "2027-06", event: "event-7" } },
     told: ["reveal", "show form", "show form"],
     requests: ["/wall/snapshot?month=2027-06&event=event-7&revision=revision-1", "/wall/snapshot?month=2027-06&event=event-7&revision=revision-1"],
   },
@@ -1942,6 +1942,77 @@ for (const { view } of livePages) {
     assert.deepEqual(seen, [lightAndFull, darkAndReduced, { theme: "light", effects: "reduced" }]);
     assert.equal(page.revealed(), true);
     assert.deepEqual(page.instructions.filter((told) => told !== "show form"), ["reveal"]);
+  });
+}
+
+// The lists pages take part in the appearance too (#173, #172): a form on a list's page, a stored form with the page's
+// revision, which asks for the lists reply after each snapshot reply, and a confirmation about a list.
+const listsReplyAddress = "/wall/lists/reply?list=groceries";
+const listPageForm = {
+  kind: "form", action: "Saving", address: "/wall/lists/items",
+  subject: { about: "stored", name: "Item", page: { list: "groceries", revision: "list-1" } },
+  pageContent: { title: "Groceries · OpenSkyframe", parts: { heading: "<h1>Groceries</h1>", items: "<li>Milk</li>", checked: "" } },
+} as const;
+const listsPages = [
+  { name: "a form on a list's page", view: listPageForm, listsReply: listsReplyAddress },
+  { name: "a confirmation about a list", view: { kind: "lists confirmation" }, listsReply: undefined },
+] as const;
+
+/** Opens a lists page on a new wall display, drawn light with full effects as the server stated it. */
+function openListsPage(view: (typeof listsPages)[number]["view"]) {
+  const storage = inMemoryStorage();
+  const clock = inMemoryClock(noon);
+  const network = inMemoryNetwork(clock);
+  const page = inMemoryPage(view, undefined, lightAndFull);
+  connectWallDisplay({ storage, clock, network, page });
+  return { clock, network, page, latest: () => network.requests.at(-1)! };
+}
+
+for (const { name, view, listsReply } of listsPages) {
+  test(`${name} is drawn in the appearance a snapshot reply carries, before it shows what the reply means, and in the one a later reply carries instead, and stays open`, async () => {
+    const { clock, page, latest } = openListsPage(view);
+    await settled();
+    const seen: (Appearance | undefined)[] = [page.appearance()];
+    for (const appearance of [darkAndReduced, { theme: "light", effects: "reduced" }] as const) {
+      latest().reply(200, { ...snapshotReply(june, noon), appearance });
+      await settled();
+      // The lists reply has yet to arrive, so the page has yet to show what the snapshot reply means for it.
+      if (listsReply !== undefined) assert.equal(latest().url, listsReply);
+      seen.push(page.appearance());
+      if (listsReply !== undefined) {
+        latest().reply(200, { revision: "list-1" });
+        await settled();
+      }
+      clock.advance(15_000);
+      await settled();
+    }
+
+    assert.deepEqual(seen, [lightAndFull, darkAndReduced, { theme: "light", effects: "reduced" }]);
+    assert.equal(page.revealed(), true);
+    assert.deepEqual(page.instructions.filter((told) => told !== "show form"), ["reveal"]);
+  });
+}
+
+for (const [outcome, answerLists] of [
+  ["a server error", (request: { reply(status: number, body?: unknown): void }) => request.reply(500, "Internal Server Error")],
+  ["a dropped connection", (request: { fail(): void }) => request.fail()],
+] as const) {
+  test(`a form on a list's page whose lists request meets ${outcome} is still drawn in the appearance of the snapshot reply before it, applied before the page was told what the reply means`, async () => {
+    const { page, latest } = openListsPage(listPageForm);
+    await settled();
+    latest().reply(200, { ...snapshotReply(june, noon), appearance: darkAndReduced });
+    await settled();
+    const listsRequest = latest() as Parameters<typeof answerLists>[0] & { url: string };
+    assert.equal(listsRequest.url, listsReplyAddress);
+    assert.deepEqual(page.appearance(), darkAndReduced);
+    const toldBefore = page.instructions.length;
+
+    answerLists(listsRequest as never);
+    await settled();
+
+    assert.deepEqual(page.appearance(), darkAndReduced);
+    // What the snapshot reply means for the page was never shown: the lists reply it waits for did not come.
+    assert.ok(!page.instructions.slice(toldBefore).includes("put page"), page.instructions.join(", "));
   });
 }
 
@@ -2147,7 +2218,7 @@ for (const [name, action, address] of [
   ["a delete confirmation", "Deleting", "/wall/events/delete"],
 ] as const) {
   test(`${name} that goes offline with no snapshot request in flight asks 3 seconds after the signal and 3 seconds after each failure, until a reply enables ${action.toLowerCase()}`, async () => {
-    const { clock, network, page } = await connectedLivePage({ kind: "form", action, month: "2027-06", event: "event-7", address });
+    const { clock, network, page } = await connectedLivePage({ kind: "form", action, address, subject: { about: "event", month: "2027-06", event: "event-7" } });
     const allowed = page.form.shown;
     assert.equal(allowed?.canSubmit, true);
     const connectionLost = {
@@ -2327,4 +2398,46 @@ test("when a snapshot with regions expires, or is cleared as the wall display's 
     assert.deepEqual(page.screen(), connectionLost, ending);
     assert.doesNotMatch(JSON.stringify([...display.storage.entries]), /Right region/, ending);
   }
+});
+
+// The owner's ruling, follow today: a live view whose address names no date drops to the disconnected page of its kind
+// with no date, which returns to that kind's view of whatever date it is then.
+
+test("a live week view whose address names no date goes to the disconnected week with no date when the connection is lost, and a month view whose address names nothing to the disconnected calendar with no month", async () => {
+  const weekShown = { kind: "week", date: "2027-06-16" } as const;
+  for (const [rendered, dropsTo] of [
+    [{ shows: weekShown, title: "June 13 – 19, 2027", followsToday: true }, "go to /wall/calendar?disconnected=1&view=week"],
+    [{ followsToday: true }, "go to /wall/calendar?disconnected=1"],
+    [{ shows: weekShown, title: "June 13 – 19, 2027", followsToday: false }, "go to /wall/calendar?disconnected=1&view=week&date=2027-06-16"],
+  ] as const) {
+    const live = wallDisplay();
+    const { moments, network } = live.openMonthView(rendered);
+    await settled();
+    network.requests[0].fail();
+    await settled();
+    assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", dropsTo]);
+  }
+});
+
+// A widget's links carry the calendar view the page's address names, as the lists widget's do, and a page that follows
+// today names only its kind, so that its snapshot reply, whose widgets carry what its address names, has the page's
+// revision: asked by its month or its date, every reply differed from the page and the page reloaded at every refresh.
+test("a live calendar view that follows today asks for the snapshot of its kind alone, as it drops to its kind's disconnected page, and one at a date asks for that date", async () => {
+  const asked: Record<string, string> = {};
+  for (const [name, rendered] of [
+    ["month of today", { followsToday: true }],
+    ["week of today", { shows: { kind: "week", date: "2027-06-10" }, title: "Week", followsToday: true }],
+    ["named month", { followsToday: false }],
+    ["named week", { shows: { kind: "week", date: "2027-06-10" }, title: "Week", followsToday: false }],
+  ] as const) {
+    const view = wallDisplay().openMonthView(rendered as Partial<CalendarView>);
+    await settled();
+    asked[name] = view.network.requests[0]?.url ?? "";
+  }
+  assert.deepEqual(asked, {
+    "month of today": "/wall/snapshot",
+    "week of today": "/wall/snapshot?view=week",
+    "named month": "/wall/snapshot?month=2027-06",
+    "named week": "/wall/snapshot?view=week&date=2027-06-10",
+  });
 });

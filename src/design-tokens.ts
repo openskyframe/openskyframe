@@ -322,6 +322,11 @@ export const sizes = {
   // size of its own takes the root's 18), headings 27 and 36 with a day's number at 31.5 between them, and the clock
   // size, 49.5 px, which the month's name and the pairing code take: each is what its page is read for from across the room.
   type: { secondary: 0.9375, label: 1, event: 1.0625, body: 1.125, heading: 1.5, numeral: 1.75, title: 2, display: 2.75 },
+  // A narrow window, at most this wide in CSS px, as at 400% zoom of a 1280 px window; its media query is in em of the
+  // browser's 16 px default, which a media query measures by rather than the root. There the wall pages' display headings
+  // step down to this size, in rem of the 18 px root like the type sizes: 2 rem, drawn at 36 px, the title size, at
+  // which a whole word of a heading fits the line.
+  narrow: { width: 480, display: 2 },
   touch: 48,
   // A form's main actions and fields are a little taller than the minimum: they are pressed with a finger at arm's length.
   control: 56,
@@ -420,6 +425,7 @@ export function tokenDeclarations() {
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
     ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value}rem;`),
+    `--type-display-narrow: ${sizes.narrow.display}rem;`,
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,

@@ -2,12 +2,15 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
-import { calendarViewInQuery, calendarViewMarked, calendarViewNamed, wallSnapshotWorkerPath } from "./wall-addresses.ts";
+import {
+  calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath,
+} from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
-import { focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
+import { focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, wallFormFields, wallHooks, weekHeadingProperty } from "./wall-markup.ts";
 import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormView, LayoutEditorView, WallClock, WallNetwork, WallPage,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, WallClock,
+  WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
@@ -23,6 +26,7 @@ export type PageElement = {
   attributes: Iterable<{ name: string; value: string }>;
   childNodes: Iterable<unknown>;
   hasAttribute(name: string): boolean;
+  getAttribute(name: string): string | null;
   append(...nodes: unknown[]): void;
   before(...nodes: unknown[]): void;
   after(...nodes: unknown[]): void;
@@ -43,7 +47,7 @@ export type PageElement = {
 
 type FormElement = PageElement & {
   action: string;
-  elements: Record<string, { value: string } | undefined>;
+  elements: Record<string, { value: string; defaultValue?: string } | undefined>;
   requestSubmit(submitter: unknown): void;
 };
 type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean };
@@ -53,6 +57,7 @@ export type BrowserWindow = {
   document: {
     documentElement: Pick<PageElement, "dataset" | "setAttribute" | "removeAttribute">;
     querySelector(selector: string): PageElement | null;
+    querySelectorAll(selector: string): Iterable<PageElement>;
     createElement(tag: string): PageElement;
     title: string;
     addEventListener(type: string, listener: () => void): void;
@@ -62,6 +67,7 @@ export type BrowserWindow = {
   location: {
     replace(url: string): void;
     reload(): void;
+    pathname: string;
     search: string;
   };
   navigator: {
@@ -169,6 +175,8 @@ function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarVi
   return {
     kind: "calendar",
     shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
+    // An address that names no date is the calendar's default view of today of its kind, which the wall follows.
+    followsToday: carriedCalendarView(browser.location.search).date === undefined,
     // A calendar view's heading holds each of its forms (toolbar-heading.ts); the snapshot keeps the full one.
     title: (browser.document.querySelector(`h1 .${headingFormClasses[0]}`) ?? browser.document.querySelector("h1"))?.textContent ?? "",
     calendarHtml: withoutLinks.innerHTML,
@@ -193,30 +201,71 @@ function eventDetailsView(details: PageElement): EventDetailsView {
   };
 }
 
+/** A form about an event of the calendar: the add and edit forms and the delete confirmation. */
+function eventFormView(browser: BrowserWindow, form: FormElement): FormView {
+  return formView(browser, form, form.dataset[hookDataKey(wallHooks.eventMutation)] ?? "", {
+    about: "event",
+    month: form.elements[wallFormFields.month]?.value ?? "",
+    returnView: calendarViewNamed({ view: form.elements[wallFormFields.view]?.value, date: form.elements[wallFormFields.viewDate]?.value }),
+    event: form.elements[wallFormFields.event]?.value,
+    occurrence: form.elements[wallFormFields.occurrence]?.value,
+    scope: form.elements[wallFormFields.scope]?.value,
+  });
+}
+
+/**
+ * A lists form with a draft: the form of the index, which creates a list, and of a list's page, which adds an item,
+ * each of which carries the revision of what its page shows, and the forms that rename a list and edit an item, which
+ * stay on a lost connection only with a draft open.
+ */
+function storedFormView(browser: BrowserWindow, form: FormElement): FormView {
+  const pageRevision = form.dataset[hookDataKey(wallHooks.listsRevision)];
+  return formView(browser, form, "Saving", {
+    about: "stored",
+    name: form.dataset[hookDataKey(wallHooks.storedForm)] ?? "",
+    // The calendar view the page's address carries, which its form's address carries too.
+    returnView: carriedCalendarView(browser.location.search),
+    // The index and a list's page carry the revision of what the page shows; the rename and item forms, which are
+    // rendered holding what they change, stay on a lost connection only with a draft open.
+    ...(pageRevision === undefined
+      ? { staysOnlyWithDraft: true }
+      : { page: { list: form.elements[listFormFields.list]?.value, revision: pageRevision } }),
+  });
+}
+
 /** A form page as the server rendered it, with the DOM work of what the connection module shows on it and reads from it. */
-function formView(browser: BrowserWindow, form: FormElement): FormView {
+function formView(browser: BrowserWindow, form: FormElement, action: string, subject: FormSubject): FormView {
   const find = (selector: string) => browser.document.querySelector(selector);
+  const storedContent = hookSelector(wallHooks.storedContent);
+  const contentName = hookDataKey(wallHooks.storedContent);
   const button = form.querySelector('[type="submit"]') as SubmitButton;
   const buttonLabel = button.textContent;
   const status = find(hookSelector(wallHooks.mutationStatus));
   const error = find(hookSelector(wallHooks.mutationError));
   const draft = form.querySelector(hookSelector(wallHooks.eventDraft));
   const reviewedEvent = find(hookSelector(wallHooks.reviewedEvent));
+  // Whether the current panel holds something to show, which words in place of the subject do not count as.
+  let panelHolds = Boolean(reviewedEvent?.firstElementChild);
   // True only while the browser is sending the form at this script's own request.
   let sendingNatively = false;
   return {
     kind: "form",
-    action: form.dataset[hookDataKey(wallHooks.eventMutation)] ?? "",
-    month: form.elements[wallFormFields.month]?.value ?? "",
-    returnView: calendarViewNamed({ view: form.elements[wallFormFields.view]?.value, date: form.elements[wallFormFields.viewDate]?.value }),
-    event: form.elements[wallFormFields.event]?.value,
-    occurrence: form.elements[wallFormFields.occurrence]?.value,
-    scope: form.elements[wallFormFields.scope]?.value,
+    action,
+    subject,
     address: form.action,
     renderedError: error === null || error.hidden ? "" : error.textContent ?? "",
+    renderedCurrent: panelHolds,
     show(state) {
       if (draft) draft.hidden = !state.showsDraft;
-      if (reviewedEvent) reviewedEvent.hidden = !state.showsCurrentEvent || !reviewedEvent.firstElementChild;
+      // Words in place of the subject replace what the page shows of it, which is asked for afresh before it is shown again.
+      if (state.subjectReplacedBy !== "") {
+        const contents = [...browser.document.querySelectorAll(storedContent)];
+        for (const content of contents) content.textContent = state.subjectReplacedBy;
+        if (reviewedEvent && panelHolds) reviewedEvent.textContent = state.subjectReplacedBy;
+        // The tab of the index or a list's page is named after what it shows, as every page's tab is.
+        if (contents.length) browser.document.title = state.subjectReplacedBy + " \u00b7 OpenSkyframe";
+      }
+      if (reviewedEvent) reviewedEvent.hidden = !state.showsCurrentEvent || !panelHolds;
       button.disabled = !state.canSubmit;
       button.textContent = state.buttonReads ?? buttonLabel;
       button.formNoValidate = !state.checksRequiredFields;
@@ -234,10 +283,29 @@ function formView(browser: BrowserWindow, form: FormElement): FormView {
     // The one field, by its name: the form's other fields, a password among them, are not looked at.
     revision: () => form.elements[wallFormFields.revision]?.value,
     read: () => new browser.URLSearchParams(new browser.FormData(form)).toString(),
-    putCurrentEvent({ html, revision }) {
+    putCurrent({ html, revision }) {
       const revisionField = form.elements[wallFormFields.revision];
       if (reviewedEvent) reviewedEvent.innerHTML = html;
+      panelHolds = html !== "";
       if (revisionField) revisionField.value = revision;
+    },
+    // The fields the household types into on a lists form: a list's name and an item's text. On the rename and item
+    // forms, which are rendered holding the list's name or the item's text, a field is a draft once it differs from
+    // what the form was rendered with.
+    hasDraft() {
+      const staysOnlyWithDraft = subject.about === "stored" && subject.staysOnlyWithDraft === true;
+      return [listFormFields.name, listFormFields.text].some((name) => {
+        const field = form.elements[name];
+        if (field === undefined) return false;
+        return staysOnlyWithDraft ? field.value.trim() !== (field.defaultValue ?? "").trim() : field.value.trim() !== "";
+      });
+    },
+    putPage({ title, parts }) {
+      // Each part of the page is put by its name; one the server no longer renders is left empty.
+      for (const part of browser.document.querySelectorAll(storedContent)) {
+        part.innerHTML = Object.hasOwn(parts, part.dataset[contentName] ?? "") ? parts[part.dataset[contentName] ?? ""] : "";
+      }
+      browser.document.title = title;
     },
     onSubmit(listener) {
       form.addEventListener("submit", (event) => {
@@ -394,7 +462,7 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   let drawings = 0;
   return {
     kind: "disconnected",
-    shows: calendarViewInQuery(browser.location.search),
+    shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
     show(screen) {
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;
@@ -409,21 +477,29 @@ function browserPage(browser: BrowserWindow): WallPage {
   const snapshotCalendar = calendar ? null : find(wallHooks.snapshotCalendar);
   const withoutAccess = find(wallHooks.clearCalendarSnapshot) !== null;
   // The add and edit forms and the delete confirmation.
-  const form = find(wallHooks.eventMutation);
+  const eventForm = find(wallHooks.eventMutation);
+  // The lists forms with a draft.
+  const storedForm = eventForm ? null : find(wallHooks.storedForm);
+  const form = eventForm ?? storedForm;
   const eventDetails = find(wallHooks.eventDetails);
   const layoutEditor = find(wallHooks.wallLayoutEditor);
+  // The confirmations about a shared list, which hold no draft.
+  const listsConfirmation = find(wallHooks.listsConfirmation);
   let view: WallView | undefined;
   if (calendar) view = calendarView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
   else if (withoutAccess) view = { kind: "without access" };
-  else if (form) view = formView(browser, form as FormElement);
+  else if (eventForm) view = eventFormView(browser, eventForm as FormElement);
+  else if (storedForm) view = storedFormView(browser, storedForm as FormElement);
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
+  else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
   // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor is served shown: it is hidden only as it leaves.
-  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main");
+  // The layout editor and the confirmations about a shared list are served shown: each is hidden only as it leaves.
+  const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
+    ?? listsConfirmation?.closest("main");
   const formPage = form?.closest("main");
   return {
     view,

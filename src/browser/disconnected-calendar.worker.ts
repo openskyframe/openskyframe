@@ -6,6 +6,12 @@
 export type DisconnectedCalendarDelivery = {
   /** The paths of the wall display's pages. A navigation anywhere else is left to the browser. */
   wallDisplayPaths: string[];
+  /**
+   * The paths a one-press control of a wall page posts its form to. Such a post is not queued and not sent again:
+   * when the server cannot be reached the wall display lands on the disconnected calendar page. A form posted
+   * anywhere else is left to the browser.
+   */
+  onePressPaths: string[];
   /** How an address asks for the disconnected calendar page itself. Answered at once, without asking the server. */
   disconnectedCalendar: { path: string; parameter: string; value: string };
   /** The whole disconnected calendar page. It needs nothing from the server. */
@@ -17,6 +23,7 @@ export type DisconnectedCalendarDelivery = {
 
 export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, delivery: DisconnectedCalendarDelivery) {
   const wallDisplayPaths = new Set(delivery.wallDisplayPaths);
+  const onePressPaths = new Set(delivery.onePressPaths);
 
   function disconnectedResponse() {
     return new Response(delivery.page, { headers: delivery.pageHeaders });
@@ -29,8 +36,8 @@ export function deliverDisconnectedCalendar(worker: ServiceWorkerGlobalScope, de
   worker.addEventListener("fetch", (event) => {
     const request = event.request;
     const url = new URL(request.url);
-    if (request.mode !== "navigate" || request.method !== "GET" || url.origin !== worker.location.origin
-      || !wallDisplayPaths.has(url.pathname)) return;
+    const paths = request.method === "GET" ? wallDisplayPaths : request.method === "POST" ? onePressPaths : undefined;
+    if (request.mode !== "navigate" || url.origin !== worker.location.origin || !paths?.has(url.pathname)) return;
     const { path, parameter, value } = delivery.disconnectedCalendar;
     if (url.pathname === path && url.searchParams.get(parameter) === value) {
       event.respondWith(Promise.resolve(disconnectedResponse()));

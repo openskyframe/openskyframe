@@ -6,8 +6,8 @@ The owner's standing rules for bringing `main` down into a spec branch (a **flow
 
 Spec PRs land on `main` in a fixed order, and migration numbers follow that order densely: each PR's migrations take the numbers after the last one on `main` when it lands. A branch's own migrations always come after `main`'s last. A merged migration never changes ([CODING_STANDARDS.md](../../CODING_STANDARDS.md), Test seams).
 
-- **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16, #302 → none (spec 81 adds no migration).
-- **Still to land, in this order:** #294 (spec 86), #304 (spec 87), #291 (spec 85).
+- **Landed:** #299 → 7–10, #300 → 11, #301 → 12, #298 → 13–16, #302 → none (spec 81 adds no migration), #294 → 17.
+- **Still to land, in this order:** #304 (spec 87), #291 (spec 85).
 
 - **One migration-adding flow** is in flight at a time.
 - **Flow downward only.** A later spec is never merged into an earlier one. A fix found on a later branch is made again on the lowest branch that has the code, and reaches the later ones by flow-down.
@@ -61,7 +61,7 @@ Wait with `npm run ci:wait -- <branch|pr-number|run-id> [timeout-seconds]`. It p
 - Just after a push, `ci:wait` can briefly follow the previous commit's run until GitHub updates the PR. Check that the commit it prints is the one you pushed; when it is not, wait a few seconds and run it again.
 - A PR that conflicts with its base gets no CI from GitHub; `ci:wait` says `no CI: the PR conflicts with <base>` and stops.
 - A Firefox download or OS package install that timed out may be rerun once.
-- A 403 from a package server is reported to the owner as it is.
+- A 403 from packages.microsoft.com at the OS package install step may be rerun once, like an install timeout; a second 403, or a 403 from any other step or server, is reported to the owner as it is.
 - Every other failure is diagnosed and fixed, not rerun.
 
 ## Pushes

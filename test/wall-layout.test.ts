@@ -116,14 +116,18 @@ function navigationBarOf(page: string) {
   };
 }
 
-test("a household that has stored no layout gets the calendar page with one navigation bar after the calendar, holding the calendar marked as current, named apart from the calendar's own navigation", async (t) => {
+test("a household that has stored no layout gets the calendar page with one navigation bar after the calendar, holding the calendar marked as current and the registered Lists, named apart from the calendar's own navigation", async (t) => {
   const home = await household(t);
 
   const page = await home.calendar();
   const bar = navigationBarOf(page);
 
   assert.equal(bar.place, "after the calendar");
-  assert.deepEqual(bar.links, [{ href: "/wall/calendar", label: "Calendar", current: true }]);
+  assert.deepEqual(bar.links, [
+    { href: "/wall/calendar", label: "Calendar", current: true },
+    // Lists carries the view the calendar shows, which the lists pages lead back to.
+    { href: "/wall/lists?month=2027-06", label: "Lists", current: false },
+  ]);
   const calendarNavigation = page.match(/<nav aria-label="([^"]*)">/)?.[1];
   assert.equal(calendarNavigation, "Calendar navigation");
   assert.ok(bar.name);
@@ -233,8 +237,8 @@ test("a destination registered as turned off is absent from the navigation bar, 
 
   assert.deepEqual(navigationBarOf(await home.calendar()).links, [
     { href: "/wall/calendar", label: "Calendar", current: true },
-    { href: "/wall/chores", label: "Chores", current: false },
-    { href: "/wall/meals", label: "Meals", current: false },
+    { href: "/wall/chores?month=2027-06", label: "Chores", current: false },
+    { href: "/wall/meals?month=2027-06", label: "Meals", current: false },
   ]);
 });
 

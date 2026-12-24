@@ -182,6 +182,17 @@ const listed = (values: readonly string[]) => values.length < 2 ? values.join(""
   : `${values.slice(0, -1).join(", ")} or ${values[values.length - 1]}`;
 
 /**
+ * What the household calls the value that tells a repeatable type's widgets apart, such as the name of the list a
+ * lists widget shows, never the value stored: the label its option gives that value, and for a value it no longer
+ * has, the option's word for one that is gone, or else the option's own label.
+ */
+function repeatedLabel(type: WidgetType, value: string) {
+  const option = type.options.find(({ name }) => name === type.repeatableBy);
+  const known = option?.values?.().find((each) => each.value === value);
+  return known?.label ?? option?.goneLabel ?? option?.label ?? type.title;
+}
+
+/**
  * Every reason the layout given does not fit the reference frame with the widget types registered, each naming its
  * region, in the order of the layout's regions and placements. A layout that fits has none. A placement whose type is
  * not registered is no problem: it is kept, and counts once its type is registered again.
@@ -218,6 +229,11 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
         const declaredOption = type.options.find(({ name: optionName }) => optionName === option);
         if (!declaredOption) {
           problems.push({ region, sentence: `The ${title} widget in the ${label} has no option named “${option}”.` });
+        } else if (!optionValues(declaredOption).includes(value) && declaredOption.goneLabel !== undefined) {
+          problems.push({
+            region, sentence: `The ${title} widget in the ${label} shows a ${declaredOption.label.toLowerCase()} that no longer exists: `
+              + `choose another ${declaredOption.label.toLowerCase()} for it, or remove it.`,
+          });
         } else if (!optionValues(declaredOption).includes(value)) {
           problems.push({ region, sentence: `The ${title} widget in the ${label} cannot have “${value}” for ${declaredOption.label}: choose ${listed(optionValues(declaredOption))}.` });
         }
@@ -230,7 +246,7 @@ export function layoutProblems(draft: LayoutDraft, registry: readonly WidgetType
         problems.push({
           region, sentence: type.repeatableBy === undefined
             ? `The ${title} widget is placed more than once, the second time in the ${label}: a layout holds one. Remove one of them.`
-            : `The ${title} widget for “${distinctBy}” is placed more than once, the second time in the ${label}: a layout holds one for each. Remove one of them.`,
+            : `The ${title} widget for “${repeatedLabel(type, distinctBy)}” is placed more than once, the second time in the ${label}: a layout holds one for each. Remove one of them.`,
         });
       }
     }
@@ -262,7 +278,8 @@ export function widgetTitle(type: WidgetType, options: Readonly<Record<string, s
   if (type.repeatableBy === undefined) return type.title;
   const option = type.options.find(({ name }) => name === type.repeatableBy);
   const value = options[type.repeatableBy] ?? "";
-  return `${type.title}: ${option?.values?.().find((choice) => choice.value === value)?.label ?? value}`;
+  const label = option?.values?.().find((choice) => choice.value === value)?.label ?? option?.goneLabel ?? value;
+  return `${type.title}: ${label}`;
 }
 
 /** What every widget on a page is rendered with: what the page was rendered with. */
@@ -337,7 +354,8 @@ export function wallRegions(
     const widgets = placed.filter((each) => each.region === region).map(({ orientation, index, placement, type, units }) => {
       if (!type || units === undefined) return "";
       const options = optionsWithDefaults(type, placement.options);
-      const title = escapeHtml(widgetTitle(type, options));
+      // Disconnected, a widget that keeps no content is titled by its type alone: its title may name what it shows.
+      const title = escapeHtml(disconnected && !type.keptWhileDisconnected ? type.title : widgetTitle(type, options));
       let rendering: WidgetRendering;
       if (disconnected && !type.keptWhileDisconnected) {
         // Its content is not kept: nothing of it is rendered, and its title says why it is missing.
@@ -356,7 +374,8 @@ export function wallRegions(
       const label = `widget-${region}-${index + 1}`;
       const titleText = rendering.heading
         ? `<a href="${escapeHtml(rendering.heading.href)}" aria-label="${escapeHtml(rendering.heading.name)}">${title}</a>` : title;
-      const kept = type.keptWhileDisconnected ? ` ${wallHooks.widgetKept}` : "";
+      // A widget that keeps no content says what of its title the disconnected calendar keeps: its type's title.
+      const kept = type.keptWhileDisconnected ? ` ${wallHooks.widgetKept}` : ` ${wallHooks.widgetTitle}="${escapeHtml(type.title)}"`;
       const section = `<section class="widget" ${wallHooks.widget}="${escapeHtml(type.type)}"${kept} ${wallHooks.widgetUnits}="${units}" `
         + `${wallHooks.widgetState}="${rendering.state}" aria-labelledby="${label}"><p class="widget-title" id="${label}">${titleText}</p>${rendering.content}</section>`;
       return disconnected ? withoutLinksOrForms(section) : section;
