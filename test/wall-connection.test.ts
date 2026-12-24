@@ -289,6 +289,22 @@ test("a snapshot reply with the calendar already shown is kept and the month vie
   assert.deepEqual(moments.map((each) => each.told), ["reveal"]);
 });
 
+// A profile filter set from another page of the same wall display, or a profile renamed, recoloured, added, moved or
+// deleted in administration, changes the calendar revision the server answers with. This is the path by which the
+// change reaches a month view that is already open: no other branch of the connection module is involved.
+test("a month view whose snapshot reply carries another calendar revision, as after its display's profile filter or a profile changed elsewhere, reloads and keeps the filtered calendar", async () => {
+  const { display, network, moments } = await refreshedMonthView();
+  display.clock.advance(15_000);
+  await settled();
+  const filteredJune = '<p class="profile-filter-status">Hidden: events for Teen.</p><table><tr><td>Dentist</td></tr></table>';
+
+  network.requests[1].reply(200, snapshotReply(filteredJune, noon + 15_000, "revision-filtered"));
+  await settled();
+
+  assert.deepEqual(moments.map((each) => each.told), ["reveal", "hide", "reload"]);
+  assert.equal(display.snapshots.lastKept()?.calendarHtml, filteredJune);
+});
+
 test("a snapshot reply with a different calendar is kept and the month view is hidden and told to reload", async () => {
   const { display, network, moments } = await refreshedMonthView();
   display.clock.advance(15_000);
@@ -2403,9 +2419,9 @@ test("a live week view whose address names no date goes to the disconnected week
   }
 });
 
-// A widget's links carry the calendar view the page's address names, and a page that follows today names only its
-// kind, so that its snapshot reply, whose widgets carry what its address names, has the page's revision: asked by its
-// month or its date, every reply differed from the page and the page reloaded at every refresh (spec #86 flow-down).
+// A widget's links carry the calendar view the page's address names, as the lists widget's do, and a page that follows
+// today names only its kind, so that its snapshot reply, whose widgets carry what its address names, has the page's
+// revision: asked by its month or its date, every reply differed from the page and the page reloaded at every refresh.
 test("a live calendar view that follows today asks for the snapshot of its kind alone, as it drops to its kind's disconnected page, and one at a date asks for that date", async () => {
   const asked: Record<string, string> = {};
   for (const [name, rendered] of [

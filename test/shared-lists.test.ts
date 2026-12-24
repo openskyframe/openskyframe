@@ -390,7 +390,7 @@ test("after the store is closed and opened again, the index and a list page are 
 
 test("a database at the schema version before shared lists is brought forward at start and then shows an empty index", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-13"));
+  writeDatabase(directory, recordedDatabase("schema-version-16"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
 
@@ -402,7 +402,7 @@ test("a database at the schema version before shared lists is brought forward at
 
 test("the recorded database at the schema version of shared lists serves its lists, their unchecked counts and their items in order", async (t) => {
   const directory = privateDataDirectory(t);
-  writeDatabase(directory, recordedDatabase("schema-version-14"));
+  writeDatabase(directory, recordedDatabase("schema-version-17"));
   const app = openAdministration({ directory, origin, passwordCost: recordedPasswordCost });
   t.after(() => app.close());
   const send = async (path: string) => (await app.handle(new Request(origin + path, { headers: { Cookie: recordedWall } }))).text();
@@ -463,6 +463,41 @@ test("the lists reply's revision changes when whether the display may edit chang
   assert.deepEqual(stored(home.directory).revisions, storedBefore);
 });
 
+test("the lists reply's revision changes when a wall PIN is set and when it is removed, while no list changes, and matches the revision of the page that offers Edit layout or not, so an open lists page is replaced with its navigation bar following it (#315)", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+  const listId = new URL(address, "http://wall.test").searchParams.get("list") ?? "";
+  const shown = (page: string) => page.match(new RegExp(`${wallHooks.listsRevision}="([^"]+)"`))?.[1];
+  const offersEditLayout = (page: string) => page.includes('<a href="/wall/layout">Edit layout</a>');
+  const replied = async (query: string) => (await (await home.send(`/wall/lists/reply${query}`, home.wall)).json()).revision;
+  const revisions = async () => {
+    const index = await home.index(), list = await (await home.send(address, home.wall)).text();
+    return {
+      index: { page: shown(index), reply: await replied(""), offers: offersEditLayout(index) },
+      list: { page: shown(list), reply: await replied(`?list=${listId}`), offers: offersEditLayout(list) },
+    };
+  };
+  const storedBefore = stored(home.directory).revisions;
+  const withoutPin = await revisions();
+  assert.equal((await home.post("/admin/wall-pin", { pin: "2468" }, home.admin)).status, 303);
+  const withPin = await revisions();
+  assert.equal((await home.post("/admin/wall-pin/remove", {}, home.admin)).status, 303);
+  const removed = await revisions();
+
+  for (const [state, shownNow, offers] of [["no PIN", withoutPin, false], ["PIN set", withPin, true], ["PIN removed", removed, false]] as const) {
+    for (const [name, { page, reply, offers: offered }] of Object.entries(shownNow)) {
+      assert.equal(page, reply, `${state}, ${name}: the page's revision is not the reply's`);
+      assert.equal(offered, offers, `${state}, ${name}: Edit layout ${offered ? "offered" : "not offered"}`);
+    }
+  }
+  for (const name of ["index", "list"] as const) {
+    assert.notEqual(withPin[name].reply, withoutPin[name].reply, `${name}: the reply's revision did not change when the PIN was set`);
+    assert.notEqual(removed[name].reply, withPin[name].reply, `${name}: the reply's revision did not change when the PIN was removed`);
+  }
+  // No list changed: the stored revisions, which a change posted from the page carries, are as they were.
+  assert.deepEqual(stored(home.directory).revisions, storedBefore);
+});
+
 test("while a wall PIN is set, the lists pages offer Edit layout in their navigation bar, and never the calendar-only switch", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
@@ -474,6 +509,38 @@ test("while a wall PIN is set, the lists pages offer Edit layout in their naviga
       '<a href="/wall/calendar">Calendar</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>'
         + '<a href="/wall/layout">Edit layout</a><p class="access">Calendar read-only</p>');
   }
+});
+
+// The owner's ruling on spec #81's profile filter: the lists pages keep the calendar view the wall showed, and the
+// filter, which is the display's and only the calendar's, is neither shown nor changed there.
+test("with the display's profile filter hiding a profile, the lists pages show no filter bar and keep the week view the wall showed, their revision is the same whatever the filter hides, and their Calendar link returns to that week, still filtered", async (t) => {
+  const home = await listsHousehold(t);
+  assert.equal((await home.post("/admin/calendar", { visibility: "public" }, home.admin)).status, 303);
+  for (const name of ["Parent", "Teen"]) assert.equal((await home.post("/admin/profiles", { name, colour: "teal" }, home.admin)).status, 303, name);
+  const teen = (await (await home.send("/admin/profiles", home.admin)).text()).match(/profile=([0-9a-f-]+)" aria-label="Edit Teen"/)?.[1];
+  assert.ok(teen);
+  const week = "view=week&date=2027-06-10";
+  const address = await home.listAddress("Groceries");
+  const listId = new URL(address, "http://wall.test").searchParams.get("list") ?? "";
+  const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+  const replied = async () => ({
+    index: (await (await home.send(`/wall/lists/reply?${week}`, home.wall)).json()).revision,
+    list: (await (await home.send(`/wall/lists/reply?list=${listId}&${week}`, home.wall)).json()).revision,
+  });
+
+  const before = await replied();
+  const hidden = await home.post("/wall/profile-filter", { view: "week", viewDate: "2027-06-10", hide: teen }, home.wall);
+  assert.equal(hidden.status, 303);
+  assert.equal(hidden.headers.get("location"), `/wall/calendar?${week}`);
+  assert.match(await (await home.send(`/wall/calendar?${week}`, home.wall)).text(), /Hidden: events for Teen\./);
+
+  assert.deepEqual(await replied(), before);
+  for (const path of [`/wall/lists?${week}`, `/wall/lists?list=${listId}&${week}`]) {
+    const page = await (await home.send(path, home.wall)).text();
+    assert.doesNotMatch(page, /profile-filter|Hidden: /, path);
+    assert.match(bar(page), new RegExp(`<a href="/wall/calendar\\?view=week&amp;date=2027-06-10">Calendar</a>`), path);
+  }
+  assert.match(await (await home.send(`/wall/calendar?${week}`, home.wall)).text(), /Hidden: events for Teen\./);
 });
 
 test("no lists page has a style element or a style attribute, and each is served with the policy of the wall display's other pages", async (t) => {

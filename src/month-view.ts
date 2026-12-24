@@ -8,7 +8,8 @@ import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
-import { householdPeriod, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
+import { householdPeriod, inDayOrder, type Period } from "./event-timing.ts";
+import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
 import type { ShownMeal } from "./meal-plan.ts";
 import { mealOverlayLines } from "./meals-view.ts";
 import type { WallCalendar } from "./native-calendar.ts";
@@ -51,7 +52,8 @@ export function monthPeriod(month: string, householdTimezone: string) {
  * revision all come from one reading of the clock. With `linksBackTo` each date's number and "+N more" link to its
  * day view, and the full-detail occurrences to their details. A date's cell lists its occurrences as the agenda
  * lists a date and draws at most `monthCell.mostEntries` entries: a date with more occurrences than that draws as
- * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest.
+ * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest. It draws the
+ * occurrences the wall display's profile filter shows, each with the profiles it is for, and says what the filter hides.
  *
  * With `meals`, the meal overlay is shown: each date shows its filled meal slots after its events, in a list of their
  * own outside the date's entries, so that they count neither toward `monthCell.mostEntries` nor in "+N more"; with
@@ -69,7 +71,9 @@ export function wallMonth(
   const month = firstDay.getUTCMonth();
   const offset = dayOf(`${shownMonth}-01`) - dayOf(firstDateOfWeek(`${shownMonth}-01`));
   const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const occurrences = occurrencesIn(calendar.events, period);
+  const filtered = filteredOccurrences(calendar, period);
+  const { occurrences } = filtered;
+  const profiles = calendar.profiles ?? [];
   const weeks = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => {
     const days = weekdays.map((_, weekday) => {
       const date = new Date(Date.UTC(year, month, week * 7 + weekday - offset + 1));
@@ -78,7 +82,7 @@ export function wallMonth(
       const current = isoDate === today ? ' aria-current="date"' : "";
       const listed = inDayOrder(occurrences.filter(({ dates }) => dates.includes(isoDate)));
       const drawn = listed.length > monthCell.mostEntries ? listed.slice(0, monthCell.mostEntries - 1) : listed;
-      const cards = drawn.map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo }));
+      const cards = drawn.map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo, profiles }));
       if (drawn.length < listed.length) cards.push(moreOnDate(isoDate, listed.length - drawn.length, linksBackTo));
       const dayNumber = `<time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>`;
       const mealLines = meals ? mealOverlayLines(meals, isoDate, linksBackTo) : "";
@@ -88,14 +92,15 @@ export function wallMonth(
     return `<tr>${days.join("")}</tr>`;
   });
   const title = monthLabel.format(firstDay);
-  const calendarHtml = `
+  const calendarHtml = `${filterStatus(calendar)}
       <table aria-label="${title} calendar">
         <thead><tr>${weekdays.map((day) => `<th scope="col" abbr="${day}">${day.slice(0, 3)}</th>`).join("")}</tr></thead>
         <tbody>${weeks.join("")}</tbody>
       </table>
-      ${occurrences.length ? "" : '<p class="empty">No events this month.</p>'}`;
+      ${emptyMessage(filtered, "this month")}`;
   const calendarRevision = calendarRevisionOf({
     period: shownMonth, today, timezone, canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
+    ...filterRevision(calendar, filtered),
     ...(meals ? { meals } : {}),
   });
   return { heading: title, calendarHtml, calendarRevision };

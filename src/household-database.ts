@@ -11,6 +11,22 @@ export const besideDatabase = ["-journal", "-wal", "-shm"] as const;
 /** A pattern that matches what may follow a database's name in the name of a file SQLite keeps beside it. */
 export const besideDatabasePattern = `(${besideDatabase.join("|")})?`;
 
+/**
+ * Runs an operation in one transaction of the mode given, committing what it did when it returns and rolling it back
+ * when it throws. An immediate transaction takes the write lock at once, for an operation that reads before it writes.
+ */
+export function transaction<Result>(database: DatabaseSync, mode: "DEFERRED" | "IMMEDIATE", operation: () => Result): Result {
+  database.exec(`BEGIN ${mode}`);
+  try {
+    const result = operation();
+    database.exec("COMMIT");
+    return result;
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 /** Whether a database passes SQLite's full integrity check. Throws when the file is not a database at all. */
 export function passesIntegrityCheck(database: DatabaseSync) {
   return database.prepare("PRAGMA integrity_check(1)").get()?.integrity_check === "ok";

@@ -96,21 +96,20 @@ export type Mix = keyof typeof mixes;
 
 /**
  * The palette a household profile's colour is chosen from: eight keys, each with its name in words, which the
- * administrator is shown, and its value in each theme. A profile stores the key, so a key never changes, and each theme
- * gives every key a value that keeps its contrast. The dark values keep each light value's hue and are lighter, so they
- * reach 4.5:1 on the dark surfaces a label sits on. Both columns are provisional until the palette is approved
- * (DESIGN.md §6). Each is a text colour on every surface a profile label sits on, and none is the success, warning or
- * error colour.
+ * administrator is shown, and its value in each theme. A profile stores the key, so a key never changes. The values
+ * are provisional until the palette is approved (DESIGN.md §6); each dark value is its light value's hue, lightened
+ * until it reaches text contrast on the dark surfaces. Each is a text colour on every surface a profile label sits on,
+ * in its theme, and none is the success, warning or error colour.
  */
 export const profilePalette = {
-  sky: { name: "Sky", light: "#1D6290", dark: "#51A4DC" },
-  teal: { name: "Teal", light: "#0F6B66", dark: "#19B0A8" },
-  violet: { name: "Violet", light: "#6A3D9E", dark: "#AF8FD4" },
-  rose: { name: "Rose", light: "#A12E66", dark: "#DB80AC" },
-  indigo: { name: "Indigo", light: "#3A47A3", dark: "#919AD8" },
-  moss: { name: "Moss", light: "#4A6620", dark: "#7DAC36" },
-  clay: { name: "Clay", light: "#9C4222", dark: "#DE8667" },
-  slate: { name: "Slate", light: "#505D6C", dark: "#919EAD" },
+  sky: { name: "Sky", light: "#1D6290", dark: "#70B5E2" },
+  teal: { name: "Teal", light: "#0F6B66", dark: "#1BC2B9" },
+  violet: { name: "Violet", light: "#6A3D9E", dark: "#BDA3DB" },
+  rose: { name: "Rose", light: "#A12E66", dark: "#E298BC" },
+  indigo: { name: "Indigo", light: "#3A47A3", dark: "#A2AADE" },
+  moss: { name: "Moss", light: "#4A6620", dark: "#89BD3B" },
+  clay: { name: "Clay", light: "#9C4222", dark: "#E49C82" },
+  slate: { name: "Slate", light: "#505D6C", dark: "#A4AFBB" },
 } as const satisfies Record<string, { name: string } & Record<Theme, string>>;
 export type PaletteKey = keyof typeof profilePalette;
 /** The token of a palette key's colour. */
@@ -229,6 +228,11 @@ export const viewRoles = {
   ] },
 } as const satisfies Record<string, { toldBy: string; draws: readonly Pairing[] }>;
 
+/** Every surface a profile label sits on. */
+const profileLabelSurfaces = [
+  "color.surface.calendar", "color.background", "fill.accent", "fill.accent.pressed", "fill.weekend", "fill.warning",
+] as const;
+
 /**
  * Every pairing the stylesheet uses: what is drawn, on what, and the WCAG contrast it must reach. A fast test
  * computes each one; a translucent material is checked over its lightest and darkest backdrops.
@@ -254,6 +258,8 @@ export const pairings: Pairing[] = [
   { what: "the label of a pressed destructive control", colour: "color.surface.calendar", on: "error.pressed", atLeast: text },
   { what: "the label of a hovered outlined control", colour: "color.accent", on: "fill.accent", atLeast: text },
   { what: "the label of a pressed outlined control", colour: "color.accent", on: "fill.accent.pressed", atLeast: text },
+  { what: "the label of a pressed filter button", colour: "color.text.primary", on: "fill.accent.pressed", atLeast: text },
+  { what: "the word hidden on a pressed filter button", colour: "color.text.secondary", on: "fill.accent.pressed", atLeast: text },
   { what: "the title of a timed event", colour: "color.text.primary", on: "fill.accent", atLeast: text },
   { what: "the time of a timed event", colour: "color.text.secondary", on: "fill.accent", atLeast: text },
   { what: "the bar that marks a timed event", colour: "color.accent", on: "fill.accent", atLeast: graphic },
@@ -276,6 +282,7 @@ export const pairings: Pairing[] = [
   { what: "a pressed title or disclosure of an all-day event", colour: "color.surface.calendar", on: "accent.pressed", atLeast: text },
   { what: "the label of a hovered outlined destructive control", colour: "color.error", on: "fill.error", atLeast: text },
   { what: "the label of a pressed outlined destructive control", colour: "color.error", on: "fill.error.pressed", atLeast: text },
+  { what: "a delete link on a solid surface", colour: "color.error", on: "color.surface.calendar", atLeast: text },
   { what: "an error message", colour: "color.error", on: "fill.error", atLeast: text },
   { what: "the bar that marks an error message", colour: "color.error", on: "fill.error", atLeast: graphic },
   { what: "a receipt or a status message", colour: "color.success", on: "fill.success", atLeast: text },
@@ -286,8 +293,9 @@ export const pairings: Pairing[] = [
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
   ...new Set<Pairing>(Object.values(viewRoles).flatMap(({ draws }): readonly Pairing[] => draws)),
-  // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page or on a timed event.
-  ...paletteKeys.flatMap((key) => (["color.surface.calendar", "color.background", "fill.accent", "fill.weekend"] as const).map((on) =>
+  // A profile label: the profile's name in its colour, beside a swatch of it, on a sheet, on the page, on a timed event
+  // or a hovered filter button, on a pressed filter button, or on a changed occurrence the series review lists.
+  ...paletteKeys.flatMap((key) => profileLabelSurfaces.map((on) =>
     ({ what: `a profile label in ${profilePalette[key].name}`, colour: `profile.${key}` as const, on, atLeast: text }))),
 ];
 
@@ -398,7 +406,7 @@ function themeDeclarations(theme: Theme) {
   return [
     ...Object.entries(roles).map(([name, value]) => `${customProperty(name)}: ${value};`),
     ...Object.keys(mixes).map((name) => `${customProperty(name)}: ${colour(name as Mix, theme)};`),
-    ...paletteKeys.map((key) => `${customProperty(`profile.${key}`)}: ${profilePalette[key][theme]};`),
+    ...Object.entries(profilePalette).map(([key, values]) => `${customProperty(`profile.${key}`)}: ${values[theme]};`),
     ...Object.entries(materials).flatMap(([name, { surface, opacity }]) => [
       `--${name}: rgb(${rgb(roles[surface]).join(" ")} / ${opacity});`,
       `--${name}-opaque: ${roles[surface]};`,

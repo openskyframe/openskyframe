@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 16;
+PRAGMA user_version = 19;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -150,6 +150,34 @@ CREATE TABLE household_profiles (
       colour TEXT NOT NULL CHECK (colour IN ('sky', 'teal', 'violet', 'rose', 'indigo', 'moss', 'clay', 'slate')),
       position INTEGER NOT NULL UNIQUE
     ) STRICT;
+
+CREATE TABLE native_calendar_event_profiles (
+      event_id TEXT NOT NULL REFERENCES native_calendar_events (id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (event_id, profile_id)
+    ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX native_calendar_events_of_profile ON native_calendar_event_profiles (profile_id);
+
+CREATE TABLE native_calendar_exception_profiles (
+      series_id TEXT NOT NULL,
+      original_date TEXT NOT NULL,
+      profile_id TEXT NOT NULL REFERENCES household_profiles (id) ON DELETE CASCADE,
+      PRIMARY KEY (series_id, original_date, profile_id),
+      FOREIGN KEY (series_id, original_date)
+        REFERENCES native_calendar_recurrence_exceptions (series_id, original_date) ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX native_calendar_exceptions_of_profile ON native_calendar_exception_profiles (profile_id);
+
+CREATE TABLE wall_display_hidden_profiles (
+      display_id INTEGER NOT NULL REFERENCES wall_display (id) ON DELETE CASCADE,
+      profile_id TEXT REFERENCES household_profiles (id) ON DELETE CASCADE
+    ) STRICT;
+
+CREATE UNIQUE INDEX wall_display_hidden_profiles_once ON wall_display_hidden_profiles (display_id, IFNULL(profile_id, ''));
+
+CREATE INDEX wall_display_hidden_profiles_of_profile ON wall_display_hidden_profiles (profile_id);
 
 CREATE TABLE integration_secrets (
       name TEXT PRIMARY KEY,

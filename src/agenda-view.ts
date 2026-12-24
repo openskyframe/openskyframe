@@ -7,7 +7,8 @@ import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
 import { dayViewLink } from "./day-view.ts";
 import { eventCard } from "./event-card.ts";
-import { householdPeriod, inDayOrder, occurrencesIn, type Period } from "./event-timing.ts";
+import { householdPeriod, inDayOrder, type Period } from "./event-timing.ts";
+import { emptyMessage, filteredOccurrences, filterRevision, filterStatus } from "./filtered-calendar.ts";
 import type { WallCalendar } from "./native-calendar.ts";
 
 /** The number of household dates an agenda lists, and by which Previous and Next move it. */
@@ -29,10 +30,13 @@ function lastAgendaDay(firstDate: string) {
 /**
  * The agenda of a calendar that was read for the agenda's view period: a section for each date in it with an
  * occurrence, and for today when the period contains it. Today is the household date the request read. With
- * `linksBackTo` the occurrences link to their details and each date's heading to its day view.
+ * `linksBackTo` the occurrences link to their details and each date's heading to its day view. It lists the
+ * occurrences the wall display's profile filter shows, each with the profiles it is for, and says what the filter hides.
  */
 export function wallAgenda(period: Period, today: string, calendar: WallCalendar, linksBackTo?: CalendarViewAddress) {
-  const occurrences = occurrencesIn(calendar.events, period);
+  const filtered = filteredOccurrences(calendar, period);
+  const { occurrences } = filtered;
+  const profiles = calendar.profiles ?? [];
   const sections: string[] = [];
   for (let day = dayOf(period.firstDate); day <= dayOf(period.lastDate); day++) {
     const date = dateOf(day);
@@ -40,18 +44,18 @@ export function wallAgenda(period: Period, today: string, calendar: WallCalendar
     const isToday = date === today;
     if (!listed.length && !isToday) continue;
     const cards = listed.map((occurrence) =>
-      eventCard(occurrence, { date, returnView: linksBackTo }, { allDayDates: true }));
+      eventCard(occurrence, { date, returnView: linksBackTo, profiles }, { allDayDates: true }));
     const shown = `<time datetime="${date}"${isToday ? ' aria-current="date"' : ""}>${dateWithWeekday(date)}</time>`;
     sections.push(`<li><h2>${linksBackTo ? dayViewLink(date, shown) : shown}</h2>
         ${cards.length ? `<ul class="events">${cards.join("")}</ul>` : '<p class="nothing-scheduled">Nothing scheduled today.</p>'}</li>`);
   }
   const heading = dateRangeText(period.firstDate, period.lastDate);
-  const calendarHtml = `
+  const calendarHtml = `${filterStatus(calendar)}
       ${sections.length ? `<ol class="agenda" aria-label="Agenda, ${heading}">${sections.join("\n      ")}</ol>` : ""}
-      ${occurrences.length ? "" : '<p class="empty">No events in these four weeks.</p>'}`;
+      ${emptyMessage(filtered, "in these four weeks")}`;
   const calendarRevision = calendarRevisionOf({
     view: "agenda", period: [period.firstDate, period.lastDate], today, timezone: period.householdTimezone,
-    canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event),
+    canEdit: calendar.canEdit, events: occurrences.map(({ event }) => event), ...filterRevision(calendar, filtered),
   });
   return { heading, calendarHtml, calendarRevision };
 }

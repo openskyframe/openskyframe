@@ -147,15 +147,16 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar a:active { background: var(--fill-accent-pressed); }
 .navigation-bar a[aria-current="page"] { border-color: transparent; background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
 /* Whether the display may edit, last in the bar: quiet text, which no one presses. In a window too narrow for the
-   bar's one row, as the lists' pages and the meal plan reflow to 320 CSS px, the bar wraps it onto a row of its own,
-   and only where that row cannot hold it either, as "Calendar editing permitted" at 200% text, does it wrap between
-   its words. */
+   bar's one row, as at 200% text or as the lists' pages and the meal plan reflow to 320 CSS px, the bar wraps it onto
+   a row of its own, and only where that row cannot hold it either, as "Calendar editing permitted" at 200% text, does
+   it wrap between its words. */
 .navigation-bar { flex-wrap: wrap; }
 .navigation-bar .access { margin-left: var(--space-8); }
 /* The calendar-only switch, the one button of the bar: outlined as the destinations are, since it changes what the
-   calendar is shown with and leads nowhere. */
+   calendar is shown with and leads nowhere. Where a row of the bar cannot hold its label, as at 320 px wide with 200%
+   text, the label wraps between its words and the button grows taller, so that it stays inside the bar. */
 .navigation-bar form { display: flex; margin: 0; }
-.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); white-space: nowrap; }
+.navigation-bar button { margin: 0; padding: 0 var(--space-24); border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); text-align: center; }
 .navigation-bar button:hover { background: var(--fill-accent); }
 .navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* The regions around the centre (wall-layout.ts). With any region in it, the frame is a grid that holds the viewport:
@@ -166,6 +167,9 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
   grid-template-areas: "skip skip skip" "top-bar top-bar top-bar" "top top top" "left centre right" "bottom bottom bottom" "bottom-bar bottom-bar bottom-bar"; }
 .wall-calendar:has(> ${region()}) > main { grid-area: centre; min-height: 0; overflow: auto; grid-template-columns: minmax(0, 1fr);
   scroll-padding: calc(var(--space-12) + var(${toolbarHeightProperty})) 0 var(--space-24); }
+/* The toolbar's margin is its sticky offset, so that at rest it lies where it is drawn, not that far down over the
+   frame's gap to what follows it, such as the profile filter bar, whose focus outline would else be under it. */
+.wall-calendar:has(> ${region()}) > main > header { margin-top: var(--space-12); }
 .wall-calendar:has(> ${region()}) > .navigation-bar { grid-area: top-bar; margin-bottom: var(--frame-gap); }
 .wall-calendar:has(> ${region()}) > .skip-link:focus { margin-bottom: var(--frame-gap); }
 .wall-calendar:has(> ${region()}) > main ~ .navigation-bar { grid-area: bottom-bar; margin: var(--frame-gap) 0 0; }
@@ -427,37 +431,39 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
    needs, at any text size, pushing the title down rather than running under it. */
 .events { display: grid; gap: var(--space-4); margin: var(--space-8) 0 0; padding: 0; list-style: none;
   font-size: var(--type-event); line-height: 1.25; overflow-wrap: anywhere; }
-.events li { position: relative; display: grid; grid-template-rows: auto auto; border-radius: var(--radius-compact);
+.events > li { position: relative; display: grid; grid-template-rows: auto auto; border-radius: var(--radius-compact);
   background: var(--fill-accent); box-shadow: inset 4px 0 0 var(--color-accent); }
-.events li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
+.events > li:not(:has(time)) { background: var(--color-accent); box-shadow: none; color: var(--color-surface-calendar); }
 .event-timing { grid-area: 1 / 1; padding: 7px var(--space-8) 0 var(--space-16);
   color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 600; font-variant-numeric: tabular-nums;
   pointer-events: none; }
-.events li:not(:has(time)) .event-timing { color: inherit; }
-.events li > strong { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: subgrid; min-height: var(--touch);
+.events > li:not(:has(time)) .event-timing { color: inherit; }
+.events > li > strong { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: subgrid; min-height: var(--touch);
   padding: 0 var(--space-8) 6px var(--space-16); font-weight: 600; }
-.events li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
+.events > li > strong > a { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid;
   margin: 0 calc(-1 * var(--space-8)) -6px calc(-1 * var(--space-16)); padding: inherit;
   border-radius: var(--radius-compact); color: inherit; text-decoration: none; }
 .events .event-title { grid-row: 2; padding-top: 3.5px; }
-.events li > details { grid-row: 3; }
-.events li > strong > a:hover, .events summary:hover { text-decoration: underline; }
+/* Who the event is for comes under its title, and its details after that. */
+.events > li > .profile-labels { grid-row: 3; }
+.events > li > details { grid-row: 4; }
+.events > li > strong > a:hover, .events summary:hover { text-decoration: underline; }
 /* A pressed title or disclosure darkens its part of the entry; a timed event keeps its bar. */
-.events li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
-.events li > strong > a:active { box-shadow: inset 4px 0 0 var(--color-accent); }
-.events li:not(:has(time)) > strong > a:active, .events li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
+.events > li > strong > a:active, .events summary:active { background: var(--fill-accent-pressed); }
+.events > li > strong > a:active { box-shadow: inset 4px 0 0 var(--color-accent); }
+.events > li:not(:has(time)) > strong > a:active, .events > li:not(:has(time)) summary:active { background: var(--accent-pressed); box-shadow: none; }
 .events summary { position: relative; cursor: pointer; list-style: none; }
 .events summary::-webkit-details-marker { display: none; }
 .events summary::after { content: ""; position: absolute; right: var(--space-16); top: 50%; width: 9px; height: 9px; margin-top: -7px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--motion); }
 .events details[open] > summary::after { margin-top: -2px; transform: rotate(-135deg); }
-.events li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
+.events > li > strong ~ details > summary { display: flex; align-items: center; min-height: var(--touch); padding: 0 var(--space-32) 0 var(--space-16);
   border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-compact) var(--radius-compact); color: var(--color-accent); font-size: var(--type-secondary); font-weight: 600; }
 /* On a filled entry the disclosure takes the entry's own text colour, over the accent the rule above gives it. */
-.events li:not(:has(time)) details summary { color: inherit; }
+.events > li:not(:has(time)) details summary { color: inherit; }
 .events p { padding: 0 var(--space-8) var(--space-8) var(--space-16); font-weight: 400; font-size: var(--type-label); white-space: pre-wrap; }
 .events a:focus-visible, .events summary:focus-visible { outline-offset: 2px; }
-.events li:not(:has(time)) a:focus-visible, .events li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
+.events > li:not(:has(time)) a:focus-visible, .events > li:not(:has(time)) summary:focus-visible { outline-color: var(--color-surface-calendar); outline-offset: -4px; }
 /* A date's "+N more" in the month view: an outlined entry, as the week's "N more" is, no taller than a card, which
    opens the date's day view. It is told from a card by its outline, its centred words and having no time. */
 .events > li${moreOnDate} { display: block; background: var(--color-surface-calendar); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
@@ -629,13 +635,13 @@ ${reviewed}, .current-meal { margin-bottom: var(--space-24); padding: var(--spac
 ${reviewed} > h2, .current-meal > h2 { margin-top: 0; padding-top: 0; border-top: 0; }
 ${reviewed} > :last-child, .current-meal > :last-child { margin-bottom: 0; }
 
-.error, .sheet p[role="status"]:not(.help), .lists p${mutationStatus}, .unmatched li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
+.error, .sheet p[role="status"]:not(.help), .lists p${mutationStatus}, .unmatched > li, .layout-problems li { padding: var(--space-12) var(--space-16) var(--space-12) var(--space-24);
   border-radius: var(--radius-compact); font-weight: 600; }
 .error { margin-bottom: var(--space-16); background: var(--fill-error); color: var(--color-error); box-shadow: inset 4px 0 0 var(--color-error); }
 .sheet p[role="status"]:not(.help) { background: var(--fill-success); color: var(--color-success); box-shadow: inset 4px 0 0 var(--color-success); }
 .sheet p[role="status"]${mutationStatus}, .lists p${mutationStatus} { background: var(--fill-accent); color: var(--color-text-primary); box-shadow: inset 4px 0 0 var(--color-accent); }
 .unmatched, .layout-problems { display: grid; gap: var(--space-8); margin: 0 0 var(--space-16); padding: 0; list-style: none; }
-.unmatched li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
+.unmatched > li, .layout-problems li { background: var(--fill-warning); box-shadow: inset 4px 0 0 var(--color-warning); font-weight: 400; }
 .help { color: var(--color-text-secondary); font-size: var(--type-secondary); font-weight: 400; }
 
 /* Forms. */
@@ -696,9 +702,9 @@ button, .cancel, .event-actions a, section > a, .actions a, .list-items a { disp
 button { background: var(--color-accent); color: var(--color-surface-calendar); }
 button:hover { background: var(--accent-hover); }
 button:active { background: var(--accent-pressed); }
-button.delete-event { background: var(--color-error); }
-button.delete-event:hover { background: var(--error-hover); }
-button.delete-event:active { background: var(--error-pressed); }
+button.delete-event, button.delete-profile { background: var(--color-error); }
+button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
+button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
 button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, .list-items a,
   .layout-editor fieldset button { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
 button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover,
@@ -751,14 +757,53 @@ output code.recovery-key { font-size: var(--type-body); letter-spacing: 0; overf
 .profile-label { display: inline-flex; align-items: center; gap: var(--space-8); font-weight: 600; overflow-wrap: anywhere; }
 .profile-label::before, .profile-swatch { content: ""; flex: none; width: 16px; height: 16px; border-radius: var(--radius-pill); background: currentColor; }
 ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).join("\n")}
+/* Who an event is for. On an entry of the month each label has a surface of its own, so that its colour reads on the
+   fill of an all-day event as it does on a timed event's. */
+.profile-labels { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-16); margin: 0; padding: 0; list-style: none; }
+.sheet .profile-labels { margin-bottom: var(--space-16); }
+.unmatched .profile-labels { margin: var(--space-8) 0 0; }
+.events .profile-labels { gap: var(--space-4); padding: 0 var(--space-8) var(--space-8) var(--space-16); font-size: var(--type-secondary); }
+.events .profile-label { padding: var(--space-4) var(--space-12); border-radius: var(--radius-card); background: var(--color-surface-calendar); }
+/* In a block of a timed region, on a bar of the all-day region and under an entry of a calendar widget the labels keep
+   to one line, as the rest of its text does, each on its own surface, and what the block's, the bar's or the widget's
+   width cannot hold is cut off at its edge. */
+.blocks .profile-labels, .lanes .profile-labels, .entries .profile-labels { flex-wrap: nowrap; gap: var(--space-4); min-width: 0; overflow: hidden;
+  font-size: var(--type-secondary); }
+.entries .profile-labels { padding: 0 var(--space-8) var(--space-4); }
+.blocks .profile-label, .lanes .profile-label, .entries .profile-label { flex: none; padding: 0 var(--space-8); border-radius: var(--radius-card);
+  background: var(--color-surface-calendar); white-space: nowrap; }
+/* The profile filter under a calendar view's toolbar: a toggle for each profile and for events with no profile, outlined while its
+   events are shown and dashed on the page's own background while they are hidden, where its text also says hidden;
+   Show everyone is filled, as the one way out of the filter. The words that say what is hidden open the calendar. */
+.wall-calendar main:has(> .profile-filter) { grid-template-rows: auto auto 1fr; }
+/* The bar takes a row of the frame, so a day's least height gives way to it, and the table still stretches its weeks
+   to fill what is left. Six weeks no longer fit whole at 1920 by 1080, with or without the bar, nor five with a
+   profile hidden: see ticket 134. */
+.wall-calendar main:has(> .profile-filter) td { height: 120px; }
+form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
+.profile-filter > button { margin-top: 0; padding: 0 var(--space-24); }
+.profile-filter > button[aria-pressed] { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-text-primary); }
+.profile-filter > button[aria-pressed]:hover { background: var(--fill-accent); }
+.profile-filter > button[aria-pressed]:active { background: var(--fill-accent-pressed); }
+.profile-filter > button[aria-pressed="false"] { border-style: dashed; background: var(--color-background); }
+.profile-filter-hidden { margin-left: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-secondary); }
+.profile-filter-status { padding: var(--space-12) var(--space-24); border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
 .profiles li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); }
-.profiles li > a { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
-  padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
-  background: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
-.profiles li > a:hover { background: var(--fill-accent); }
-.profiles li > a:active { background: var(--fill-accent-pressed); }
+/* A profile's controls sit at the end of its line, outlined, with Delete in the error colour. */
+.profile-actions, .profile-actions form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.profile-actions { margin-left: auto; }
+.profile-actions a, .profile-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  margin: 0; padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); color: var(--color-accent); font-size: var(--type-body); font-weight: 600; text-decoration: none; }
+.profile-actions a:hover, .profile-actions button:hover { background: var(--fill-accent); }
+.profile-actions a:active, .profile-actions button:active { background: var(--fill-accent-pressed); }
+.profile-actions a.delete-profile { color: var(--color-error); }
+.profile-actions a.delete-profile:hover, .profile-actions a.delete-profile:active { background: var(--fill-error); }
+.refusals { margin: 0 0 var(--space-24); padding-left: var(--space-24); }
 fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }
@@ -827,12 +872,13 @@ ${reducedEffectsRoot} { ${reducedEffectsDeclarations()} }
 /* Forced colours draw no fills and no shadows: what a fill or a bar told apart keeps a boundary, and so does every
    control that a fill, an underline or its entry alone set apart. */
 @media (forced-colors: active) {
-  .events li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched li, .layout-problems li, ${reviewed}, output,
+  .events > li, .error, .sheet p[role="status"]:not(.help), .receipt, .connection${connectionMessage}, .unmatched > li, .layout-problems li, ${reviewed}, output,
   .lists p${mutationStatus}, .current-meal, .meal-day, td:has(.day-number[aria-current]), .agenda > li:has(time[aria-current]), .blocks > li, .lanes > li { border: 1px solid; }
-  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
+  .sheet p:not(.event-actions, .actions) a:not(.cancel), .events > li > strong > a, .events summary, .events > li${moreOnDate} > a { border: 1px solid; }
   td > a, .week h2 a, .agenda h2 a, .blocks > li a, .lanes > li a { border: 1px solid; }
   .week h2 time[aria-current], .day-view h2 time[aria-current], .agenda h2 time[aria-current] { border: 1px solid; }
   .profile-label::before, .profile-swatch { border: 1px solid; }
+  .events .profile-label, .blocks .profile-label, .lanes .profile-label, .entries .profile-label { border: 1px solid; }
   .skip-link, .widget > a.clock, a.entry, .widget-title > a, .entries-more, .shared-lists a, .widget .widget-check, .meal-slots a, .meals a { border: 1px solid; }
 }
 

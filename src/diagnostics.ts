@@ -19,8 +19,6 @@ import { updateDiagnostics } from "./update-sequence.ts";
 
 export type { DiagnosticsField, DiagnosticsSection, DiagnosticsSectionSource } from "./diagnostics-fields.ts";
 
-export const diagnosticsPaths = { page: "/admin/diagnostics", report: "/admin/diagnostics/report" } as const;
-
 /**
  * The sections components register, in the order they are shown, after the installation's own. `google-calendar-sync`
  * and `home-assistant` add theirs here.

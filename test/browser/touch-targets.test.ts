@@ -11,10 +11,14 @@ import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { launchTrustedFirefox, pairedEditingWall, replaceWithNewPage, testCertificates } from "./support.ts";
-import { assertEveryControlIsTouchSized, assertTouchSized, referenceScreen, target } from "./touch-target-walk.ts";
+import { assertEveryControlIsTouchSized, assertTouchSized, referenceScreen, target, walkEveryEntry } from "./touch-target-walk.ts";
 
-// The walk of every page is touch-target-walk.ts, run in shards by touch-targets-wall-calendar.test.ts,
-// touch-targets-wall-others.test.ts, touch-targets-admin.test.ts and their dark counterparts, each in a group of its own. These are the touch target and contrast tests beside it.
+// The walk's second half is touch-targets-continued.test.ts, and the walk in a dark colour scheme is
+// touch-targets-dark.test.ts and touch-targets-dark-continued.test.ts, each in a group of its own of the Firefox suite.
+test("in the walk's first half, every page and state the walk opens, wall and administration, has touch-sized controls, text at its role's size, no sideways scrolling, the contrast WCAG 2.2 AA asks of what the browser drew, named controls, a whole focus outline on each control Tab reaches in reading order and no WCAG 2.2 A or AA violation the automated audit finds, with full effects and in reduced-effects mode", { timeout: 450_000 }, async (t) => {
+  await walkEveryEntry(t, {}, "first");
+});
+
 test("the measurement of rendered contrast fails a text or a boundary drawn below its ratio, with text on glass measured over the darkest backdrop the material declares", { timeout: 60_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-contrast-browser-"));
   const certificates = testCertificates(directory);

@@ -9,7 +9,8 @@ import { dayOf, dateOf } from "./browser/calendar-date.ts";
 import { wallHooks } from "./browser/wall-markup.ts";
 import { agendaChoices, householdDateAt, moreTodayLine } from "./browser/widget-entries.ts";
 import { entryItem, entryOf } from "./calendar-widget-entries.ts";
-import { householdPeriod, occurrencesIn } from "./event-timing.ts";
+import { householdPeriod } from "./event-timing.ts";
+import { filteredOccurrences } from "./filtered-calendar.ts";
 import type { WidgetPeriodInput, WidgetSize, WidgetType } from "./wall-widgets.ts";
 
 /** How many entries the widget shows at each size it has: it has none in a row. */
@@ -65,7 +66,8 @@ export const agendaWidget: WidgetType = {
     const period = agendaPeriod({ now, householdTimezone, options: {} });
     const today = dayOf(period.firstDate);
     const count = entriesShown[size] ?? 0;
-    const occurrences = occurrencesIn(calendar.events, period)
+    // What the wall display's profile filter shows of the period, as the calendar views draw it.
+    const occurrences = filteredOccurrences(calendar, period).occurrences
       .map((occurrence) => ({ occurrence, entry: entryOf(occurrence, period) }))
       .filter(({ entry }) => entry.endsAt > now)
       .sort((earlier, later) => Number(later.entry.allDay) - Number(earlier.entry.allDay) || earlier.entry.startsAt - later.entry.startsAt);
@@ -80,7 +82,7 @@ export const agendaWidget: WidgetType = {
     const anyShown = candidates.some(({ choice }) => choice.shown);
     const list = candidates.length === 0 ? ""
       : `<ol class="entries" ${wallHooks.entries}="${escapeHtml(householdTimezone)}" ${wallHooks.entriesShown}="${count}">`
-        + `${candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, today: householdDateAt(now, householdTimezone), day: false })).join("")}</ol>`
+        + `${candidates.map(({ occurrence, entry, choice }) => entryItem(occurrence, entry, choice, { returnTo, today: householdDateAt(now, householdTimezone), day: false, profiles: calendar.profiles ?? [] })).join("")}</ol>`
         + `<a class="entries-more" href="${todayInTheCalendar}" ${wallHooks.entriesMore}${more === 0 ? " hidden" : ""}>${moreTodayLine(more)}</a>`;
     const empty = `<p class="widget-empty" ${wallHooks.entriesEmpty}${anyShown ? " hidden" : ""}>Nothing more today.</p>`;
     return { state: anyShown ? "ready" : "empty", content: list + empty, heading: { href: todayInTheCalendar, name: "Today in the calendar" } };
