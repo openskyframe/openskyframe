@@ -12,7 +12,9 @@ import { escapeHtml } from "../src/page-shell.ts";
 import { updateHoldFile } from "../src/updates.ts";
 import { databaseDump, recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, recordedWall, withDatabase, writeDatabase } from "./recorded-household.ts";
-import { origin, password } from "./series-fixture.ts";
+import { linksOf, origin, password } from "./series-fixture.ts";
+import { disconnectedPageReturnView } from "../src/browser/wall-addresses.ts";
+import { wallHooks } from "../src/browser/wall-markup.ts";
 
 const chores = "/wall/chores";
 const completion = "/wall/chores/completion";
@@ -122,7 +124,7 @@ function occurrencesIn(section: string) {
  * chores today, its message, and the overdue occurrences under their own heading, oldest first.
  */
 function choresShown(page: string) {
-  const section = page.match(/<section class="chores" aria-labelledby="chores-today">([\s\S]*?)<\/section>/)?.[1];
+  const section = page.match(/<section class="chores"[^>]* aria-labelledby="chores-today">([\s\S]*?)<\/section>/)?.[1];
   assert.ok(section, "Expected the chores section");
   const heading = section.match(/<h2 id="chores-today">([\s\S]*?)<\/h2>/)?.[1].replace(/<[^>]+>/g, "");
   const overdueSection = page.match(/<section class="chores" aria-labelledby="chores-overdue">([\s\S]*?)<\/section>/)?.[1];
@@ -1800,5 +1802,89 @@ test("the chore module makes no outbound request: it imports no network module a
     const imported = Array.from(text.matchAll(/^import [^;]*? from "([^"]+)";/gm), ([, from]) => from);
     assert.deepEqual(imported.filter((from) => !from.startsWith("./")).sort(), file === "chores.ts" ? ["node:crypto", "node:sqlite"] : [], file);
     assert.doesNotMatch(text, /\bfetch\(|XMLHttpRequest|WebSocket|node:(?:http|https|net|tls|dgram|dns)\b/, file);
+  }
+});
+
+// --- The calendar view the chores page carries, as the lists and meals pages do (owner's rulings on spec #81's
+// flow-down into spec #85: the last view is kept in the address, and a lost connection returns to it) ---
+
+const weekQuery = "view=week&date=2027-06-10";
+const weekAddress = "/wall/calendar?" + weekQuery;
+
+/** Every address a page links to or posts a form to, as the browser reads it. */
+function addressesOf(page: string) {
+  const unescape = (value: string) => value.replaceAll("&amp;", "&");
+  return [
+    ...Array.from(page.matchAll(/<a[^>]*\shref="([^"]+)"/g), ([, href]) => unescape(href)),
+    ...Array.from(page.matchAll(/<form method="post" action="([^"]+)"/g), ([, action]) => unescape(action)),
+  ];
+}
+
+/** The navigation bar's links, by what each says. */
+function navigationLinks(page: string) {
+  const bar = page.match(/<nav class="navigation-bar"[\s\S]*?<\/nav>/)?.[0] ?? "";
+  return Object.fromEntries(linksOf(bar).map(({ name, href }) => [name, href]));
+}
+
+test("the navigation bar of a week view leads to Chores with that week, and every address of the chores page carries it: Calendar leads back to the week, and Complete and Undo return to the chores page with it", async (t) => {
+  const home = await choresHousehold(t);
+  const id = await home.create("Feed the cat");
+  assert.equal(navigationLinks(await home.page(weekAddress)).Chores, chores + "?" + weekQuery);
+
+  const page = await home.page(chores + "?" + weekQuery);
+  assert.deepEqual(navigationLinks(page), {
+    Calendar: weekAddress, Chores: chores + "?" + weekQuery, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery,
+  });
+  assert.deepEqual(addressesOf(page).filter((address) => address.startsWith(completion)), [completion + "?" + weekQuery]);
+  for (const state of ["completed", "open"]) {
+    const answered = await home.post(completion + "?" + weekQuery, { chore: id, date: "2027-06-10", state }, home.wall);
+    assert.equal(answered.status, 303, state);
+    assert.equal(answered.headers.get("location"), chores + "?" + weekQuery, state);
+  }
+  assert.equal(choresShown(await home.page(chores + "?" + weekQuery)).occurrences[0].state, "Due today");
+});
+
+test("a completion refused for a chore the page does not show is answered with the chores page, which carries the view it was posted with", async (t) => {
+  const home = await choresHousehold(t);
+  const refused = await home.post(completion + "?" + weekQuery, { chore: "not-a-chore", date: "2027-06-10", state: "completed" }, home.wall);
+  assert.equal(refused.status, 404);
+  const page = await refused.text();
+  assert.match(choresShown(page).error ?? "", /^That chore is not one of today/);
+  assert.equal(navigationLinks(page).Calendar, weekAddress);
+});
+
+test("on the calendar's default view of today the chores page carries only the kind of view, with no date, and leads back to that kind of view of today", async (t) => {
+  const home = await choresHousehold(t);
+  await home.create("Feed the cat");
+  for (const [calendar, query] of [
+    ["/wall/calendar", ""], ["/wall/calendar?view=week", "view=week"], ["/wall/calendar?view=day", "view=day"], ["/wall/calendar?view=agenda", "view=agenda"],
+  ]) {
+    const choresAddress = query === "" ? chores : chores + "?" + query;
+    assert.equal(navigationLinks(await home.page(calendar)).Chores, choresAddress, calendar);
+    const page = await home.page(choresAddress);
+    assert.equal(navigationLinks(page).Calendar, calendar, calendar);
+    for (const address of addressesOf(page)) assert.ok(!/[?&](date|month)=/.test(address), `${calendar}: ${address}`);
+    assert.deepEqual(addressesOf(page).filter((address) => address.startsWith(completion)), [query === "" ? completion : completion + "?" + query]);
+  }
+});
+
+test("the disconnected calendar page reads the chores addresses as the lists addresses: one naming no view of its own is the month of today", () => {
+  for (const [path, query, read] of [
+    ["/wall/chores", "", { kind: "month" }],
+    ["/wall/chores/completion", "", { kind: "month" }],
+    ["/wall/chores", "?view=week&date=2027-06-23", { kind: "week", date: "2027-06-23" }],
+    ["/wall/chores/completion", "?view=day", { kind: "day" }],
+  ] as const) {
+    assert.deepEqual(disconnectedPageReturnView(path, query), read, path + query);
+  }
+});
+
+test("the chores page tells the wall display's script that it is the chores page, on the section of today's chores, so that the script takes part in its connection", async (t) => {
+  const home = await choresHousehold(t);
+  await home.create("Feed the cat");
+  for (const page of [await home.page(), await home.page(chores + "?" + weekQuery)]) {
+    const markup = page.replace(/<script>[\s\S]*?<\/script>/g, "");
+    assert.equal(markup.split(wallHooks.choresPage).length - 1, 1);
+    assert.match(page, new RegExp(`<section class="chores" ${wallHooks.choresPage} aria-labelledby="chores-today">`));
   }
 });

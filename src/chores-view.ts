@@ -5,8 +5,8 @@
 // history by month. All are drawn with the one stylesheet and no style of their own; every form is sent by the browser
 // and works without scripts.
 import { adminPage, errorMessage, fieldErrorAttributes } from "./admin-view.ts";
-import { wallChoreCompletionPath, wallChoresPath } from "./browser/wall-addresses.ts";
-import { choreFormFields, wallFormFields } from "./browser/wall-markup.ts";
+import { carryingCalendarView, wallChoreCompletionPath, wallChoresPath, type CarriedCalendarView } from "./browser/wall-addresses.ts";
+import { choreFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { weekdayNames } from "./calendar-date.ts";
 import {
   choreNotesLimit, choresPaths, choreTitleLimit, emptyChoreDraft, isFinished,
@@ -98,7 +98,7 @@ type Navigation = WallFrame["navigation"];
  * words and the one control that changes it, named after the chore, its assignee and, for an overdue one, its date. A
  * skipped occurrence says so and has no control.
  */
-function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTime: Intl.DateTimeFormat) {
+function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTime: Intl.DateTimeFormat, action: string) {
   const { definition, title, notes, date, completedAt, skippedAt } = occurrence;
   const overdue = date < today;
   const named = `${escapeHtml(title)}, ${householdAssignment}${overdue ? `, due ${fullDate(date)}` : ""}`;
@@ -117,7 +117,7 @@ function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTi
             <p class="chore-due">Due <time datetime="${date}">${fullDate(date)}</time></p>` : ""}
             ${state}
           </div>${skipped ? "" : `
-          <form method="post" action="${wallChoreCompletionPath}">
+          <form method="post" action="${escapeHtml(action)}">
             <input type="hidden" name="${choreFormFields.definition}" value="${escapeHtml(definition)}">
             <input type="hidden" name="${choreFormFields.date}" value="${escapeHtml(date)}">
             <input type="hidden" name="${choreFormFields.state}" value="${completed ? "open" : "completed"}">
@@ -130,13 +130,16 @@ function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTi
  * The chores page: today's chore occurrences under a heading for today, then, when there are any, the overdue ones
  * under a heading of their own, oldest first, each with the date it was due; each is completed or undone by one
  * press. With neither, the words that there are no chores today. A completion time is written in the household
- * timezone.
+ * timezone. Every completion is posted with the calendar view the page's own address carries, `view`, as a lists
+ * page's forms are, and the section of today's chores tells the wall display's script that this is the chores page.
  */
 export function choresPage(
-  occurrences: readonly ChoreOccurrence[], today: string, timezone: string, navigation: Navigation, { error }: { error?: string } = {},
+  occurrences: readonly ChoreOccurrence[], today: string, timezone: string, navigation: Navigation,
+  { error, view }: { error?: string; view?: CarriedCalendarView } = {},
 ) {
   const completionTime = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
-  const items = (shown: readonly ChoreOccurrence[]) => `<ul class="chore-occurrences">${shown.map((occurrence) => occurrenceItem(occurrence, today, completionTime)).join("")}
+  const action = carryingCalendarView(wallChoreCompletionPath, view);
+  const items = (shown: readonly ChoreOccurrence[]) => `<ul class="chore-occurrences">${shown.map((occurrence) => occurrenceItem(occurrence, today, completionTime, action)).join("")}
       </ul>`;
   const due = occurrences.filter(({ date }) => date === today);
   const overdue = occurrences.filter(({ date }) => date < today);
@@ -147,7 +150,7 @@ export function choresPage(
         <h1>Chores</h1>
       </div>
     </header>
-    <section class="chores" aria-labelledby="chores-today">
+    <section class="chores" ${wallHooks.choresPage} aria-labelledby="chores-today">
       <h2 id="chores-today">Today, <time datetime="${today}">${fullDate(today)}</time></h2>
       ${errorMessage(error)}
       ${dueShown}

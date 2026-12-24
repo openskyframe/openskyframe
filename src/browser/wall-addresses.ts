@@ -110,7 +110,11 @@ export const wallMealPlanReplyPath = wallMealsPath + "/reply";
 export function wallMealPlanReplyUrl(week: string | null) {
   return week === null ? wallMealPlanReplyPath : wallMealPlanReplyPath + "?" + new URLSearchParams({ [weekParameter]: week });
 }
-/** Chores: the chores page, and the address its completion and undo forms are posted to. */
+/**
+ * Chores: the chores page, and the address its completion and undo forms are posted to. Each carries the calendar
+ * view as a lists address does (carryingCalendarView), so that Calendar and every completion lead back to it and a
+ * lost connection drops to its disconnected page.
+ */
 export const wallChoresPath = wallRootPath + "/chores";
 export const wallChoreCompletionPath = wallChoresPath + "/completion";
 
@@ -142,14 +146,14 @@ function calendarViewFollowingToday({ month, view, date }: NamingParameters): Ca
 /**
  * The calendar view the disconnected calendar page's address names, besides its mark, as the page returns to it when
  * the server answers again: a view at its date, or a kind of view with no date. On the calendar's own address and
- * the lists addresses, which name the month of today by naming nothing, an address naming nothing is the month of
+ * the lists, meals and chores addresses, which name the month of today by naming nothing, an address naming nothing is the month of
  * today. Undefined when it names none of these, and the page then returns to the view of the snapshot it kept.
  */
 export function disconnectedPageReturnView(path: string, query: string): CarriedCalendarView | undefined {
   const parameters = namingParameters(query);
   const followsToday = calendarViewFollowingToday(parameters);
   const namesNothingOfItsOwn = followsToday?.kind === "month" && path !== wallCalendarPath
-    && !path.startsWith(wallListsPath) && !path.startsWith(wallMealsPath);
+    && !path.startsWith(wallListsPath) && !path.startsWith(wallMealsPath) && !path.startsWith(wallChoresPath);
   return calendarViewNamed(parameters) ?? (namesNothingOfItsOwn ? undefined : followsToday);
 }
 

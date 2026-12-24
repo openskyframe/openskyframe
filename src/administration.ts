@@ -145,9 +145,10 @@ const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   ...listAddresses("GET", ["index", "list", "edit", "move or remove", "delete"]),
   wallMealsPath, wallMealSlotPath, wallChoresPath,
 ], [
-  // The one-press controls of a list's page and the confirmation that removes the checked items: pressed as the
-  // server is lost, each lands on the disconnected calendar, and nothing is queued or sent again.
-  ...listAddresses("POST", ["mark", "move or remove"]),
+  // The one-press controls of a list's page and the confirmation that removes the checked items, the chores page's
+  // Complete and Undo, the month view's meal overlay switch and the calendar-only switch: pressed as the server is
+  // lost, each lands on the disconnected calendar, and nothing is queued or sent again.
+  ...listAddresses("POST", ["mark", "move or remove"]), wallChoreCompletionPath, wallMealOverlayPath, wallCalendarOnlyPath,
 ]);
 
 const headers = {
@@ -1552,19 +1553,23 @@ export function openAdministration({
    * stands); otherwise it redirects to the page.
    */
   async function manageChores(request: Request, url: URL, display: string, timezone: string) {
+    // The calendar view the address carries, as a lists address does: the navigation bar and every completion carry
+    // it on, and lead back to it.
+    const view = carriedCalendarView(url.search);
     const instant = now();
     const householdDate = calendarDateFormat(timezone);
     const household = { today: householdDate.format(instant), dateAt: (at: number) => householdDate.format(at) };
     const { today } = household;
     const page = (status: number, error?: string) => {
-      const view = store.readWallChores(display, household);
-      if (!view) return status === 200 ? redirect(wallPairingPath) : displayAccessRequired();
+      const shown = store.readWallChores(display, household);
+      if (!shown) return status === 200 ? redirect(wallPairingPath) : displayAccessRequired();
       // The chores' main screen offers "Edit layout" while a wall PIN is set, and says whether the display may edit
       // the calendar, as every main screen's bar does. The calendar-only switch stays on the calendar page alone.
-      const navigation = navigationBar(navigationDestinations, choresDestination.name, view.layout.navigation, undefined, {
-        editLayout: store.wallPin.read() !== undefined, canEdit: store.nativeCalendar.wallCanEdit(),
+      const navigation = navigationBar(navigationDestinations, choresDestination.name, shown.layout.navigation, undefined, {
+        editLayout: store.wallPin.read() !== undefined, view, canEdit: store.nativeCalendar.wallCanEdit(),
       });
-      return wallHtml(choresPage(view.occurrences, today, timezone, navigation, { error }), status, status === writePauseStatus ? writePauseHeaders : {});
+      return wallHtml(choresPage(shown.occurrences, today, timezone, navigation, { error, view }), status,
+        status === writePauseStatus ? writePauseHeaders : {});
     };
     if (url.pathname === wallChoresPath) return page(200);
     const form = new URLSearchParams(await request.text());
@@ -1578,7 +1583,7 @@ export function openAdministration({
       case "not-shown": return page(404, missingOccurrenceMessage);
       case "skipped": return page(409, skippedOccurrenceMessage);
       case "changed":
-      case "unchanged": return redirect(wallChoresPath);
+      case "unchanged": return redirect(carryingCalendarView(wallChoresPath, view));
     }
   }
 
