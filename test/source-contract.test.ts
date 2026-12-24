@@ -1,6 +1,7 @@
 // Rules about how the source is written that a reviewer would otherwise have to catch by eye: how an error is
 // recognised, where the system clock is read, where the data directory's file names are spelled, where a weekly
-// series' first weekday is joined to its weekdays, and which words the glossary says to avoid. Each test reads src/ and names the file and line of each breach.
+// series' first weekday is joined to its weekdays, where a range of dates or times is written, and which words the
+// glossary says to avoid. Each test reads src/ and names the file and line of each breach.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -204,6 +205,20 @@ test("the event timing module joins a weekly series' first occurrence's weekday 
   const found = matches("event-timing.ts", ["comment", "string"], /\bweekdayOf\(/g);
 
   assert.equal(found.length, 1, `The first occurrence's weekday is read in more than one place:\n${found.join("\n")}`);
+});
+
+// The runtime's range formatter changes its whitespace between Node versions, and a range reaches the recorded wall
+// pages byte for byte, so every range of dates or times is written through the one module that evens it out.
+const rangeFormatter = /\bformatRange(?:ToParts)?\b/g;
+const writesRanges = "date-range.ts";
+
+test("a range of dates or times is written only through rangeText, which writes it the same on every Node version", () => {
+  const uses = (file: string) => matches(file, ["comment", "string"], rangeFormatter);
+  assert.notDeepEqual(uses(writesRanges), [], `${writesRanges} was expected to call the range formatter`);
+
+  const found = sourceFiles().filter((file) => file !== writesRanges).flatMap(uses);
+
+  assert.deepEqual(found, []);
 });
 
 /**
