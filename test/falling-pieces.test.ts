@@ -42,7 +42,7 @@ const june: CalendarData = {
     return { date, day, heading: String(day), weekend, today: day === 10, events, more: day === 10 ? 3 : 0 };
   }),
   profiles: [["Maren", "teal"], ["Otis", "rose"], ["Juno", "violet"]].map(([name, colour]) => ({ id: name, name, colour })),
-  place: { rem: 18, calendar: { x: 24, y: 269, width: 1576, bottom: 966 }, title: { x: 57, y: 52 } },
+  place: { rem: 18, calendar: { x: 24, y: 113, width: 1576, bottom: 967 }, title: { x: 57, y: 33 } },
 };
 const dates = Array.from({ length: 30 }, (_, index) => String(index + 1));
 const titles = Object.values(entries).flat().map(([title]) => title);
@@ -143,15 +143,26 @@ function wholeMonth(screen: Screen) {
 test("it begins as the page: each date and entry where the month view has it, and nothing yet of the time", () => {
   const screen = start();
   screen.draw(1.2);
-  // The month view's own places on this page: seven columns of 225 px from the calendar's edge, dates from 318 px.
+  // The month view's own places on this page: seven columns of 225 px from the calendar's edge, dates from 162 px.
   const [first, tenth, clarinet] = ["1", "10", "Clarinet"].map((piece) => screen.placeOf(piece));
   assert.ok(first && tenth && clarinet);
-  assert.ok(first.x > 24 + 2 * 225 && first.x < 24 + 2 * 225 + 60 && first.y > 318 && first.y < 380, JSON.stringify(first));
+  assert.ok(first.x > 24 + 2 * 225 && first.x < 24 + 2 * 225 + 60 && first.y > 162 && first.y < 224, JSON.stringify(first));
   assert.ok(tenth.x > 24 + 4 * 225 && tenth.x < 24 + 4 * 225 + 60, JSON.stringify(tenth));
-  assert.ok(Math.abs(clarinet.x - 499) < 2 && Math.abs(clarinet.y - 433) < 4, JSON.stringify(clarinet));
+  assert.ok(Math.abs(clarinet.x - 499) < 2 && Math.abs(clarinet.y - 277) < 4, JSON.stringify(clarinet));
   assert.equal(screen.placeOf("12:20 PM"), undefined);
   // The page ends its calendar above the navigation bar, and so does the picture.
-  assert.deepEqual(screen.words().filter(({ y }) => y > 966), []);
+  assert.deepEqual(screen.words().filter(({ y }) => y > 967), []);
+});
+
+test("a month that is shorter than its room on the page fills it, as the page has it do: its headings and each week a like share taller", () => {
+  const placeOfLast = (bottom: number) => {
+    const screen = start({ ...wordsAlone, data: { ...without(...titles), place: { ...june.place, calendar: { ...june.place.calendar, bottom } } } });
+    screen.draw(1.2);
+    return ["1", "30"].map((date) => screen.placeOf(date)?.y ?? NaN);
+  };
+  // Five weeks of 132 px under headings of 49 and a line of 1 are 710 px tall; from 113 px on they end at 823.
+  const [[first, last], [firstInMore, lastInMore]] = [placeOfLast(823), placeOfLast(823 + 60)];
+  assert.ok(Math.abs(firstInMore - first - 10) < 1 && Math.abs(lastInMore - last - 50) < 1, JSON.stringify([first, last, firstInMore, lastInMore]));
 });
 
 test("it arrives over the page in less than a second, from nothing", () => {
@@ -267,7 +278,7 @@ test("with no time and no date to tell, it draws neither, and the month as ever"
 
 /** June with an entry more at the head of its fullest week, which pushes others down and makes the month taller. */
 const withOneMore: CalendarData = { ...june, days: june.days.map((day) => day.day === 8 ? { ...day, events: [{ ...june.days[2].events[0], id: "new", title: "New event" }, ...day.events] } : day) };
-const without = (gone: string): CalendarData => ({ ...june, days: june.days.map((day) => ({ ...day, events: day.events.filter(({ title }) => title !== gone) })) });
+const without = (...gone: string[]): CalendarData => ({ ...june, days: june.days.map((day) => ({ ...day, events: day.events.filter(({ title }) => !gone.includes(title)) })) });
 const frame = 1 / 15;
 /** A moment in each part of the picture, in seconds from its start. */
 const phases: Record<string, number> = {

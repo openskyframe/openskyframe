@@ -57,11 +57,16 @@ function viewsOfMonth(month: number) {
   ];
 }
 
+/** How many headings of 2027 show each form at 1920 x 1080 with the default regions, by the font they are drawn in (DESIGN.md §4). */
+const fullHeadings: Record<string, Record<string, Record<string, number>>> = {
+  "Liberation Sans": { month: { "heading-full": 12 }, week: { "heading-full": 43, "heading-short": 8, "heading-shortest": 1 }, day: { "heading-full": 136, "heading-short": 229 } },
+  "DejaVu Sans": { month: { "heading-full": 12 }, week: { "heading-full": 35, "heading-short": 16, "heading-shortest": 1 }, day: { "heading-full": 63, "heading-short": 302 } },
+};
+
 /**
  * The calendar's toolbar and the navigation bar as Firefox laid them out: their heights, what overlaps or is cut off
- * in the toolbar, how many rows its heading and its controls take, which form of the heading it shows and how the
- * heading is named, and what the navigation bar says. `rows` are what is wrong only when the controls must keep to one
- * row, as at the default text size.
+ * in the toolbar, which form of the heading it shows and how the heading is named, and what the navigation bar says.
+ * `rows` are what is wrong only where the toolbar must be one row, as at the default text size.
  */
 function measureBars() {
   type Box = { left: number; right: number; top: number; bottom: number };
@@ -82,7 +87,14 @@ function measureBars() {
     for (const { name: otherName, box: other } of controls.slice(index + 1)) if (meets(one, other)) problems.push(`${name} meets ${otherName}`);
   }
   if (!within(headingBox, box)) problems.push("the heading lies outside the toolbar");
-  if (headingBox.bottom > Math.min(...controls.map(({ box: control }) => control.top)) + 0.5) problems.push("the heading is not above the controls");
+  const [headingCapsule, controlsCapsule] = Array.from(header.children, (capsule) => capsule.getBoundingClientRect());
+  if (meets(headingCapsule, controlsCapsule)) problems.push("the heading's capsule meets the controls'");
+  for (const [capsule, outer] of [[headingCapsule, "heading's"], [controlsCapsule, "controls'"]] as const) {
+    if (!within(capsule, box)) problems.push(`the ${outer} capsule lies outside the toolbar`);
+  }
+  if (Math.abs(headingCapsule.top - controlsCapsule.top) > 0.5 || Math.abs(headingCapsule.bottom - controlsCapsule.bottom) > 0.5) {
+    rows.push("the heading's capsule and the controls' do not stand side by side in one row");
+  }
   // The forms of the heading that are drawn: exactly one, whole on the heading's one line.
   const shown = Array.from(heading.children).filter((form) => getComputedStyle(form).display !== "none");
   if (shown.length !== 1) problems.push(`the heading draws ${shown.length} forms`);
@@ -100,27 +112,49 @@ function measureBars() {
   if (controlRows !== 1) rows.push(`the controls take ${controlRows} rows`);
   const centre = header.closest("main")!;
   const calendar = document.querySelector("[data-paired-calendar]")!.getBoundingClientRect();
+  // Previous and Next: their names, how large they are drawn, and whether any of the name is drawn beside the arrow.
+  const steps = Array.from(nav.querySelectorAll<HTMLElement>(".step"), (step) => ({ name: step.textContent, width: step.offsetWidth, height: step.offsetHeight }));
   return {
-    toolbar: box.height, bar: bar.getBoundingClientRect().height, barText: (bar as HTMLElement).innerText, problems, rows,
+    steps, toolbar: box.height, bar: bar.getBoundingClientRect().height, barText: (bar as HTMLElement).innerText, problems, rows,
     form: form?.className ?? "", shownText: form?.textContent ?? "",
-    clearance: parseFloat(getComputedStyle(centre).getPropertyValue("--toolbar-height")),
+    clearance: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--toolbar-height")),
     heading: Math.round(form?.getBoundingClientRect().width ?? 0), controls: Math.round(nav.scrollWidth),
-    inside: Math.round(header.clientWidth - parseFloat(getComputedStyle(header).paddingLeft) - parseFloat(getComputedStyle(header).paddingRight)),
+    inside: Math.round(headingCapsule.width - parseFloat(getComputedStyle(header.children[0]).paddingLeft) - parseFloat(getComputedStyle(header.children[0]).paddingRight)),
     calendarShown: Math.round(Math.min(calendar.bottom, centre.getBoundingClientRect().bottom) - calendar.top),
   };
 }
 
 // The month view's Meals toggle, after its view selector (spec #87): the room it and the gap before it take, not
 // pressed as it is drawn and then pressed. Pressed, it is drawn bolder, so the second is measured with the toolbar as
-// it is then; it is set as a press would, as the stylesheet draws it by its aria-pressed alone. spec #81 measured that
-// a 122 px placeholder there kept the toolbar 145 px; the real toggle takes 122.3 px with the default fonts and
-// 132.5 px with DejaVu Sans, so what is asserted is the toolbar, its height and its one row of controls, with it.
+// it is then; it is set as a press would, as the stylesheet draws it by its aria-pressed alone.
 function mealsToggleRoom(pressed: boolean) {
   const toggle = document.querySelector<HTMLButtonElement>(".meal-overlay-switch button")!;
   toggle.setAttribute("aria-pressed", String(pressed));
   const form = toggle.form!;
   if (form.previousElementSibling?.className !== "view-selector") throw new Error("the toggle is not after the view selector");
   return parseFloat(getComputedStyle(form.parentElement!).columnGap) + form.getBoundingClientRect().width;
+}
+
+/**
+ * Puts the longest receipt a calendar view shows beside its heading, as the server writes it after a change, and says
+ * what then differs from the toolbar's height without it, or is cut off.
+ */
+async function wrongWithReceipt(wall: Page) {
+  const without = await wall.evaluate(measureBars);
+  const cut = await wall.evaluate(() => {
+    const capsule = document.querySelector("[data-toolbar] > div")!;
+    const receipt = capsule.appendChild(document.createElement("p"));
+    receipt.className = "receipt";
+    receipt.textContent = "Occurrence cancelled.";
+    const [box, outer] = [receipt.getBoundingClientRect(), capsule.getBoundingClientRect()];
+    return receipt.scrollWidth > receipt.clientWidth || box.left < outer.left || box.right > outer.right || box.top < outer.top || box.bottom > outer.bottom
+      || box.left < capsule.querySelector("h1")!.getBoundingClientRect().right;
+  });
+  const measured = await wall.evaluate(measureBars);
+  return [
+    ...(cut ? ["the receipt is cut off or meets the heading"] : []), ...measured.problems,
+    ...(Math.abs(measured.toolbar - without.toolbar) > 0.05 ? [`the toolbar grows from ${without.toolbar} to ${measured.toolbar} px`] : []),
+  ].map((problem) => `with a receipt, ${problem}`);
 }
 
 /** Opens every view of every month of 2027, editing permitted and then read-only, and checks each as `check` says. */
@@ -153,7 +187,7 @@ async function everyViewOfEveryMonth(
   return rows;
 }
 
-test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows of the one fixed height, the heading's full form whole on one line over the controls on one, nothing overlapping, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with the month view's Meals toggle after its selector, pressed and not", { timeout: 540_000 }, async (t) => {
+test("at 1920 by 1080 with the default regions, the calendar toolbar is one row of the one fixed height, the heading's full form whole on one line beside the controls on one, Previous and Next arrows at least 48 px each way that keep their full names, nothing overlapping, with a receipt beside the heading or none, and the navigation bar one row of at most 74.5 px holding the editing state, in every view of every month of 2027, editing permitted and read-only, and with the month view's Meals toggle after its selector, pressed and not", { timeout: 540_000 }, async (t) => {
   const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
   const expected = toolbarHeight();
   const failures: string[] = [];
@@ -161,10 +195,14 @@ test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows
     if (Math.abs(measured.toolbar - expected) > 0.05) failures.push(`${name}: the toolbar is ${measured.toolbar} px, not ${expected}`);
     if (Math.abs(measured.clearance - measured.toolbar) > 0.05) failures.push(`${name}: the centre keeps ${measured.clearance} px clear of the toolbar`);
     if (measured.bar > 74.5) failures.push(`${name}: the navigation bar is ${measured.bar} px`);
-    // At the default text size every heading of 2027 has room for its full form, with either font.
-    if (measured.form !== "heading-full") failures.push(`${name}: the heading draws its ${measured.form}, "${measured.shownText}"`);
+    if (name.includes("month") && measured.form !== "heading-full") failures.push(`${name}: the heading draws its ${measured.form}, "${measured.shownText}"`);
+    for (const [index, step] of measured.steps.entries()) {
+      if (!step.name?.match(index === 0 ? /^Previous (month|week|day|four weeks)$/ : /^Next (month|week|day|four weeks)$/)) failures.push(`${name}: a step is named ${step.name}`);
+      if (step.width < 48 || step.height < 48) failures.push(`${name}: ${step.name} is ${step.width} by ${step.height} px`);
+    }
+    if (measured.steps.length !== 2) failures.push(`${name}: ${measured.steps.length} steps`);
     failures.push(...[...measured.problems, ...measured.rows].map((problem) => `${name}: ${problem}`));
-    return `toolbar ${measured.toolbar} px (heading ${measured.heading}, controls ${measured.controls} of ${measured.inside}), calendar shown ${measured.calendarShown} px, navigation bar ${measured.bar} px`;
+    return `toolbar ${measured.toolbar} px (heading ${measured.heading} of ${measured.inside}, controls ${measured.controls}, ${measured.form}), calendar shown ${measured.calendarShown} px, navigation bar ${measured.bar} px`;
   };
   const rows = await everyViewOfEveryMonth(household, async (name, wall, kind) => {
     let row = measuredRow(name, await wall.evaluate(measureBars));
@@ -175,22 +213,75 @@ test("at 1920 by 1080 with the default regions, the calendar toolbar is two rows
         row += `; Meals ${state} ${room} px with its gap, ${measuredRow(`${name}, Meals ${state}`, await wall.evaluate(measureBars))}`;
       }
     }
+    failures.push(...(await wrongWithReceipt(wall)).map((problem) => `${name}: ${problem}`));
     return row;
   });
   t.diagnostic(rows.join("\n"));
-  assert.deepEqual(failures, [], `Expected the toolbar ${expected} px everywhere, its heading whole over its controls, and the navigation bar one row`);
+  assert.deepEqual(failures, [], `Expected the toolbar ${expected} px everywhere, its heading whole beside its controls, and the navigation bar one row`);
 });
 
-test("at 1920 by 1080 with text at 200%, every calendar view's heading of every month of 2027 draws one form, chosen by the width each form needs, whole on one line over the controls and named by its full form, editing permitted and read-only", { timeout: 540_000 }, async (t) => {
+// The headings of a whole year, each as the server writes it, put one after the other into the toolbar of one open page
+// of its view: the page's own stylesheet chooses the form by the heading's room and the width its forms need. The room
+// is what the controls leave, so the numbers are those of the font the controls are drawn in.
+test("at 1920 by 1080 with the default regions and editing permitted, every month's heading of 2027 shows its full form, and of its 52 weeks and 365 days as many as DESIGN.md states, the rest a shorter form, each whole", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  const dates = (count: number, first: string, step: number) => Array.from({ length: count }, (_, index) => new Date(Date.parse(first) + index * step * 86_400_000).toISOString().slice(0, 10));
+  let wall = paired;
+  const counts: Record<string, Record<string, Record<string, number>>> = {};
+  for (const [kind, queries] of [
+    ["month", dates(12, "2027-01-15", 30.4).map((date) => `month=${date.slice(0, 7)}`)],
+    ["week", dates(52, "2027-01-03", 7).map((date) => `view=week&date=${date}`)],
+    ["day", dates(365, "2027-01-01", 1).map((date) => `view=day&date=${date}`)],
+  ] as const) {
+    wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?${queries[0]}`);
+    await wall.locator("[data-paired-calendar]").waitFor();
+    for (const font of ["", "DejaVu Sans"]) {
+      const { forms, cut, drawn } = await wall.evaluate(async ({ queries, font }) => {
+        document.documentElement.style.fontFamily = font && `"${font}"`;
+        await new Promise(requestAnimationFrame);
+        const forms: Record<string, number> = {};
+        const cut: string[] = [];
+        for (const query of queries) {
+          const served = new DOMParser().parseFromString(await (await fetch(`/wall/calendar?${query}`)).text(), "text/html").querySelector("[data-toolbar] h1")!;
+          const heading = document.importNode(served, true);
+          document.querySelector("[data-toolbar] h1")!.replaceWith(heading);
+          const shown = Array.from(heading.children).filter((form) => form.checkVisibility());
+          for (const form of shown) forms[form.className] = (forms[form.className] ?? 0) + 1;
+          if (shown.length !== 1 || shown[0].getBoundingClientRect().width > heading.clientWidth + 0.5) cut.push(heading.getAttribute("aria-label")!);
+        }
+        // The font the page is drawn in, told by its width: "Liberation Sans", "DejaVu Sans" or another.
+        const context = document.createElement("canvas").getContext("2d")!;
+        const width = (family: string) => {
+          context.font = `700 40px ${family}`;
+          return context.measureText("Wednesday, September 30").width;
+        };
+        const used = width(getComputedStyle(document.documentElement).fontFamily);
+        return { forms, cut, drawn: ["DejaVu Sans", "Liberation Sans"].find((family) => width(`"${family}", monospace`) === used) ?? "another font" };
+      }, { queries, font });
+      assert.deepEqual(cut, [], `${kind}, ${drawn}: expected each heading whole in one form`);
+      (counts[drawn] ??= {})[kind] = forms;
+    }
+  }
+  t.diagnostic(JSON.stringify(counts));
+  // A font of neither name draws its controls no wider than DejaVu Sans, the widest of the common ones, so it leaves as much room.
+  const { "another font": other, ...known } = counts;
+  assert.deepEqual(known, Object.fromEntries(Object.keys(known).map((font) => [font, fullHeadings[font]])));
+  for (const [kind, forms] of Object.entries(other ?? {})) assert.ok(forms["heading-full"] >= fullHeadings["DejaVu Sans"][kind]["heading-full"], `${kind}: ${JSON.stringify(forms)}`);
+});
+
+test("at 1920 by 1080 with text at 200%, every calendar view's heading of every month of 2027 draws one form, chosen by the width each form needs, whole on one line and named by its full form, and the toolbar has one height in every view, with editing permitted or not and with a receipt or none", { timeout: 540_000 }, async (t) => {
   const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize: 200 });
   const failures: string[] = [];
+  let height: number | undefined;
   const rows = await everyViewOfEveryMonth(household, async (name, wall) => {
     const measured = await wall.evaluate(measureBars);
-    failures.push(...measured.problems.map((problem) => `${name}: ${problem}`));
+    height ??= measured.toolbar;
+    if (Math.abs(measured.toolbar - height) > 0.05) failures.push(`${name}: the toolbar is ${measured.toolbar} px, not ${height}`);
+    failures.push(...[...measured.problems, ...await wrongWithReceipt(wall)].map((problem) => `${name}: ${problem}`));
     return `${measured.form} "${measured.shownText}" ${measured.heading} px of ${measured.inside}, toolbar ${measured.toolbar} px`;
   });
   t.diagnostic(rows.join("\n"));
-  assert.deepEqual(failures, [], "Expected every heading whole on one line, in one form, named in full");
+  assert.deepEqual(failures, [], "Expected every heading whole on one line, in one form, named in full, and the toolbar one height");
 });
 
 test("at 1920 by 1080 the lists pages' navigation bar is one row of at most 74.5 px that ends by saying whether the display may edit, editing permitted and read-only", { timeout: 120_000 }, async (t) => {

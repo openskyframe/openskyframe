@@ -100,8 +100,6 @@ test("every page links the stylesheet, carries no style of its own but the two n
     assert.equal(page.match(/<link rel="stylesheet" href="\/styles\.css">/g)?.length, 1, name);
     assert.equal(page.match(/<link\b/g)?.length, 1, name);
     assert.doesNotMatch(page, /\sstyle\s*=/, name);
-    // The frosted surface is for the components that add widgets and popovers; no existing page is drawn in it.
-    assert.doesNotMatch(page, /class="[^"]*\bfrosted\b/, name);
     const withoutNoscript = page.replace(/<noscript><style>([^<]*)<\/style><\/noscript>/g, (_block, style: string) => {
       noscriptStyles.add(style);
       return "";
@@ -194,7 +192,7 @@ test("the browser's reduced-motion and reduced-transparency preferences select t
     assert.equal(full["--motion"], `${sizes.motion}ms`, theme);
     assert.equal(mode["--motion"], "0s", theme);
     for (const [name, { surface, opacity, blur }] of Object.entries(materials)) {
-      assert.match(full[`--${name}`], new RegExp(`^rgb\\([\\d ]+ / ${opacity}\\)$`), `${theme}: ${name}`);
+      assert.match(full[`--${name}`], new RegExp(`^rgb\\([\\d ]+ / ${opacity[theme]}\\)$`), `${theme}: ${name}`);
       assert.match(full[`--${name}-backdrop`], new RegExp(`^blur\\(${blur}px\\)`), `${theme}: ${name}`);
       // The dark theme's colours come before the reduced-effects rules, so its translucent materials do not win over them.
       assert.equal(mode[`--${name}`], themes[theme][surface], `${theme}: ${name}`);
@@ -254,20 +252,28 @@ test("everything that moves or lets the page show through does so by the tokens 
   }
 });
 
-test("the frosted surface is a shared style built from the declared material", () => {
-  const frosted = styleRules(stylesheet).filter(({ selector }) => selector === ".frosted");
-  assert.equal(frosted.length, 1);
-  assert.deepEqual(Object.fromEntries(frosted[0].declarations.filter(([name]) => /^(?:background|backdrop-filter)$/.test(name))),
-    { background: "var(--frosted)", "backdrop-filter": "var(--frosted-backdrop)" });
+test("each component is drawn in the material DESIGN.md §5 gives it: glass for the toolbar's capsules and the navigation bar, frosted for widgets, solid for everything else, with the wash behind the wall display's main screens alone", () => {
+  const rules = styleRules(stylesheet).filter(({ selector }) => !selector.startsWith(":root") && !selector.startsWith("["));
+  const drawing = (token: string) => rules.filter(({ declarations }) => declarations.some(([, value]) => value.includes(`var(--${token})`)))
+    .map(({ selector }) => selector);
+  assert.deepEqual(drawing("glass"), [":is(.wall-calendar header > *, .navigation-bar)"]);
+  assert.deepEqual(drawing("frosted"), [".widget"]);
+  assert.deepEqual(drawing("wash"), [".wall-calendar::before"]);
+  const solid = (selector: string) => {
+    const own = rules.filter((rule) => rule.within.length === 0 && rule.selector === selector).flatMap(({ declarations }) => declarations);
+    assert.equal(own.findLast(([name]) => name === "background")?.[1], "var(--color-surface-calendar)", selector);
+  };
+  for (const selector of [".calendar", ".meal-day", "section", ".brand"]) solid(selector);
 });
 
-test("every surface that lays a translucent material is edged by the theme's edge token, so that in the dark theme its edge stands out from the page", () => {
-  const surfaces = styleRules(stylesheet).filter(({ declarations }) =>
-    declarations.some(([name, value]) => /^background/.test(name) && /var\(--(?:glass|frosted)\)/.test(value)));
-  assert.ok(surfaces.some(({ selector }) => selector === ".frosted"));
-  for (const { selector, declarations } of surfaces) {
-    const border = declarations.find(([name]) => name === "border");
-    assert.ok(border, `${selector} lays a material without an edge`);
-    assert.match(border[1], /var\(--glass-edge\)/, `${selector} is edged by ${border[1]}`);
-  }
+test("every surface that lays a translucent material has the one lens edge, whose rim and shadows are tokens that reduced effects replace", () => {
+  const surfaces = ":is(.wall-calendar header > *, .navigation-bar, .widget)";
+  const own = (selector: string) => Object.fromEntries(styleRules(stylesheet).filter((rule) => rule.selector === selector).flatMap(({ declarations }) => declarations));
+  assert.equal(own(surfaces)["box-shadow"], "var(--lens)");
+  assert.equal(own(surfaces).border, "0");
+  const rim = own(`${surfaces}::before`);
+  assert.equal(rim.background, "var(--rim)");
+  assert.equal(rim["pointer-events"], "none");
+  // Nothing else draws a rim, and no surface has a border of its own besides.
+  assert.equal(stylesheet.split("var(--rim)").length, 2);
 });

@@ -216,13 +216,21 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     rows.push({ y: top, height, days });
     top += height;
   }
+  // A month that leaves room on the page fills it: its headings and its weeks each take the same share more.
+  const share = Math.max(0, calendar.bottom - calendar.y - (top + 1 - titleRow)) / (rows.length + 1);
+  for (const [index, row] of rows.entries()) {
+    row.y += (index + 1) * share;
+    row.height += share;
+  }
+  for (const piece of pieces) piece.y += (Math.floor(piece.dayIndex / 7) + 1) * share;
+  top += (rows.length + 1) * share;
   const height = Math.ceil(top + 1);
 
   function drawGrid(brush: Brush) {
     const tall = height - titleRow;
     brush.save();
     brush.beginPath();
-    brush.roundRect(0, titleRow, width, tall, 24);
+    brush.roundRect(0, titleRow, width, tall, 28);
     brush.clip();
     brush.fillStyle = colours.surface;
     brush.fillRect(0, titleRow, width, tall);
@@ -241,7 +249,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     for (const row of rows) row.days.forEach((day, index) => { if (day.today) brush.fillRect(1 + index * column, row.y, column - 1, 4); });
     brush.restore();
     brush.beginPath();
-    brush.roundRect(0.5, titleRow + 0.5, width - 1, tall - 1, 23.5);
+    brush.roundRect(0.5, titleRow + 0.5, width - 1, tall - 1, 27.5);
     brush.strokeStyle = colours.border;
     brush.lineWidth = 1;
     brush.stroke();

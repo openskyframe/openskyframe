@@ -35,7 +35,7 @@ const strip = 2;
  */
 function pacesOf({ days }: CalendarData) {
   const entries = days.reduce((sum, { events }) => sum + events.length, 0);
-  return { entries, opening: limited(0.4 + entries / 7.4, 1, 25), rounds: limited(1.2 + entries / 14, 1.2, 3.6) };
+  return { entries, opening: limited(entries / 8.7, 1, 25), rounds: limited(1.2 + entries / 14, 1.2, 3.6) };
 }
 
 /** Which moment of the picture a second since the start shows, and the other way round. */

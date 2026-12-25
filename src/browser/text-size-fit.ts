@@ -1,5 +1,5 @@
 // What the wall page does when its text, its font or the space around it changes sizes that the stylesheet alone
-// cannot follow: it keeps a focused control clear of the toolbar that stays in sight over a scrolling centre, it
+// cannot follow: it keeps what is scrolled to clear of the toolbar and the navigation bar that float over it, it
 // shows a clock's time alone when its widget cannot hold the time and the date together, and it gives the week view's
 // row of date headings the height its tallest heading needs.
 // Browser source (ADR-0013). The page behaviours (wall-page-behaviours.ts) hand each of these its part of the page.
@@ -10,17 +10,18 @@ type Overflowing = { scrollHeight: number; clientHeight: number };
 type Marked = { setAttribute(name: string, value: string): void };
 
 /**
- * Gives the scrolling centre its toolbar's height in a custom property now and each time the toolbar's size changes,
- * so that what Tab scrolls to in the centre stops below the toolbar rather than under it.
+ * Gives the page the height of a bar that floats over what it scrolls, the calendar's toolbar or the navigation bar, in
+ * a custom property now and each time the bar's size changes, so that what is scrolled to stops clear of the bar rather
+ * than under it.
  */
-export function keepToolbarClear({ toolbar, centre, property, whenResized }: {
-  toolbar: Measured;
-  centre: Styled;
+export function keepBarClear({ bar, page, property, whenResized }: {
+  bar: Measured;
+  page: Styled;
   property: string;
   whenResized: (action: () => void) => void;
 }) {
   function measure() {
-    centre.style.setProperty(property, `${toolbar.getBoundingClientRect().height}px`);
+    page.style.setProperty(property, `${bar.getBoundingClientRect().height}px`);
   }
   measure();
   whenResized(measure);
