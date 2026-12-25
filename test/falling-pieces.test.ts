@@ -1,7 +1,7 @@
 // "Falling pieces" on a stand-in canvas: what a household sees of its month at each moment of a round.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as wait } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
@@ -101,6 +101,12 @@ function start({ size = wallScreen, theme = "light", data = june }: { size?: Scr
   };
 }
 type Screen = ReturnType<typeof start>;
+
+/**
+ * What draws thousands of pictures waits for this now and then. All test files share one process, and one that measures
+ * real time, as that of a reply kept open by a line every 15 seconds does, needs its timers to go off in between.
+ */
+const letOthersRun = () => wait(1);
 
 /** Two pictures are the same. `deepEqual` would make a list of all that differs, which takes gigabytes for two pictures. */
 function assertSamePicture(one: Float32Array, other: Float32Array, name: string) {
@@ -280,8 +286,9 @@ function placesOn(screen: Screen) {
   return places;
 }
 
-test("a changed calendar moves no piece that has not changed by more than its ordinary step, in any part of a round, until the change is over", () => {
+test("a changed calendar moves no piece that has not changed by more than its ordinary step, in any part of a round, until the change is over", async () => {
   for (const [turn, [name, moment]] of Object.entries(phases).entries()) {
+    await letOthersRun();
     for (const [change, data] of [Object.entries({ "one more": withOneMore, "one fewer": without("Swimming") })[turn % 2]]) {
       const [changed, undisturbed] = [start({ size: small60 }), start({ size: small60 })];
       const stays = pieces.filter((piece) => change !== "one fewer" || piece !== "Swimming");
@@ -336,8 +343,9 @@ function changedShare(one: Float32Array, other: Float32Array) {
   return changed / (one.length / 4);
 }
 
-test("an added entry comes slowly in its turn; a removed one has no words from the next frame on, its card goes in its turn, and two rounds on nothing is left of the changes", () => {
+test("an added entry comes slowly in its turn; a removed one has no words from the next frame on, its card goes in its turn, and two rounds on nothing is left of the changes", async () => {
   for (const [name, moment] of Object.entries(phases)) {
+    await letOthersRun();
     const screen = start();
     const share = (title: string) => Math.max(0, ...alphasOf(screen, title));
     screen.draw(moment);
@@ -374,9 +382,10 @@ test("an added entry comes slowly in its turn; a removed one has no words from t
   }
 });
 
-test("while one theme gives way to the other, a title that is removed or made private is in neither from the next frame on, and nothing moves", () => {
+test("while one theme gives way to the other, a title that is removed or made private is in neither from the next frame on, and nothing moves", async () => {
   const madePrivate = changing(june, (day) => day.events.map((event) => ({ ...event, title: "Busy" })));
   for (const [name, moment] of Object.entries(phases)) {
+    await letOthersRun();
     for (const [data, gone] of [[without("Swimming"), ["Swimming"]], [madePrivate, titles]] as const) {
       const screen = start();
       screen.draw(moment);
@@ -399,7 +408,8 @@ test("while one theme gives way to the other, a title that is removed or made pr
   }
 });
 
-test("under a calendar that changes every second, an added entry is there within the longest wait: the change under way, less than another's length to the next round, and its own", () => {
+test("under a calendar that changes every second, an added entry is there within the longest wait: the change under way, less than another's length to the next round, and its own", async () => {
+  await letOthersRun();
   const month = fullMonth(2);
   const wanted = (data: CalendarData) => changing(data, (day) => day.day === 28 ? [{ ...added(day)[0], id: "wanted", title: "Wanted" }, ...day.events] : day.events);
   const waits = [1, openingLasts - 1, inRound(0, 1), inRound(0, 40), inRound(0, roundLasts - 40), inRound(0, roundLasts - 1)].map((moment) => {
@@ -450,7 +460,8 @@ test("a calendar that goes on changing leaves nothing behind of those before, ho
   assert.ok(heap[2] - heap[1] < 1, `${heap.map((size) => size.toFixed(1)).join(", ")} MB`);
 });
 
-test("another theme, and another size, start nothing again: every piece is where it was", () => {
+test("another theme, and another size, start nothing again: every piece is where it was", async () => {
+  await letOthersRun();
   const { place } = june;
   const small: ScreenSize = { width: 1280, height: 800, pixelRatio: 1 / 8 };
   const before = inRound(1, 10);
@@ -507,7 +518,7 @@ function lightOf({ pixels }: StandInCanvas, into: Float32Array) {
  * quarter of the part getting lighter and a quarter getting darker within the second, wherever and whenever in it
  * those are, so there are no more flashes than quarters that did both.
  */
-function mostFlashes(screensaver: Screensaver, theme: Theme, lasts: number, { data = june, from = 1, changes: happens = [] }: {
+async function mostFlashes(screensaver: Screensaver, theme: Theme, lasts: number, { data = june, from = 1, changes: happens = [] }: {
   data?: CalendarData;
   /** The second it starts at. */
   from?: number;
@@ -528,6 +539,7 @@ function mostFlashes(screensaver: Screensaver, theme: Theme, lasts: number, { da
   let most = 0;
   let told = 0;
   for (let sample = 0; sample < lasts * samplesPerSecond; sample++) {
+    if (sample % 200 === 0) await letOthersRun();
     // From when the picture is there alone, without the page under it.
     const second = from + sample / samplesPerSecond;
     for (; told < happens.length && happens[told][0] <= second; told++) happens[told][1](running);
@@ -562,7 +574,7 @@ function mostFlashes(screensaver: Screensaver, theme: Theme, lasts: number, { da
   return most;
 }
 
-test("the measure of flashes finds a strobe, on the whole screen and on a part of it, and none in a slow fade", () => {
+test("the measure of flashes finds a strobe, on the whole screen and on a part of it, and none in a slow fade", async () => {
   const strobe = (rate: number, share: number): Screensaver => ({
     start: ({ canvas, theme }) => ({
       frame(time) {
@@ -578,15 +590,15 @@ test("the measure of flashes finds a strobe, on the whole screen and on a part o
       stop() {},
     }),
   });
-  assert.ok(mostFlashes(strobe(3, 1), "light", 4) > 2);
-  assert.ok(mostFlashes(strobe(3, 1 / 3), "light", 4) > 2);
-  assert.ok(mostFlashes(strobe(0.2, 1), "light", 20) < 1);
+  assert.ok(await mostFlashes(strobe(3, 1), "light", 4) > 2);
+  assert.ok(await mostFlashes(strobe(3, 1 / 3), "light", 4) > 2);
+  assert.ok(await mostFlashes(strobe(0.2, 1), "light", 20) < 1);
 });
 
 for (const theme of ["light", "dark"] as const) {
-  test(`two rounds in the ${theme} theme flash at most twice in any second in any part of the screen`, (t) => {
+  test(`two rounds in the ${theme} theme flash at most twice in any second in any part of the screen`, async (t) => {
     // The picture goes slower than its moments say: the seconds are those of its pace.
-    const most = mostFlashes(fallingPieces, theme, paceOf(june).secondAt(inRound(2, 0)));
+    const most = await mostFlashes(fallingPieces, theme, paceOf(june).secondAt(inRound(2, 0)));
     t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
     assert.ok(most <= 2, `${most}`);
   });
@@ -680,21 +692,22 @@ for (const [name, happens] of Object.entries<[after: number, tell: (running: Scr
   "three entries are added on every date as one theme gives way to the other": [[0, tellTheme("dark")], [2.5, tellCalendar(onEveryDate(fullMonth(3), 3))]],
   "all is removed as one theme gives way to the other": [[0, tellTheme("dark")], [4, tellCalendar(changing(fullMonth(3), () => []))]],
 })) {
-  test(`no part of the screen flashes more than twice in any second when ${name}`, (t) => {
+  test(`no part of the screen flashes more than twice in any second when ${name}`, async (t) => {
     const data = fullMonth(3);
     const { secondAt } = paceOf(data);
-    const most = mostFlashes(fallingPieces, "light", secondAt(openingLasts) - secondAt(9) + 15, { data, from: secondAt(9), changes: happens.map(([after, tell]) => [secondAt(9) + after, tell] as const) });
+    const most = await mostFlashes(fallingPieces, "light", secondAt(openingLasts) - secondAt(9) + 15, { data, from: secondAt(9), changes: happens.map(([after, tell]) => [secondAt(9) + after, tell] as const) });
     t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
     assert.ok(most <= 2, `${most}`);
   });
 }
 
-// Drawn by lot, and kept because the first three once flashed more than twice. More of them: any other number.
-for (const seed of [73, 43, 100, 31, 18, 56]) {
+// Drawn by lot, and kept because the first four once came to 1.97 flashes and more. More of them: any other number. None
+// of more than a thousand came over 1.8, so that is what is asked of these.
+for (const [seed, seconds] of [[73, 40], [43, 40], [100, 40], [1571, 105], [31, 40], [18, 40], [56, 40]]) {
   const { name, most } = byLot(seed);
-  test(`no part of the screen flashes more than twice in any second, whatever changes and however soon: ${name}`, (t) => {
-    const worst = most(40);
+  test(`no part of the screen flashes more than twice in any second, whatever changes and however soon: ${name}`, async (t) => {
+    const worst = await most(seconds);
     t.diagnostic(`${worst.toFixed(2)} flashes in the worst second`);
-    assert.ok(worst <= 2, `${worst}`);
+    assert.ok(worst <= 1.8, `${worst}`);
   });
 }

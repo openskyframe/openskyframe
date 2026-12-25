@@ -157,14 +157,15 @@ function goesOn(old: Fall, { id, from, to }: FallingPiece, index: number, time: 
 
 /**
  * What goes on in a round that is under way when the calendar changes: every piece that is still there, and on the
- * path of each that is gone the one that its date has instead, if any.
+ * path of each that is gone the one that its date has instead, if any. A path that has not begun is not taken over:
+ * cards of a month with less on it are larger, and too many at once at the pace of the month before.
  */
 function goOn(pieces: readonly FallingPiece[], { falls, time }: UnderWay) {
   const planned = new Map(falls.map((fall) => [fall.id, fall]));
   const stays = new Set(pieces.map(({ id }) => id));
   const freed = new Map<string, Fall[]>();
   for (const fall of [...falls].sort((one, other) => one.to.y - other.to.y)) {
-    if (!stays.has(fall.id)) freed.set(`${fall.kind} ${fall.dayIndex}`, [...freed.get(`${fall.kind} ${fall.dayIndex}`) ?? [], fall]);
+    if (!stays.has(fall.id) && fall.releasedAt <= time) freed.set(`${fall.kind} ${fall.dayIndex}`, [...freed.get(`${fall.kind} ${fall.dayIndex}`) ?? [], fall]);
   }
   return pieces.flatMap((piece, index) => {
     const goes = planned.get(piece.id) ?? freed.get(`${piece.kind} ${piece.dayIndex}`)?.shift();
@@ -197,6 +198,16 @@ export function planRound(pieces: readonly FallingPiece[], { round, lanes, scree
     ({ piece, index, at: roundParts.whole + (turn / order.length) ** 0.86 * (roundParts.loosening - 9) + next() * 0.3 }));
   const going = new Map((underWay ? goOn(pieces, underWay) : []).map((fall) => [fall.id, fall]));
   for (const release of releases) release.at = going.get(release.piece.id)?.releasedAt ?? release.at;
+  if (underWay) {
+    // What is new comes loose at some distance from everything else, as in a round that begins with it.
+    const apart = 0.6 * (roundParts.loosening - 9) / releases.length;
+    const taken = releases.filter(({ piece }) => going.has(piece.id)).map(({ at }) => at).sort((one, other) => one - other);
+    for (const release of releases.filter(({ piece }) => !going.has(piece.id)).sort((one, other) => one.at - other.at)) {
+      for (const at of taken) if (Math.abs(at - release.at) < apart) release.at = at + apart;
+      taken.push(release.at);
+      taken.sort((one, other) => one - other);
+    }
+  }
   releases.sort((one, other) => one.at - other.at);
   const news: Fall[] = [];
   const falls = releases.map(({ piece, index, at }): Fall => {
