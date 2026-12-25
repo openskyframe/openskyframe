@@ -11,7 +11,7 @@ import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
-import { rememberServerAddress } from "./server-address.ts";
+import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
 import { keepBarClear } from "./text-size-fit.ts";
 import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
 import { hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
@@ -26,7 +26,8 @@ type ChangingField = Field & { addEventListener(type: Change, listener: () => vo
 
 /** The parts of a browser window a live wall page uses. A page passes its own global object. */
 export type WallPageWindow = BrowserWindow & {
-  location: { origin: string };
+  location: { origin: string; pathname: string; hash: string };
+  sessionStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   fetch(path: string): Promise<{ status: number }>;
   ResizeObserver: NonNullable<BrowserWindow["ResizeObserver"]>;
   document: { activeElement: unknown };
@@ -65,7 +66,8 @@ export function startWallPage(browser: WallPageWindow) {
     whenResized: (action) => browser.addEventListener("resize", action),
   });
 
-  // The header, a calendar view's toolbar among them, and the navigation bar float over what the page scrolls, at whatever height the text size gives them.
+  // The header, a calendar view's toolbar among them, and the navigation bar float over what the page scrolls, at
+  // whatever height the text size gives them.
   const page = browser.document.documentElement as unknown as SizedElement;
   for (const [selector, property] of [
     [".wall-calendar main > header", toolbarHeightProperty], [".navigation-bar", navigationBarHeightProperty],
@@ -81,12 +83,22 @@ export function startWallPage(browser: WallPageWindow) {
     keepFocusClear(centre);
   }
 
+  const addressField = find('input[name="' + wallFormFields.serverUrl + '"]') as (Field & { form: { requestSubmit(): void } | null }) | null;
   rememberServerAddress({
     origin: browser.location.origin,
     showsMonthView: find(hookSelector(wallHooks.pairedCalendar)) !== null,
-    addressField: find('input[name="' + wallFormFields.serverUrl + '"]') as Field | null,
+    addressField,
     // Reading `localStorage` itself can throw, so it is read where the behaviour expects that.
     storage: () => browser.localStorage,
+  });
+  connectHandedOverAddress({
+    origin: browser.location.origin,
+    path: browser.location.pathname,
+    fragment: browser.location.hash,
+    addressField,
+    submit: () => addressField?.form?.requestSubmit(),
+    // Reading `sessionStorage` itself can throw, so it is read where the behaviour expects that.
+    session: () => browser.sessionStorage,
   });
 
   if (find(hookSelector(wallHooks.pairingCode))) {

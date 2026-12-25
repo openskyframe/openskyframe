@@ -13,6 +13,7 @@ import { runCommand } from "../src/command.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
 import { nodeVersionRefusal } from "../src/node-runtime.ts";
 import { operationalLog } from "../src/operational-log.ts";
+import { keptSetupCode } from "../src/setup-code.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, withDatabase, writeDatabase } from "./recorded-household.ts";
 import { origin, password } from "./series-fixture.ts";
@@ -159,7 +160,8 @@ test("a migration that fails writes a line naming it, and the start it stops wri
 
 /**
  * The server started from its entry point on an unclaimed household, and stopped with SIGTERM as soon as it says on
- * standard output that it is available: what it wrote on each stream, and how its process ended.
+ * standard output that it is available: what it wrote on each stream, the setup code it kept while it ran, and how its
+ * process ended.
  */
 async function serverStoppedOnceAvailable(t: TestContext) {
   const directory = privateDataDirectory(t);
@@ -192,9 +194,11 @@ async function serverStoppedOnceAvailable(t: TestContext) {
     });
     server.on("exit", () => reject(new Error(`The server stopped before it was available: ${errors}`)));
   });
+  // The setup code the server keeps while it runs.
+  const setupCode = keptSetupCode(directory);
   server.kill("SIGTERM");
   const ended = await exited;
-  return { output, errors, port, ...ended };
+  return { output, errors, port, setupCode, ...ended };
 }
 
 // The entry point checks the Node running it, which refuses to start the server outside the supported range: on such
@@ -210,14 +214,14 @@ test("the server started from its entry point prints its version as its first li
   assert.match(output, new RegExp(`^OpenSkyframe 0\\.1\\.0-dev is available at https://127\\.0\\.0\\.1:${port}/$`, "m"));
 });
 
-test("the server started from its entry point on an unclaimed household writes the one-time setup code to standard error, and no line of the operational log on standard output holds it", skippedWhereNodeIsUnsupported, async (t) => {
-  const { output, errors } = await serverStoppedOnceAvailable(t);
+test("the server started from its entry point on an unclaimed household prints the one-time setup code on neither stream, and says which command shows it", skippedWhereNodeIsUnsupported, async (t) => {
+  const { output, errors, setupCode } = await serverStoppedOnceAvailable(t);
 
-  const setupCode = errors.match(/^One-time administrator setup code: (\S+)$/m)?.[1];
-  assert.ok(setupCode, `Expected the setup code on standard error, which held: ${errors}`);
+  assert.ok(setupCode);
   assert.match(output, /step=start outcome=started /);
   assert.ok(!output.includes(setupCode), "The setup code is on standard output, with the operational log");
-  assert.doesNotMatch(output, /setup code/i);
+  assert.ok(!errors.includes(setupCode), "The setup code is on standard error");
+  assert.match(output, /^The first administrator is not claimed yet\. Show the one-time setup code with: node src\/command\.ts setup-code$/m);
 });
 
 test("the server started from its entry point and sent SIGTERM as soon as it says it is available stops: it writes the stop line and exits zero", skippedWhereNodeIsUnsupported, async (t) => {
