@@ -68,9 +68,14 @@ async function eventsKeptUnder(page: Page) {
   });
 }
 
-/** Moves focus through the whole page with `key` and says each control in the centre that a bar covers, wholly or partly, with its outline. */
+/**
+ * Moves focus through the whole page with `key` and says each control in the centre that a bar covers, wholly or partly, with its outline.
+ * One taller than the room between the bars, which no scrolling shows whole, may run on under the navigation bar at the
+ * foot, but not under the header: its start is in sight. Those are named in `tall`.
+ */
 async function focusUnderBars(page: Page, key: "Tab" | "Shift+Tab") {
   const findings: string[] = [];
+  const tall: string[] = [];
   let inCentre = 0;
   await page.evaluate(() => { document.querySelectorAll("[data-seen]").forEach((seen) => seen.removeAttribute("data-seen")); });
   for (let step = 0; step < 150; step++) {
@@ -81,22 +86,25 @@ async function focusUnderBars(page: Page, key: "Tab" | "Shift+Tab") {
       const focused = document.activeElement as HTMLElement;
       if (focused === document.body || focused.hasAttribute("data-seen")) return undefined;
       focused.setAttribute("data-seen", "");
-      if (!focused.closest("main") || focused.closest("main header")) return { name: "", findings: [] };
+      if (!focused.closest("main") || focused.closest("main header")) return { name: "", findings: [], tall: false };
       const name = `${focused.localName} ${(focused.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40)}`;
       // The week's and the day's hours, which take focus to be scrolled by the keyboard, reach under the bar by design.
-      if (focused.querySelector("li")) return { name, findings: [] };
+      if (focused.querySelector("li")) return { name, findings: [], tall: false };
       const box = focused.getBoundingClientRect();
-      return { name, findings: ["main header", "nav.navigation-bar"].flatMap((selector) => {
+      const [header, bar] = ["main header", "nav.navigation-bar"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+      const tall = bar.top > header.bottom && box.height + 12 > bar.top - header.bottom;
+      return { name, tall, findings: ["main header", "nav.navigation-bar"].flatMap((selector) => {
         const over = document.querySelector(selector)!.getBoundingClientRect();
         const meets = box.left < over.right && over.left < box.right && box.top - 6 < over.bottom - 0.5 && over.top + 0.5 < box.bottom + 6;
-        return meets ? [`${name}, ${box.top} to ${box.bottom}, is under ${selector}, ${over.top} to ${over.bottom}`] : [];
+        return meets && !(tall && selector === "nav.navigation-bar") ? [`${name}, ${box.top} to ${box.bottom}, is under ${selector}, ${over.top} to ${over.bottom}`] : [];
       }) };
     });
     if (!stop) break;
     if (stop.name) inCentre++;
+    if (stop.tall) tall.push(stop.name);
     findings.push(...stop.findings.map((finding) => `${key}: ${finding}`));
   }
-  return { inCentre, findings };
+  return { inCentre, findings, tall };
 }
 
 for (const textSize of [100, 200]) {
@@ -220,4 +228,32 @@ test("with text at 200% and regions in the layout, in windows of 1168 by 732 and
     if (width > viewport.width) failures.push(`${viewport.width} by ${viewport.height}: the page is ${width} px wide`);
   }
   assert.deepEqual(failures, [], "Expected every hour-long event to show whole once scrolled to, and no page to scroll sideways");
+});
+
+// A long title wraps to more lines in a wider font: the first of these is taller than the room between the bars with
+// DejaVu Sans, as on the CI runners, and fits it with Liberation Sans; the second is taller with either.
+test("with text at 200%, an event in the month view taller than the room between the toolbar and the navigation bar shows its start when Tab or Shift+Tab gives it focus, and can be scrolled to show its foot, with the default fonts and DejaVu Sans", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize: 200 });
+  const titles = ["Parent and teacher conference about the spring term", "Parent and teacher conference about the spring term and the summer reading"];
+  withDatabase(dataDirectory, (database) => {
+    for (const [index, title] of titles.entries()) {
+      database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES (?, 'timed', ?, ?, ?, 'Bring the reading log', 'Room 12', 'America/Chicago')`)
+        .run(`7a8b9c0d-000${index}-4f60-8a9b-1c2d3e4f5a6b`, `2027-06-0${index + 8}T20:30:00.000Z`, `2027-06-0${index + 8}T21:45:00.000Z`, title);
+    }
+  });
+  let wall = paired;
+  for (const font of ["", "DejaVu Sans"]) {
+    wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?month=2027-06`);
+    await wall.locator("[data-paired-calendar]").waitFor();
+    await wall.evaluate((family) => { if (family) document.documentElement.style.fontFamily = `"${family}"`; }, font);
+    const { events, findings } = await eventsKeptUnder(wall);
+    assert.ok(events >= 2, `${events} events`);
+    const forward = await focusUnderBars(wall, "Tab");
+    const back = await focusUnderBars(wall, "Shift+Tab");
+    const name = font || "the default fonts";
+    t.diagnostic(`${name}: taller than the room, ${[...new Set(forward.tall)].join("; ")}`);
+    assert.ok(forward.tall.length > 0 && back.tall.length > 0, `${name}: expected an event taller than the room between the bars`);
+    assert.deepEqual([...findings, ...forward.findings, ...back.findings], [], `${name}: expected each event's start in sight`);
+  }
 });
