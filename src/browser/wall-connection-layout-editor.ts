@@ -5,7 +5,7 @@
 // never to the editor. The browser sends the editor's form, so the draft and the wall PIN are never read here, and
 // nothing of them is kept.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
-import { calendarViewUrl, disconnectedCalendarViewUrl } from "./wall-addresses.ts";
+import { disconnectedCalendarViewUrl } from "./wall-addresses.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
 import { refreshInterval, retryInterval } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
@@ -26,8 +26,6 @@ export function connectLayoutEditorView(adapters: WallDisplayAdapters, snapshots
   }
   keepLivePageCurrent(adapters, snapshots, {
     snapshotQuery: () => ({ month: view.month }),
-    // Each step of the draft is posted, and the editor is the answer.
-    insteadOfReload: calendarViewUrl({ kind: "month", date: view.month + "-01" }),
     // The editor shows the draft it was rendered with, whatever the stored layout has become since: a Save of a
     // stale draft is told so by the server.
     afterReply() {

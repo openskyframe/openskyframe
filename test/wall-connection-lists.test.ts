@@ -77,12 +77,12 @@ function wallDisplay() {
  * Opens one of the four forms on a display, with `typed` typed into it, which is the form's own draft unless told
  * otherwise. `moments` holds what the household saw at the moment of each instruction.
  */
-function openForm(name: FormName, { typed, display = wallDisplay(), renderedError }: { typed?: Record<string, string>; display?: ReturnType<typeof wallDisplay>; renderedError?: string } = {}) {
+function openForm(name: FormName, { typed, display = wallDisplay() }: { typed?: Record<string, string>; display?: ReturnType<typeof wallDisplay> } = {}) {
   const shape = forms[name];
   const network = inMemoryNetwork(display.clock);
   const moments: { told: string; seen: ReturnType<typeof page.seen>; revealed: boolean }[] = [];
   const page = inMemoryPage({
-    kind: "form", action: "Saving", subject: shape.subject, address: shape.address, renderedError,
+    kind: "form", action: "Saving", subject: shape.subject, address: shape.address,
     ...(shape.pageContent === undefined ? {} : { pageContent: shape.pageContent }),
   }, (told) => moments.push({ told, seen: page.seen(), revealed: page.revealed() }));
   Object.assign(page.form.fields, typed ?? shape.typed);
@@ -399,7 +399,7 @@ test("a list's page with no draft is replaced by the list as it is now when the 
   empty.display.clock.advance(15_000);
   await settled();
   await answer(empty, "list-2");
-  assert.deepEqual(empty.page.instructions.slice(-2), ["hide", "reload"]);
+  assert.deepEqual(empty.page.instructions.slice(-2), ["hide", "go to /wall/lists/view?list=groceries and keep its place"]);
 
   const typing = await connected("add item");
   typing.display.clock.advance(15_000);
@@ -414,7 +414,7 @@ test("a list's page with no draft is replaced by the list as it is now when the 
   blank.display.clock.advance(15_000);
   await settled();
   await answer(blank, "index-2");
-  assert.equal(blank.page.instructions.at(-1), "reload");
+  assert.equal(blank.page.instructions.at(-1), "go to /wall/lists and keep its place");
 });
 
 test("a list's page with no draft whose list is gone is replaced by the server's answer, and one with a draft that stayed through a loss says the list is no longer available and offers the way back to Lists, with the draft kept", async () => {
@@ -425,7 +425,7 @@ test("a list's page with no draft whose list is gone is replaced by the server's
   await settled();
   empty.latest().reply(404);
   await settled();
-  assert.equal(empty.page.instructions.at(-1), "reload");
+  assert.equal(empty.page.instructions.at(-1), "go to /wall/lists/view?list=groceries and keep its place");
 
   const typing = await connected("add item");
   await loseServer(typing);
@@ -558,7 +558,7 @@ test("a list's page whose draft was cleared while the server was lost is replace
   await settled();
   await answer(opened);
 
-  assert.deepEqual(opened.page.instructions.slice(-2), ["hide", "reload"]);
+  assert.deepEqual(opened.page.instructions.slice(-2), ["hide", "go to /wall/lists/view?list=groceries and keep its place"]);
 });
 
 test("a rename form that showed nothing of the list but the draft shows it again when the server answers, asking for nothing more", async () => {
@@ -947,14 +947,25 @@ test("the disconnected page of a week with its date still goes back to the week 
   assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?view=week&date=2027-06-10");
 });
 
-test("the index and a list's page that answer a post they refused, with no draft left, are replaced by their own address when what they show changes: loaded again, the browser would send the post again", async () => {
-  for (const [name, address] of [["create list", "/wall/lists"], ["add item", "/wall/lists/view?list=groceries"]] as const) {
-    for (const renderedError of ["Enter 1 to 80 characters.", ""]) {
-      const opened = await connected(name, { typed: {}, renderedError });
-      opened.display.clock.advance(15_000);
-      await settled();
-      await answer(opened, "changed since");
-      assert.equal(opened.page.instructions.at(-1), renderedError === "" ? "reload" : `go to ${address}`);
+test("the index and a list's page open their own address, with the calendar view they carry, when what they show changed, and are never loaded again: each can be the answer to a form, with an error the script reads or with one it does not", async () => {
+  for (const [subject, address, opens] of [
+    [{ about: "stored", name: "List", page: { list: undefined, revision: "index-1" } }, "/wall/lists", "/wall/lists"],
+    [{ about: "stored", name: "Item", page: { list: "groceries", revision: "list-1" } }, "/wall/lists/items", "/wall/lists/view?list=groceries"],
+  ] as [Extract<FormSubject, { about: "stored" }>, string, string][]) {
+    for (const [returnView, query] of [[undefined, ""], [{ kind: "week", date: "2027-06-07" }, "view=week&date=2027-06-07"]] as const) {
+      for (const renderedError of ["", "The server did not accept that."]) {
+        const { storage, clock } = wallDisplay();
+        const network = inMemoryNetwork(clock);
+        const page = inMemoryPage({ kind: "form", action: "Saving", subject: { ...subject, returnView }, address, renderedError });
+        connectWallDisplay({ storage, clock, network, page });
+        await settled();
+        network.requests[0].reply(200, snapshotReply());
+        await settled();
+        network.requests[1].reply(200, listsReply({ revision: "changed" }));
+        await settled();
+        const expected = query === "" ? opens : opens + (opens.includes("?") ? "&" : "?") + query;
+        assert.deepEqual(page.instructions.slice(-2), ["hide", "go to " + expected + " and keep its place"]);
+      }
     }
   }
 });

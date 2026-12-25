@@ -4,7 +4,7 @@
 // (wall-connection-calendar.ts, wall-connection-event-details.ts, wall-connection-form.ts,
 // wall-connection-layout-editor.ts, wall-connection-meal-plan.ts). While a picture covers the page of an idle display,
 // or the display is dark, a page that a reply would replace is hidden and stays under it until the display is touched.
-// On a dark display so is a page that a lost server would replace. No page that answers a posted form is loaded again.
+// On a dark display so is a page that a lost server would replace.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readListsReply } from "./lists-reply.ts";
 import { readMealPlanReply } from "./meal-plan-reply.ts";
@@ -17,7 +17,7 @@ import type { SnapshotReply } from "./snapshot-reply.ts";
 import type { WallDisplayAdapters } from "./wall-connection.ts";
 
 /** What becomes of a live wall page: it stays, is replaced by the server's current answer, or by another page. */
-export type PageOutcome = "stay" | "reload" | { goTo: string };
+export type PageOutcome = "stay" | "reload" | { goTo: string; keepsPlace?: true };
 
 /** What the lists reply says of what the index or a list's page shows: its revision now, or that the list is gone. */
 export type ListsState = ListsReply | "missing";
@@ -55,11 +55,6 @@ export type LivePage = {
    * page stays as it is.
    */
   afterServerError?(): void;
-  /**
-   * Where the page goes in place of being loaded again, when it is the answer to a form the browser posted, or may be:
-   * loading that again sends the form again. Left out, or undefined, the page is loaded again.
-   */
-  insteadOfReload?: string;
   /** Whether the page is sending a change. Nothing else is asked meanwhile. Left out, it never is. */
   isSendingChange?(): boolean;
   /** How long after a snapshot request has its outcome the page asks again. Left out, the refresh interval. */
@@ -100,7 +95,7 @@ export function keepLivePageCurrent({ clock, network, page, idleness }: WallDisp
   }
 
   /** Replaces the page with the one at `url`, or with the server's current answer for its own address. */
-  function leave(url = live.insteadOfReload) {
+  function leave(url?: string, keepsPlace?: true) {
     startLeaving();
     // Nothing of a page that was hidden while the display was idle is on screen. Should the browser not leave it after
     // all, the page asks again, and the answer replaces it.
@@ -111,12 +106,12 @@ export function keepLivePageCurrent({ clock, network, page, idleness }: WallDisp
       });
     }
     if (url === undefined) page.reload();
-    else page.goTo(url);
+    else page.goTo(url, keepsPlace);
   }
 
   function follow(outcome: PageOutcome) {
     if (outcome === "reload") leave();
-    else if (outcome !== "stay") leave(outcome.goTo);
+    else if (outcome !== "stay") leave(outcome.goTo, outcome.keepsPlace);
   }
 
   /**

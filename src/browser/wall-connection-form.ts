@@ -9,7 +9,7 @@ import { readChangeReply } from "./change-reply.ts";
 // content is not kept shows them on the disconnected calendar page.
 import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
-  calendarViewParameters, calendarViewUrl, carriedCalendarUrl, carriedSnapshotParameters, carryingCalendarView, changeScopes, disconnectedCalendarViewUrl,
+  calendarViewParameters, calendarViewUrl, carriedSnapshotParameters, carryingCalendarView, changeScopes, disconnectedCalendarViewUrl,
   occurrenceParameter, returnViewOf, scopeParameter, wallListsPath, wallListsReplyUrl, wallListUrl,
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
@@ -162,11 +162,6 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   }
 
   const live = keepLivePageCurrent(adapters, snapshots, {
-    // A form rendered with an error answers the post it refused. The index and a list's page have an address of their
-    // own, with what they show now; any other form is left for the calendar.
-    insteadOfReload: view.renderedError === "" ? undefined
-      : page === undefined ? returnView ? calendarViewUrl(returnView) : carriedCalendarUrl(carried)
-      : page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried),
     snapshotQuery(): Record<string, string> {
       // A form about anything else the server stores asks only whether the server answers, about the view the wall left.
       if (event === undefined || returnView === undefined) return carriedSnapshotParameters(carried);
@@ -187,8 +182,13 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       // tells. The lists reply tells the index and a list's page whether what they show changed.
       if (event === undefined) {
         const changed = lists !== undefined && (lists === "missing" || lists.revision !== shownRevision);
-        // With no draft in progress the page is replaced by what it shows now. With one, it stays as it is.
-        if (page && !view.hasDraft() && (changed || replacedBy !== "")) return "reload";
+        // With no draft in progress the page is replaced by what it shows now. With one, it stays as it is. It is opened
+        // by its own address and never loaded again: it can be the server's answer to a form, a refused one or a move
+        // or a removal, and the browser loads such a page again by sending that form a second time.
+        if (page && !view.hasDraft() && (changed || replacedBy !== "")) {
+          const address = page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried);
+          return { goTo: address, keepsPlace: true };
+        }
         resumeSaving({ showsDraft: true, showsCurrentEvent: true });
         if (replacedBy !== "") void askForSubjectAfresh(lists);
         return "stay";
