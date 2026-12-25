@@ -403,3 +403,65 @@ test("at 1920 by 1080 the month view's toolbar is its one row of 72 px with the 
   // Pressed, it is filled, bolder and underlined, as the open view's segment of the selector is.
   assert.deepEqual(looked, { false: { weight: "600", line: "none" }, true: { weight: "700", line: "underline" } });
 });
+
+// The text of a date is taken as its lines' boxes, whose corners a rounded corner cuts first. Each date is marked as
+// today as the server marks it, as in the test above.
+for (const textSize of [100, 200]) {
+  test(`with text at ${textSize}%, today's week date heading lies inside its fill's rounded shape with even room about it, with the default fonts and DejaVu Sans, in a row no taller than its dates need`, { timeout: 90_000 }, async (t) => {
+    const household = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize });
+    let wall = household.wall;
+    const failures: string[] = [];
+    const rows: string[] = [];
+    for (const font of ["", "DejaVu Sans"]) {
+      // Thursday, June 10; the widest dates, in September; and the widest weekday with a short month.
+      for (const date of ["2027-06-10", "2026-09-30", "2027-05-05"]) {
+        wall = await replaceWithNewPage(wall, `${household.origin}/wall/calendar?view=week&date=${date}`);
+        await wall.locator(".week h2").first().waitFor();
+        await wall.evaluate(async (family) => {
+          if (family) document.documentElement.style.fontFamily = `"${family}"`;
+          for (const time of document.querySelectorAll(".week h2 time")) time.setAttribute("aria-current", "date");
+          for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+        }, font);
+        const { row, least, headings } = await wall.locator(".week-view").evaluate((week) => {
+          const probe = week.appendChild(document.createElement("div"));
+          probe.style.height = "var(--week-date-heading)";
+          const least = probe.getBoundingClientRect().height;
+          probe.remove();
+          const headings = [...week.querySelectorAll<HTMLElement>(".week h2")].map((heading) => {
+            const time = heading.querySelector("time")!;
+            const shown = [...time.querySelectorAll<HTMLElement>("span")].find((form) => form.checkVisibility())!;
+            const range = document.createRange();
+            range.selectNodeContents(shown);
+            const lines = [...range.getClientRects()].filter(({ width }) => width > 1);
+            const pill = time.getBoundingClientRect();
+            const lineHeight = parseFloat(getComputedStyle(time).lineHeight);
+            const tops = [...new Set(lines.map(({ top }) => Math.round(top)))];
+            const radius = Math.min(parseFloat(getComputedStyle(time).borderTopLeftRadius), pill.width / 2, pill.height / 2);
+            const cutOff = lines.flatMap(({ left, right, top, bottom }) => [[left, top], [right, top], [left, bottom], [right, bottom]]).filter(([x, y]) => {
+              const [across, down] = [Math.max(pill.left + radius - x, x - (pill.right - radius), 0), Math.max(pill.top + radius - y, y - (pill.bottom - radius), 0)];
+              return x < pill.left || x > pill.right || y < pill.top || y > pill.bottom || Math.hypot(across, down) > radius + 0.25;
+            }).length;
+            const text = { left: Math.min(...lines.map(({ left }) => left)), right: Math.max(...lines.map(({ right }) => right)), top: Math.min(...lines.map(({ top }) => top)), bottom: Math.max(...lines.map(({ bottom }) => bottom)) };
+            return {
+              says: shown.textContent, cutOff, lines: tops.length, link: heading.querySelector("a")!.getBoundingClientRect().height, spare: pill.height - tops.length * lineHeight,
+              room: [text.left - pill.left, pill.right - text.right, text.top - pill.top, pill.bottom - text.bottom].map((side) => Math.round(side * 10) / 10),
+            };
+          });
+          return { row: week.querySelector(".week h2")!.getBoundingClientRect().height, least, headings };
+        });
+        const name = `${font || "the default fonts"}, the week of ${date}`;
+        rows.push(`${name}: a row of ${row} px; ${headings.map(({ says, lines, room }) => `${says} ${lines} lines, room ${room.join(" ")}`).join("; ")}`);
+        for (const { says, cutOff, room: [left, right, top, bottom], spare } of headings) {
+          if (cutOff) failures.push(`${name}: ${cutOff} corners of ${says}'s lines lie outside its fill`);
+          if (Math.abs(left - right) > 1.5 || Math.abs(top - bottom) > 1.5) failures.push(`${name}: ${says} has ${left} and ${right} px beside it, ${top} and ${bottom} px above and below`);
+          if (spare > 8.5) failures.push(`${name}: ${says}'s fill is ${spare} px taller than its lines`);
+        }
+        // The row's least height, or what its tallest date needs with a focus outline of 6 px about it.
+        const needed = Math.max(least, Math.max(...headings.map(({ link }) => link)) + 12);
+        if (Math.abs(row - needed) > 0.5) failures.push(`${name}: the row is ${row} px and needs ${needed}`);
+      }
+    }
+    t.diagnostic(rows.join("\n"));
+    assert.deepEqual(failures, [], "Expected today's date inside its fill, with even room about it");
+  });
+}

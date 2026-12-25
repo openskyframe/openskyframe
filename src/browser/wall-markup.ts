@@ -113,8 +113,8 @@ export const wallHooks = {
   entriesEmpty: "data-entries-empty",
   entriesMore: "data-entries-more",
 
-  // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps its
-  // height in toolbarHeightProperty on the toolbar's scrolling centre, which the stylesheet keeps clear of it.
+  // A calendar view's toolbar, which stays in sight at the top of what scrolls the calendar. The script keeps the
+  // height of any main screen's header in toolbarHeightProperty, and the stylesheet keeps what is scrolled to clear of it.
   toolbar: "data-toolbar",
   // On a calendar view's heading, in half ems of its own type size: the width its full form needs, and, when it has a
   // third form, the width its short form needs (toolbar-heading.ts). The stylesheet shows the longest form that fits.
@@ -181,7 +181,7 @@ export const wallHooks = {
   snapshotCalendar: "data-snapshot-calendar",
 } as const;
 
-/** The custom property in which the script gives a calendar view's centre its toolbar's height, in px. */
+/** The custom property in which the script gives the page the height of its header, a calendar view's toolbar or another main screen's, in px. */
 export const toolbarHeightProperty = "--toolbar-height";
 /** The custom property in which the script gives the page the height of the navigation bar that floats over its foot, in px. */
 export const navigationBarHeightProperty = "--navigation-bar-height";

@@ -65,10 +65,10 @@ export function startWallPage(browser: WallPageWindow) {
     whenResized: (action) => browser.addEventListener("resize", action),
   });
 
-  // The toolbar and the navigation bar float over what the page scrolls, at whatever height the text size gives them.
+  // The header, a calendar view's toolbar among them, and the navigation bar float over what the page scrolls, at whatever height the text size gives them.
   const page = browser.document.documentElement as unknown as SizedElement;
   for (const [selector, property] of [
-    [hookSelector(wallHooks.toolbar), toolbarHeightProperty], [".navigation-bar", navigationBarHeightProperty],
+    [".wall-calendar main > header", toolbarHeightProperty], [".navigation-bar", navigationBarHeightProperty],
   ] as const) {
     const bar = find(selector) as SizedElement | null;
     if (bar) keepBarClear({ bar, page, property, whenResized: whenResized([bar]) });

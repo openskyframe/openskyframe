@@ -34,6 +34,9 @@ const glass = ".wall-calendar header > *, .navigation-bar";
 // A frame with any region in it, which holds the viewport and scrolls its centre within it. Any other scrolls the window.
 const heldFrame = `.wall-calendar:has(> ${region()})`;
 const frame = sizes.frame;
+// A window tall enough, at its text size, for the calendar to scroll between bars that float over it. In a lower one
+// every frame scrolls the window, without regions, and its navigation bar keeps its place in the page.
+const tallEnough = `(min-height: ${frame.leastHeight}rem)`;
 
 // The timed region's grid: the hour axis, then as many tracks as every column count divides, and a row for each step.
 // Each value a hook can carry has its rule (timedRegionHookValues), so that no place is written as a style: markup
@@ -173,18 +176,19 @@ a, button, summary, input, select, textarea { scroll-margin: var(--space-16); }
 .navigation-bar button:hover { background: var(--fill-accent); }
 .navigation-bar button:active { background: var(--fill-accent-pressed); }
 /* In a frame that scrolls the window, a navigation bar at the foot stays in sight over what scrolls and comes to rest
-   under the end of it. In a window smaller than the calendar's least size it would take too much of what is seen, and
+   under the end of it. In a window smaller than the calendar's least size, or low for its text size, it would take too much of what is seen, and
    keeps its place at the end. */
-@media (min-width: ${frame.calendar.width}px) and (min-height: ${frame.calendar.height}px) {
+@media (min-width: ${frame.calendar.width}px) and (min-height: ${frame.calendar.height}px) and ${tallEnough} {
   .wall-calendar > main ~ .navigation-bar { position: sticky; bottom: var(--frame-margin); z-index: 4; }
   html:has(> .wall-calendar > main ~ .navigation-bar) { scroll-padding-bottom: calc(var(${navigationBarHeightProperty}) + 2 * var(--frame-margin)); }
 }
 html:has(> .wall-calendar) { scroll-padding-top: max(140px, var(${toolbarHeightProperty}) + var(--frame-margin) + var(--space-12)); }
-/* The regions around the centre (wall-layout.ts). With any region in it, the frame is a grid that holds the viewport:
+/* The regions around the centre (wall-layout.ts). With any region in it, in a window tall enough for its text size, the frame is a grid that holds the viewport:
    a navigation bar at the top, the top region, the left region, the centre, the right region and the bottom region
    each keep to their own area, and the centre scrolls within its own when the calendar is taller than it. The centre
    reaches to the edges of the window, or to the region beside it, with padding of the same size, so that what it
    scrolls passes out of sight there and the shadows in it are whole. */
+@media ${tallEnough} {
 ${heldFrame} { display: grid; height: 100dvh; gap: 0;
   grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   grid-template-areas: "skip skip skip" "top-bar top-bar top-bar" "top top top" "left centre right" "bottom bottom bottom"; }
@@ -211,6 +215,7 @@ ${heldFrame} > main:has(~ .navigation-bar) .timed-region { padding-bottom: calc(
 ${heldFrame} > .navigation-bar { grid-area: top-bar; justify-self: center; margin-bottom: var(--frame-gap); }
 ${heldFrame} > .skip-link:focus { margin-bottom: var(--frame-gap); }
 ${heldFrame} > main ~ .navigation-bar { position: relative; bottom: auto; grid-area: centre; align-self: end; z-index: 4; margin: 0; }
+}
 ${region("top")} { grid-area: top; margin-bottom: var(--frame-gap); }
 ${region("left")} { grid-area: left; margin-right: var(--frame-gap); }
 ${region("right")} { grid-area: right; margin-left: var(--frame-gap); }
@@ -228,6 +233,7 @@ ${Array.from({ length: frame.rowUnits }, (_, index) => index + 1).map((count) =>
   + `${region("top")} > ${units(count)}, ${region("bottom")} > ${units(count)} { grid-column: span ${count}; }`).join("\n")}
 ${regionsHiddenBelow("width", ["left", "right"], frame.sideRegion, frame.calendar.width + 2 * frame.margin)}
 ${regionsHiddenBelow("height", ["top", "bottom"], frame.endRegion, frame.calendar.height + 2 * frame.margin + frame.navigationBar + frame.gap)}
+@media not all and ${tallEnough} { .wall-calendar > ${region()} { display: none; } }
 /* A widget: a frosted section headed by its title, which draws nothing outside itself but its edge and shadow. Any text on
    it in a colour besides the two text roles has a solid fill of its own. */
 .widget { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; min-height: 0; overflow: hidden;
@@ -299,7 +305,7 @@ ${units(5)} > .widget-meals .meal-entry { -webkit-line-clamp: 3; }
 /* The header of a main screen: two capsules side by side, its heading and any receipt or count in the first, and its
    controls in the second, which takes the next row where the two do not fit. It stays in sight over what scrolls. */
 .wall-calendar header { position: sticky; top: var(--frame-margin); z-index: 2; display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-${sizes.toolbar.rowGap}) var(--space-16); }
-${heldFrame} header { top: 0; }
+@media ${tallEnough} { ${heldFrame} header { top: 0; } }
 .wall-calendar header > * { display: flex; align-items: center; max-width: 100%; padding: var(--space-${sizes.toolbar.padding}); border-radius: var(--radius-capsule); }
 .wall-calendar header > :first-child { flex: 1 1 auto; flex-wrap: wrap; gap: var(--space-4) var(--space-24); min-height: var(--toolbar); padding-left: var(--space-32); }
 .wall-calendar h1 { min-width: 0; font-size: var(--type-display); font-weight: 700; line-height: ${toolbarHeadingLineHeight}; letter-spacing: -0.02em; }
@@ -657,10 +663,12 @@ ${timedRegionPlaces}
   .week h2 .short-date { display: inline; }
 }
 /* Today's date in the agenda, the day view and the week view: filled, in heavier type, and in a week's column slim at
-   its sides, so that a long date such as "September 30" keeps to the heading's two lines. */
+   its sides, so that a long date such as "September 30" keeps to the heading's two lines, centred, with corners small enough
+   to hold the ends of those lines. */
 .agenda h2 time[aria-current], .day-view h2 time[aria-current], .week h2 time[aria-current] { padding: var(--space-4) var(--space-16);
   border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-surface-calendar); font-weight: 700; }
-.week h2 time[aria-current] { padding-inline: var(--space-4); }
+.week h2 time[aria-current] { padding-inline: var(--space-4); border-radius: var(--radius-date); text-align: center; }
+.week h2 a { border-radius: var(--radius-date); }
 ${weekend.map((date) => `${date} > h2`).join(", ")} { background: var(--fill-weekend); color: var(--color-text-secondary); font-weight: 400; }
 ${weekend.map((date) => `${date} > .blocks`).join(", ")} { background: var(--fill-weekend); }
 .week .blocks { grid-row: -2 / -1; display: grid; margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--color-border);

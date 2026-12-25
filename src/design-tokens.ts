@@ -390,7 +390,7 @@ export const sizes = {
   space: [4, 8, 12, 16, 24, 32],
   // A capsule's radius is half the height of the toolbar's one row, which makes it a pill, and it keeps that corner
   // where what it holds takes more rows.
-  radius: { compact: 8, card: 16, panel: 24, calendar: 28, capsule: 36, pill: 999 },
+  radius: { compact: 8, date: 12, card: 16, panel: 24, calendar: 28, capsule: 36, pill: 999 },
   // In rem, drawn against the 18 px root: secondary 16.875 px, label 18, event 19.125, body 20.25 (text that sets no
   // size of its own takes the root's 18), headings 27 and 36 with a day's number at 31.5 between them, and the clock
   // size, 49.5 px, which the month's name and the pairing code take: each is what its page is read for from across the room.
@@ -434,6 +434,10 @@ export const sizes = {
   toolbar: { padding: 8, rowGap: 8, headingLine: 55, oneRow: 86, oneLine: 60 },
   frame: {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
+    // In rem of the browser's text size, as a media query measures it: the least height of a window in which the calendar
+    // scrolls between floating bars, 528 px at the default text size and 1056 px at 200%. Below it the bars, the week's
+    // dates and its all-day lanes would leave less than an hour of the week view in sight.
+    leastHeight: 33,
     calendar: { width: 1120, height: 620 },
     sideRegion: { narrow: 240, medium: 280, wide: 320 },
     endRegion: { short: 100, medium: 120, tall: 144 },

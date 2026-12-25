@@ -279,7 +279,7 @@ test("the border role is used for dividers only: it cannot bound a control on an
 
 test("sizes are within what DESIGN.md §6 gives", () => {
   assert.deepEqual(sizes.space, [4, 8, 12, 16, 24, 32]);
-  assert.deepEqual(sizes.radius, { compact: 8, card: 16, panel: 24, calendar: 28, capsule: 36, pill: 999 });
+  assert.deepEqual(sizes.radius, { compact: 8, date: 12, card: 16, panel: 24, calendar: 28, capsule: 36, pill: 999 });
   // Type as drawn against the 18 px root, in CSS px.
   const drawn = (name: TypeToken) => drawnTypeSize(name);
   assert.ok(rootFontSize === 18);
@@ -295,7 +295,7 @@ test("sizes are within what DESIGN.md §6 gives", () => {
   assert.ok(sizes.motion >= 120 && sizes.motion <= 220);
   assert.deepEqual(sizes.frame, {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
-    calendar: { width: 1120, height: 620 },
+    leastHeight: 33, calendar: { width: 1120, height: 620 },
     sideRegion: { narrow: 240, medium: 280, wide: 320 },
     endRegion: { short: 100, medium: 120, tall: 144 },
     unit: 96, rowUnits: 12,

@@ -57,6 +57,12 @@ function viewsOfMonth(month: number) {
   ];
 }
 
+/** How many headings of 2027 show each form at 1920 x 1080 with the default regions, by the font they are drawn in (DESIGN.md §4). */
+const fullHeadings: Record<string, Record<string, Record<string, number>>> = {
+  "Liberation Sans": { month: { "heading-full": 12 }, week: { "heading-full": 43, "heading-short": 8, "heading-shortest": 1 }, day: { "heading-full": 136, "heading-short": 229 } },
+  "DejaVu Sans": { month: { "heading-full": 12 }, week: { "heading-full": 35, "heading-short": 16, "heading-shortest": 1 }, day: { "heading-full": 63, "heading-short": 302 } },
+};
+
 /**
  * The calendar's toolbar and the navigation bar as Firefox laid them out: their heights, what overlaps or is cut off
  * in the toolbar, which form of the heading it shows and how the heading is named, and what the navigation bar says.
@@ -212,6 +218,55 @@ test("at 1920 by 1080 with the default regions, the calendar toolbar is one row 
   });
   t.diagnostic(rows.join("\n"));
   assert.deepEqual(failures, [], `Expected the toolbar ${expected} px everywhere, its heading whole beside its controls, and the navigation bar one row`);
+});
+
+// The headings of a whole year, each as the server writes it, put one after the other into the toolbar of one open page
+// of its view: the page's own stylesheet chooses the form by the heading's room and the width its forms need. The room
+// is what the controls leave, so the numbers are those of the font the controls are drawn in.
+test("at 1920 by 1080 with the default regions and editing permitted, every month's heading of 2027 shows its full form, and of its 52 weeks and 365 days as many as DESIGN.md states, the rest a shorter form, each whole", { timeout: 120_000 }, async (t) => {
+  const { wall: paired, origin } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  const dates = (count: number, first: string, step: number) => Array.from({ length: count }, (_, index) => new Date(Date.parse(first) + index * step * 86_400_000).toISOString().slice(0, 10));
+  let wall = paired;
+  const counts: Record<string, Record<string, Record<string, number>>> = {};
+  for (const [kind, queries] of [
+    ["month", dates(12, "2027-01-15", 30.4).map((date) => `month=${date.slice(0, 7)}`)],
+    ["week", dates(52, "2027-01-03", 7).map((date) => `view=week&date=${date}`)],
+    ["day", dates(365, "2027-01-01", 1).map((date) => `view=day&date=${date}`)],
+  ] as const) {
+    wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?${queries[0]}`);
+    await wall.locator("[data-paired-calendar]").waitFor();
+    for (const font of ["", "DejaVu Sans"]) {
+      const { forms, cut, drawn } = await wall.evaluate(async ({ queries, font }) => {
+        document.documentElement.style.fontFamily = font && `"${font}"`;
+        await new Promise(requestAnimationFrame);
+        const forms: Record<string, number> = {};
+        const cut: string[] = [];
+        for (const query of queries) {
+          const served = new DOMParser().parseFromString(await (await fetch(`/wall/calendar?${query}`)).text(), "text/html").querySelector("[data-toolbar] h1")!;
+          const heading = document.importNode(served, true);
+          document.querySelector("[data-toolbar] h1")!.replaceWith(heading);
+          const shown = Array.from(heading.children).filter((form) => form.checkVisibility());
+          for (const form of shown) forms[form.className] = (forms[form.className] ?? 0) + 1;
+          if (shown.length !== 1 || shown[0].getBoundingClientRect().width > heading.clientWidth + 0.5) cut.push(heading.getAttribute("aria-label")!);
+        }
+        // The font the page is drawn in, told by its width: "Liberation Sans", "DejaVu Sans" or another.
+        const context = document.createElement("canvas").getContext("2d")!;
+        const width = (family: string) => {
+          context.font = `700 40px ${family}`;
+          return context.measureText("Wednesday, September 30").width;
+        };
+        const used = width(getComputedStyle(document.documentElement).fontFamily);
+        return { forms, cut, drawn: ["DejaVu Sans", "Liberation Sans"].find((family) => width(`"${family}", monospace`) === used) ?? "another font" };
+      }, { queries, font });
+      assert.deepEqual(cut, [], `${kind}, ${drawn}: expected each heading whole in one form`);
+      (counts[drawn] ??= {})[kind] = forms;
+    }
+  }
+  t.diagnostic(JSON.stringify(counts));
+  // A font of neither name draws its controls no wider than DejaVu Sans, the widest of the common ones, so it leaves as much room.
+  const { "another font": other, ...known } = counts;
+  assert.deepEqual(known, Object.fromEntries(Object.keys(known).map((font) => [font, fullHeadings[font]])));
+  for (const [kind, forms] of Object.entries(other ?? {})) assert.ok(forms["heading-full"] >= fullHeadings["DejaVu Sans"][kind]["heading-full"], `${kind}: ${JSON.stringify(forms)}`);
 });
 
 test("at 1920 by 1080 with text at 200%, every calendar view's heading of every month of 2027 draws one form, chosen by the width each form needs, whole on one line and named by its full form, and the toolbar has one height in every view, with editing permitted or not and with a receipt or none", { timeout: 540_000 }, async (t) => {

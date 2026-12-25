@@ -1,10 +1,11 @@
-// The toolbar and the navigation bar float over what a wall page scrolls (DESIGN.md §3 and §4), where only a browser can
+// The header and the navigation bar float over what a wall page scrolls (DESIGN.md §3 and §4), where only a browser can
 // show that nothing stays under them: every event can be scrolled clear of both, and what the keyboard gives focus to is.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
+import { wallListUrl } from "../../src/browser/wall-addresses.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { registeredWidgetTypes } from "../../src/wall-widgets.ts";
 import { withDatabase } from "../recorded-household.ts";
@@ -80,12 +81,12 @@ async function focusUnderBars(page: Page, key: "Tab" | "Shift+Tab") {
       const focused = document.activeElement as HTMLElement;
       if (focused === document.body || focused.hasAttribute("data-seen")) return undefined;
       focused.setAttribute("data-seen", "");
-      if (!focused.closest("[data-paired-calendar], .profile-filter")) return { name: "", findings: [] };
+      if (!focused.closest("main") || focused.closest("main header")) return { name: "", findings: [] };
       const name = `${focused.localName} ${(focused.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40)}`;
       // The week's and the day's hours, which take focus to be scrolled by the keyboard, reach under the bar by design.
       if (focused.querySelector("li")) return { name, findings: [] };
       const box = focused.getBoundingClientRect();
-      return { name, findings: ["[data-toolbar]", "nav.navigation-bar"].flatMap((selector) => {
+      return { name, findings: ["main header", "nav.navigation-bar"].flatMap((selector) => {
         const over = document.querySelector(selector)!.getBoundingClientRect();
         const meets = box.left < over.right && over.left < box.right && box.top - 6 < over.bottom - 0.5 && over.top + 0.5 < box.bottom + 6;
         return meets ? [`${name}, ${box.top} to ${box.bottom}, is under ${selector}, ${over.top} to ${over.bottom}`] : [];
@@ -129,3 +130,88 @@ for (const textSize of [100, 200]) {
     assert.deepEqual(failures, [], "Expected nothing left under the bars that float over the calendar");
   });
 }
+
+/** Stores lists, a list's items, chores and meals enough that each of their pages scrolls, for the week of `today`, and gives one list's id. */
+function storeHousehold(dataDirectory: string, today: string) {
+  return withDatabase(dataDirectory, (database) => {
+    const id = (kind: number, index: number) => `7a8b9c0d-${kind}${String(index).padStart(3, "0")}-4f60-8a9b-1c2d3e4f5a6b`;
+    const revision = (index: number) => id(9, index);
+    for (let index = 0; index < 12; index++) {
+      database.prepare("INSERT INTO shared_lists VALUES (?, ?, ?)").run(id(1, index), `List ${index + 1}`, revision(index));
+      database.prepare("INSERT INTO shared_list_items VALUES (?, ?, ?, ?, ?)").run(id(2, index), id(1, 0), `Item ${index + 1}`, index, index % 4 === 3 ? 1 : 0);
+      database.prepare("INSERT INTO chore_definitions (id, title, notes, first_date, revision) VALUES (?, ?, '', ?, ?)").run(id(3, index), `Chore ${index + 1}`, today, revision(index));
+    }
+    return id(1, 0);
+  });
+}
+
+for (const textSize of [100, 200]) {
+  test(`with text at ${textSize}%, on the meal plan, the lists, a list and the chores, every control that Tab or Shift+Tab gives focus to is clear of the glass header and the navigation bar, on the wall display's screen and at the calendar's least size`, { timeout: 180_000 }, async (t) => {
+    const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize });
+    const list = storeHousehold(dataDirectory, new Date(Date.now() - 86_400_000).toISOString().slice(0, 10));
+    const failures: string[] = [];
+    const rows: string[] = [];
+    let wall = paired;
+    for (const viewport of [{ width: 1920, height: 1080 }, { width: 1168, height: 732 }]) {
+      for (const [name, path, least] of [["meals", "/wall/meals", 28], ["lists", "/wall/lists", 13], ["a list", wallListUrl(list), 24], ["chores", "/wall/chores", 12]] as const) {
+        wall = await replaceWithNewPage(wall, origin + path);
+        await wall.setViewportSize(viewport);
+        await wall.locator("main header h1").waitFor();
+        const page = `${viewport.width} by ${viewport.height}, ${name}`;
+        const forward = await focusUnderBars(wall, "Tab");
+        const back = await focusUnderBars(wall, "Shift+Tab");
+        assert.ok(forward.inCentre >= least && back.inCentre >= least, `${page}: focus stopped at ${forward.inCentre} and ${back.inCentre} controls`);
+        rows.push(`${page}: focus at ${forward.inCentre} and ${back.inCentre} controls`);
+        failures.push(...[...forward.findings, ...back.findings].map((finding) => `${page}: ${finding}`));
+      }
+    }
+    t.diagnostic(rows.join("\n"));
+    assert.deepEqual(failures, [], "Expected no focused control under the header or the navigation bar");
+  });
+}
+
+/** Says each event of at most an hour that no scrolling shows whole, with nothing drawn over its top, its middle or its foot. */
+function eventsNeverWhole() {
+  const events = Array.from(document.querySelectorAll<HTMLElement>("[data-paired-calendar] .blocks > li")).filter((event) => event.querySelector("a"));
+  const hour = document.createElement("div");
+  hour.style.height = "var(--hour-height)";
+  document.body.append(hour);
+  const most = hour.getBoundingClientRect().height + 1;
+  hour.remove();
+  const measured = events.filter((event) => event.getBoundingClientRect().height <= most);
+  const whole = (event: HTMLElement) => {
+    const box = event.getBoundingClientRect();
+    return [box.top + 4, (box.top + box.bottom) / 2, box.bottom - 4].every((y) => event.contains(document.elementFromPoint((box.left + box.right) / 2, y)));
+  };
+  return {
+    measured: measured.length,
+    never: measured.filter((event) => !(["start", "center", "end"] as const).some((block) => {
+      event.scrollIntoView({ block, behavior: "instant" });
+      return whole(event);
+    })).map((event) => (event.textContent ?? "").replace(/\s+/g, " ").trim()),
+  };
+}
+
+test("with text at 200% and regions in the layout, in windows of 1168 by 732 and 1366 by 768 every hour-long event of the week and day views can be scrolled to show whole", { timeout: 60_000 }, async (t) => {
+  const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1366, height: 768 }, textSize: 200 });
+  storeEvents(dataDirectory);
+  const failures: string[] = [];
+  let wall = paired;
+  for (const navigation of ["bottom", "top"] as const) {
+    withDatabase(dataDirectory, (database) => {
+      const layouts = prepareWallLayout(database);
+      layouts.save({ navigation, regions: defaultRegions }, layouts.read().revision, registeredWidgetTypes);
+    });
+    for (const viewport of [{ width: 1168, height: 732 }, { width: 1366, height: 768 }]) {
+      for (const query of ["view=week&date=2027-06-23", "view=day&date=2027-06-23"]) {
+        wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?${query}`);
+        await wall.setViewportSize(viewport);
+        await wall.locator("[data-paired-calendar]").waitFor();
+        const { measured, never } = await wall.evaluate(eventsNeverWhole);
+        assert.ok(measured >= 2, `${query}: ${measured} events of at most an hour`);
+        failures.push(...never.map((event) => `the bar at the ${navigation}, ${viewport.width} by ${viewport.height}, ${query}: ${event}`));
+      }
+    }
+  }
+  assert.deepEqual(failures, [], "Expected every hour-long event to show whole once scrolled to");
+});
