@@ -232,10 +232,11 @@ test("with text at 200% and regions in the layout, in windows of 1168 by 732 and
   assert.deepEqual(failures, [], "Expected every hour-long event to show whole once scrolled to, and no page to scroll sideways");
 });
 
-// A long title wraps to more lines in a wider font: at 200% text each of these is taller than a week's share of the
-// room, with Liberation Sans and with DejaVu Sans, as on the CI runners. The month draws neither, and counts each in
-// its date's "+1 more", so that no entry of the month is ever taller than the room between the bars (#134).
-test("with text at 200%, an event in the month view taller than its week's share of the room between the toolbar and the navigation bar is not drawn, and its date's \"+1 more\" is, clear of both when Tab or Shift+Tab gives it focus, with the default fonts and DejaVu Sans", { timeout: 120_000 }, async (t) => {
+// A long title wraps to more lines in a wider font: the first of these is taller than the room between the bars with
+// DejaVu Sans, as on the CI runners, and fits it with Liberation Sans; the second is taller with either. At 200%
+// text a week's share of the room cannot hold a date's number and its "+N more", so the month is drawn as the server
+// wrote it, and scrolls (#134).
+test("with text at 200%, an event in the month view taller than the room between the toolbar and the navigation bar shows its start when Tab or Shift+Tab gives it focus, and can be scrolled to show its foot, with the default fonts and DejaVu Sans", { timeout: 120_000 }, async (t) => {
   const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize: 200 });
   const titles = ["Parent and teacher conference about the spring term", "Parent and teacher conference about the spring term and the summer reading"];
   withDatabase(dataDirectory, (database) => {
@@ -250,16 +251,13 @@ test("with text at 200%, an event in the month view taller than its week's share
     wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?month=2027-06`);
     await wall.locator("[data-paired-calendar]").waitFor();
     await wall.evaluate((family) => { if (family) document.documentElement.style.fontFamily = `"${family}"`; }, font);
-    const name = font || "the default fonts";
-    for (const [index, date] of ["Tuesday, June 8", "Wednesday, June 9"].entries()) {
-      await wall.getByRole("link", { name: `1 more event, ${date}`, exact: true }).waitFor();
-      assert.equal(await wall.getByRole("link", { name: new RegExp(`^${titles[index]},`) }).count(), 0, `${name}: ${date}`);
-    }
     const { events, findings } = await eventsKeptUnder(wall);
-    assert.ok(events >= 2, `${events} entries`);
+    assert.ok(events >= 2, `${events} events`);
     const forward = await focusUnderBars(wall, "Tab");
     const back = await focusUnderBars(wall, "Shift+Tab");
-    t.diagnostic(`${name}: taller than the room, ${[...new Set(forward.tall)].join("; ") || "nothing"}`);
-    assert.deepEqual([...findings, ...forward.findings, ...back.findings], [], `${name}: expected each entry clear of the bars`);
+    const name = font || "the default fonts";
+    t.diagnostic(`${name}: taller than the room, ${[...new Set(forward.tall)].join("; ")}`);
+    assert.ok(forward.tall.length > 0 && back.tall.length > 0, `${name}: expected an event taller than the room between the bars`);
+    assert.deepEqual([...findings, ...forward.findings, ...back.findings], [], `${name}: expected each event's start in sight`);
   }
 });
