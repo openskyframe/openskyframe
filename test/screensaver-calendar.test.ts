@@ -1,0 +1,137 @@
+// What a screensaver is told of the month view: read from the markup of the recorded month pages and snapshot
+// replies, it is everything the view shows of its dates and entries, and nothing it is never given.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { monthCalendar } from "../src/browser/screensaver-calendar.ts";
+import { hookSelector, wallHooks } from "../src/browser/wall-markup.ts";
+import { markupTree, type MarkupElement } from "./markup-tree.ts";
+import { recorded, recordedFiles } from "./wall-recording.ts";
+
+const pages = recordedFiles(recorded, "wall-pages/");
+const monthPages = Object.keys(pages).filter((name) => name.startsWith("month-view"));
+
+function calendarOf(page: string) {
+  const calendar = markupTree(page).querySelector(hookSelector(wallHooks.pairedCalendar));
+  assert.ok(calendar);
+  return calendar;
+}
+const read = (name: string) => monthCalendar(calendarOf(pages[name]), "the title");
+const dayOf = (name: string, date: string) => read(name).days.find((day) => day.date === date);
+
+test("June shows its dates in weeks from Sunday, with today and the weekends among them", () => {
+  const june = read("month-view");
+
+  assert.equal(june.view, "month");
+  assert.equal(june.title, "the title");
+  assert.deepEqual(june.weekdays, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
+  // June 1, 2027 is a Tuesday, and the month has 30 dates in five weeks.
+  assert.equal(june.days.length, 35);
+  assert.deepEqual(june.days.map(({ day }) => day), [null, null, ...Array.from({ length: 30 }, (_, index) => index + 1), null, null, null]);
+  assert.equal(june.days[2].date, "2027-06-01");
+  assert.equal(june.days[31].date, "2027-06-30");
+  assert.deepEqual(june.days.filter(({ today }) => today).map(({ date }) => date), ["2027-06-10"]);
+  assert.deepEqual(june.days.filter(({ weekend, day }) => weekend && day).map(({ day }) => day), [5, 6, 12, 13, 19, 20, 26, 27]);
+});
+
+test("an entry has its title and its time as the month writes them, without the mark of one that repeats", () => {
+  const [dentist] = dayOf("month-view", "2027-06-10")?.events ?? [];
+  assert.equal(dentist.title, 'Dentist & "checkup"');
+  assert.equal(dentist.time, "2:00 PM – 3:00 PM");
+  assert.equal(dentist.allDay, false);
+  assert.deepEqual([dentist.from, dentist.to, dentist.profiles], [null, null, []]);
+
+  const [holiday] = dayOf("month-view", "2027-06-21")?.events ?? [];
+  assert.deepEqual([holiday.title, holiday.time, holiday.allDay], ["School holiday", "All day", true]);
+
+  const [lesson] = dayOf("month-view-with-series", "2027-07-05")?.events ?? [];
+  assert.deepEqual([lesson.title, lesson.time, lesson.allDay], ["Piano lesson", "4:00 PM – 5:00 PM", false]);
+  const [birthday] = dayOf("month-view-with-series", "2027-07-10")?.events ?? [];
+  assert.deepEqual([birthday.title, birthday.time, birthday.allDay], ["Birthday", "All day", true]);
+
+  const shift = dayOf("month-view-with-profiles", "2027-08-11")?.events.find(({ title }) => title === "Night shift");
+  assert.equal(shift?.time, "Aug 11, 10:00 PM – Aug 12, 1:00 AM");
+});
+
+test("an entry names whom it is for, each profile with its name and the colour it is drawn in", () => {
+  const { days, profiles } = read("month-view-with-profiles");
+  const camp = days.find(({ date }) => date === "2027-08-11")?.events.find(({ title }) => title === "Camp");
+
+  assert.deepEqual(camp?.profiles.map((id) => profiles.find((profile) => profile.id === id)), [
+    { id: camp?.profiles[0], name: "Grandparent", colour: "slate" },
+  ]);
+  for (const profile of profiles) assert.ok(days.some(({ events }) => events.some((entry) => entry.profiles.includes(profile.id))), profile.name);
+});
+
+test("a date with more entries than the month draws gives the count of its +N more", () => {
+  const tenth = dayOf("month-view-with-profiles", "2027-08-10");
+
+  assert.deepEqual(tenth?.events.map(({ title }) => title), ["Grandparents visit", "Bin day"]);
+  assert.equal(tenth?.more, 4);
+  assert.equal(dayOf("month-view-with-profiles", "2027-08-09")?.more, 0);
+});
+
+test("each recorded month page gives every date, today, weekend, entry and +N more count that it shows", () => {
+  assert.ok(monthPages.length >= 13, "The recorded month pages were not found");
+  for (const name of monthPages) {
+    const markup = pages[name];
+    const { days } = read(name);
+    // Counted in the markup's text, apart from the elements the reader follows.
+    const dates = [...markup.matchAll(/class="day-number"( aria-current="date")? datetime="([\d-]+)"/g)];
+    assert.ok(dates.length >= 28, name);
+    assert.deepEqual(days.filter(({ date }) => date).map(({ date }) => date), dates.map(([, , date]) => date), name);
+    assert.deepEqual(days.filter(({ today }) => today).map(({ date }) => date), dates.filter(([, today]) => today).map(([, , date]) => date), name);
+    assert.deepEqual(days.filter(({ date }) => !date).length, markup.split('<td class="outside">').length - 1, name);
+    for (const { date, weekend } of days) if (date) assert.equal(weekend, [0, 6].includes(new Date(date).getUTCDay()), `${name}: ${date}`);
+    const cells = markup.slice(markup.indexOf("<tbody>"), markup.indexOf("</tbody>")).split("</td>").slice(0, -1);
+    assert.equal(days.length, cells.length, name);
+    cells.forEach((cell, index) => {
+      const titles = [...cell.matchAll(/class="event-title">([^<]*)</g)].map(([, text]) => text);
+      const escaped = days[index].events.map((entry) => entry.title.replaceAll("&", "&amp;").replaceAll('"', "&quot;"));
+      assert.deepEqual(escaped, titles, `${name}: ${days[index].date}`);
+      assert.equal(days[index].more, Number(/>\+(\d+) more</.exec(cell)?.[1] ?? 0), `${name}: ${days[index].date}`);
+      const names = [...cell.matchAll(/class="profile-label profile-(\w+)">/g)].length;
+      assert.equal(days[index].events.flatMap(({ profiles }) => profiles).length, names, `${name}: ${days[index].date}`);
+    });
+  }
+});
+
+test("a screensaver is given no location, note, meal, link or identifier of an event, whatever the month shows", () => {
+  const withheld = {
+    "month-view-with-meals": ["Main Street", "Bring <forms>", "Tacos", "Apples", "Dinner", "Snack"],
+    "month-view-with-series": ["Bring the blue book", "Repeats", "↻"],
+    "month-view-with-profile-hidden": ["Hidden:"],
+    "month-view-with-lists-widgets": ["Milk", "Groceries"],
+  };
+  for (const [name, words] of Object.entries(withheld)) {
+    for (const word of words) {
+      const text = markupTree(pages[name]);
+      const attributes = (element: MarkupElement): string => [...element.attributes.values(), ...element.children.map((child) => typeof child === "string" ? child : attributes(child))].join(" ");
+      assert.ok(attributes(text).includes(word), `${name} was expected to hold ${word}`);
+      assert.ok(!JSON.stringify(read(name)).includes(word), `${name}: ${word}`);
+    }
+  }
+  for (const name of monthPages) {
+    const given = JSON.stringify(read(name));
+    assert.doesNotMatch(given, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/, name);
+    assert.doesNotMatch(given, /\/wall|href/, name);
+  }
+});
+
+test("an entry keeps its identifier while it does not change, and two alike on one date have their own", () => {
+  const once = read("month-view-with-profiles").days.flatMap(({ events }) => events.map(({ id }) => id));
+  const again = read("month-view-with-profiles").days.flatMap(({ events }) => events.map(({ id }) => id));
+  assert.deepEqual(once, again);
+  assert.equal(new Set(once).size, once.length);
+
+  const twice = pages["month-view"].replace(/<ul class="events">(<li>[\s\S]*?<\/li>)<\/ul>/, '<ul class="events">$1$1</ul>');
+  const ids = monthCalendar(calendarOf(twice), "").days.flatMap(({ events }) => events.map(({ id }) => id));
+  assert.equal(ids.length, read("month-view").days.flatMap(({ events }) => events).length + 1);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test("the calendar a snapshot reply carries, which has no links, gives what the page of the same month gives", () => {
+  const replies = recordedFiles(recorded, "snapshot-replies/");
+  const { title, calendarHtml } = JSON.parse(replies["meals-shown"]);
+
+  assert.deepEqual(monthCalendar(markupTree(calendarHtml), title), monthCalendar(calendarOf(pages["month-view-with-meals"]), title));
+});

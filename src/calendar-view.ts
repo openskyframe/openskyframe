@@ -187,7 +187,7 @@ function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfil
  * page's own address, and with `meals` the overlay is shown; the week, day and agenda views have neither (monthOnly).
  */
 export function calendarViewPage(
-  view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, refreshedAt: number,
+  view: CalendarViewAddress, period: Period, today: string, calendar: WallCalendar, { now: refreshedAt, householdTimezone }: { now: number; householdTimezone: string },
   receipt: ShownReceipt | undefined,
   { layout, navigation, regions, offersEditLayout = false, meals, returnTo }: {
     layout: WallLayout; navigation: WallFrame["navigation"]; regions: Partial<Record<RegionName, string>>;
@@ -220,7 +220,7 @@ export function calendarViewPage(
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}
       </nav>
     </header>${filterBar(view, calendar.profiles ?? [], calendar.filter ?? showsEveryone)}
-    <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
+    <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.householdTimezone}="${escapeHtml(householdTimezone)}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
 }
 
 /**
