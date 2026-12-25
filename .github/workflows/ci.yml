@@ -369,9 +369,10 @@ jobs:
         if: always()
         run: if [ -f "$INSTALL/compose.yaml" ]; then (cd "$INSTALL" && docker compose logs openskyframe); fi
 
-  # The native server package (ADR-0017, #233), once per architecture, each on a native runner: the packages built
-  # from release trees of the checkout and the pinned Node, checked against its published checksum, and two test-only
-  # builds with an injected fault, versioned as test builds and never published; then installed in a Debian 13
+  # The native server package (ADR-0017, #233), once per architecture, each on a native runner: the packages built by
+  # the one package build (packaging/packages.ts) from release trees of the checkout and the pinned Node, checked
+  # against its published checksum, three versions of the checkout and two test-only builds with an injected fault,
+  # each made from a committed test patch, versioned as test builds and never published; then installed in a Debian 13
   # container whose init is systemd and checked from the runner, the install check with the service adapter included.
   server-package:
     name: server package (${{ matrix.architecture }})
@@ -419,9 +420,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends libnss3-tools
       - name: Build the server packages
         timeout-minutes: 10
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
         run: |
-          test/server-package/build-packages.sh "$RUNNER_TEMP/packages"
-          test "$(dpkg-deb --field "$RUNNER_TEMP"/packages/openskyframe_0.1.0~ci.1_*.deb Architecture)" = "${{ matrix.architecture }}"
+          for version in 0.1.0-ci.1 0.1.0-ci.2 0.1.0-ci.3; do
+            node packaging/packages.ts "$RUNNER_TEMP/packages" --architecture "$ARCHITECTURE" --version-tag "v$version" --only server
+          done
+          for fault in failing-migration failing-health-check; do
+            node packaging/packages.ts "$RUNNER_TEMP/packages" --architecture "$ARCHITECTURE" --version-tag "v0.1.0-ci.4-$fault" \
+              --only server --test-patch "$fault.patch"
+          done
+          ls -l "$RUNNER_TEMP/packages"
+          test "$(dpkg-deb --field "$RUNNER_TEMP"/packages/openskyframe_0.1.0~ci.1_*.deb Architecture)" = "$ARCHITECTURE"
       - name: Install, set up, check, restart, update and remove the package under systemd
         timeout-minutes: 25
         run: timeout --signal=TERM --kill-after=10s 1440s test/server-package/check-in-systemd.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/server-package-check"
@@ -457,7 +467,7 @@ jobs:
         run: npm ci
       - name: Build the packaged client
         timeout-minutes: 5
-        run: node packaging/client-package.ts "$RUNNER_TEMP/client-package" --architecture "$ARCHITECTURE"
+        run: node packaging/packages.ts "$RUNNER_TEMP/client-package" --architecture "$ARCHITECTURE" --only client
       - name: Read the Playwright version
         id: playwright
         run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
@@ -569,7 +579,7 @@ jobs:
         run: npm ci
       - name: Build the packaged client
         timeout-minutes: 5
-        run: node packaging/client-package.ts "$RUNNER_TEMP/client-package" --architecture "$ARCHITECTURE"
+        run: node packaging/packages.ts "$RUNNER_TEMP/client-package" --architecture "$ARCHITECTURE" --only client
       - name: Read the Playwright version
         id: playwright
         run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"

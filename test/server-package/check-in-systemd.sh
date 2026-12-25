@@ -4,7 +4,7 @@
 # check with the service adapter, start at boot, restart after a failure, the service account and its confinement,
 # the certificate authority's key, a removal and reinstallation, a purge, the install step, and updates with the
 # update script, one completed and two rolled back. It is run from the checkout, with Node, the Node dependencies and
-# Playwright's Firefox installed, against the packages test/server-package/build-packages.sh built.
+# Playwright's Firefox installed, against the packages packaging/packages.ts built.
 #
 # Usage: test/server-package/check-in-systemd.sh <packages directory> <output directory>
 #
