@@ -47,7 +47,7 @@ packages=$(cd "$1" && pwd)
 origin=$2
 ca=$3
 project=$4
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
 
 name=openskyframe-spike-374
@@ -157,6 +157,7 @@ inside cat "$home/.config/openskyframe-client/client.json"
 
 log "boot into the kiosk session"
 boot
+for _ in $(seq 30); do inside systemctl --quiet is-active "$session" && break; sleep 1; done
 inside systemctl --quiet is-active "$session" || fail "the kiosk session does not run"
 kiosk shows "$bidi" "$origin/wall" 180
 inside dpkg-query --show --showformat '${Package} ${Version}\n' firefox-esr labwc squeekboard swayidle wlopm wlrctl libwlroots-0.18 2>/dev/null || true
