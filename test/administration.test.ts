@@ -286,10 +286,10 @@ test("a pairing code expires and the month view follows the household date acros
   const december = await send("/wall/calendar", cookie);
   assert.match(december, /<h1 aria-label="December 2025"/);
   assert.match(december, /aria-current="date"[^>]*datetime="2025-12-31"/);
-  assert.match(december, /href="\/wall\/calendar\?month=2026-01"[^>]*>Next month/);
+  assert.match(december, /href="\/wall\/calendar\?month=2026-01"[^>]*><span class="visually-hidden">Next month<\/span>/);
   const january = await send("/wall/calendar?month=2026-01", cookie);
   assert.match(january, /<h1 aria-label="January 2026"/);
-  assert.match(january, /href="\/wall\/calendar\?month=2025-12"[^>]*>Previous month/);
+  assert.match(january, /href="\/wall\/calendar\?month=2025-12"[^>]*><span class="visually-hidden">Previous month<\/span>/);
   assert.match(january, /href="\/wall\/calendar"[^>]*>Today/);
 });
 

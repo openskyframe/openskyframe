@@ -431,17 +431,19 @@ export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, 
 }
 
 type Focused = { target: unknown };
-type Scrollable = { scrollIntoView(options: { block: "nearest" }): void };
+type Focusable = { matches(selector: string): boolean; scrollIntoView(options: { block: "nearest" }): void };
 
 /**
- * Brings what takes focus in the week view whole into view below its dates and all-day lanes. Firefox moves focus
- * into the week's scrolling region heeding only the region's edges, not its scroll padding, which is as tall as the
- * dates and lanes that stay over it: an entry already partly in view stays with its top under them. Scrolling the
- * entry into view heeds the padding.
+ * Brings what the keyboard gives focus to whole into view, clear of what floats over what scrolls: the toolbar, the
+ * navigation bar, and the week view's dates and all-day lanes. Firefox moves focus heeding only the edges of a box that
+ * scrolls, not its scroll padding, so what is already within the edges stays under a bar. Scrolling it into view heeds
+ * the padding. A pointer's press moves nothing: what it pressed is in sight, and must still be there as it is lifted.
  */
-export function keepWeekFocusClear(within: PageElement) {
-  const week = within.querySelector(".week-view") as (PageElement & { addEventListener(type: "focusin", listener: (event: Focused) => void): void }) | null;
-  week?.addEventListener("focusin", (event) => (event.target as Scrollable).scrollIntoView({ block: "nearest" }));
+export function keepFocusClear(within: PageElement) {
+  (within as PageElement & { addEventListener(type: "focusin", listener: (event: Focused) => void): void }).addEventListener("focusin", (event) => {
+    const focused = event.target as Focusable;
+    if (focused.matches(":focus-visible")) focused.scrollIntoView({ block: "nearest" });
+  });
 }
 
 /** Puts a screen of the disconnected calendar page into its markup. */

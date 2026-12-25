@@ -41,12 +41,13 @@ test("at the calendar's least size, 1,120 by 620, two columns in a day of the we
     ...Array.from({ length: 6 }, (_, index): [string, string, string] => [`Lesson ${index + 1}`, "2027-06-23T20:00:00.000Z", "2027-06-23T21:00:00.000Z"]),
   ]);
   const wall = await replaceWithNewPage(household.wall);
-  // The centre's least size beside the frame's margins, the navigation bar (72 and its borders) and the gap above it;
-  // no region fits.
-  await wall.setViewportSize({ width: 1120 + 2 * 24, height: 620 + 2 * 24 + 74 + 16 });
+  // The centre's least size beside the frame's margins, clear of the navigation bar, 72 px, and the gap above it; no
+  // region fits.
+  await wall.setViewportSize({ width: 1120 + 2 * 24, height: 620 + 2 * 24 + 72 + 16 });
   const drawnAtLeastSize = async () => {
-    const centre = await wall.locator("main").boundingBox();
-    assert.deepEqual([centre?.width, centre?.height], [1120, 620]);
+    const [toolbar, calendar, bar] = await Promise.all(["[data-toolbar]", "[data-paired-calendar]", "nav.navigation-bar"].map((part) => wall.locator(part).boundingBox()));
+    assert.ok(toolbar && calendar && bar);
+    assert.deepEqual([calendar.width, bar.y - 16 - toolbar.y], [1120, 620]);
   };
 
   await wall.goto(household.origin + "/wall/calendar?view=week&date=2027-06-23");
@@ -360,12 +361,10 @@ test("on a crowded date of a six-week month at 1920 by 1080, the meal overlay sh
 });
 
 // The meal overlay's toggle sits after the view selector in the toolbar's row of controls, and the month view's toolbar
-// keeps its one fixed height, two rows, 145 px, at the reference screen with it, pressed or not (owner's decision on
+// keeps its one fixed height, one row, 72 px, at the reference screen with it, pressed or not (owner's decision on
 // the spec #86 flow-down: "Show meals" and "Hide meals" were too long for the row). navigation-bar.test.ts measures it
-// in every month of 2027, editing permitted and read-only; this presses it. The toggle is 106.3 px wide with the
-// default fonts and 116.5 px with DejaVu Sans, which with its 16 px gap is more than the 122 px spec #81 measured with a
-// placeholder, so the height and the one row are what is asserted.
-test("at 1920 by 1080 the month view's toolbar is its two rows of 145 px with the Meals toggle button after the view selector in the one row of controls, pressed and not, whose pressed state shows by more than colour", { timeout: 60_000 }, async (t) => {
+// in every month of 2027, editing permitted and read-only; this presses it.
+test("at 1920 by 1080 the month view's toolbar is its one row of 72 px with the Meals toggle button after the view selector, pressed and not, whose pressed state shows by more than colour", { timeout: 60_000 }, async (t) => {
   const household = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(household.wall);
   await wall.setViewportSize({ width: 1920, height: 1080 });
@@ -386,10 +385,10 @@ test("at 1920 by 1080 the month view's toolbar is its two rows of 145 px with th
       wall.locator("header[data-toolbar] h1").boundingBox(), toolbar.getByRole("group", { name: "Calendar view" }).boundingBox(),
       toolbar.locator(".month-steps").boundingBox(), toggle.boundingBox(),
     ]);
-    // In the row of controls under the heading, after the selector and before the month steps, a gap apart.
-    assert.ok(heading && selector && steps && box && box.y >= heading.y + heading.height && Math.abs(selector.y - box.y) < 1 && Math.abs(steps.y - box.y) < 1
+    // In the one row with the heading, after the selector and before the month steps, a gap apart.
+    assert.ok(heading && selector && steps && box && Math.abs(heading.y + heading.height / 2 - (box.y + box.height / 2)) < 1 && box.x > heading.x + heading.width && Math.abs(selector.y - box.y) < 1 && Math.abs(steps.y - box.y) < 1
       && box.x > selector.x + selector.width && box.x - (selector.x + selector.width) <= 16.5 && steps.x > box.x + box.width,
-      `Expected the toggle after the view selector in the row of controls: ${JSON.stringify({ heading, selector, box, steps })}`);
+      `Expected the toggle after the view selector in the toolbar's one row: ${JSON.stringify({ heading, selector, box, steps })}`);
     // Every control of the row, Add event the last, on the one row.
     const rows = await toolbar.evaluate((nav) => new Set(Array.from(nav.children, (control) => {
       const { top, bottom } = control.getBoundingClientRect();

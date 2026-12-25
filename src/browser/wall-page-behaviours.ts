@@ -12,9 +12,9 @@ import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { rememberServerAddress } from "./server-address.ts";
-import { keepToolbarClear } from "./text-size-fit.ts";
-import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepWeekFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
-import { hookDataKey, hookSelector, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
+import { keepBarClear } from "./text-size-fit.ts";
+import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
+import { hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { FocusedElement } from "./focused-field.ts";
 import type { IdleWindow } from "./idle-display-browser.ts";
@@ -65,17 +65,20 @@ export function startWallPage(browser: WallPageWindow) {
     whenResized: (action) => browser.addEventListener("resize", action),
   });
 
-  const toolbar = find(hookSelector(wallHooks.toolbar)) as SizedElement | null;
-  const centre = toolbar?.closest("main") as SizedElement | null | undefined;
-  if (toolbar && centre) {
-    keepToolbarClear({ toolbar, centre, property: toolbarHeightProperty, whenResized: whenResized([toolbar]) });
+  // The toolbar and the navigation bar float over what the page scrolls, at whatever height the text size gives them.
+  const page = browser.document.documentElement as unknown as SizedElement;
+  for (const [selector, property] of [
+    [hookSelector(wallHooks.toolbar), toolbarHeightProperty], [".navigation-bar", navigationBarHeightProperty],
+  ] as const) {
+    const bar = find(selector) as SizedElement | null;
+    if (bar) keepBarClear({ bar, page, property, whenResized: whenResized([bar]) });
   }
-  // A week view's row of date headings grows when a heading needs a third line, and what takes focus below it is
-  // brought clear of it.
-  const centreOfPage = find("main");
-  if (centreOfPage) {
-    fitWeekHeadings(browser, centreOfPage);
-    keepWeekFocusClear(centreOfPage);
+  // A week view's row of date headings grows when a heading needs a third line, and what takes focus is brought clear
+  // of it and of the bars.
+  const centre = find("main");
+  if (centre) {
+    fitWeekHeadings(browser, centre);
+    keepFocusClear(centre);
   }
 
   rememberServerAddress({

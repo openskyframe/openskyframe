@@ -270,10 +270,11 @@ test("a touch while the server is lost counts: the month view the wall display r
 });
 
 test("a key ends the picture and does nothing else: the address, the scroll position, the focused link and a half-written field stay as they were", { timeout: 60_000 }, async (t) => {
-  const { wall, event, canvas, leaveAlone, assertAwake } = await idleWall(t);
-  // A window as low as this scrolls.
+  const { wall, event, canvas, told, leaveAlone, assertAwake } = await idleWall(t);
+  // A window as low as this scrolls, to bring the focused link clear of the bars. The page is told of it a frame later.
   await wall.setViewportSize({ width: 1280, height: 420 });
   await event.focus();
+  while (!(await told()).includes("scroll")) await wall.waitForTimeout(20);
   const state = () => wall.evaluate(() => ({
     address: location.href, length: history.length, focused: document.activeElement?.textContent ?? "",
     scrolled: [document.scrollingElement, ...document.querySelectorAll("main, body, .calendar")].map((element) => element?.scrollTop),

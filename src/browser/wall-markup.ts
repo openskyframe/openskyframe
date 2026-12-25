@@ -183,6 +183,8 @@ export const wallHooks = {
 
 /** The custom property in which the script gives a calendar view's centre its toolbar's height, in px. */
 export const toolbarHeightProperty = "--toolbar-height";
+/** The custom property in which the script gives the page the height of the navigation bar that floats over its foot, in px. */
+export const navigationBarHeightProperty = "--navigation-bar-height";
 /**
  * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
  * the row of headings is the larger of this and its least height.

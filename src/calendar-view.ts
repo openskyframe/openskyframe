@@ -74,7 +74,7 @@ const receipts = {
 };
 export type EventReceiptKind = keyof typeof receipts;
 
-/** What the receipt of a save adds when the wall display's profile filter hides what was saved. */
+/** What the filter bar says after a save when the wall display's profile filter hides what was saved. */
 const hiddenByFilterNote = "It is hidden by this wall display&#39;s profile filter.";
 
 /** A receipt shown on a calendar view: what was done, and whether the display's filter hides what was saved. */
@@ -119,9 +119,13 @@ export function calendarViewSnapshot(
   return { title: heading, parameters: calendarViewParameters(view), calendarHtml, calendarRevision };
 }
 
-/** A link to another view, or nothing when that view lies outside the dates a wall display can show. */
-function stepLink({ view, name }: { view: CalendarViewAddress; name: string }) {
-  return calendarViewNamed(calendarViewParameters(view)) ? `<a href="${escapeHtml(calendarViewUrl(view))}">${name}</a>` : "";
+/**
+ * A link to the view before or after, drawn as an arrow alone and named in full, or nothing when that view lies outside
+ * the dates a wall display can show.
+ */
+function stepLink(direction: "back" | "on", { view, name }: { view: CalendarViewAddress; name: string }) {
+  return calendarViewNamed(calendarViewParameters(view))
+    ? `<a class="step step-${direction}" href="${escapeHtml(calendarViewUrl(view))}"><span class="visually-hidden">${name}</span></a>` : "";
 }
 
 /**
@@ -152,9 +156,10 @@ function monthOnly(view: CalendarViewAddress, meals: readonly ShownMeal[] | unde
  * anything is hidden, Show everyone. Each button posts one change with the calendar view it was pressed in, named as
  * a form names its return view. Its pressed state says whether those events are shown, and its name holds the words
  * it shows and says what pressing it does and for whom. Its text is the profile's name and, when hidden, the word
- * hidden, so that nothing is told by colour alone. Nothing without profiles.
+ * hidden, so that nothing is told by colour alone. After a save that the filter hides, it says so at its end, where
+ * there is room for the words: the toolbar's receipt says only what was done. Nothing without profiles.
  */
-function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfile[], filter: ProfileFilter) {
+function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfile[], filter: ProfileFilter, savedIsHidden: boolean) {
   if (!profiles.length) return "";
   // A hidden button's name begins with the words it shows, "Teen hidden", so that it can be spoken as it is read.
   const button = (shown: boolean, value: string, whom: string, shownName: string, text: string) => {
@@ -177,7 +182,8 @@ function filterBar(view: CalendarViewAddress, profiles: readonly HouseholdProfil
     <form class="profile-filter" method="post" action="${wallProfileFilterPath}" aria-label="Profile filter">
       <input type="hidden" name="${wallFormFields.month}" value="${month}">${kind ? `
       <input type="hidden" name="${wallFormFields.view}" value="${kind}">
-      <input type="hidden" name="${wallFormFields.viewDate}" value="${date}">` : ""}${buttons.join("")}${showEveryone}
+      <input type="hidden" name="${wallFormFields.viewDate}" value="${date}">` : ""}${buttons.join("")}${showEveryone}${savedIsHidden ? `
+      <p class="receipt" role="status">${hiddenByFilterNote}</p>` : ""}
     </form>`;
 }
 
@@ -207,19 +213,19 @@ export function calendarViewPage(
     <header ${wallHooks.toolbar}>
       <div>
         ${toolbarHeading(heading, kind.shorterHeadings(period))}
-        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}${receipt.savedIsHidden ? ` ${hiddenByFilterNote}` : ""}</p>` : ""}
+        ${receipt ? `<p class="receipt" role="status">${receipts[receipt.kind]}</p>` : ""}
       </div>
       <nav aria-label="Calendar navigation">
         ${viewSelector(view, period, today)}
         ${view.kind === "month" ? mealOverlaySwitch(meals !== undefined, returnTo ?? calendarViewUrl(view)) : ""}
         <span class="month-steps">
-        ${stepLink(kind.previous(view))}
+        ${stepLink("back", kind.previous(view))}
         <a href="${escapeHtml(calendarViewTodayUrl(view.kind))}">Today</a>
-        ${stepLink(kind.next(view))}
+        ${stepLink("on", kind.next(view))}
         </span>
         ${calendar.canEdit ? `<a class="add-event" href="${addEventUrl}">Add event</a>` : ""}
       </nav>
-    </header>${filterBar(view, calendar.profiles ?? [], calendar.filter ?? showsEveryone)}
+    </header>${filterBar(view, calendar.profiles ?? [], calendar.filter ?? showsEveryone, Boolean(receipt?.savedIsHidden))}
     <div class="calendar" ${wallHooks.pairedCalendar}="${calendarViewMark(view)}" ${wallHooks.refreshedAt}="${refreshedAt}" ${wallHooks.householdTimezone}="${escapeHtml(householdTimezone)}" ${wallHooks.calendarRevision}="${revision}">${calendarHtml}</div>` });
 }
 
@@ -235,7 +241,9 @@ export function disconnectedCalendarPage(script: string, styles: string) {
         <p class="connection" ${wallHooks.connectionMessage} role="status">The local server is unreachable.</p>
         <p class="connection" ${wallHooks.refresh} hidden>Last refreshed <time></time></p>
       </div>
-      <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
+      <div>
+        <a class="retry" href="${wallCalendarPath}" ${wallHooks.retryWall}>Try again</a>
+      </div>
     </header>
     <div class="calendar" ${wallHooks.snapshotCalendar} hidden></div>` });
 }
