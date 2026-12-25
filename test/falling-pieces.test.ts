@@ -5,7 +5,6 @@ import { setImmediate as nextTurn, setTimeout as wait } from "node:timers/promis
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
-import { mostInOpening } from "../src/browser/falling-pace.ts";
 import { changeLasts, changePrepares, fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
 import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "../src/browser/screensaver.ts";
 import { colour, type Theme } from "../src/design-tokens.ts";
@@ -817,6 +816,6 @@ test("no part of the screen flashes more than twice in any second as a month ope
   const begins = screen.secondAt(9.7);
   const most = await mostFlashes(screen, begins, screen.secondAt(10.5) - begins);
   t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
-  // Every pixel is looked at, so this is what was counted, and no more.
-  assert.ok(most <= mostInOpening, `${most}`);
+  // Every pixel is looked at, so this is what may be counted in an opening, and no more.
+  assert.ok(most <= 1.6, `${most}`);
 });

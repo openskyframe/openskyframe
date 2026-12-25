@@ -310,7 +310,6 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
       }
       return brush.getImageData(0, 0, canvas.width, canvas.height);
     },
-    drawGrid,
     /** The month's name, and at the other end of its row the time and the date, which show by `share`. */
     drawTitle(brush: Brush, now: ScreensaverNow, share: number) {
       const alpha = brush.globalAlpha;

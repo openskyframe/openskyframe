@@ -32,8 +32,6 @@ const placeTakes = 6;
 export const changeLasts = frontTakes + placeTakes;
 /** How many seconds a change is worked out in, a little with each frame, before it begins. */
 export const changePrepares = 2;
-/** So many seconds with no frame are left out of the picture. */
-const longUnseen = 1800;
 /** The front is made of strips this high, in px, each with its own share of the two pictures. */
 const strip = 2;
 
@@ -305,8 +303,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     while (true) {
       if (coming && coming.at <= shownAt) change(coming);
       else if (shownAt >= partEnds()) {
-        // After a night with nothing drawn, nobody asks what went on in it.
-        const ends = partEnds() + Math.floor((shownAt - partEnds()) / longUnseen) * longUnseen;
+        const ends = partEnds();
         part = (ahead ?? inSteps(planFrom(part.round + 1))).finish();
         began[part.round + 1] = ends;
         ahead = before = undefined;

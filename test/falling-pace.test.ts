@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Fall, type FallingPiece, planRound, roundLasts, seeded } from "../src/browser/falling-motion.ts";
-import { bin, cells, edgesOf, type Edges, flashesOf, type GivesWay, momentIn, mostInASecond, paceWithin, secondIn } from "../src/browser/falling-pace.ts";
+import { bin, cells, edgesOf, type Edges, flashesOf, type GivesWay, momentIn, mostInASecond, mostInOpening, paceWithin, secondIn } from "../src/browser/falling-pace.ts";
 
 /** All of some work that is done a little at a time. */
 function done<Result>(work: Generator<void, Result>): Result {
@@ -77,6 +77,14 @@ function fullestSecond({ counts, seconds }: Round, old?: Round & Pick<GivesWay, 
   return most;
 }
 
+/** What a second of a round may be counted at, written out: a pace that allows more must fail here, whatever its own number says. */
+const mostCounted = 1.75;
+
+test("a round is counted at no more than 1.75 flashes a second, and the opening at no more than 1.6: what these leave up to 2 is taken (ADR-0025)", () => {
+  assert.equal(mostInASecond, mostCounted);
+  assert.equal(mostInOpening, 1.6);
+});
+
 const screens = [{ width: 1920, height: 1080 }, { width: 1080, height: 1920 }, { width: 800, height: 480 }, { width: 360, height: 640 }];
 /** The front of a change, as falling-pieces.ts has it: 48 seconds down the screen, and 6 for a place. */
 const shares: GivesWay["shares"] = (row, after) => [1 - Math.min(1, Math.max(0, (after - 6) / 4 - row)), Math.min(1, Math.max(0, after / 4 - row))];
@@ -93,7 +101,7 @@ test("no second of any round is counted to flash more than it may, on any screen
     const under = { ...first, from, shares };
     const changed = planned(second, seed % 9, screen, least, under);
     for (const [name, most] of [["as it is", fullestSecond(first)], ["changed", fullestSecond(changed, under)]] as const) {
-      assert.ok(most <= mostInASecond * 1.001, `seed ${seed}, ${name}: ${most}`);
+      assert.ok(most <= mostCounted * 1.001, `seed ${seed}, ${name}: ${most}`);
     }
     for (const { seconds } of [first, changed]) for (let at = 0; at < seconds.length - 1; at++) assert.ok(seconds[at + 1] - seconds[at] >= least * bin * 0.999, `seed ${seed}: it goes too fast at ${at * bin}`);
     for (let at = 0; at <= from; at++) assert.equal(changed.seconds[at], first.seconds[at], "what is over stays as it was");
