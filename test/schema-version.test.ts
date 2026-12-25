@@ -362,6 +362,19 @@ test("the recorded database at the current schema version is what the recording 
     `Record the database at schema version ${currentSchemaVersion} with: ${recordCommand}`);
 });
 
+test("a household database from before recognized browsers, at schema version 23, is brought forward with the table of them, empty, and with every row it held unchanged", (t) => {
+  const directory = privateDataDirectory(t);
+  writeDatabase(directory, recordedDatabase("schema-version-23"));
+  const rows = (statements: string) => statements.slice(statements.indexOf("\nINSERT"));
+  const before = dump(directory);
+
+  withDatabase(directory, (database) => migrateHouseholdDatabase(database, householdMigrations.slice(0, 24)));
+
+  assert.equal(rows(dump(directory)), rows(before));
+  assert.equal(header(directory).schemaVersion, 24);
+  assert.equal(withDatabase(directory, (database) => database.prepare("SELECT COUNT(*) AS count FROM recognized_browser").get()?.count), 0);
+});
+
 test("the recorded database at schema version 1 is the recorded database from before schema versions as the first migration adopts it", () => {
   const adopted = statementsOf(recordedDatabase("before-schema-versions"))
     .replace(/^.*\n.*\n/, `PRAGMA application_id = ${householdApplicationId};\nPRAGMA user_version = 1;\n`);

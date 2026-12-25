@@ -17,6 +17,7 @@ import type { OperationalLog } from "./operational-log.ts";
 import {
   nativeCalendarCounts, nativeCalendarTables, prepareNativeCalendar, type NativeEvent, type NativeRecurrenceException, type SavedNativeEvent, type WallCalendar,
 } from "./native-calendar.ts";
+import { prepareRecognizedBrowsers, recognizedBrowserTables } from "./recognized-browsers.ts";
 import { prepareRecoveryKeyChecks, recoveryKeyCheckTables } from "./recovery-key-check.ts";
 import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
@@ -75,6 +76,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...mealPlanTables,
   ...choreTables,
   ...wallPinTables,
+  ...recognizedBrowserTables,
 ];
 
 /**
@@ -101,7 +103,7 @@ export function openHouseholdStore(
     migrations?: readonly Migration[]; log?: OperationalLog; credentials?: readonly TableDeclaration[];
     /** The checks asked before a household profile is deleted, each of which may refuse with a reason. */
     profileDeletionChecks?: readonly ProfileDeletionCheck[];
-    /** The clock that pairing codes expire by and a restore's settings are recorded as put back at. */
+    /** The clock that pairing codes and recognized browsers expire by and a restore's settings are recorded as put back at. */
     now?: () => number;
   } = {},
 ) {
@@ -138,6 +140,7 @@ export function openHouseholdStore(
     const quickCheck = database.prepare("PRAGMA quick_check(1)");
 
     const displays = prepareDisplayPairing(database, now);
+    const recognizedBrowsers = prepareRecognizedBrowsers(database, now);
     const nativeCalendar = prepareNativeCalendar(database);
     const backups = prepareBackups(database);
     const updates = prepareUpdateRecords(database);
@@ -485,6 +488,21 @@ export function openHouseholdStore(
           throw new Error("The household administrator record is invalid.");
         }
         return { administrator: { passwordHash, salt }, timezone };
+      },
+      /** Whether a hash is that of the valid token of a recognized browser. */
+      recognizesBrowser(tokenHash: string) {
+        return recognizedBrowsers.recognizes(tokenHash);
+      },
+      /**
+       * Makes a browser recognized by the hash of a token issued now. A token it was issued in place of stays valid
+       * until this one is presented.
+       */
+      recognizeBrowser(tokenHash: string) {
+        transaction("IMMEDIATE", () => recognizedBrowsers.store(tokenHash));
+      },
+      /** Withdraws a recognized browser's token, once the token issued in its place has been presented. */
+      withdrawReplacedBrowserToken(tokenHash: string) {
+        recognizedBrowsers.remove(tokenHash);
       },
       claim({ administrator, timezone }: Household) {
         return claim.run(administrator.passwordHash, administrator.salt, timezone).changes === 1;
