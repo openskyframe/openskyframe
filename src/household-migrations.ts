@@ -535,6 +535,20 @@ function skippedChoreOccurrences(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 24: the recognized browsers, the browsers the administrator has signed in from. Each holds the
+ * SHA-256 hash of the token the last sign-in gave the browser, in hexadecimal, and when the token was issued. The
+ * token itself is never stored.
+ */
+function recognizedBrowsers(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE recognized_browser (
+      token_hash TEXT PRIMARY KEY CHECK (length(token_hash) = 64),
+      issued_at INTEGER NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -563,6 +577,7 @@ export const householdMigrations: readonly Migration[] = [
   { number: 21, name: "chore schedules", change: choreSchedules },
   { number: 22, name: "chore archival", change: choreArchival },
   { number: 23, name: "skipped chore occurrences", change: skippedChoreOccurrences },
+  { number: 24, name: "recognized browsers", change: recognizedBrowsers },
 ];
 
 /**

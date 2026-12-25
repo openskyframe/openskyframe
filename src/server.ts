@@ -67,7 +67,8 @@ const idleTimeout = 30_000;
  * the body is cancelled, which the handler observes as its stream's cancellation.
  */
 async function sendReply(reply: Response, response: ServerResponse) {
-  response.writeHead(reply.status, Object.fromEntries(reply.headers));
+  // As a list of names and values: a reply that sets two cookies has two headers of one name.
+  response.writeHead(reply.status, [...reply.headers].flat());
   if (!reply.body) {
     response.end();
     return;

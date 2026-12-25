@@ -140,6 +140,12 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
       UPDATE chore_occurrences SET skipped_at = 1812636000000
         WHERE definition_id = '6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a' AND due_date = '2027-06-09';
     `,
+  },  24: {
+    says: "24 (recognized browsers), with one browser the administrator signed in from.",
+    rows: `
+      INSERT INTO recognized_browser (token_hash, issued_at) VALUES
+        ('5f1c0b6e93a7d284be40c8f2176d9ae5038b7c41f6e2d9507a13c4e8b60d72f9', 1796000800000);
+    `,
   },
 };
 
