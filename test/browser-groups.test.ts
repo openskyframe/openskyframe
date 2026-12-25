@@ -54,12 +54,23 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
 });
 
+test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {
+  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const pages = groupOf("test/browser/page-semantics.test.ts");
+  assert.ok(pages);
+  for (const file of ["test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts", "test/browser/on-screen-keyboard.test.ts"]) {
+    assert.ok(groupOf(file), `Expected ${file} in a group`);
+    assert.notEqual(groupOf(file), pages, `Expected ${file} apart from the group of the page checks`);
+  }
+});
+
 test("the month view, with the picture that covers it when nobody touches it, is in the group of the dark theme, pairing and the disconnected calendar, apart from the pages group, so the pages group stays well under the limit (#355)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const monthView = groupOf("test/browser/month-view.test.ts");
   assert.ok(monthView);
   assert.deepEqual(filesOf(monthView), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
-    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/month-view.test.ts"]);
+    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/install-check.test.ts",
+    "test/browser/certificate-setup.test.ts", "test/browser/month-view.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
 });
 

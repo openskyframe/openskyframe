@@ -142,7 +142,7 @@ test("twenty wrong setup codes followed by the correct one, with a valid passwor
     const reply = await claim(`wrong-setup-code-${attempt}`);
     assert.equal(reply.status, 400, `wrong setup code ${attempt}`);
     assert.equal(reply.headers.get("retry-after"), null, `wrong setup code ${attempt}`);
-    assert.match(await reply.text(), /Enter the one-time setup code shown on the server console\./, `wrong setup code ${attempt}`);
+    assert.match(await reply.text(), /Enter the one-time setup code that the setup-code command shows on the server\./, `wrong setup code ${attempt}`);
   }
   const claimed = await claim(setupCode);
 
@@ -162,7 +162,7 @@ test("a wrong setup code posted while a password is being checked is answered as
   assert.equal(wrongCode.status, 400);
   assert.equal(wrongCode.headers.get("retry-after"), null);
   const wrongPage = await wrongCode.text();
-  assert.match(wrongPage, /Enter the one-time setup code shown on the server console\./);
+  assert.match(wrongPage, /Enter the one-time setup code that the setup-code command shows on the server\./);
   assert.doesNotMatch(wrongPage, /Another setup request is in progress/);
   // The correct code, posted at the same moment, reaches the check and finds it taken: the wrong code did not.
   assert.equal(busy.status, 429);

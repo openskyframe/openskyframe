@@ -1,0 +1,46 @@
+# The OpenSkyframe server of the native server package, run by systemd as the unprivileged service account at boot
+# and again after a failure. A start is done only once the server answers its health check, within a fixed limit, so
+# a version that does not start, a failed migration included, is a failed start. The server may write to its data
+# directory and nowhere else on the system: openskyframe-setup adds the backup destination, when one is set, in a
+# drop-in of its own.
+[Unit]
+Description=OpenSkyframe household server
+Documentation=https://github.com/openskyframe/openskyframe
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=openskyframe
+Group=openskyframe
+UMask=0077
+EnvironmentFile=/etc/openskyframe/openskyframe.env
+EnvironmentFile=-/etc/openskyframe/address.env
+WorkingDirectory=/usr/lib/openskyframe/app
+ExecStart=/usr/lib/openskyframe/node/bin/node src/server.ts
+ExecStartPost=/usr/lib/openskyframe/node/bin/node src/command.ts health --wait 60
+TimeoutStartSec=90
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/openskyframe
+InaccessiblePaths=-/etc/openskyframe/certificate-authority
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target
