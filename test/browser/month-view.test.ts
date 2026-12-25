@@ -370,9 +370,17 @@ test("titles the administrator hides, and a new appearance, reach a running pict
   await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Busy"));
   await assertSamePicture();
   assert.equal(await wall.locator("html").getAttribute("data-theme"), "dark");
+  // The new appearance comes slowly, so that the picture does not flash: hardly any of it after a second, all of it after 16.
+  const ground = () => wall.locator("canvas").evaluate((layer) => Array.from((layer as HTMLCanvasElement).getContext("2d")?.getImageData(2, 2, 1, 1).data ?? []).slice(0, 3));
+  const lightOf = (colour: number[]) => colour.reduce((sum, part) => sum + part, 0);
   await wall.clock.runFor(1000);
-  const [red, green, blue] = await wall.locator("canvas").evaluate((layer) => Array.from((layer as HTMLCanvasElement).getContext("2d")?.getImageData(2, 2, 1, 1).data ?? []));
-  assert.ok(red + green + blue < 200, `The picture's ground is ${[red, green, blue]}`);
+  const atFirst = await ground();
+  assert.ok(lightOf(atFirst) > 500, `The picture's ground is ${atFirst} after a second`);
+  // Frame by frame: a clock that jumps ahead takes the picture no further than one frame.
+  await wall.clock.runFor(17_000);
+  await assertSamePicture();
+  const atLast = await ground();
+  assert.ok(lightOf(atLast) < 200, `The picture's ground is ${atLast} in the end`);
 
   // From the touch on, every frame of every page of the display is looked at.
   const watch = () => {
