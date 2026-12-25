@@ -9,8 +9,8 @@ import { readChangeReply } from "./change-reply.ts";
 // content is not kept shows them on the disconnected calendar page.
 import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
-  calendarViewParameters, calendarViewUrl, carriedSnapshotParameters, changeScopes, disconnectedCalendarViewUrl, occurrenceParameter, returnViewOf,
-  scopeParameter, wallListsReplyUrl,
+  calendarViewParameters, calendarViewUrl, carriedSnapshotParameters, carryingCalendarView, changeScopes, disconnectedCalendarViewUrl,
+  occurrenceParameter, returnViewOf, scopeParameter, wallListsPath, wallListsReplyUrl, wallListUrl,
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
@@ -182,8 +182,12 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
       // tells. The lists reply tells the index and a list's page whether what they show changed.
       if (event === undefined) {
         const changed = lists !== undefined && (lists === "missing" || lists.revision !== shownRevision);
-        // With no draft in progress the page is replaced by what it shows now. With one, it stays as it is.
-        if (page && !view.hasDraft() && (changed || replacedBy !== "")) return "reload";
+        // With no draft in progress the page is replaced by what it shows now. With one, it stays as it is. It is opened
+        // by its own address and never loaded again: it can be the server's answer to a form, a refused one or a move
+        // or a removal, and the browser loads such a page again by sending that form a second time.
+        if (page && !view.hasDraft() && (changed || replacedBy !== "")) {
+          return { goTo: page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried) };
+        }
         resumeSaving({ showsDraft: true, showsCurrentEvent: true });
         if (replacedBy !== "") void askForSubjectAfresh(lists);
         return "stay";
