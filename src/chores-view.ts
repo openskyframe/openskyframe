@@ -140,7 +140,8 @@ function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTi
 /**
  * The groups occurrences are shown in, by assignee: one for each household profile, in the order profiles are listed,
  * then one for shared chores, labelled for the household, then one for each profile deleted since, by the name kept
- * as text, in the order of the alphabet. A group with no occurrence is left out.
+ * as text and marked "(deleted profile)", so it cannot be taken for a live profile of the same name, in the order of
+ * the alphabet. A group with no occurrence is left out.
  */
 function byAssignee(occurrences: readonly ChoreOccurrence[], profiles: readonly HouseholdProfile[]) {
   const deleted = [...new Set(occurrences.flatMap(({ assignee }) => assignee.kind === "deleted-profile" ? [assignee.name] : []))]
@@ -148,7 +149,7 @@ function byAssignee(occurrences: readonly ChoreOccurrence[], profiles: readonly 
   const groups: { name: string; occurrences: ChoreOccurrence[] }[] = [
     ...profiles.map(({ id, name }) => ({ name, occurrences: occurrences.filter(({ assignee }) => assignee.kind === "profile" && assignee.id === id) })),
     { name: householdAssignment, occurrences: occurrences.filter(({ assignee }) => assignee.kind === "household") },
-    ...deleted.map((name) => ({ name, occurrences: occurrences.filter(({ assignee }) => assignee.kind === "deleted-profile" && assignee.name === name) })),
+    ...deleted.map((name) => ({ name: `${name} (deleted profile)`, occurrences: occurrences.filter(({ assignee }) => assignee.kind === "deleted-profile" && assignee.name === name) })),
   ];
   return groups.filter((group) => group.occurrences.length);
 }

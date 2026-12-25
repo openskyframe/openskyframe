@@ -443,7 +443,7 @@ test("after the chore is reassigned to another profile or to the household, dele
   ]);
 });
 
-test("after a profile whose only definitions are archived is deleted, each of its occurrences still carries the profile's name as text: one still shown on the chores page appears under a heading with that name after the listed profiles, and the stored occurrences name it", async (t) => {
+test("after a profile whose only definitions are archived is deleted, each of its occurrences still carries the profile's name as text: one still shown on the chores page appears under a heading with that name, marked as a deleted profile, after the listed profiles, and the stored occurrences name it", async (t) => {
   const home = await profiledHousehold(t, "Sam", "Alex");
   const sams = await home.create("Feed the cat", "Sam");
   await home.create("Water the plants");
@@ -455,11 +455,11 @@ test("after a profile whose only definitions are archived is deleted, each of it
   assert.equal((await home.deleteProfile("Sam")).status, 303);
 
   const page = await home.page();
-  assert.deepEqual(todayByAssignee(page), [["Alex", ["Make the bed"]], ["Household", ["Water the plants"]], ["Sam", ["Feed the cat"]]]);
+  assert.deepEqual(todayByAssignee(page), [["Alex", ["Make the bed"]], ["Household", ["Water the plants"]], ["Sam (deleted profile)", ["Feed the cat"]]]);
   assert.deepEqual(groupsIn(page, "overdue").map(({ heading, occurrences }) => [heading, occurrences.map(({ title, control }) => [title, control])]), [
     ["Alex", [["Make the bed", "Complete Make the bed, Alex, due Thursday, June 10, 2027"]]],
     ["Household", [["Water the plants", "Complete Water the plants, Household, due Thursday, June 10, 2027"]]],
-    ["Sam", [["Feed the cat", "Complete Feed the cat, Sam, due Thursday, June 10, 2027"]]],
+    ["Sam (deleted profile)", [["Feed the cat", "Complete Feed the cat, Sam, due Thursday, June 10, 2027"]]],
   ]);
   assert.deepEqual(storedAssignees(home.directory, "Feed the cat"), [
     { due_date: "2027-06-10", profile_id: null, deleted_profile_name: "Sam" }, { due_date: "2027-06-11", profile_id: null, deleted_profile_name: "Sam" },
@@ -472,7 +472,7 @@ test("after a profile whose only definitions are archived is deleted, each of it
   // The occurrence keeps the name across a restart, and stays completable.
   home.restart();
   assert.equal((await home.complete(sams, "2027-06-11")).status, 303);
-  assert.deepEqual(todayByAssignee(await home.page()).at(-1), ["Sam", ["Feed the cat"]]);
+  assert.deepEqual(todayByAssignee(await home.page()).at(-1), ["Sam (deleted profile)", ["Feed the cat"]]);
 });
 
 test("a rename before the deletion is what is kept: the text is the name the profile had when it was deleted", async (t) => {
@@ -483,9 +483,24 @@ test("a rename before the deletion is what is kept: the text is the name the pro
 
   assert.equal((await home.deleteProfile("Sam")).status, 303);
 
-  assert.deepEqual(todayByAssignee(await home.page()), [["Samantha", ["Feed the cat"]]]);
+  assert.deepEqual(todayByAssignee(await home.page()), [["Samantha (deleted profile)", ["Feed the cat"]]]);
   assert.deepEqual(storedAssignees(home.directory, "Feed the cat"), [{ due_date: "2027-06-10", profile_id: null, deleted_profile_name: "Samantha" }]);
   assert.deepEqual(listedAssignments(await (await home.send(definitionsPage, home.admin)).text(), "chores-archived"), [["Feed the cat", "Samantha"]]);
+});
+
+test("a profile added with the name of a deleted one gets its own heading, which the deleted profile's heading cannot be confused with", async (t) => {
+  const home = await profiledHousehold(t, "Sam");
+  const chore = await home.create("Feed the cat", "Sam");
+  await home.archive(chore);
+  assert.equal((await home.deleteProfile("Sam")).status, 303);
+  assert.equal((await home.post("/admin/profiles", { name: "Sam", colour: "rose" }, home.admin)).status, 303);
+  const newSam = withDatabase(home.directory, (database) => String(database.prepare("SELECT id FROM household_profiles WHERE name = 'Sam'").get()?.id));
+  assert.equal((await home.post(definitionsPage, { title: "Make the bed", notes: "", schedule: "daily", assignee: newSam }, home.admin)).status, 303);
+
+  assert.deepEqual(todayByAssignee(await home.page()), [["Sam", ["Make the bed"]], ["Sam (deleted profile)", ["Feed the cat"]]]);
+  // The filter offers only the live profile, and shows its chores alone.
+  assert.deepEqual(filterOf(await home.page())?.offered, ["Sam"]);
+  assert.deepEqual(todayByAssignee(await home.page(`${chores}?profile=${newSam}`)), [["Sam", ["Make the bed"]]]);
 });
 
 test("the chore form and the profile filter no longer offer a deleted profile", async (t) => {
