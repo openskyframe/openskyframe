@@ -20,6 +20,8 @@ export const wallHooks = {
   pairedCalendar: "data-paired-calendar",
   // On the calendar element: the server's clock when the page was rendered.
   refreshedAt: "data-refreshed-at",
+  // On the calendar element: the household timezone, which the time on a screensaver is told in.
+  householdTimezone: "data-household-timezone",
   // On the calendar element: compared with the snapshot reply's `revision`.
   calendarRevision: "data-calendar-revision",
 

@@ -198,6 +198,8 @@ Support touch, mouse and keyboard; never rely solely on hover or swipe. Provide 
 
 Light/dark theme and a reduced-effects mode are proposed MVP. Wallpaper customization and auto theme switching are candidates. Idle return to calendar, dimming, sleep/wake schedules and photo ambient mode require separate configuration; avoid waking users by bright nighttime transitions. Preserve unsaved work when idle. Physical display wake behavior is unverified.
 
+The screensaver of an idle wall display ([ADR-0025](../adr/0025-the-screensaver-runs-on-the-wall-page.md)) is the one exception to section 6's "no continuous decorative motion". It starts only when nobody has touched the display for 10 minutes, a touch ends it at once and does nothing else, and it never starts with reduced effects or in a browser that asks for less motion. No part of the screen flashes more than twice in any second.
+
 ## 10. Prototype review and acceptance
 
 Create an original interactive mock-data prototype before choosing production UI libraries. Start with month-view density, widget rail sizing, and event editing at 1920 × 1080. Use the actual touchscreen later to verify reach, text entry, and wake. Measure clipping, contrast and response time in the prototype.

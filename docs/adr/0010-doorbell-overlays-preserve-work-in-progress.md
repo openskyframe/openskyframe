@@ -6,6 +6,6 @@ The overlay is immediately dismissible and defaults to a 30-second timeout, whic
 
 If a different mapped doorbell rings while a camera is already open in a doorbell overlay, display both feeds side by side. Each feed has its own timeout and dismiss control. When one closes, the remaining feed expands. If a third doorbell rings, keep both feeds open and show a notice that lets the person at the wall choose which feed to replace.
 
-Open overlays only for new presses received while the display is connected. A doorbell press respects the display's sleep or blanking state and does not wake it.
+Open overlays only for new presses received while the display is connected. A doorbell press respects the display's sleep or blanking state and does not wake it. A **Screensaver** counts as neither sleep nor blanking: the display is still showing its calendar's page, under a picture, so a mapped press ends the screensaver and is handled as on that page (amended by spec #358).
 
 Each doorbell camera opens muted. A person can deliberately unmute a feed. Unmuting one feed mutes the other when both are open. A new view starts muted regardless of the previous view's audio state.
