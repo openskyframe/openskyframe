@@ -81,7 +81,8 @@ export function keepLivePageCurrent({ clock, network, page, idleness }: WallDisp
   // browser may not leave after all.
   let askAgainSoon = false;
   let stopWaiting = (): void => undefined;
-  // What a reply made of the page while the display was idle, to be followed once it is not: the latest reply's.
+  // What a reply made of the page while the display was idle, to be followed once it is not: the latest move's. While
+  // there is one the page is hidden, so it is never dropped: only the page's own replacement ends it.
   let held: { outcome: PageOutcome; timesAboutToLeave: number } | undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
@@ -116,13 +117,16 @@ export function keepLivePageCurrent({ clock, network, page, idleness }: WallDisp
     held = { outcome, timesAboutToLeave };
   }
 
+  /** Replaces a page that was hidden while the display was idle, unless it still is. */
+  function followHeld() {
+    if (held && !leaving && !idleness?.holdsPage()) follow(held.outcome);
+  }
+
   idleness?.onRelease(() => {
-    if (!held || leaving) return;
-    const { outcome, timesAboutToLeave: before } = held;
-    held = undefined;
-    // The household is already on its way to another page.
-    if (timesAboutToLeave !== before) stayAndAskAgainSoon();
-    else follow(outcome);
+    // The household is already on its way to another page. In case the browser does not leave after all, the page is
+    // replaced as the next request ends, whatever its answer.
+    if (held && timesAboutToLeave !== held.timesAboutToLeave) stayAndAskAgainSoon();
+    else followHeld();
   });
 
   function loseConnection() {
@@ -263,10 +267,12 @@ export function keepLivePageCurrent({ clock, network, page, idleness }: WallDisp
       return;
     }
     asking = true;
+    const { aboutToLeaveSince } = sendingRequest();
     try {
       await askServer();
     } finally {
       asking = false;
+      if (!aboutToLeaveSince()) followHeld();
       if (!leaving) waitForNextRequest();
     }
   }

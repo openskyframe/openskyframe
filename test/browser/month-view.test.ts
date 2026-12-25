@@ -5,6 +5,7 @@
 // And the screensaver of a month view that nobody touches (idle-display-browser.ts): real input of each kind wakes it
 // and reaches nothing on the page.
 import assert from "node:assert/strict";
+import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withDatabase } from "../recorded-household.ts";
@@ -330,8 +331,9 @@ test("an event added on another wall display while the picture runs is drawn in 
   await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Swimming gala"));
   await assertSamePicture();
   assert.doesNotMatch(await readable(wall), /Dentist/);
-  // The picture is still in its opening, whose next frame paints the changed calendar at the page's size too.
-  await wall.clock.runFor(100);
+  // The picture is still in its opening, which paints the changed calendar at the page's size too: as its entries
+  // come to their places, and once they are there.
+  await wall.clock.runFor(4000);
   // Checks that bring nothing new leave it as it is.
   const drawn = (await written()).filter((words) => words === "Swimming gala").length;
   for (let check = 0; check < 3; check++) await nextCheck();
@@ -405,6 +407,31 @@ test("a pairing revoked while the picture runs ends it at the next check, with n
   assert.equal(await wall.locator("canvas").count(), 0);
   assert.equal(await wall.evaluate(() => localStorage.getItem("openskyframe.disconnectedCalendar")), null);
 });
+
+for (const how of ["refuses", "takes connections and never answers"]) {
+  test(`a server that ${how} when a picture over a changed calendar ends: the wall goes to the disconnected calendar with the change, and never shows the old one`, { timeout: 120_000 }, async (t) => {
+    const { wall, nextCheck, dataDirectory, origin, stopServer } = await runningPicture(t);
+    await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+    withDatabase(dataDirectory, (database) => { database.prepare("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'").run(); });
+    await nextCheck();
+    await wall.waitForFunction(() => (localStorage.getItem("openskyframe.disconnectedCalendar") ?? "").includes("Orthodontist"));
+    await wall.locator("main").waitFor({ state: "hidden" });
+    await stopServer();
+    if (how !== "refuses") {
+      const taken = new Set<Socket>();
+      const silent = createServer((socket) => { taken.add(socket.on("error", () => {})); });
+      await new Promise<void>((resolve) => { silent.listen(Number(new URL(origin).port), new URL(origin).hostname, resolve); });
+      t.after(() => { for (const socket of taken) socket.destroy(); silent.close(); });
+    }
+    await wall.touchscreen.tap(960, 540);
+    const touched = performance.now();
+    await wall.clock.runFor(400);
+    await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+    t.diagnostic(`${Math.round(performance.now() - touched)} ms from the touch to the disconnected calendar`);
+    assert.match(await readable(wall), /Orthodontist/);
+    assert.doesNotMatch(await readable(wall), /Dentist/);
+  });
+}
 
 test("a touch while the server is lost counts: the month view the wall display returns to is not covered at once, but ten minutes after that touch", { timeout: 90_000 }, async (t) => {
   const { wall, event, canvas, stopServer, restartServer } = await idleWall(t);

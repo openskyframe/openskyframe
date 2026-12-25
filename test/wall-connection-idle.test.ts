@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage as inMemoryIdlePage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
+import { seeded } from "../src/browser/falling-motion.ts";
 import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
 import type { SnapshotReply } from "../src/browser/snapshot-reply.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
@@ -185,6 +186,69 @@ test("a page the household is leaving as the display is let go is not reloaded i
   network.requests[asked].reply(200, reply({ revision: "revision-2" }));
   await settled();
   assert.equal(page.instructions.at(-1), "reload");
+});
+
+test("a hidden page that the browser did not leave after all is replaced on the next answer, whatever that says", async () => {
+  for (const [name, status, body] of [
+    ["the calendar has changed back", 200, reply()], ["a server error", 500, "<h1>Error</h1>"], ["no snapshot", 200, "<h1>Sign in to the network</h1>"],
+    ["a snapshot that cannot be kept", 200, { version: 1 }],
+  ] as const) {
+    const { page, idleness, network, clock, nextCheck } = await openMonthView();
+    await nextCheck(200, reply({ revision: "revision-2" }));
+    page.startLeaving();
+    idleness.wake();
+    assert.deepEqual(page.instructions, ["reveal", "hide everything"], name);
+    clock.advance(3000);
+    await settled();
+    network.requests.at(-1)?.reply(status, body);
+    await settled();
+    assert.deepEqual(page.instructions.slice(2), ["hide", "reload"], name);
+  }
+});
+
+test("whatever the server answers and whenever the display is touched or left, a page that is hidden is never left so: once nobody is idle or leaving, one answer replaces it", async () => {
+  const outcomes = { shown: 0, replaced: 0 };
+  for (let run = 0; run < 400; run++) {
+    const next = seeded(run + 1);
+    const { page, idleness, network, clock } = await openMonthView();
+    const steps: string[] = [];
+    const replaced = () => page.instructions.some((told) => /^(reload|go to)/.test(told));
+    const answers: [string, number, unknown][] = [
+      ["unchanged", 200, reply()], ["unchanged", 200, reply()], ["changed", 200, reply({ revision: "revision-2" })],
+      ["changed again", 200, reply({ revision: "revision-3" })], ["error", 500, ""], ["nonsense", 200, "<h1>Hello</h1>"],
+    ];
+    const answer = async ([name, status, body]: (typeof answers)[number]) => {
+      steps.push(name);
+      const request = network.requests.at(-1);
+      request?.reply(status, body);
+      await settled();
+    };
+    for (let step = 0; step < 2 + run % 13 && !replaced(); step++) {
+      const does = Math.floor(next() * 9);
+      if (does < 2) { steps.push("wake"); idleness.wake(); }
+      else if (does < 4) { steps.push("idle"); idleness.start(); }
+      else if (does < 5) { steps.push("about to leave"); page.startLeaving(); }
+      else {
+        steps.push("time");
+        clock.advance(15_000);
+        await settled();
+        // Now and then the server is slow, and what happens next happens before its answer.
+        if (does < 8) await answer(answers[Math.floor(next() * answers.length)]);
+      }
+    }
+    idleness.wake();
+    // What is in flight is answered, and then one more check, with nothing that by itself replaces a page.
+    await answer(answers[0]);
+    for (let check = 0; check < 2 && !replaced(); check++) {
+      clock.advance(15_000);
+      await settled();
+      await answer(answers[0]);
+    }
+    assert.ok(page.revealed() || replaced(), `hidden for good after ${steps.join(", ")}`);
+    outcomes[page.revealed() ? "shown" : "replaced"]++;
+  }
+  // The runs reach both ends.
+  assert.ok(outcomes.shown > 20 && outcomes.replaced > 20, JSON.stringify(outcomes));
 });
 
 const minute = 60_000;
