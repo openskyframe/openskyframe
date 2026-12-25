@@ -139,6 +139,7 @@ test("no script sent to a wall display's browser names the page parser, and the 
 function openDisconnectedPage(
   script: string, clock: { now: number }, stored: Map<string, string>, search = "",
   fetch: () => Promise<unknown> = () => Promise.reject(new TypeError("The server is unreachable")),
+  session = new Map<string, string>(),
 ) {
   type Element = Record<string, unknown> & {
     textContent: string; innerHTML: string; hidden: boolean;
@@ -184,6 +185,11 @@ function openDisconnectedPage(
       setItem: (key: string, value: string) => stored.set(key, value),
       removeItem: (key: string) => stored.delete(key),
     },
+    sessionStorage: {
+      getItem: (key: string) => session.get(key) ?? null,
+      setItem: (key: string, value: string) => session.set(key, value),
+      removeItem: (key: string) => session.delete(key),
+    },
     addEventListener: (type: string, listener: (event: object) => void) => { listeners.push({ type, listener }); },
     setTimeout: () => 0,
     clearTimeout() {},
@@ -203,6 +209,7 @@ const juneSnapshot = {
 
 const snapshotKey = "openskyframe.disconnectedCalendar";
 const lastTouchKey = "openskyframe.lastTouch";
+const replacedKey = "openskyframe.wall.replacedAt";
 
 /**
  * Runs the wall script the way a live wall page would, on a page that has only the given elements, by selector.
@@ -497,9 +504,11 @@ test("the disconnected calendar page keeps when it was last touched, where the l
   const { monthPage, disconnectedPage } = await servedToWallDisplay(t);
   const stored = new Map([[lastTouchKey, String(noon)]]);
   const clock = { now: noon + 1_000 };
-  const { happens } = openDisconnectedPage(inlineScripts(disconnectedPage)[0], clock, stored);
+  // The live page went to it by itself, which is no touch, and what a script does is none either.
+  const session = new Map([[replacedKey, String(noon)]]);
+  const { happens } = openDisconnectedPage(inlineScripts(disconnectedPage)[0], clock, stored, "", undefined, session);
   await settled();
-  // The page opens by itself, which is no touch, and what a script does is none either.
+  assert.equal(session.has(replacedKey), false);
   happens("click", { isTrusted: false });
   assert.equal(stored.get(lastTouchKey), String(noon));
   let at = 1;
@@ -514,6 +523,19 @@ test("the disconnected calendar page keeps when it was last touched, where the l
   happens("pointermove", { screenX: 5, screenY: 5 });
   assert.equal(stored.get(lastTouchKey), last);
   assert.match(inlineScripts(monthPage)[0], new RegExp(lastTouchKey));
+  // Opened with the server lost, as when the display starts then, it counts as a touch itself.
+  openDisconnectedPage(inlineScripts(disconnectedPage)[0], clock, stored);
+  assert.equal(stored.get(lastTouchKey), String(clock.now));
+});
+
+test("the place a page left for the next one is taken away by whichever page comes, also when it cannot be read", async (t) => {
+  const { disconnectedPage } = await servedToWallDisplay(t);
+  for (const left of [JSON.stringify({ url: "/wall/lists", top: 700 }), "not JSON", "7", "null"]) {
+    const session = new Map([["openskyframe.wall.place", left]]);
+    openDisconnectedPage(inlineScripts(disconnectedPage)[0], { now: noon }, new Map(), "", undefined, session);
+    await settled();
+    assert.equal(session.has("openskyframe.wall.place"), false, left);
+  }
 });
 
 // #47

@@ -1,6 +1,6 @@
 // The screensaver of a month view that nobody touches (idle-display-browser.ts), where only a browser can show it: real
 // input of each kind wakes it and reaches nothing on the page, and what the server says meanwhile reaches the picture.
-// Then the same display six hours after the last touch, when any page of it is dark.
+// Then the same display six hours after the last touch, when any page of it is dark, and what counts as a touch.
 import assert from "node:assert/strict";
 import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
@@ -569,6 +569,17 @@ async function lit(wall: Page, reader: Page) {
 }
 
 const dark = ".idle-dark";
+
+/** The forms a page sends from here on, and what the browser asks, which is answered so. */
+function watchForms(wall: Page, accept: boolean) {
+  const [posted, asked]: string[][] = [[], []];
+  wall.on("request", (request) => { if (request.method() === "POST") posted.push(new URL(request.url()).pathname); });
+  wall.on("dialog", (dialog) => {
+    asked.push(dialog.type());
+    void (accept ? dialog.accept() : dialog.dismiss());
+  });
+  return { posted, asked };
+}
 /** Lets time pass until six hours after the last touch, as the page itself keeps that. */
 async function untilDark(wall: Page, { shortBy = 0 } = {}) {
   await jump(wall, 360 * minutes - shortBy - await wall.evaluate(() => Date.now() - Number(localStorage.getItem("openskyframe.lastTouch"))));
@@ -750,18 +761,11 @@ test("a half-written form goes dark too: it has no focus meanwhile, and a touch 
   assert.deepEqual([wall.url(), sent], [address, []]);
 });
 
-test("the answer to a refused form is never sent again by a dark display that wakes: after a lost server that is back it opens the calendar, and a list page whose lists changed opens anew", { timeout: 120_000 }, async (t) => {
+test("the answer to a refused form is never sent again by a dark display that wakes: after a lost server that is back it opens the calendar", { timeout: 90_000 }, async (t) => {
   const { wall, origin, dataDirectory, stopServer, restartServer } = await idleWall(t, { hasTouch: true });
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
-  const posted: string[] = [];
-  wall.on("request", (request) => { if (request.method() === "POST") posted.push(new URL(request.url()).pathname); });
   // Whoever is asked whether to send the form again says yes.
-  const asked: string[] = [];
-  wall.on("dialog", (dialog) => { asked.push(dialog.message()); void dialog.accept(); });
-  const wake = async () => {
-    await wall.touchscreen.tap(960, 540);
-    await wall.clock.runFor(400);
-  };
+  const { posted, asked } = watchForms(wall, true);
   await wall.goto(origin + "/wall/lists");
   await wall.getByLabel("List name").fill("Groceries");
   await wall.getByRole("button", { name: "Create list" }).click();
@@ -781,23 +785,148 @@ test("the answer to a refused form is never sent again by a dark display that wa
   for (let check = 0; check < 2; check++) await jump(wall, 16_000);
   await answered(wall);
   assert.equal(await wall.locator(dark).count(), 1);
-  await wake();
+  await wall.touchscreen.tap(960, 540);
+  await wall.clock.runFor(400);
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
   assert.deepEqual([new URL(wall.url()).pathname, posted, asked], ["/wall/calendar", ["/wall/lists/delete"], []]);
-  const lists = () => withDatabase(dataDirectory, (database) => database.prepare("SELECT name FROM shared_lists").all().map((list) => (list as { name: string }).name));
-  assert.deepEqual(lists(), ["Groceries"]);
+  assert.deepEqual(withDatabase(dataDirectory, (database) => database.prepare("SELECT name FROM shared_lists").all().map((list) => (list as { name: string }).name)), ["Groceries"]);
+});
 
-  await wall.goto(origin + "/wall/lists");
-  await wall.getByLabel("List name").fill("   ");
-  await wall.getByRole("button", { name: "Create list" }).click();
-  await wall.getByText("Enter a list name").waitFor();
-  posted.length = 0;
+for (const accept of [true, false]) {
+  test(`a removal refused because the list changed is not sent again as a dark display wakes, whoever would ${accept ? "accept" : "decline"}, and the list is where it was scrolled to`, { timeout: 90_000 }, async (t) => {
+    const { wall, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
+    const id = (kind: number, index: number) => `7a8b9c0d-${kind}${String(index).padStart(3, "0")}-4f60-8a9b-1c2d3e4f5a6b`;
+    const change = (what: string) => withDatabase(dataDirectory, (database) => { database.exec("UPDATE shared_lists SET " + what); });
+    const items = () => withDatabase(dataDirectory, (database) => database.prepare("SELECT id FROM shared_list_items").all().length);
+    withDatabase(dataDirectory, (database) => {
+      database.prepare("INSERT INTO shared_lists VALUES (?, 'Packing', 'as stored')").run(id(1, 0));
+      for (let index = 0; index < 40; index++) database.prepare("INSERT INTO shared_list_items VALUES (?, ?, ?, ?, NULL)").run(id(2, index), id(1, 0), `Item ${index + 1}`, index);
+    });
+    const { posted, asked } = watchForms(wall, accept);
+    /** Opens a page of the lists and waits for the end of its first check, which asks the server twice. */
+    const opens = async (open: () => Promise<unknown>) => {
+      const listsReply = wall.waitForResponse((response) => response.url().includes("/wall/lists/reply"));
+      await open();
+      await (await listsReply).finished();
+      await answered(wall);
+    };
+    await opens(() => wall.goto(origin + "/wall/lists/view?list=" + id(1, 0)));
+    change("revision = 'changed once'");
+    await opens(() => wall.getByRole("button", { name: /^Remove Item 1(?![0-9])/ }).click());
+    await wall.getByText("nothing was moved or removed").waitFor();
+    assert.deepEqual(posted, ["/wall/lists/items/remove"]);
+    await wall.mouse.wheel(0, 700);
+    await wall.waitForFunction(() => scrollY === 700);
+
+    await untilDark(wall);
+    await wall.locator(dark).waitFor();
+    change("name = 'Holiday', revision = 'changed twice'");
+    await jump(wall, 16_000);
+    await wall.locator("main").waitFor({ state: "hidden" });
+    assert.equal(await wall.locator(dark).count(), 1);
+    await wall.touchscreen.tap(960, 540);
+    await wall.clock.runFor(400);
+    await wall.getByRole("heading", { name: "Holiday" }).waitFor();
+    await wall.waitForFunction(() => scrollY === 700);
+    assert.deepEqual([new URL(wall.url()).pathname, posted, asked, items()], ["/wall/lists/view", ["/wall/lists/items/remove"], [], 40]);
+    // Nor by the wait for a page that the browser does not leave.
+    await jump(wall, 40_000);
+    await answered(wall);
+    assert.deepEqual([posted.length, asked, await wall.getByRole("main").isVisible()], [1, [], true]);
+  });
+}
+
+test("a wall page that is opened, loaded again or opened in a new window more than six hours after the last touch shows the calendar, and starts its picture ten minutes later and goes dark six hours later", { timeout: 90_000 }, async (t) => {
+  const { wall, admin, origin, canvas } = await idleWall(t);
+  const openings: [string, () => Promise<Page>][] = [
+    ["opened", async () => { await wall.goto(origin + "/wall/calendar"); return wall; }],
+    ["loaded again", async () => { await wall.reload(); return wall; }],
+    ["a new window", async () => {
+      const window = await wall.context().newPage();
+      await window.clock.install({ time: await wall.evaluate(() => Date.now()) });
+      await window.goto(origin + "/wall/calendar");
+      return window;
+    }],
+  ];
+  for (const [name, open] of openings) {
+    await untilDark(wall);
+    await wall.locator(dark).waitFor();
+    await jump(wall, 60 * minutes);
+    const opened = await open();
+    await opened.getByRole("link", { name: "Dentist" }).first().waitFor();
+    await answered(opened);
+    assert.equal(await opened.locator(".idle-layer").count(), 0, name);
+    assert.ok((await lit(opened, admin)).pixels > 0, name);
+    if (opened !== wall) await opened.close();
+  }
+  await wall.goto(origin + "/wall/calendar");
+  await jump(wall, 10 * minutes - 5000);
+  assert.equal(await canvas.count(), 0);
+  await jump(wall, 5000);
+  await canvas.waitFor();
   await untilDark(wall);
   await wall.locator(dark).waitFor();
-  withDatabase(dataDirectory, (database) => { database.prepare("UPDATE shared_lists SET name = 'Packing'").run(); });
+});
+
+test("a page the wall display replaces by itself, for a changed calendar, a lost server and one that is back, does not count as a touch: the display is dark six hours after the last one", { timeout: 120_000 }, async (t) => {
+  const { wall, dataDirectory, stopServer, restartServer } = await idleWall(t);
+  // No picture holds the page with reduced effects, so that the wall display replaces it at once.
+  await wall.emulateMedia({ reducedMotion: "reduce" });
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  const lastTouch = () => wall.evaluate(() => localStorage.getItem("openskyframe.lastTouch"));
+  const touched = await lastTouch();
+  await jump(wall, 60 * minutes);
+  await answered(wall);
+  withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
   await jump(wall, 16_000);
-  await wall.locator("main").waitFor({ state: "hidden" });
-  await wake();
-  await wall.getByRole("link", { name: /Packing/ }).waitFor();
-  assert.deepEqual([new URL(wall.url()).pathname, posted, asked], ["/wall/lists", [], []]);
+  await wall.getByRole("link", { name: "Orthodontist" }).first().waitFor();
+  assert.equal(await lastTouch(), touched);
+  await answered(wall);
+  await stopServer();
+  await jump(wall, 16_000);
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+  assert.equal(await lastTouch(), touched);
+  // The kept calendar is shown there, lit, until the server is back.
+  await wall.clock.fastForward(400 * minutes);
+  await restartServer();
+  await wall.clock.runFor(4000);
+  await wall.locator(dark).waitFor({ timeout: 25_000 });
+  assert.equal(new URL(wall.url()).search.includes("disconnected"), false);
+  assert.equal(await lastTouch(), touched);
+});
+
+test("a dark display stays wholly black as its window gets another size, and a form that wakes as the on-screen keyboard comes back is not left covered and is told nothing of the touch", { timeout: 60_000 }, async (t) => {
+  const { wall, admin, origin } = await idleWall(t, { hasTouch: true });
+  await wall.setViewportSize({ width: 1280, height: 360 });
+  await wall.goto(origin + "/wall/calendar");
+  await wall.getByRole("link", { name: "Add event" }).click();
+  const title = wall.getByLabel("Title");
+  await title.fill("Swimming gala");
+  const address = wall.url();
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  // The keyboard took half the window, and goes as the field loses focus.
+  for (const height of [720, 500, 720]) {
+    await wall.setViewportSize({ width: 1280, height });
+    await wall.waitForFunction((height) => innerHeight === height, height);
+    assert.deepEqual(await lit(wall, admin), { of: 1280 * height, pixels: 0 });
+  }
+  await jump(wall, 30 * minutes);
+  assert.equal((await lit(wall, admin)).pixels, 0);
+
+  const sent: string[] = [];
+  wall.on("request", (request) => { if (request.method() !== "GET") sent.push(request.url()); });
+  const save = wall.getByRole("button", { name: "Save event" });
+  await save.scrollIntoViewIfNeeded();
+  await wall.setViewportSize({ width: 1280, height: 720 });
+  const fingers = await fingersOn(wall);
+  await fingers.press([640, 180]);
+  assert.equal(await title.evaluate((field) => field === document.activeElement), true);
+  await wall.setViewportSize({ width: 1280, height: 360 });
+  await wall.waitForFunction(() => innerHeight === 360);
+  assert.equal(await wall.locator(dark).evaluateAll((layers) => layers.every((layer) => getComputedStyle(layer).opacity === "0")), true);
+  await fingers.lift([640, 180]);
+  await run(wall, 1000);
+  assert.equal(await wall.locator(".idle-layer").count(), 0);
+  assert.deepEqual([wall.url(), sent, await title.inputValue()], [address, [], "Swimming gala"]);
 });

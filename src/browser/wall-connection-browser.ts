@@ -18,7 +18,7 @@ import type {
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
-import { countTouches } from "./last-touch.ts";
+import { countTouches, markReplacements } from "./last-touch.ts";
 
 export type PageElement = {
   dataset: Record<string, string | undefined>;
@@ -59,6 +59,7 @@ type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean }
 /** The parts of a browser window the adapters use. A page passes its own global object. */
 export type BrowserWindow = {
   document: {
+    hidden: boolean;
     documentElement: Pick<PageElement, "dataset" | "setAttribute" | "removeAttribute">;
     querySelector(selector: string): PageElement | null;
     querySelectorAll(selector: string): Iterable<PageElement>;
@@ -112,6 +113,15 @@ function browserStorage(browser: BrowserWindow): WallStorage {
     onChange(listener) {
       browser.addEventListener("storage", (event) => listener(event.key ?? null, event.newValue ?? null));
     },
+  };
+}
+
+/** What the browser keeps for this window alone. Reading `sessionStorage` itself can throw too. */
+export function browserSession(browser: Pick<BrowserWindow, "sessionStorage">): BrowserWindow["sessionStorage"] {
+  return {
+    getItem: (key) => browser.sessionStorage.getItem(key),
+    setItem: (key, value) => browser.sessionStorage.setItem(key, value),
+    removeItem: (key) => browser.sessionStorage.removeItem(key),
   };
 }
 
@@ -511,8 +521,9 @@ const placeKey = "openskyframe.wall.place";
 /** The place left for the page at this address, or the top. It is there for the next page alone, whichever that is. */
 function placeLeftFor(browser: BrowserWindow) {
   try {
-    const left = JSON.parse(browser.sessionStorage.getItem(placeKey) ?? "null");
+    const kept = browser.sessionStorage.getItem(placeKey);
     browser.sessionStorage.removeItem(placeKey);
+    const left = JSON.parse(kept ?? "null");
     return left?.url === browser.location.pathname + browser.location.search ? Number(left.top) || 0 : 0;
   } catch {
     // Without its session storage the browser opens the page at its top.
@@ -623,9 +634,10 @@ function browserPage(browser: BrowserWindow): WallPage {
 
 /** Starts the connection behaviour of the page this runs on, on the wall display it runs on, with its idle module if it has one. */
 export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness) {
-  const [storage, clock, page] = [browserStorage(browser), browserClock(browser), browserPage(browser)];
+  const [storage, session, clock] = [browserStorage(browser), browserSession(browser), browserClock(browser)];
+  const page = markReplacements(browserPage(browser), () => browser.document.hidden, { clock, session });
   connectWallDisplay({ storage, clock, network: browserNetwork(browser), page, idleness });
   // The live pages count touches with their idle module (wall-page-behaviours.ts). This page shows no screensaver, and
   // the live page it returns to counts the ten minutes from the last touch here.
-  if (page.view?.kind === "disconnected") countTouches(browser as unknown as Parameters<typeof countTouches>[0], { storage, clock });
+  if (page.view?.kind === "disconnected") countTouches(browser as unknown as Parameters<typeof countTouches>[0], { storage, session, clock });
 }

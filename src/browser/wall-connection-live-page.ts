@@ -4,7 +4,7 @@
 // (wall-connection-calendar.ts, wall-connection-event-details.ts, wall-connection-form.ts,
 // wall-connection-layout-editor.ts, wall-connection-meal-plan.ts). While a picture covers the page of an idle display,
 // or the display is dark, a page that a reply would replace is hidden and stays under it until the display is touched.
-// On a dark display so is a page that a lost server would replace.
+// On a dark display so is a page that a lost server would replace, until the touch that ends dark is over.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readListsReply } from "./lists-reply.ts";
 import { readMealPlanReply } from "./meal-plan-reply.ts";

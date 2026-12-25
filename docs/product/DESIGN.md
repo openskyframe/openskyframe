@@ -200,7 +200,7 @@ Light/dark theme and a reduced-effects mode are proposed MVP. Wallpaper customiz
 
 The screensaver of an idle wall display ([ADR-0025](../adr/0025-the-screensaver-runs-on-the-wall-page.md)) is the one exception to section 6's "no continuous decorative motion". It starts only when nobody has touched the display for 10 minutes, a touch ends it at once and does nothing else, and it never starts with reduced effects or in a browser that asks for less motion. No part of the screen flashes more than twice in any second.
 
-Six hours after the last touch, with or without a screensaver and with reduced effects too, the wall display goes dark: the whole window is plain black, with no scroll bar, focus outline or pointer. A touch brings the page back as it was left and does nothing else. In an ordinary browser the screen itself stays powered.
+Six hours after the last touch, with or without a screensaver and with reduced effects too, the wall display goes dark: the whole window is plain black, with no scroll bar, focus outline or pointer. A touch brings the page back as it was left and does nothing else. A display that starts, or a page that somebody opens, always shows the calendar first, at night too: that counts as a touch. In an ordinary browser the screen itself stays powered.
 
 ## 10. Prototype review and acceptance
 

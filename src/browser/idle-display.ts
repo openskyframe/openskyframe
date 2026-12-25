@@ -1,11 +1,12 @@
 // The idle module: what a wall display does when nobody touches it. After ten minutes (idle-timing.ts) it draws a
 // screensaver over the page, and six hours after the last touch it goes dark: the screensaver ends and the page is
-// covered in plain black. One touch ends either and does nothing else. It is told what happens through adapters
+// covered in plain black. One touch ends either and does nothing else. A page that is opened counts as a touch, and one
+// that comes in place of another by itself does not (last-touch.ts). It is told what happens through adapters
 // (clock, storage, input, page, and the layer it draws on) and touches nothing else, so that Node tests can say what
 // happens with the in-memory ones (idle-display-memory.ts) and read what the household would see.
 // Browser source (ADR-0013). The browser adapters are in idle-display-browser.ts.
 import { idleShows } from "./idle-timing.ts";
-import { keptLastTouch } from "./last-touch.ts";
+import { cameByItself, keptLastTouch } from "./last-touch.ts";
 import type { IdleShows } from "./idle-timing.ts";
 import type { CalendarData, PaintedCanvas, RunningScreensaver, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
@@ -72,6 +73,8 @@ export type IdleLayer = {
 export type IdleDisplay = {
   clock: Pick<WallClock, "now" | "wait">;
   storage: Pick<WallStorage, "getItem" | "setItem">;
+  /** What the browser keeps for this window alone: the page before this one says there whether it came by itself. */
+  session: Pick<WallStorage, "getItem" | "setItem" | "removeItem">;
   inputs: IdleInputs;
   page: IdlePage;
   layer: IdleLayer;
@@ -101,7 +104,7 @@ const mostFrameTime = 100;
 type Picture = { running: RunningScreensaver; data: CalendarData; theme: ScreensaverTheme; attempt(action: () => void): void; end(): void };
 
 /** Starts the idle module on a page. What it returns is the connection module's side of it. */
-export function startIdleDisplay({ clock, storage, inputs, page, layer, screensaver }: IdleDisplay): WallIdleness {
+export function startIdleDisplay({ clock, storage, session, inputs, page, layer, screensaver }: IdleDisplay): WallIdleness {
   const lastTouch = keptLastTouch({ clock, storage });
   let stopWaiting: (() => void) | undefined;
   /** What the times said at the last look. The calendar can be on screen all the same, as with reduced effects. */
@@ -377,6 +380,8 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
       });
     }
   });
+  // Whoever opens a page, or starts the display, sees it: that is a touch.
+  if (!cameByItself({ clock, session })) lastTouch.touched();
   look();
 
   return {

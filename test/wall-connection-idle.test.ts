@@ -9,6 +9,7 @@ import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage as inMemoryIdlePage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { seeded } from "../src/browser/falling-motion.ts";
 import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
+import { markReplacements } from "../src/browser/last-touch.ts";
 import type { SnapshotReply } from "../src/browser/snapshot-reply.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
 import {
@@ -289,7 +290,7 @@ async function idleDisplay({ rendered = monthView, ...given }: { rendered?: Rend
     // A form is shown in its state anew with every reply.
     if (told !== "show form") seen.push(`${told} under ${layer.over()}`);
   });
-  const idleness = startIdleDisplay({ clock, storage, inputs, page: idlePage, layer, screensaver });
+  const idleness = startIdleDisplay({ clock, storage, session: inMemoryStorage(), inputs, page: idlePage, layer, screensaver });
   connectWallDisplay({ storage, clock, network, page, idleness });
   await settled();
   const answered = async (status: number, body?: unknown) => {
@@ -573,4 +574,73 @@ test("a form with a draft on a dark display that loses the server is on wake as 
   assert.equal(page.revealed(), true);
   assert.equal(page.seen().fields.title, "Dentist, moved");
   assert.ok(!seen.some((told) => /reload|go to|hide/.test(told)), seen.join(", "));
+});
+
+test("whatever has a page replaced by itself, the time since the last touch goes on in the page that comes, and the display is dark there six hours after that touch", async () => {
+  const disconnected: RenderedView = { kind: "disconnected", shows: { kind: "month", date: "2027-06-01" } };
+  const today: RenderedView = { ...monthView, followsToday: true };
+  type Answer = (network: ReturnType<typeof inMemoryNetwork>) => void;
+  const answers = (body: unknown): Answer => (network) => network.requests.at(-1)?.reply(200, body);
+  for (const [name, rendered, answer, told] of [
+    ["a changed calendar", monthView, answers(reply({ revision: "revision-2" })), "reload"],
+    ["midnight", today, answers(reply({ title: "July 2027", month: "2027-07", revision: "revision-2" })), "reload"],
+    ["a server that is lost", monthView, (network) => network.requests.at(-1)?.fail(), "go to /wall/calendar?disconnected=1&month=2027-06"],
+    ["a server that is back", disconnected, answers(undefined), "go to /wall/calendar?month=2027-06"],
+  ] as [string, RenderedView, Answer, string][]) {
+    const [storage, session, clock] = [inMemoryStorage(), inMemoryStorage(), inMemoryClock(noon)];
+    const network = inMemoryNetwork(clock);
+    /** The idle module of a page of this display, with reduced effects, so that no picture holds the page. */
+    const openIdle = () => {
+      const [idlePage, layer] = [inMemoryIdlePage(), inMemoryLayer()];
+      idlePage.setLessMotion(true);
+      const idleness = startIdleDisplay({ clock, storage, session, inputs: inMemoryInputs(), page: idlePage, layer, screensaver: inMemoryScreensaver() });
+      return { idleness, layer };
+    };
+    const { idleness } = openIdle();
+    clock.advance(200 * minute);
+    const page = inMemoryPage(rendered);
+    connectWallDisplay({ storage, clock, network, page: markReplacements(page, () => false, { clock, session }), idleness: rendered === disconnected ? undefined : idleness });
+    for (let step = 0; step < 6 && !page.instructions.includes(told); step++) {
+      await settled();
+      answer(network);
+      await settled();
+      if (!page.instructions.includes(told)) clock.advance(15_000);
+    }
+    assert.ok(page.instructions.includes(told), `${name}: ${page.instructions.join(", ")}`);
+    const since = clock.now() - noon;
+    const { layer } = openIdle();
+    clock.advance(360 * minute - since - 1);
+    assert.equal(layer.over(), "nothing", name);
+    clock.advance(1);
+    assert.equal(layer.over(), "black", name);
+  }
+});
+
+test("a list's page held while the display is dark opens its own address on wake and keeps its place, and does so again when the browser does not leave it", async () => {
+  const listsPage: RenderedView = { kind: "form", action: "Saving", address: "/wall/lists/items/remove", subject: { about: "stored", name: "Item", page: { list: "list-1", revision: "as rendered" } } };
+  const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];
+  const [network, inputs, layer] = [inMemoryNetwork(clock), inMemoryInputs(), inMemoryLayer()];
+  const page = inMemoryPage(listsPage);
+  const idleness = startIdleDisplay({ clock, storage, session: inMemoryStorage(), inputs, page: inMemoryIdlePage({ calendar: "none" }), layer, screensaver: inMemoryScreensaver() });
+  clock.advance(360 * minute);
+  connectWallDisplay({ storage, clock, network, page, idleness });
+  const answered = async () => {
+    await settled();
+    network.requests.at(-1)?.reply(200, reply());
+    await settled();
+    network.requests.at(-1)?.reply(200, { revision: "changed" });
+    await settled();
+  };
+  await answered();
+  assert.deepEqual([layer.over(), page.instructions.at(-1)], ["black", "hide everything"]);
+  const opens = "go to /wall/lists/view?list=list-1 and keep its place";
+  inputs.press().lift();
+  clock.advance(1000);
+  assert.deepEqual(page.instructions.slice(-2), ["hide", opens]);
+  for (let time = 2; time < 4; time++) {
+    clock.advance(30_000);
+    await answered();
+    assert.equal(page.instructions.filter((told) => told === opens).length, time);
+  }
+  assert.equal(page.instructions.includes("reload"), false);
 });
