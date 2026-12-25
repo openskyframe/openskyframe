@@ -156,11 +156,11 @@ export const recital = { title: "Recital", startsAt: "2027-06-18T18:30", endsAt:
  */
 export async function seriesHousehold(
   t: TestContext,
-  { passwordWaitTimer, profileDeletionChecks }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer" | "profileDeletionChecks"> = {},
+  { passwordWaitTimer, profileDeletionChecks, log }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer" | "profileDeletionChecks" | "log"> = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
   let time = Date.UTC(2027, 0, 4, 12);
-  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer, profileDeletionChecks });
+  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer, profileDeletionChecks, log });
   let app = open();
   t.after(() => {
     app.close();
