@@ -1,7 +1,7 @@
 // The release evidence record for v0.1 (docs/release/v0.1-evidence-record.md), read against the PRD it accounts for:
 // every release acceptance checklist item, non-functional target and architecture gate of the PRD has its row.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const prd = readFileSync(new URL("../docs/product/PRD.md", import.meta.url), "utf8");
@@ -177,4 +177,15 @@ test("every checklist row has a procedure outline naming the installation paths 
       assert.match(outline, new RegExp(`^- \\*\\*${part}\\*\\*: .+`, "m"), `${id}: ${part}`);
     }
   }
+});
+
+test("the accessibility row names the automated audit, run on every page of the walk, and the check that they open every page served, as the evidence for what automation covers", () => {
+  const evidence = targetRows.find((row) => row["ID"] === "N-05")?.["Evidence"];
+  assert.ok(evidence, "no N-05 row");
+  const named = [...evidence.matchAll(/`([^`]+\.(?:ts|md))`/g)].map(([, file]) => file!);
+  for (const file of ["test/browser/accessibility-audit.ts", "test/browser/touch-target-walk.ts", "test/browser/page-coverage.test.ts", "docs/accessibility/wcag-2.2-record.md"]) {
+    assert.ok(named.includes(file), `Expected the N-05 evidence to name ${file}: ${evidence}`);
+  }
+  for (const file of named) assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), `Expected ${file}, which the N-05 evidence names, to exist`);
+  assert.match(evidence, /what automation covers/i);
 });

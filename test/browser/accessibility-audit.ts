@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import type { Page } from "playwright-core";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
 import { assertControlsAreNamed } from "./page-semantics.ts";
+import type { PageAddress } from "./page-coverage.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 
 const engine = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
@@ -53,11 +54,22 @@ export async function assertNoWcagViolations(page: Page, screen: string) {
 }
 
 /**
+ * The pages the audit opens beyond those of the walk, which runs it on every entry: each address with the screen of
+ * the test that opens it with `assertAuditedInEveryAppearance`, which asserts the page is there. With the walk's
+ * pages, these are the audit's list, which page-coverage.test.ts compares with the pages the application serves.
+ */
+export const auditedBeyondTheWalk: ReadonlyMap<PageAddress, string> = new Map([
+  ["/wall/events/edit", "edit form with the current event"],
+]);
+
+/**
  * For a state the walk does not reach, which a test of its own opens: the audit, rendered contrast and named controls
  * as the page is drawn, then in the dark theme, stated on the root element as a wall display's appearance states it,
  * and in reduced-effects mode, asked for with the reduced-motion preference. What the page stated is put back.
  */
 export async function assertAuditedInEveryAppearance(page: Page, screen: string) {
+  const address = new URL(page.url()).pathname as PageAddress;
+  assert.equal(auditedBeyondTheWalk.get(address), screen, `Expected ${screen} at ${address} among the pages the audit opens beyond the walk`);
   const check = async (shown: string) => {
     await assertNoWcagViolations(page, shown);
     assert.deepEqual(describeShortContrast(shown, (await measureContrast(page)).short), [], `${shown}: expected WCAG 2.2 AA contrast as the browser drew it`);
