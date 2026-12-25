@@ -143,7 +143,7 @@ function filterOf(page: string) {
   return {
     offered: links.filter(({ text }) => text !== "Show everyone").map(({ text }) => text),
     links,
-    status: page.match(/<p class="chore-filter-status" role="status">([^<]*)<\/p>/)?.[1],
+    status: page.match(/<p class="chore-filter-status">([^<]*)<\/p>/)?.[1],
     everyone: links.find(({ text }) => text === "Show everyone")?.href,
   };
 }

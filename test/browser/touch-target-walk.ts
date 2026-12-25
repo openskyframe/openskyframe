@@ -1542,11 +1542,13 @@ async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
 
 /**
  * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
- * 360 s, past the 330 s at which a group is split. The second half starts at this entry, the month view with a
- * series, so that with the chores screens (spec #85) each half stays under that: the second half took 350 s from
- * the month view's event details on, and the first 352 s up to the series screens.
+ * 360 s, past the 330 s at which a group is split. The second half starts at this entry, the day view of a crowded
+ * date, so that with the chores screens (spec #85) each half stays near that: before the chores page grouped by
+ * assignee and filtered to a profile (#161) the second half, then from the month view with a series, took up to
+ * 370 s in CI and the first up to 300 s, so the month views with a series, with profile labels in its widgets and
+ * with a crowded date moved to the first half.
  */
-const secondHalfStartsAt = "month view with a series";
+const secondHalfStartsAt = "day view of a crowded date";
 export type WalkHalf = "first" | "second";
 
 /**

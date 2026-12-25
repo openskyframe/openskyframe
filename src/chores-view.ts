@@ -170,7 +170,7 @@ function choreFilter(profiles: readonly HouseholdProfile[], shown: HouseholdProf
   return `
       <nav class="chore-filter" aria-label="Chores of one profile">${links.join("")}${everyone}
       </nav>${shown ? `
-      <p class="chore-filter-status" role="status">Showing the chores of ${escapeHtml(shown.name)}.</p>` : ""}`;
+      <p class="chore-filter-status">Showing the chores of ${escapeHtml(shown.name)}.</p>` : ""}`;
 }
 
 /**
