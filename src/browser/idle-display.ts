@@ -355,8 +355,9 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
       wakingKeys.clear();
       letGoOfKey();
     }
-    // Shown again, the page is awake. In the kiosk that is how the screen's power comes back.
-    if (happened === "hidden" || (happened === "appearance changed" && !dark && page.wantsLessMotion())) {
+    // Shown again, the page is awake. In the kiosk that is how the screen's power comes back. Less motion ends a picture
+    // and nothing else: every reply states the appearance again, also while a waking touch is down.
+    if (happened === "hidden" || (happened === "appearance changed" && picture && page.wantsLessMotion())) {
       if (covered()) {
         uncover();
         layer.remove();

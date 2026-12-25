@@ -95,15 +95,19 @@ export function pointerMoves() {
 }
 
 type TouchEvent = { type: string; isTrusted: boolean; screenX: number; screenY: number };
-type TouchedWindow = { addEventListener(type: string, listener: (event: TouchEvent) => void, options: { capture: true; passive: true }): void };
+type TouchedWindow = {
+  document: { hidden: boolean; addEventListener(type: "visibilitychange", listener: () => void): void };
+  addEventListener(type: string, listener: (event: TouchEvent) => void, options: { capture: true; passive: true }): void;
+};
 
 /**
- * Keeps the last touch of a page, its opening among them, and does nothing else. The page is told of every touch as if
- * nobody listened.
+ * Keeps the last touch of a page, its opening and its being shown again among them as on a live page, and does nothing
+ * else. The page is told of every touch as if nobody listened.
  */
 export function countTouches(browser: TouchedWindow, keeping: TouchKeeping & ReplacementMark) {
   const { touched } = keptLastTouch(keeping);
   if (!cameByItself(keeping)) touched();
+  browser.document.addEventListener("visibilitychange", () => { if (!browser.document.hidden) touched(); });
   const moves = pointerMoves();
   for (const type of touchEvents) {
     browser.addEventListener(type, (event) => {

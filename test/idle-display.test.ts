@@ -356,6 +356,19 @@ test("with reduced effects, or a browser that asks for less motion, the calendar
   assert.equal(wall.layer.over(), "nothing");
 });
 
+test("with less motion, a reply that states the appearance again does not end the touch that wakes a dark display: the page is held and covered until the lift", () => {
+  const page = inMemoryPage();
+  page.setLessMotion(true);
+  const wall = dark({ page });
+  const touch = wall.inputs.press();
+  assert.equal(wall.layer.over(), "clear layer");
+  page.stateAppearanceAgain();
+  assert.deepEqual([wall.layer.over(), wall.idleness.holdsPage(), wall.released()], ["clear layer", true, 0]);
+  touch.lift();
+  wall.clock.advance(second);
+  assert.deepEqual([wall.layer.over(), wall.idleness.holdsPage(), wall.released()], ["nothing", false, 1]);
+});
+
 test("a page without a calendar shows no screensaver, and one whose calendar is shown a little after it opens starts it then", () => {
   const month = inMemoryPage().calendar();
   assert.ok(month);
