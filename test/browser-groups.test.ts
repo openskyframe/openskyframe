@@ -45,11 +45,12 @@ test("the navigation bar is a group of its own, and the regions and the layout e
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
-test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), and the meals pages when the server is lost, are a group of their own, apart from the navigation bar, so the layout group stays well under the limit", () => {
+test("the lists pages when the server is lost, and their Edit layout link as a wall PIN is set and removed (#315), and the meals and chores pages when the server is lost, are a group of their own, apart from the navigation bar, so the layout group stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const lists = groupOf("test/browser/lists-wall-pin.test.ts");
   assert.ok(lists);
-  assert.deepEqual(filesOf(lists), ["test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts", "test/browser/meals-disconnected.test.ts"]);
+  assert.deepEqual(filesOf(lists), ["test/browser/lists-disconnected.test.ts", "test/browser/lists-wall-pin.test.ts", "test/browser/meals-disconnected.test.ts",
+    "test/browser/chores-disconnected.test.ts"]);
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
 });
 

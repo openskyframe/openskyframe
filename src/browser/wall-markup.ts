@@ -66,6 +66,9 @@ export const wallHooks = {
   // The form of a confirmation about a shared list, which holds no draft: the one that removes the checked items and
   // the one that deletes the list. Such a page leaves for the disconnected calendar page when the server is lost.
   listsConfirmation: "data-lists-confirmation",
+  // The chores page's section of today's chores. The page holds no draft: it leaves for the disconnected calendar
+  // page of the view its address carries when the server is lost, as a confirmation about a shared list does.
+  choresPage: "data-chores-page",
 
   // The regions around the calendar (wall-layout.ts). A region: its value is the region's name (top, right, bottom,
   // left). Its size: narrow, medium or wide for a side region, short, medium or tall for a top or bottom region.
@@ -333,6 +336,16 @@ export const listFormFields = {
 export const mealFormFields = {
   entry: "entry",
   overlay: "overlay",
+} as const;
+
+/**
+ * The form fields of a chore occurrence's completion and undo forms, which only the server reads so far: the chore
+ * definition, the due date, and the state asked for, completed or open.
+ */
+export const choreFormFields = {
+  definition: "chore",
+  date: "date",
+  state: "state",
 } as const;
 
 /** The selector that finds the element carrying a hook. */
