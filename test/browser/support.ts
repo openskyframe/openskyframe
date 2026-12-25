@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -23,7 +23,8 @@ export type BrowserPreferences =
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
   const trustStore = `sql:${profile}`;
-  execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
+  // A profile started before, as a wall display's restarted by the soak test, already has its trust store.
+  if (!existsSync(join(profile, "cert9.db"))) execFileSync("certutil", ["-N", "--empty-password", "-d", trustStore], { stdio: "ignore" });
   execFileSync("certutil", ["-A", "-d", trustStore, "-n", "OpenSkyframe Browser Test CA", "-t", "C,,", "-i", caPath], { stdio: "ignore" });
   // The system text size, applied to text only, as Firefox's "Zoom text only" does.
   const firefoxUserPrefs: Record<string, number> = textSize === undefined ? {} : { "ui.textScaleFactor": textSize, "browser.display.os-zoom-behavior": 2 };

@@ -209,3 +209,61 @@ test("with --packaged-client the wall display is the packaged client, which the 
   const service = ["https://127.0.0.1:8443", "--certificate-authority", "ca.pem", "--adapter", "service", "--packaged-client", "/usr/bin/openskyframe-client"];
   assert.equal(readInstallCheckArguments(service)?.wallDisplay.packagedClient, true);
 });
+
+test("for the soak test, the container adapter can restart the service and leave the container engine to its machine restart, which resolves once the server's container reports itself healthy again", async () => {
+  const { commands, docker } = recordingDocker("starting", "healthy");
+  let engineRestarts = 0;
+  const adapter = containerAdapter("openskyframe", "openskyframe", {
+    docker, pause: async () => {}, restartEngine: async () => { engineRestarts += 1; }, restart: "service",
+  });
+
+  await adapter.restart();
+  assert.equal(engineRestarts, 0);
+  assert.deepEqual(commands, ["compose --project-name openskyframe restart openskyframe"]);
+
+  await adapter.restartMachine?.();
+  assert.equal(engineRestarts, 1);
+  assert.equal(commands.filter((command) => command.startsWith("inspect ")).length, 2);
+  assert.equal(containerAdapter("openskyframe", "openskyframe", { docker }).restartMachine, undefined);
+});
+
+test("the container adapter reports the server container's memory, as Docker counts it, and the size of its data directory", async () => {
+  const commands: string[] = [];
+  const docker = async (args: string[]) => {
+    commands.push(args.join(" "));
+    if (args[0] === "ps") return "c0ffee\n";
+    if (args[0] === "stats") return "52.5MiB / 7.6GiB\n";
+    if (args.some((arg) => arg.startsWith("du "))) return "2048\t/var/lib/openskyframe/household\n";
+    return "";
+  };
+  assert.deepEqual(await containerAdapter("openskyframe", "openskyframe", { docker }).usage?.(), { memory: 52.5 * 1024 * 1024, storage: 2048 * 1024 });
+  assert.ok(commands.includes("stats --no-stream --format {{.MemUsage}} c0ffee"), commands.join("\n"));
+  assert.ok(commands.includes('compose --project-name openskyframe exec -T openskyframe sh -c du -sk "$OPENSKYFRAME_DATA_DIR"'), commands.join("\n"));
+});
+
+test("for the soak test, the service adapter restarts the server's machine through the command that reaches it, and resolves once the service is active again; with no such command it cannot restart the machine it runs on", async () => {
+  const commands: string[] = [];
+  let answers = 0;
+  const run = async (program: string, args: string[]) => {
+    commands.push([program, ...args].join(" "));
+    if (args.includes("reboot")) throw new Error("the connection was closed by the machine restarting");
+    if (args.includes("is-active")) {
+      answers += 1;
+      if (answers < 3) throw new Error("the machine is not up yet");
+      return "active\n";
+    }
+    if (args.includes("MemoryCurrent")) return "73400320\n";
+    if (args.includes("du")) return "1024\t/var/lib/openskyframe\n";
+    return "";
+  };
+  const adapter = serviceAdapter(["ssh", "root@wall-server"], { run, pause: async () => {} });
+  await adapter.restartMachine?.();
+  assert.deepEqual(commands, [
+    "ssh root@wall-server systemctl reboot",
+    "ssh root@wall-server systemctl is-active openskyframe.service",
+    "ssh root@wall-server systemctl is-active openskyframe.service",
+    "ssh root@wall-server systemctl is-active openskyframe.service",
+  ]);
+  assert.deepEqual(await adapter.usage?.(), { memory: 73400320, storage: 1024 * 1024 });
+  assert.equal(serviceAdapter([], { run }).restartMachine, undefined);
+});

@@ -26,16 +26,24 @@ import {
 } from "./browser/support.ts";
 import { clientPages, clientPort } from "../src/client/setup-screen.ts";
 
+/** Memory and storage in use, in bytes, as an installation path's own tools report them. */
+export type Usage = { memory?: number; storage?: number };
+
 /**
  * What the check needs from an installation path: the setup code, as whoever can read the server's own files is shown
  * it, and restarting, stopping and starting the server by that path's own means. Each resolves once the path's own
- * tool reports the action done.
+ * tool reports the action done. The soak test (soak.ts) also restarts the server's machine, where the path can, and
+ * samples the server's memory and storage.
  */
 export interface InstallationAdapter {
   setupCode(): Promise<string>;
   restart(): Promise<void>;
   stop(): Promise<void>;
   start(): Promise<void>;
+  /** Restarts the machine the server runs on, and resolves once the server is up again by the path's own means. */
+  restartMachine?(): Promise<void>;
+  /** The server's memory, and the size of its data directory. */
+  usage?(): Promise<Usage>;
 }
 
 /** The browser the wall display runs in, which the check starts and, for the packaged client, restarts. */
@@ -169,7 +177,8 @@ function request(url: URL, options: RequestOptions) {
   });
 }
 
-async function readHealth(origin: string, certificateAuthority: string) {
+/** The installation's health reply, read over HTTPS that verifies the certificate against the authority given. */
+export async function readHealth(origin: string, certificateAuthority: string) {
   let ca;
   try {
     ca = readFileSync(certificateAuthority);
@@ -427,12 +436,28 @@ async function runDocker(args: string[], timeout: number) {
 }
 
 /** Restarts the Docker engine of this machine through its service manager, as a reboot would stop and start it. */
-async function restartDockerEngine() {
+export async function restartDockerEngine() {
   await runProgram("sudo", ["--non-interactive", "systemctl", "restart", "docker.service"], { timeout: 180_000 });
 }
 
 /** How long the container adapter waits for a started server's container to report itself healthy. */
 const healthyWithin = 90_000;
+
+/** Bytes, from a size as Docker writes it, such as 52.5MiB. */
+function dockerBytes(size: string) {
+  const [, number, unit = "B"] = size.trim().match(/^([\d.]+)\s*([KMGT]i?B|B)?$/i) ?? [];
+  const powers: Record<string, number> = { b: 0, kib: 1, kb: 1, mib: 2, mb: 2, gib: 3, gb: 3, tib: 4, tb: 4 };
+  const power = powers[unit.toLowerCase()];
+  if (number === undefined || power === undefined) throw new Error(`Docker reported a size that could not be read: ${size}`);
+  return Number(number) * (unit.toLowerCase().includes("i") || unit.length === 1 ? 1024 : 1000) ** power;
+}
+
+/** Bytes, from what du -sk prints: kibibytes, then the path. */
+const duBytes = (printed: string) => {
+  const kibibytes = Number(printed.trim().match(/^\d+/)?.[0] ?? Number.NaN);
+  if (!Number.isFinite(kibibytes)) throw new Error(`du printed a size that could not be read: ${printed.trim()}`);
+  return kibibytes * 1024;
+};
 
 /**
  * The container adapter: the Compose path's own means, Docker Compose, for the project and service given. It names the
@@ -444,6 +469,7 @@ export function containerAdapter(project: string, service = "openskyframe", {
   docker = runDocker,
   pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
   restartEngine,
+  restart: restarts = restartEngine ? "engine" : "service",
 }: {
   docker?: DockerRunner;
   pause?: (milliseconds: number) => Promise<void>;
@@ -452,15 +478,28 @@ export function containerAdapter(project: string, service = "openskyframe", {
    * and the server must come back by its restart policy alone, as it does when the machine boots.
    */
   restartEngine?: () => Promise<void>;
+  /**
+   * What the adapter's restart restarts when it is given restartEngine: the engine, as the install check asks, or the
+   * service, as the soak test asks, which restarts the engine as the server's machine restart.
+   */
+  restart?: "service" | "engine";
 } = {}): InstallationAdapter {
   const compose = (args: string[], timeout: number) => docker(["compose", "--project-name", project, ...args], timeout);
   async function healthOfService() {
-    const containers = (await docker(["ps", "--all", "--quiet", "--filter", `label=com.docker.compose.project=${project}`,
-      "--filter", `label=com.docker.compose.service=${service}`], 30_000)).split("\n").filter(Boolean);
-    if (containers.length === 0) throw new Error(`Docker has no container for service ${service} of Compose project ${project}`);
+    const containers = await containersOfService();
     // A container without a health check is as ready as Compose's own --wait takes it to be once it is running.
     return (await docker(["inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
       ...containers], 30_000)).split("\n").filter(Boolean);
+  }
+  async function containersOfService() {
+    const containers = (await docker(["ps", "--all", "--quiet", "--filter", `label=com.docker.compose.project=${project}`,
+      "--filter", `label=com.docker.compose.service=${service}`], 30_000)).split("\n").filter(Boolean);
+    if (containers.length === 0) throw new Error(`Docker has no container for service ${service} of Compose project ${project}`);
+    return containers;
+  }
+  async function restartTheEngine() {
+    await restartEngine!();
+    await healthyAgain("after the container engine restarted");
   }
   /** Resolves once the service's container reports itself healthy, reading Docker's own health status once a second. */
   async function healthyAgain(after: string) {
@@ -482,17 +521,24 @@ export function containerAdapter(project: string, service = "openskyframe", {
       return (await compose(["exec", "-T", service, "node", "src/command.ts", "setup-code"], 60_000)).trim();
     },
     async restart() {
-      if (!restartEngine) {
+      if (!restartEngine || restarts === "service") {
         await compose(["restart", service], 120_000);
         return;
       }
-      await restartEngine();
-      await healthyAgain("after the container engine restarted");
+      await restartTheEngine();
     },
     async stop() { await compose(["stop", service], 120_000); },
     async start() {
       await compose(["start", service], 120_000);
       await healthyAgain("after starting");
+    },
+    // The container engine restarted, as a reboot stops and starts it: the server comes back by its restart policy alone.
+    ...(restartEngine ? { restartMachine: restartTheEngine } : {}),
+    async usage() {
+      const [container] = await containersOfService();
+      const memory = dockerBytes((await docker(["stats", "--no-stream", "--format", "{{.MemUsage}}", container], 30_000)).split("/")[0]);
+      const storage = duBytes(await compose(["exec", "-T", service, "sh", "-c", 'du -sk "$OPENSKYFRAME_DATA_DIR"'], 60_000));
+      return { memory, storage };
     },
   };
 }
@@ -511,6 +557,9 @@ async function runAnyProgram(program: string, args: string[], timeout: number) {
 
 /** The native server package's service unit. */
 const serviceUnit = "openskyframe.service";
+/** How long a machine asked to reboot is given to go down, and then to have the server's unit active again. */
+const machineGoesDownWithin = 20_000;
+const machineUpWithin = 10 * 60_000;
 
 /**
  * The service adapter: the native server package's own means, systemd and the package's `openskyframe` command, which
@@ -518,7 +567,10 @@ const serviceUnit = "openskyframe.service";
  * as `ssh root@<address>` or `docker exec <container>`, or on this machine when none is given. Starting the unit
  * resolves only once its own health check after start passes, so the adapter waits for nothing more.
  */
-export function serviceAdapter(through: readonly string[], { run = runAnyProgram }: { run?: ProgramRunner } = {}): InstallationAdapter {
+export function serviceAdapter(through: readonly string[], {
+  run = runAnyProgram,
+  pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
+}: { run?: ProgramRunner; pause?: (milliseconds: number) => Promise<void> } = {}): InstallationAdapter {
   const onServer = (args: string[], timeout: number) => {
     const [program, ...rest] = [...through, ...args];
     return run(program, rest, timeout);
@@ -530,6 +582,28 @@ export function serviceAdapter(through: readonly string[], { run = runAnyProgram
     async restart() { await onServer(["systemctl", "restart", serviceUnit], 180_000); },
     async stop() { await onServer(["systemctl", "stop", serviceUnit], 120_000); },
     async start() { await onServer(["systemctl", "start", serviceUnit], 180_000); },
+    // Only a machine reached through a command can be restarted: never the one the check runs on. The command that
+    // asks for the reboot may fail as the machine goes down; the unit then has ten minutes to be active again.
+    ...(through.length ? {
+      async restartMachine() {
+        await onServer(["systemctl", "reboot"], 60_000).catch(() => undefined);
+        await pause(machineGoesDownWithin);
+        const deadline = Date.now() + machineUpWithin;
+        for (;;) {
+          try {
+            if ((await onServer(["systemctl", "is-active", serviceUnit], 30_000)).trim() === "active") return;
+          } catch (error) {
+            if (Date.now() >= deadline) throw new Error(`${serviceUnit} was not active ${machineUpWithin / 60_000} minutes after the machine restart: ${error}`);
+          }
+          await pause(5_000);
+        }
+      },
+    } : {}),
+    async usage() {
+      const memory = Number((await onServer(["systemctl", "show", serviceUnit, "--property", "MemoryCurrent", "--value"], 30_000)).trim());
+      const storage = duBytes(await onServer(["du", "-sk", "/var/lib/openskyframe"], 60_000));
+      return { memory: Number.isFinite(memory) ? memory : undefined, storage };
+    },
   };
 }
 

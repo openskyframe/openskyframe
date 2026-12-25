@@ -195,6 +195,18 @@ DOCKER_HOST=ssh://<account>@<server> npm run install-check -- https://<server ad
 
 `ca.pem` is the installation's certificate authority file. The container adapter restarts, stops and starts the server, and shows the setup code, with `docker compose` for the project named, whose service is `openskyframe` unless `--service` names another. Leave out `DOCKER_HOST` when the check runs on the server itself. Add `--packaged-client <launcher>` to use the packaged client as the wall display: the check starts `<launcher>` (normally `/usr/bin/openskyframe-client`, run as the account that runs the wall display, with no address saved yet) headless as it would start a Firefox, gives it the address and `ca.pem` on its setup screen, and restarts it once with the server stopped and once with it running. CI runs it so on both architectures, with the client installed in Debian 13. The check exits with status 0 when every flow passed and 1 with a line naming the step that failed, and stops itself after 10 minutes.
 
+### Run the soak test against an installation
+
+The soak test (PRD N-06) runs for 72 hours beside a running installation, from another machine on the LAN, with the same address, certificate authority file and adapter flags as the install check. On a schedule fixed by its seed it restarts the wall display's browser, restarts the server, takes the wall display's network away for shorter and longer than it takes to show the disconnected calendar snapshot, and, where the adapter can, restarts the server's machine, while a second wall display of its own creates, renames and removes events between interruptions. After each interruption it reads the wall display without touching it until it shows the live calendar with the event created during the interruption or just before it, allowing five minutes. Every few minutes it samples the memory and storage of the server and of the wall display. The same seed gives the same schedule.
+
+```bash
+OPENSKYFRAME_ADMINISTRATOR_PASSWORD='<administrator password>' DOCKER_HOST=ssh://<account>@<server> npm run soak -- \
+  https://<server address>:8443 --certificate-authority ca.pem --adapter container --compose-project <Compose project name> \
+  --log soak.log
+```
+
+For the container-free installation, use `--adapter service --through "ssh root@<server address>"`, which also restarts the server's machine. The run claims a household that is not claimed yet, with the install check's administrator password; a claimed one it signs in to with the password in `OPENSKYFRAME_ADMINISTRATOR_PASSWORD`. It runs for 72 hours from seed 91 unless `--hours` or `--seed` say otherwise. Each line of `soak.log` is written as it happens, with its time: each interruption, when it ended and how long the wall display took to recover, each event changed and each sample. The last line is `result: pass` or `result: fail` with the reason, naming the interruption the wall display did not recover from, and the command exits with status 0 or 1. Stopping it early, with Ctrl-C, ends the log with a line that says so. CI runs its compressed rehearsal, `--rehearsal`, which causes each kind of interruption once in a few minutes, against the Compose path on AMD64 and ARM64 (`test/compose-path.sh soak-rehearsal`), and a variant whose wall display never gets its network back, which must fail naming that interruption. Blanking and waking the reference wall display's screen and restarting its machine have no adapter yet, and are left to the run on the reference hardware.
+
 ## License
 
 OpenSkyframe is licensed under the [GNU Affero General Public License v3.0](LICENSE).

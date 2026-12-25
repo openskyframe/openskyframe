@@ -10,6 +10,10 @@
 #   test/compose-path.sh install <version>                install and start that version, with and then without the
 #                                                          optional backup destination, and check its mounts
 #   test/compose-path.sh install-check                    run the install check, restarting the container engine
+#   test/compose-path.sh soak-rehearsal                   run the soak test's compressed rehearsal, restarting the
+#                                                          container engine as the server's machine restart, and then
+#                                                          its variant whose wall display is kept from recovering,
+#                                                          which must fail naming the interruption
 #   test/compose-path.sh set-up-backups                   set up backups, as an update needs them
 #   test/compose-path.sh install-step <version>           install a version with the install step, by hand
 #   test/compose-path.sh update <version> <expected>      run the update script as root without Node, recording what
@@ -105,6 +109,37 @@ install_path() {
 install_check() {
   (cd "$checkout" && npm run install-check -- "$origin" --certificate-authority "$tls_dir/ca.pem" \
     --adapter container --compose-project "$COMPOSE_PROJECT_NAME" --restart "$RESTART")
+}
+
+# The soak test's compressed rehearsal (spec #91, #257): each kind of interruption the Compose path and a Firefox wall
+# display can cause, once, each recovered from, and a pass at the end; then a rehearsal whose wall display never gets
+# its network back, which must fail, naming that interruption. The logs are kept beside the installation.
+soak_rehearsal() {
+  local log=$INSTALL-soak.log prevented=$INSTALL-soak-prevented.log status=0
+  local kinds=("client restart" "server restart" "short network loss" "long network loss")
+  if [ "$RESTART" = engine ]; then kinds+=("server machine restart"); fi
+  rm -f "$log" "$prevented"
+  (cd "$checkout" && npm run soak -- "$origin" --certificate-authority "$tls_dir/ca.pem" --adapter container \
+    --compose-project "$COMPOSE_PROJECT_NAME" --restart "$RESTART" --rehearsal --log "$log") || status=$?
+  if [ "$status" -ne 0 ]; then echo "The soak rehearsal failed, with exit status $status"; exit 1; fi
+  for kind in "${kinds[@]}"; do
+    grep -E " interruption [0-9]+ \($kind\): recovered [0-9.]+ s after it ended, showing \"Soak event" "$log" >/dev/null \
+      || { echo "The soak rehearsal's log has no recovery from a $kind"; exit 1; }
+  done
+  grep -E "\(long network loss\): ended .*; the wall display showed the disconnected calendar snapshot while it lasted$" "$log" >/dev/null \
+    || { echo "The soak rehearsal's long network loss did not show the disconnected calendar snapshot"; exit 1; }
+  grep -E " sample server: memory [0-9.]+ MB, storage [0-9.]+ MB$" "$log" >/dev/null || { echo "The soak rehearsal sampled no server"; exit 1; }
+  grep -E " sample wall display: memory [0-9.]+ MB, storage [0-9.]+ MB$" "$log" >/dev/null || { echo "The soak rehearsal sampled no wall display"; exit 1; }
+  tail -n 1 "$log" | grep -E " result: pass: " >/dev/null || { echo "The soak rehearsal's log does not end with a pass"; exit 1; }
+  echo "The soak rehearsal passed."
+
+  status=0
+  (cd "$checkout" && npm run soak -- "$origin" --certificate-authority "$tls_dir/ca.pem" --adapter container \
+    --compose-project "$COMPOSE_PROJECT_NAME" --restart "$RESTART" --rehearsal --prevent-recovery --log "$prevented") || status=$?
+  if [ "$status" -ne 1 ]; then echo "The soak rehearsal kept from recovering ended with exit status $status, not 1"; exit 1; fi
+  tail -n 1 "$prevented" | grep -F " result: fail: interruption 1 (short network loss) was not recovered from within 30 s: " >/dev/null \
+    || { echo "The soak rehearsal kept from recovering does not end naming the interruption:"; tail -n 1 "$prevented"; exit 1; }
+  echo "The soak rehearsal kept from recovering failed, naming the interruption."
 }
 
 set_up_backups() {
@@ -248,6 +283,7 @@ case $command in
   build) build "$@" ;;
   install) install_path "$@" ;;
   install-check) install_check ;;
+  soak-rehearsal) soak_rehearsal ;;
   set-up-backups) set_up_backups ;;
   install-step) install_step "$@" ;;
   update) update "$@" ;;
