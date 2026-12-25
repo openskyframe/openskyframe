@@ -33,6 +33,8 @@ export async function audit(page: Page) {
   if (!await page.evaluate(() => "axe" in window)) await page.evaluate(`${engine}\n;undefined`);
   return page.evaluate(async (tags) => {
     const global = window as unknown as { axe: { run: (context: Document, options: object) => Promise<{ violations: Finding[]; incomplete: Finding[] }> } };
+    // A theme just changed fades its controls' colours, and the audit judges what they come to, as measureContrast does.
+    for (const animation of document.getAnimations()) animation.finish();
     const { violations, incomplete } = await global.axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations", "incomplete"] });
     const brief = ({ id, impact, help, nodes }: Finding) => ({ id, impact, help, nodes: nodes.map(({ target, failureSummary }) => ({ target: target.map(String), failureSummary })) });
     return { violations: violations.map(brief), incomplete: incomplete.map(brief) };

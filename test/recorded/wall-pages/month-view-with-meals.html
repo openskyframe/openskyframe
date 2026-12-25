@@ -23,9 +23,9 @@
         </span>
         <form method="post" action="/wall/meals/overlay" class="meal-overlay-switch"><input type="hidden" name="overlay" value="hidden"><input type="hidden" name="returnTo" value="/wall/calendar?month=2027-06"><button type="submit" aria-pressed="true" aria-label="Meals on the calendar">Meals</button></form>
         <span class="month-steps">
-        <a href="/wall/calendar?month=2027-05">Previous month</a>
+        <a class="step step-back" href="/wall/calendar?month=2027-05"><span class="visually-hidden">Previous month</span></a>
         <a href="/wall/calendar">Today</a>
-        <a href="/wall/calendar?month=2027-07">Next month</a>
+        <a class="step step-on" href="/wall/calendar?month=2027-07"><span class="visually-hidden">Next month</span></a>
         </span>
         <a class="add-event" href="/wall/events/new?month=2027-06">Add event</a>
       </nav>

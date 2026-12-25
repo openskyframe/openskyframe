@@ -4,7 +4,7 @@
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
 // a page for a paired wall display in the theme of the display's appearance.
 
-import { toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
+import { navigationBarHeightProperty, toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -53,6 +53,16 @@ export function composite(colour: string, share: number, backdrop: string) {
   return hex(top.map((channel, index) => channel * share + under[index] * (1 - share)) as Rgb);
 }
 
+/**
+ * An opaque colour as a CSS `saturate()` filter of `amount` (1 changes nothing) draws it: the filter's matrix, each
+ * channel held within what a screen shows.
+ */
+export function saturated(colour: string, amount: number) {
+  const [r, g, b] = rgb(colour);
+  const grey = 0.213 * r + 0.715 * g + 0.072 * b;
+  return hex([r, g, b].map((channel) => Math.min(255, Math.max(0, grey + (channel - grey) * amount))) as Rgb);
+}
+
 /** The WCAG 2 relative luminance of an opaque colour: 0 for black, 1 for white. */
 export function luminance(colour: string) {
   const [r, g, b] = rgb(colour).map((channel) => {
@@ -88,6 +98,8 @@ export const mixes = {
   "accent.pressed": { of: "color.text.primary", share: 0.42, over: "color.accent" },
   "error.hover": { of: "color.text.primary", share: 0.22, over: "color.error" },
   "error.pressed": { of: "color.text.primary", share: 0.42, over: "color.error" },
+  // The outline that a glass or frosted surface has in place of its lens edge with reduced effects.
+  "edge.outline": { of: "color.text.secondary", share: 0.7, over: "color.background" },
   // A disabled control's fill: the border role, which in the dark theme lies a little toward the calendar surface so
   // that the secondary text of the control's label reaches 4.5:1 on it.
   "fill.disabled": { of: "color.border", share: { light: 1, dark: 0.9 }, over: "color.surface.calendar" },
@@ -130,55 +142,108 @@ export function colour(name: Opaque, theme: Theme) {
 }
 
 /**
- * The three materials of DESIGN.md §5. Solid is opaque. Glass and frosted are a surface colour at an opacity, with a
- * blur, and each names the roles it may lie over: text on it is checked against the lightest and the darkest of them
- * in each theme. With reduced effects each is drawn as its opaque surface,
- * unblurred (reducedEffectsDeclarations).
+ * The wash of DESIGN.md §5, behind the wall display's main screens: a diagonal base from the upper left to the lower
+ * right, and a soft field of colour at the lower left, at the right and at the lower right.
  */
-export const materials = {
-  // Navigation and the brand mark, which float over the page and, on a long month, over the calendar that scrolls under them.
-  glass: { surface: "color.surface.calendar", opacity: 0.8, blur: 20, over: ["color.background", "color.surface.calendar", "color.text.primary"] },
-  // Widget surfaces and popovers. No existing page has one: declared for the components that add them.
-  frosted: { surface: "color.surface.calendar", opacity: 0.92, blur: 24, over: ["color.background", "color.surface.calendar", "color.text.primary"] },
-} as const satisfies Record<string, { surface: ColourRole; opacity: number; blur: number; over: readonly ColourRole[] }>;
-export type Material = keyof typeof materials;
+export const washes = {
+  light: { base: ["#94BBEB", "#DCE8F4", "#BCE2E2"], lowerLeft: "#9FD3C2", right: "#86CDD2", lowerRight: "#98BAD2" },
+  dark: { base: ["#1E4682", "#16294C", "#1F4250"], lowerLeft: "#13544D", right: "#1A626B", lowerRight: "#27507A" },
+} as const satisfies Record<Theme, { base: readonly [string, string, string]; lowerLeft: string; right: string; lowerRight: string }>;
 
-/** The lightest and the darkest of the roles a translucent material may lie over, in a theme. */
-export function materialBackdrops(name: Material, theme: Theme) {
-  const backdrops = materials[name].over.map((role) => themes[theme][role] as string).sort((one, other) => luminance(other) - luminance(one));
-  return [backdrops[0], backdrops[backdrops.length - 1]];
-}
-
-/** The opaque colours a translucent material shows over its lightest and its darkest backdrop, in a theme. */
-export function materialExtremes(name: Material, theme: Theme) {
-  const { surface, opacity } = materials[name];
-  return materialBackdrops(name, theme).map((backdrop) => composite(themes[theme][surface], opacity, backdrop));
+/** Every colour of a theme's wash. */
+export function washColours(theme: Theme): string[] {
+  const { base, lowerLeft, right, lowerRight } = washes[theme];
+  return [...base, lowerLeft, right, lowerRight];
 }
 
 /**
- * How a surface stands off the page in each theme: its shadows and the edge of a translucent surface. A shadow is a
- * colour at two layered opacities for a low and a raised surface. In the dark theme it is black, the one colour here
- * that is not a role, and deliberately so: a shadow is darkness, not a colour role, and the primary text colour that
- * shades the light theme is the lightest colour of the dark one (DESIGN.md §6). The edge of a glass or frosted surface
- * is a fine line in a role that sets it apart from the page behind it.
+ * The three materials of DESIGN.md §5. Solid is opaque. Glass and frosted are a surface colour at an opacity over a
+ * blurred and saturated backdrop, and each says what can pass beneath it (passesBeneath). With reduced effects each
+ * is drawn as its opaque surface, unblurred (reducedEffectsDeclarations).
+ */
+export const materials = {
+  // The navigation bar and the toolbar's capsules, which float over the calendar and the wash.
+  glass: { surface: "color.surface.calendar", opacity: { light: 0.66, dark: 0.68 }, blur: 14, saturation: 180, over: "calendar" },
+  // Widgets, which stand on the wash: the calendar never passes beneath them. A frosted surface that opens over the
+  // calendar, as a popover would, is to be declared over it, where secondary text does not reach its contrast.
+  frosted: { surface: "color.surface.calendar", opacity: { light: 0.66, dark: 0.68 }, blur: 24, saturation: 160, over: "wash" },
+} as const satisfies Record<string, { surface: ColourRole; opacity: Record<Theme, number>; blur: number; saturation: number; over: "calendar" | "wash" }>;
+export type Material = keyof typeof materials;
+
+/**
+ * Every colour that can pass beneath a translucent material in a theme, as it is and as the material's backdrop filter
+ * saturates it: the wash and, for one that floats over the calendar, whatever a page draws. A blur mixes these and
+ * reaches nothing beyond the lightest and the darkest of them.
+ */
+function passesBeneath(name: Material, theme: Theme) {
+  const drawn = [
+    ...washColours(theme),
+    ...(materials[name].over === "wash" ? [] : [
+      ...Object.values(themes[theme]), ...Object.keys(mixes).map((mix) => colour(mix as Mix, theme)), ...paletteKeys.map((key) => profilePalette[key][theme]),
+    ]),
+  ];
+  return [...drawn, ...drawn.map((each) => saturated(each, materials[name].saturation / 100))];
+}
+
+/** Of what can pass beneath a translucent material in a theme, what leaves it lightest and what leaves it darkest. */
+export function materialBackdrops(name: Material, theme: Theme): [string, string] {
+  const { surface, opacity } = materials[name];
+  const shown = (backdrop: string) => luminance(composite(themes[theme][surface], opacity[theme], backdrop));
+  const backdrops = passesBeneath(name, theme).sort((one, other) => shown(other) - shown(one));
+  return [backdrops[0], backdrops[backdrops.length - 1]];
+}
+
+/** The opaque colours a translucent material shows at its lightest and at its darkest, in a theme. */
+export function materialExtremes(name: Material, theme: Theme) {
+  const { surface, opacity } = materials[name];
+  return materialBackdrops(name, theme).map((backdrop) => composite(themes[theme][surface], opacity[theme], backdrop));
+}
+
+/**
+ * How a surface stands off the page in each theme: a shadow at two layered opacities for a low, a raised and a
+ * floating surface. In the dark theme it is black, which is not a role, and deliberately so: a shadow is darkness, not
+ * a colour role, and the primary text colour that shades the light theme is the lightest colour of the dark one
+ * (DESIGN.md §6).
  */
 export const depth = {
-  light: { shadow: "color.text.primary", low: [0.08, 0.08], raised: [0.08, 0.14], glassEdge: "color.surface.calendar" },
-  dark: { shadow: "black", low: [0.32, 0.32], raised: [0.32, 0.48], glassEdge: "color.border" },
-} as const satisfies Record<Theme, { shadow: ColourRole | "black"; low: readonly [number, number]; raised: readonly [number, number]; glassEdge: ColourRole }>;
+  light: { shadow: "color.text.primary", low: [0.08, 0.08], raised: [0.08, 0.14], floating: [0.12, 0.24] },
+  dark: { shadow: "black", low: [0.32, 0.32], raised: [0.32, 0.48], floating: [0.4, 0.55] },
+} as const satisfies Record<Theme, Record<"low" | "raised" | "floating", readonly [number, number]> & { shadow: ColourRole | "black" }>;
 
 /** The opaque colour a theme's shadows are made of. */
 export function shadowColour(theme: Theme) {
-  const { shadow } = depth[theme];
-  return shadow === "black" ? "#000000" : themes[theme][shadow];
+  return edgeColour(depth[theme].shadow, theme);
 }
+
+/** What the lens edge is drawn in: a role, white, which is light rather than a colour role, or a dark theme's black. */
+type EdgeColour = ColourRole | "white" | "black";
+type EdgePart = { of: EdgeColour; share: number };
+
+function edgeColour(name: EdgeColour, theme: Theme) {
+  return name === "white" ? "#FFFFFF" : name === "black" ? "#000000" : themes[theme][name];
+}
+
+/**
+ * The lens edge of DESIGN.md §5, which glass and frosted surfaces share: a gradient rim from the upper left to the lower
+ * right, a highlight inside its top and left, shading inside its foot and right, and a hairline around it.
+ */
+export const lens = {
+  light: {
+    rim: [{ of: "white", share: 1 }, { of: "white", share: 0.35 }, { of: "color.accent", share: 0.55 }, { of: "white", share: 1 }],
+    highlight: { of: "white", share: 0.95 }, shading: { of: "color.accent", share: 0.3 }, hairline: { of: "color.text.primary", share: 0.22 },
+  },
+  dark: {
+    rim: [{ of: "white", share: 0.75 }, { of: "white", share: 0.12 }, { of: "color.accent", share: 0.3 }, { of: "white", share: 0.6 }],
+    highlight: { of: "white", share: 0.34 }, shading: { of: "color.accent", share: 0.22 }, hairline: { of: "black", share: 0.55 },
+  },
+} as const satisfies Record<Theme, { rim: readonly [EdgePart, EdgePart, EdgePart, EdgePart]; highlight: EdgePart; shading: EdgePart; hairline: EdgePart }>;
 
 const text = 4.5;
 // Large text, control boundaries, focus indicators and meaningful graphics.
 const graphic = 3;
 
 /** What is drawn, on what, and the WCAG contrast it must reach. */
-type Pairing = { what: string; colour: Opaque; on: Opaque | Material; atLeast: number };
+type Pairing = { what: string; colour: Opaque; on: Opaque | Material | "wash"; atLeast: number };
 
 // What a block of the timed region draws, whether or not it gives the event's details.
 const block: Pairing[] = [
@@ -235,7 +300,8 @@ const profileLabelSurfaces = [
 
 /**
  * Every pairing the stylesheet uses: what is drawn, on what, and the WCAG contrast it must reach. A fast test
- * computes each one; a translucent material is checked over its lightest and darkest backdrops.
+ * computes each one; a translucent material is checked over what leaves it lightest and darkest, and the wash at each
+ * of its colours.
  */
 export const pairings: Pairing[] = [
   { what: "text on the page", colour: "color.text.primary", on: "color.background", atLeast: text },
@@ -248,7 +314,13 @@ export const pairings: Pairing[] = [
   { what: "the focus outline on a solid surface", colour: "color.accent", on: "color.surface.calendar", atLeast: graphic },
   { what: "the focus outline on the page", colour: "color.accent", on: "color.background", atLeast: graphic },
   { what: "the focus outline in a weekend column", colour: "color.accent", on: "fill.weekend", atLeast: graphic },
-  { what: "the focus outline on the glass toolbar", colour: "color.accent", on: "glass", atLeast: graphic },
+  { what: "the focus outline on glass", colour: "color.text.primary", on: "glass", atLeast: graphic },
+  { what: "the boundary of an outlined control on glass", colour: "color.text.secondary", on: "glass", atLeast: graphic },
+  { what: "the focus outline on frosted, and the box of an unchecked item", colour: "color.accent", on: "frosted", atLeast: graphic },
+  { what: "the boundary of an outlined control on frosted", colour: "color.text.secondary", on: "frosted", atLeast: graphic },
+  { what: "the focus outline of a filter button on the wash", colour: "color.accent", on: "wash", atLeast: graphic },
+  { what: "the boundary of a filter button on the wash", colour: "color.text.secondary", on: "wash", atLeast: graphic },
+  { what: "the outline of a glass or frosted surface with reduced effects, on the page", colour: "edge.outline", on: "color.background", atLeast: graphic },
   { what: "a day number in a weekend column", colour: "color.text.secondary", on: "fill.weekend", atLeast: text },
   { what: "the label of a primary control, today's day number or date, the selected view, an all-day event", colour: "color.surface.calendar", on: "color.accent", atLeast: text },
   { what: "the label of a hovered primary control", colour: "color.surface.calendar", on: "accent.hover", atLeast: text },
@@ -288,8 +360,7 @@ export const pairings: Pairing[] = [
   { what: "a receipt or a status message", colour: "color.success", on: "fill.success", atLeast: text },
   { what: "a connection message", colour: "color.warning", on: "fill.warning", atLeast: text },
   { what: "the text of an unmatched entry on its warning fill", colour: "color.text.primary", on: "fill.warning", atLeast: text },
-  { what: "a heading on glass", colour: "color.text.primary", on: "glass", atLeast: text },
-  { what: "secondary text on glass", colour: "color.text.secondary", on: "glass", atLeast: text },
+  { what: "a heading and any other text straight on glass", colour: "color.text.primary", on: "glass", atLeast: text },
   { what: "text on frosted", colour: "color.text.primary", on: "frosted", atLeast: text },
   { what: "secondary text on frosted", colour: "color.text.secondary", on: "frosted", atLeast: text },
   ...new Set<Pairing>(Object.values(viewRoles).flatMap(({ draws }): readonly Pairing[] => draws)),
@@ -299,9 +370,9 @@ export const pairings: Pairing[] = [
     ({ what: `a profile label in ${profilePalette[key].name}`, colour: `profile.${key}` as const, on, atLeast: text }))),
 ];
 
-/** The lowest contrast a pairing produces in a theme: over each backdrop of a translucent material, or on the one opaque colour. */
+/** The lowest contrast a pairing produces in a theme: at a translucent material's extremes, on each colour of the wash, or on the one opaque colour. */
 export function pairingContrast({ colour: drawn, on }: (typeof pairings)[number], theme: Theme) {
-  const surfaces = on in materials ? materialExtremes(on as Material, theme) : [colour(on as Opaque, theme)];
+  const surfaces = on === "wash" ? washColours(theme) : on in materials ? materialExtremes(on as Material, theme) : [colour(on as Opaque, theme)];
   return Math.min(...surfaces.map((surface) => contrast(colour(drawn, theme), surface)));
 }
 
@@ -317,7 +388,9 @@ export const rootFontSize = 18;
  */
 export const sizes = {
   space: [4, 8, 12, 16, 24, 32],
-  radius: { compact: 8, card: 16, panel: 24, pill: 999 },
+  // A capsule's radius is half the height of the toolbar's one row, which makes it a pill, and it keeps that corner
+  // where what it holds takes more rows.
+  radius: { compact: 8, date: 12, card: 16, panel: 24, calendar: 28, capsule: 36, pill: 999 },
   // In rem, drawn against the 18 px root: secondary 16.875 px, label 18, event 19.125, body 20.25 (text that sets no
   // size of its own takes the root's 18), headings 27 and 36 with a day's number at 31.5 between them, and the clock
   // size, 49.5 px, which the month's name and the pairing code take: each is what its page is read for from across the room.
@@ -351,15 +424,20 @@ export const sizes = {
   // checked on the reference hardware. The regions' sizes and the unit are given here at the default text size and
   // declared in rem, so that a widget keeps its proportions when the text is larger: a larger text size fits fewer
   // widgets in a side region of a short screen.
-  // A calendar view's toolbar: two rows, the view's heading on one line over its controls, one control tall, inside
-  // the toolbar's padding and its 1 px edge, with a gap between the rows. The heading's line is 55 px at the default
-  // text size, 10/9 of the display size, and grows with the text; nothing else, not the heading's length, its font or
-  // the controls it holds, changes the toolbar's height (toolbarHeight). The height is a whole number of px, 145, so
-  // that the calendar below it starts on a whole pixel and a control 48 px tall in it is drawn 48 px tall, not a
-  // sixtieth of a pixel short.
-  toolbar: { padding: 12, rowGap: 8, edge: 1, headingLine: 55 },
+  // A calendar view's toolbar (DESIGN.md §4): two capsules in one row, the view's heading on one line and its controls,
+  // one control tall inside the capsules' padding, 72 px. The heading's line is 55 px at the default text size, 10/9 of
+  // the display size, a whole number of px. Where the centre is narrower than `oneRow` the heading's capsule lies over
+  // the controls', and where it is narrower than `oneLine` the controls take two lines, broken before Previous. Both are
+  // in rem of the 18 px root, so that larger text asks for more room, and are what the month view needs, which has the most controls and
+  // the longest whole heading, "September 2027", measured with DejaVu Sans, the widest of the common fonts. The centre's
+  // width and the text size alone decide them, so the toolbar has one height in every view.
+  toolbar: { padding: 8, rowGap: 8, headingLine: 55, oneRow: 86, oneLine: 60 },
   frame: {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
+    // In rem of the browser's text size, as a media query measures it: the least height of a window in which the calendar
+    // scrolls between floating bars, 528 px at the default text size and 1056 px at 200%. Below it the bars, the week's
+    // dates and its all-day lanes would leave less than an hour of the week view in sight.
+    leastHeight: 33,
     calendar: { width: 1120, height: 620 },
     sideRegion: { narrow: 240, medium: 280, wide: 320 },
     endRegion: { short: 100, medium: 120, tall: 144 },
@@ -383,12 +461,12 @@ export function rootRem(px: number) {
   return `${Math.round(px / rootFontSize * 10000) / 10000}rem`;
 }
 
-// The toolbar's height in px apart from its heading's line, which is in rem: its edges, padding, row gap and controls.
-const toolbarFixedPart = 2 * sizes.toolbar.edge + 2 * sizes.toolbar.padding + sizes.toolbar.rowGap + sizes.control;
-
-/** A calendar view's toolbar's height in CSS px, with text `textScale` times its default size. */
+/**
+ * A calendar view's toolbar's height in CSS px in its one row, with text `textScale` times its default size: its
+ * capsules' padding about their controls, or about the heading's line once that is taller.
+ */
 export function toolbarHeight(textScale = 1) {
-  return toolbarFixedPart + sizes.toolbar.headingLine * textScale;
+  return 2 * sizes.toolbar.padding + Math.max(sizes.control, sizes.toolbar.headingLine * textScale);
 }
 
 /** The heading's line height in a calendar view's toolbar, as a multiple of its display size. */
@@ -401,17 +479,26 @@ function customProperty(name: string) {
 // The colours of one theme, as custom properties.
 function themeDeclarations(theme: Theme) {
   const roles = themes[theme];
-  const { low, raised, glassEdge } = depth[theme];
-  const shadow = (opacity: number) => `rgb(${rgb(shadowColour(theme)).join(" ")} / ${opacity})`;
+  const { low, raised, floating } = depth[theme];
+  const translucent = (colour: string, opacity: number) => `rgb(${rgb(colour).join(" ")} / ${opacity})`;
+  const shadow = (opacity: number) => translucent(shadowColour(theme), opacity);
+  const edge = ({ of, share }: EdgePart) => translucent(edgeColour(of, theme), share);
+  const { base, lowerLeft, right, lowerRight } = washes[theme];
+  const { rim, highlight, shading, hairline } = lens[theme];
   return [
     ...Object.entries(roles).map(([name, value]) => `${customProperty(name)}: ${value};`),
     ...Object.keys(mixes).map((name) => `${customProperty(name)}: ${colour(name as Mix, theme)};`),
     ...Object.entries(profilePalette).map(([key, values]) => `${customProperty(`profile.${key}`)}: ${values[theme]};`),
     ...Object.entries(materials).flatMap(([name, { surface, opacity }]) => [
-      `--${name}: rgb(${rgb(roles[surface]).join(" ")} / ${opacity});`,
+      `--${name}: ${translucent(roles[surface], opacity[theme])};`,
       `--${name}-opaque: ${roles[surface]};`,
     ]),
-    `--glass-edge: ${roles[glassEdge]};`,
+    `--wash: radial-gradient(70% 62% at 88% 112%, ${lowerRight} 0 58%, transparent 74%), radial-gradient(58% 60% at 104% 46%, ${right} 0 40%, transparent 78%), `
+      + `radial-gradient(64% 58% at -4% 104%, ${lowerLeft} 0 46%, transparent 76%), linear-gradient(115deg, ${base[0]}, ${base[1]} 46%, ${base[2]});`,
+    `--rim: linear-gradient(150deg, ${edge(rim[0])} 0%, ${edge(rim[1])} 33%, ${edge(rim[2])} 63%, ${edge(rim[3])} 100%);`,
+    `--lens: 0 0 0 1px ${edge(hairline)}, inset 0 3px 4px -1px ${edge(highlight)}, inset 0 -12px 18px -10px ${edge(shading)}, `
+      + `inset 10px 0 14px -12px ${edge(highlight)}, inset -10px 0 14px -12px ${edge(shading)}, `
+      + `0 2px 4px ${shadow(floating[0])}, 0 12px 24px -6px ${shadow(floating[1])};`,
     `--shadow-low: 0 1px 2px ${shadow(low[0])}, 0 6px 20px ${shadow(low[1])};`,
     `--shadow-raised: 0 2px 4px ${shadow(raised[0])}, 0 18px 48px ${shadow(raised[1])};`,
   ];
@@ -426,7 +513,7 @@ function themeDeclarations(theme: Theme) {
 export function tokenDeclarations() {
   const lines = [
     ...themeDeclarations("light"),
-    ...Object.entries(materials).map(([name, { blur }]) => `--${name}-backdrop: blur(${blur}px) saturate(140%);`),
+    ...Object.entries(materials).map(([name, { blur, saturation }]) => `--${name}-backdrop: blur(${blur}px) saturate(${saturation}%);`),
     ...sizes.space.map((value) => `--space-${value}: ${value}px;`),
     ...Object.entries(sizes.radius).map(([name, value]) => `--radius-${name}: ${value}px;`),
     ...Object.entries(sizes.type).map(([name, value]) => `--type-${name}: ${value}rem;`),
@@ -446,10 +533,11 @@ export function tokenDeclarations() {
     ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${rootRem(value)};`),
     ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${rootRem(value)};`),
     `--region-unit: ${rootRem(sizes.frame.unit)};`,
-    // A calendar view's toolbar, whose height is fixed (toolbarHeight), and what a scrolling centre keeps clear of it
-    // until the wall page's script gives the centre its measured height, which is the same unless the controls wrap.
-    `--toolbar: calc(${rootRem(toolbarHeight() - toolbarFixedPart)} + ${toolbarFixedPart}px);`,
+    // A calendar view's toolbar in its one row (toolbarHeight), and the navigation bar in its one row. What scrolls
+    // keeps clear of them by the height the wall page's script measures each at, and by these until it has.
+    `--toolbar: ${toolbarHeight()}px;`,
     `${toolbarHeightProperty}: var(--toolbar);`,
+    `${navigationBarHeightProperty}: var(--navigation-bar);`,
     // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
     // row of headings is its least height, --week-date-heading, until then.
     `${weekHeadingProperty}: 0px;`,
@@ -468,13 +556,14 @@ export function tokenDeclarations() {
 }
 
 /**
- * The opaque, still rendering, as the tokens it replaces: every material its opaque surface with nothing blurred
- * behind it, and no motion. The browser's reduced-motion and reduced-transparency preferences and reduced-effects mode
+ * The opaque, still rendering, as the tokens it replaces: no wash over the plain page, every material its opaque
+ * surface with nothing blurred behind it and a solid outline in place of its lens edge, and no motion. The browser's reduced-motion and reduced-transparency preferences and reduced-effects mode
  * all select these same declarations, so the stylesheet moves and lets the page show through only by these tokens.
  */
 export function reducedEffectsDeclarations() {
   const lines = [
     ...Object.keys(materials).flatMap((name) => [`--${name}: var(--${name}-opaque);`, `--${name}-backdrop: none;`]),
+    "--wash: none;", "--rim: none;", "--lens: 0 0 0 2px var(--edge-outline);",
     "--motion: 0s;",
   ];
   return lines.join(" ");

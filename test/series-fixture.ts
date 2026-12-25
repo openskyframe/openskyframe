@@ -99,7 +99,7 @@ export function datesShowing(page: string, title: string) {
 
 /** Every link of a page: its text, and its address. An event's entry is given by its title, without the day it is on. */
 export function linksOf(page: string) {
-  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>(?:<span class="event-title">)?([^<]+)</g), ([, href, name]) => ({ name, href: unescaped(href) }));
+  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>(?:<span class="(?:event-title|visually-hidden)">)?([^<]+)</g), ([, href, name]) => ({ name, href: unescaped(href) }));
 }
 
 /** A calendar view's toolbar, apart from the links the regions and the navigation bar add. */

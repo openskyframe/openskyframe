@@ -54,6 +54,12 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
 });
 
+test("the bars that float over the calendar, whose check walks every control of every view in three frames and at two text sizes, are a group of their own, so the layout group stays well under the limit", () => {
+  const bars = groups.find((group) => filesOf(group).includes("test/browser/floating-bars.test.ts"));
+  assert.ok(bars);
+  assert.deepEqual(filesOf(bars), ["test/browser/floating-bars.test.ts"]);
+});
+
 test("the install check, the certificate setup (spec #90) and the on-screen keyboard run apart from the group of the page checks, which took more than five and a half minutes with them, so that group stays well under the limit", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const pages = groupOf("test/browser/page-semantics.test.ts");
