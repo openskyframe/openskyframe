@@ -68,7 +68,9 @@ test("npm run test:browser runs every group, each under its own limit", () => {
 });
 
 test("CI runs each group of the Firefox suite as a job of its own", () => {
-  const listed = workflow.match(/^ {8}group: \[(.*)\]$/m);
+  const firefox = workflow.match(/^  firefox:\n((?: {4}.*\n|\n)*)/m)?.[1];
+  assert.ok(firefox, "Expected a firefox job in the CI workflow");
+  const listed = firefox.match(/^ {8}group: \[(.*)\]$/m);
   assert.ok(listed, "Expected a matrix of groups in the CI workflow");
   assert.deepEqual(JSON.parse(`[${listed[1]}]`), groups);
   assert.match(workflow, /GROUP: \$\{\{ matrix\.group \}\}/);
