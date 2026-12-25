@@ -709,11 +709,27 @@ async function assertFlashesLittle(t: { diagnostic(message: string): void }, ...
   assert.ok(most <= mostAllowed, `${most}`);
 }
 
-// The worst moments of the opening and of the rounds, as they are now and as they once were: 1.9 to 2.5 flashes.
+/**
+ * A month whose cards are written on in full: titles longer than any card is wide, times that take two lines, and the
+ * profiles that `isFor` names or all three. Such cards flash the most as they move, all three profiles above all.
+ */
+const inFull = (perDay: number, all?: "everyone") => changing(fullMonth(perDay), (day) => day.events.map((event) => ({
+  ...event, title: `Quarterly planning meeting with the whole neighbourhood committee ${event.title}`, time: "June 3, 3:30 PM – June 4, 4:30 PM", allDay: false,
+  profiles: all ? ["Maren", "Otis", "Juno"] : event.profiles,
+})));
+
+// Openings, falls and deals whole or nearly so, for what is worst now and what was before. Without `mostAtOnce`
+// (falling-motion.ts) those of a round come to 1.9 to 2.4, and with an opening that is only paced by how many entries
+// there are, it comes to 3.2.
 for (const [name, data, theme, from, to] of [
   ["June opens", june, "light", 8.5, 10.5], ["a full month opens", fullMonth(3), "light", 9, 9.8], ["a full month opens", fullMonth(3), "dark", 9, 9.6],
+  ["a month that is written in full and for everyone opens", inFull(1, "everyone"), "light", 7.5, 10],
   ["the pieces of a month fall into a heap for each profile", fullMonth(1), "light", inRound(3, 10), inRound(3, 12.5)],
   ["the pieces of a month fall into a heap for each profile", fullMonth(1), "dark", inRound(3, 18), inRound(3, 20)],
+  ["the pieces of a month that is written in full fall into a heap for each profile", inFull(1), "light", inRound(3, 8), inRound(3, 26)],
+  ["the pieces of a month that is written in full fall into a heap for each profile", inFull(1), "dark", inRound(3, 15), inRound(3, 19)],
+  ["the pieces of a month that is written in full and for everyone fall into one heap", inFull(1, "everyone"), "light", inRound(3, 18), inRound(3, 28)],
+  ["a month that is written in full and for everyone is dealt", inFull(1, "everyone"), "light", inRound(3, 56), inRound(3, 66)],
   ["the pieces of a full month fall into a heap for each profile", fullMonth(3), "light", inRound(3, 29), inRound(3, 31)],
   ["a full month is dealt", fullMonth(2), "light", inRound(0, 62), inRound(0, 64)],
 ] as const) {
@@ -722,6 +738,14 @@ for (const [name, data, theme, from, to] of [
     await assertFlashesLittle(t, fallingPieces, theme, secondAt(to) - secondAt(from), { data, from: secondAt(from) });
   });
 }
+
+// Where the pieces of the first month go on falling as they would have, with the larger cards of the second, it comes to 2.3.
+test("no part of the screen flashes more than twice in any second when a month of three entries a date gives way to one of a single entry, whose cards are larger, as its pieces fall, and comes back", async (t) => {
+  const [data, larger] = [inFull(3), inFull(1, "everyone")];
+  const at = paceOf(data).secondAt(inRound(3, 3)) + 0.5;
+  const changes = [[at, tellCalendar(larger)], [at, tellTheme("dark")], [at + 56, tellCalendar(data)], [at + 56, tellTheme("light")]] as const;
+  await assertFlashesLittle(t, fallingPieces, "light", 26, { data, from: at + 64, changes });
+});
 
 // What once flashed up to five times in a second, all of it near the end of a full month's opening.
 for (const [name, happens] of Object.entries<[after: number, tell: (running: Screen["running"]) => void][]>({
@@ -742,9 +766,10 @@ test("no part of the screen flashes more than twice in any second when two entri
   await assertFlashesLittle(t, fallingPieces, "light", 8, { data, from: at + 9, changes: [[at, tellTheme("dark")], [at, tellCalendar(onEveryDate(data, 2))]] });
 });
 
-// Drawn by lot, and kept because each came to 1.9 flashes or more in one of the earlier ways to draw a change, in the
-// seconds that are looked at here. ADR-0025 has how many more were tried, how, and what came of it.
-for (const [seed, from, lasts] of [[73, 24, 7], [100, 4, 5], [100, 17, 4], [1571, 94, 3], [1050, 135, 4]]) {
+// Drawn by lot, and kept because each came to 1.9 flashes or more in one of the earlier ways to draw a change, or is the
+// most that was found since (seed 1064). These seconds hold what was worst then, and the worst of the whole run now.
+// ADR-0025 has how many more were tried, how, and what came of it.
+for (const [seed, from, lasts] of [[73, 24, 12], [100, 4, 17], [1571, 94, 3], [1571, 104, 4], [1050, 135, 4], [1050, -1, 3], [1064, 57, 4]]) {
   const { name, most } = byLot(seed);
   test(`no part of the screen flashes more than twice in any second, whatever changes and however soon: ${name}, from ${from} s on`, async (t) => {
     const worst = await most(lasts, from);

@@ -31,15 +31,20 @@ const strip = 2;
 
 /**
  * How many seconds a second of the opening and of a round take. The more a month holds, the more of the screen changes as
- * it moves, and a picture must not flash more than twice in any second (WCAG 2.3.1): a full month moves slower.
+ * it moves, and a picture must not flash more than twice in any second (WCAG 2.3.1): a full month moves slower. The
+ * opening moves all that is written at once, so it goes by that: a card with more profiles, or with a time that takes two
+ * lines, has more on it. In a round the pieces keep out of each other's way instead (`planRound`).
  */
-function pacesOf({ days }: CalendarData) {
-  const entries = days.reduce((sum, { events }) => sum + events.length, 0);
-  return { entries, opening: limited(entries / 8.7, 1, 25), rounds: limited(1.2 + entries / 14, 1.2, 3.6) };
+function pacesOf({ days, place }: CalendarData) {
+  const entries = days.flatMap(({ events }) => events);
+  // As wide as an entry's words may be on its card, and as a time is, at half a rem a letter.
+  const room = place.calendar.width / 7 - 41;
+  const written = entries.reduce((sum, { time, profiles }) => sum + 3.5 + 1.3 * profiles.length + (time.length * place.rem / 2 > room ? 1.6 : 0), 0);
+  return { opening: limited(written / 36, 1, 25), rounds: limited(1.2 + entries.length / 14, 1.2, 3.6) };
 }
 
 /** Which moment of the picture a second since the start shows, and the other way round. */
-export type Pace = { momentAt(second: number): number; secondAt(moment: number): number; slownessAt(moment: number): number; entries: number };
+export type Pace = { momentAt(second: number): number; secondAt(moment: number): number; slownessAt(moment: number): number };
 
 /**
  * The pace of a month from the start on, or from the second at which it took the place of another. It is slower at
@@ -50,8 +55,6 @@ export function paceOf(data: CalendarData, before?: { pace: Pace; second: number
   const from = before?.pace.momentAt(before.second) ?? 0;
   const least = before?.pace.slownessAt(from) ?? 1;
   const inRounds = Math.max(from, openingLasts);
-  // With fewer entries the cards are larger, and until the round is over they fall at times that were chosen for smaller ones.
-  const grown = 1 + 0.4 * limited(1 - paces.entries / (before?.pace.entries || 1));
   const nextRound = openingLasts + (Math.floor((inRounds - openingLasts) / roundLasts) + 1) * roundLasts;
   const stretches: { from: number; at: number; slowness: number }[] = [];
   // No function here may mention `before`: this pace would then keep the one before it, and that one its own.
@@ -61,11 +64,10 @@ export function paceOf(data: CalendarData, before?: { pace: Pace; second: number
     stretches.push({ from, at: last ? last.at + (from - last.from) * last.slowness : begins, slowness });
   };
   if (from < openingLasts) add(from, Math.max(least, paces.opening));
-  add(inRounds, Math.min(Math.max(before?.pace.slownessAt(inRounds) ?? 1, paces.rounds) * grown, 5));
+  add(inRounds, Math.max(before?.pace.slownessAt(inRounds) ?? 1, paces.rounds));
   if (before) add(nextRound, paces.rounds);
   const last = <Stretch>(all: Stretch[], is: (stretch: Stretch) => boolean) => all.findLast(is) ?? all[0];
   return {
-    entries: paces.entries,
     momentAt(second) {
       const { from, at, slowness } = last(stretches, ({ at }) => at <= second);
       return from + (second - at) / slowness;
@@ -276,7 +278,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
         from: middle(from, piece), to: middle(to, piece), lane: lane < 0 ? undefined : lane,
       };
     });
-    return { from, to, falls: falling.length > 0 ? planRound(falling, { round, lanes: data.profiles.length, screen: size, underWay }) : [] };
+    return { from, to, falls: falling.length > 0 ? planRound(falling, { round, lanes: data.profiles.length, screen: size, slowness: pace.slownessAt(openingLasts + round * roundLasts + (underWay?.time ?? 0)), underWay }) : [] };
   }
 
   /** The ground, which sinks a little as the page's calendar becomes the picture. */
