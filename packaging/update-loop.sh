@@ -1,8 +1,8 @@
 # shellcheck shell=sh
 # The update loop of every update script, written once for both server installation paths (#354), and the version
-# grammar every packaging script and build takes. An update script sources this file from beside it: the server
-# package installs it beside openskyframe-update, and the Compose path's installation directory holds it beside
-# update.sh. Sourcing it defines functions and settings and runs nothing.
+# grammar every packaging script and build takes. Each update script sources it: the server package installs it as
+# /usr/lib/openskyframe/update-loop.sh, where openskyframe-update reads it, and the Compose path's installation
+# directory holds it beside update.sh. Sourcing it defines functions and settings and runs nothing.
 #
 # The loop asks the update command for the next part of the install step, performs that one part, tells the update
 # command the part's result, and asks again, until the update command's last line is "finished:" or "stopped:". The

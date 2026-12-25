@@ -5,7 +5,7 @@
 // whether the installed version's package was in the root-only cache at the moment it was run.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -69,17 +69,13 @@ echo "$count" >"$STATE/asked"
 if [ ! -f "$STATE/answer-$count" ]; then echo "The stand-in was asked once too often."; exit 1; fi
 cat "$STATE/answer-$count"
 exit "$(cat "$STATE/status-$count")"`);
-  // The update script beside the update loop it sources, as the package installs them.
-  const sbin = join(root, "sbin");
-  mkdirSync(sbin);
-  copyFileSync(join(packaging, "openskyframe-update"), join(sbin, "openskyframe-update"));
-  copyFileSync(join(packaging, "..", "update-loop.sh"), join(sbin, "update-loop.sh"));
   const environment = {
     PATH: `${bin}:${process.env.PATH}`, RECORD: join(root, "record"), STATE: state, CACHE: cache,
     OPENSKYFRAME_PACKAGE_CACHE: cache, OPENSKYFRAME_INSTALL_STEP: join(packaging, "install-step"),
+    OPENSKYFRAME_UPDATE_LOOP: join(packaging, "..", "update-loop.sh"),
   };
   function update(...args: string[]) {
-    const run = spawnSync("sh", [join(sbin, "openskyframe-update"), ...args], { env: environment, encoding: "utf8", timeout: 30_000 });
+    const run = spawnSync("sh", [join(packaging, "openskyframe-update"), ...args], { env: environment, encoding: "utf8", timeout: 30_000 });
     return { status: run.status, output: run.stdout + run.stderr };
   }
   const record = () => existsSync(environment.RECORD) ? readFileSync(environment.RECORD, "utf8").trim().split("\n") : [];

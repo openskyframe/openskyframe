@@ -1,6 +1,6 @@
 #!/bin/sh
 # The update script of the native server package, run as root with the package of the version to update to. It runs
-# the update loop both installation paths share (update-loop.sh, which the package installs beside it): the loop asks
+# the update loop both installation paths share (/usr/lib/openskyframe/update-loop.sh): the loop asks
 # the update command for the next part of the install step, performs that part, reports the result, and asks again,
 # until the command's last line is "finished:" or "stopped:". This script supplies only how the update command is
 # asked and how each part is performed, with the install step (the package manager and the service manager). Every
@@ -12,11 +12,13 @@
 #
 # Usage: openskyframe-update <package file> [<installed version's package file>]
 set -u
-if [ ! -f "$(dirname "$0")/update-loop.sh" ]; then
-  echo "There is no update-loop.sh beside $0: install the openskyframe package again." >&2
+loop=${OPENSKYFRAME_UPDATE_LOOP:-/usr/lib/openskyframe/update-loop.sh}
+if [ ! -f "$loop" ]; then
+  echo "There is no update loop at $loop: install the openskyframe package again." >&2
   exit 1
 fi
-. "$(dirname "$0")/update-loop.sh"
+# shellcheck source=packaging/update-loop.sh
+. "$loop"
 cache=${OPENSKYFRAME_PACKAGE_CACHE:-/var/cache/openskyframe/packages}
 step=${OPENSKYFRAME_INSTALL_STEP:-/usr/lib/openskyframe/install-step}
 usage="Usage: openskyframe-update <package file> [<installed version's package file>]"

@@ -94,7 +94,7 @@ export function controlFile({ version, architecture, installedSize }: { version:
 
 /**
  * Where each file the package installs comes from in packaging/, and its mode. The update loop, which the update
- * script sources, goes beside it.
+ * script sources, goes beside the install step.
  */
 const installed: readonly [string, string, number][] = [
   ["server/openskyframe.service", "usr/lib/systemd/system/openskyframe.service", 0o644],
@@ -102,7 +102,7 @@ const installed: readonly [string, string, number][] = [
   ["server/openskyframe", "usr/bin/openskyframe", 0o755],
   ["server/openskyframe-setup", "usr/sbin/openskyframe-setup", 0o755],
   ["server/openskyframe-update", "usr/sbin/openskyframe-update", 0o755],
-  ["update-loop.sh", "usr/sbin/update-loop.sh", 0o644],
+  ["update-loop.sh", "usr/lib/openskyframe/update-loop.sh", 0o644],
   ["server/install-step", "usr/lib/openskyframe/install-step", 0o755],
 ];
 

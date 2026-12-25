@@ -62,7 +62,7 @@ exit 0`);
   };
 }
 
-/** The native server package's update script, run beside the shared loop as the package installs it, with stand-ins. */
+/** The native server package's update script, reading the shared loop from where it is given, with stand-ins. */
 function nativePath(t: TestContext, lines: string[]): Run {
   const root = mkdtempSync(join(tmpdir(), "openskyframe-update-loop-native-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -71,7 +71,6 @@ function nativePath(t: TestContext, lines: string[]): Run {
   mkdirSync(sbin);
   mkdirSync(bin);
   copyFileSync("packaging/server/openskyframe-update", join(sbin, "openskyframe-update"));
-  copyFileSync(loop, join(sbin, "update-loop.sh"));
   const log = join(root, "given");
   const answer = answering(root, lines);
   program(join(bin, "id"), "echo 0");
@@ -90,6 +89,7 @@ if [ "$1" = update ]; then cat '${answer}'; fi`);
     env: {
       PATH: `${bin}:${process.env.PATH}`, OPENSKYFRAME_PACKAGE_CACHE: join(root, "cache"),
       OPENSKYFRAME_INSTALL_STEP: join(process.cwd(), "packaging/server/install-step"),
+      OPENSKYFRAME_UPDATE_LOOP: join(process.cwd(), loop),
     },
   });
   const given = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
@@ -148,7 +148,7 @@ test("both paths ask the update command at most 32 times, and then stop with the
 test("neither update script holds a loop of its own: each sources the shared loop and supplies only how it asks the update command and performs each part", () => {
   for (const script of ["packaging/compose/update.sh", "packaging/server/openskyframe-update"]) {
     const text = readFileSync(script, "utf8");
-    assert.match(text, /^\. "\$\(dirname "\$0"\)\/update-loop\.sh"$/m, script);
+    assert.match(text, script.includes("compose") ? /^\. "\$\(dirname "\$0"\)\/update-loop\.sh"$/m : /^\. "\$loop"$/m, script);
     assert.match(text, /^ask_update_command\(\) \{$/m, script);
     assert.match(text, /^perform_part\(\) \{$/m, script);
     assert.match(text, /^run_update_loop$/m, script);
@@ -157,8 +157,9 @@ test("neither update script holds a loop of its own: each sources the shared loo
   }
 });
 
-test("the server package installs the shared loop beside openskyframe-update, and the Compose file names it among the installation directory's files", () => {
-  assert.match(readFileSync("packaging/server-package.ts", "utf8"), /\["update-loop\.sh", "usr\/sbin\/update-loop\.sh", 0o644\]/);
+test("the server package installs the shared loop in /usr/lib/openskyframe, where openskyframe-update reads it, and the Compose file names it among the installation directory's files", () => {
+  assert.match(readFileSync("packaging/server-package.ts", "utf8"), /\["update-loop\.sh", "usr\/lib\/openskyframe\/update-loop\.sh", 0o644\]/);
+  assert.match(readFileSync("packaging/server/openskyframe-update", "utf8"), /^loop=\$\{OPENSKYFRAME_UPDATE_LOOP:-\/usr\/lib\/openskyframe\/update-loop\.sh\}$/m);
   assert.match(readFileSync("packaging/compose/compose.yaml", "utf8"), /^# The installation directory holds this file, its \.env \(from env\.example\), update\.sh, update-loop\.sh and\n# renew-certificate\.sh\./m);
   assert.match(readFileSync("test/compose-path.sh", "utf8"), /^  cp "\$checkout"\/packaging\/compose\/\{compose\.yaml,backup-destination\.yaml,update\.sh,renew-certificate\.sh\} "\$INSTALL\/"\n  cp "\$checkout"\/packaging\/update-loop\.sh "\$INSTALL\/"$/m);
 });
