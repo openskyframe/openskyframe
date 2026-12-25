@@ -6,7 +6,7 @@
 // all are drawn with the one stylesheet and no style of their own, and every form is sent by the browser and works
 // without scripts.
 import { createHash } from "node:crypto";
-import { adminPage, administratorPasswordField, errorMessage, pageErrorId, wallPasswordRefusalPeriodMessage } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage, fieldErrorAttributes, pageErrorId, wallPasswordRefusalPeriodMessage } from "./admin-view.ts";
 import {
   wallListItemCheckPath, wallListItemEditUrl, wallListItemMoveDownPath, wallListItemMoveUpPath, wallListItemRemovePath,
   wallListItemsPath, wallListItemUncheckPath, wallListRemoveCheckedPath, wallListRemoveCheckedUrl, wallListRenameUrl, wallListDeletePath,
@@ -129,12 +129,13 @@ export function listsIndexContent(lists: readonly SharedListSummary[], view?: Ca
 
 /**
  * The index: every shared list by name, each a link to its page that says how many of its items are unchecked, and
- * the form that creates a list, holding the draft given when it was refused. Its links and its form carry the
- * calendar view given: the view the wall last showed.
+ * the form that creates a list, holding the draft given when it was refused. A draft refused for what it holds marks
+ * the name field in error (`draftRefused`). Its links and its form carry the calendar view given: the view the wall
+ * last showed.
  */
 export function listsIndexPage(
   lists: readonly SharedListSummary[], navigation: Navigation,
-  { draft, error, view, bar }: { draft: ListDraft; error?: string; view?: CarriedCalendarView; bar: ListsBarState },
+  { draft, error, draftRefused = false, view, bar }: { draft: ListDraft; error?: string; draftRefused?: boolean; view?: CarriedCalendarView; bar: ListsBarState },
 ) {
   return wallFramePage({ title: "Lists", navigation, centre: `
     <header>
@@ -148,7 +149,7 @@ export function listsIndexPage(
       ${draftLines(error)}
       <form method="post" action="${escapeHtml(carryingCalendarView(wallListsPath, view))}" ${wallHooks.storedForm}="List" ${wallHooks.listsRevision}="${listsPageRevision(listsIndexRevision(lists), bar)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
-        <label>List name<input name="${listFormFields.name}" required autocomplete="off" aria-describedby="list-name-help" value="${escapeHtml(draft.typed)}"></label>
+        <label>List name<input name="${listFormFields.name}" required autocomplete="off"${fieldErrorAttributes(draftRefused, "list-name-help")} value="${escapeHtml(draft.typed)}"></label>
         <div id="list-name-help" class="help">Up to ${listNameLength.max} characters. Each list has its own name.</div>
         <button type="submit">Create list</button>
       </form>
@@ -279,12 +280,15 @@ export function listContent(list: SharedList, view?: CarriedCalendarView): Lists
 /**
  * A list's page: its name, its unchecked items in the manual order, the form that adds an item, holding the draft
  * given when it was refused, and its checked items, latest checked first, in a section of their own with the way to
- * remove them all. Answering a move or a removal refused because the list changed, it says so above the items. Its
+ * remove them all. A draft refused for what it holds marks the item field in error (`draftRefused`). Answering a
+ * move or a removal refused because the list changed, it says so under the list's name, before any control. Its
  * links, forms and controls carry the calendar view given: the view the wall last showed.
  */
 export function listPage(
   list: SharedList, navigation: Navigation,
-  { draft, error, changed = false, view, bar }: { draft: ListDraft; error?: string; changed?: boolean; view?: CarriedCalendarView; bar: ListsBarState },
+  { draft, error, draftRefused = false, changed = false, view, bar }: {
+    draft: ListDraft; error?: string; draftRefused?: boolean; changed?: boolean; view?: CarriedCalendarView; bar: ListsBarState;
+  },
 ) {
   const parts = listParts(list, view);
   // The heading's text is a part of its own, so that the page keeps one main heading when the words "Unavailable
@@ -294,21 +298,22 @@ export function listPage(
       <div>
         <h1 ${wallHooks.storedContent}="heading">${parts.heading}</h1>
         <p class="access" ${wallHooks.storedContent}="count">${parts.count}</p>
-      </div>
+      </div>${changed ? `
+      ${errorMessage(listChangedMessage)}` : ""}
       <nav aria-label="List navigation">
         <a href="${escapeHtml(wallListRenameUrl(list.id, view))}">Rename list</a>
         <a href="${escapeHtml(wallListDeleteUrl(list.id, view))}">Delete list</a>
         <a href="${escapeHtml(carryingCalendarView(wallListsPath, view))}">All lists</a>
       </nav>
     </header>
-    <section class="lists">${changed ? errorMessage(listChangedMessage) : ""}
+    <section class="lists">
       ${contentPart("items", parts.items)}
       <h2>Add an item</h2>
       ${draftLines(error, { offersLists: true, view })}
       <form method="post" action="${escapeHtml(carryingCalendarView(wallListItemsPath, view))}" id="add-item" ${wallHooks.storedForm}="Item" ${wallHooks.listsRevision}="${listsPageRevision(list.revision, bar)}">
         <input type="hidden" name="${listFormFields.list}" value="${escapeHtml(list.id)}">
         <input type="hidden" name="${listFormFields.requestId}" value="${escapeHtml(draft.requestId)}">
-        <label>Item<input name="${listFormFields.text}" required autocomplete="off" aria-describedby="item-text-help" value="${escapeHtml(draft.typed)}"></label>
+        <label>Item<input name="${listFormFields.text}" required autocomplete="off"${fieldErrorAttributes(draftRefused, "item-text-help")} value="${escapeHtml(draft.typed)}"></label>
         <div id="item-text-help" class="help">Up to ${itemTextLength.max} characters.</div>
         <button type="submit">Add item</button>
       </form>

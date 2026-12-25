@@ -161,6 +161,19 @@ test("an appearance posted without an administrator session, from another origin
   assert.deepEqual(statedAppearance(await (await household.send("/wall/calendar", household.wall)).text()), lightAndFull);
 });
 
+test("an appearance or a revocation that names no wall display is refused with Invalid wall display, which leads back to Household administration, and changes nothing", async (t) => {
+  const household = await pairedHousehold(t);
+
+  for (const path of ["/admin/displays/appearance", "/admin/displays/revoke"]) {
+    const refused = await household.post(path, { displayId: "0", theme: "dark", effects: "reduced" }, household.admin);
+    assert.equal(refused.status, 400, path);
+    const page = await refused.text();
+    assert.match(page, /<h1>Invalid wall display<\/h1>/, path);
+    assert.match(page, /<p class="actions"><a href="\/admin">Return to administration<\/a><\/p>/, path);
+  }
+  assert.deepEqual(household.stored(), [{ id: 1, ...lightAndFull }]);
+});
+
 test("an appearance refused for a value that is not offered says so on Household administration, with the field it is about marked and focused", async (t) => {
   const household = await pairedHousehold(t);
 
