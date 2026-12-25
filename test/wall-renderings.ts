@@ -22,18 +22,21 @@ const parent = "3b7e2c90-5d14-4f6a-9e21-8c0d4a6f1b57";
 const teen = "c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71";
 const grandparent = "9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e";
 const holiday = "7a1c9d2e-0b3f-4c5d-8e6f-2a3b4c5d6e7f";
+const wateredPlants = "a7b8c9d0-e1f2-4a3b-9c4d-5e6f7a8b9c0d";
+const sweptKitchen = "d0e1f2a3-b4c5-4d6e-8f7a-8b9c0d1e2f3a";
 
 /**
  * Removes what differs between two runs on purpose: inline script text and inline style text, so that neither a
  * script nor a styling change touches a recorded page, and the values the server draws at random, which
- * are an add form's request id, a pairing code, the revision of an event or a list that was changed through the server,
- * and the revision of a week of the meal plan, which is drawn from its slots' revisions.
+ * are an add form's request id, a pairing code, a chore definition's identity, the revision of an event or a list that
+ * was changed through the server, and the revision of a week of the meal plan, which is drawn from its slots' revisions.
  */
 export function comparable(page: string) {
   return page
     .replace(/(<script(?![^>]*\ssrc=)[^>]*>)[\s\S]*?(<\/script>)/g, "$1$2")
     .replace(/(<style[^>]*>)[\s\S]*?(<\/style>)/g, "$1$2")
     .replace(/(name="requestId" value=")[0-9a-f-]{36}"/, '$1random"')
+    .replace(/(name="chore" value=")[0-9a-f-]{36}"/g, '$1random"')
     .replace(/(data-revision="|data-lists-revision="|name="revision" value=")[0-9a-f-]{36}(?=[".])/g, "$1random")
     .replace(/(data-meal-plan-revision=")[\w-]{43}(?=[".])/g, "$1random")
     .replace(/(<output[^>]*><code>)[A-F0-9-]{14}(<\/code>)/, "$1RANDOM$2");
@@ -268,6 +271,33 @@ export async function wallRenderings() {
     await page("month-view-with-empty-meals-widget", send("/wall/calendar?month=2027-06", wall));
     layoutTable("UPDATE meal_slots SET date = '2027-06-10' WHERE date = '2027-06-09'");
     layoutTable("DELETE FROM wall_widget_placement; DELETE FROM wall_layout_region; DELETE FROM wall_layout");
+    // Chores: the page with none, then with an open occurrence of a chore whose title and notes need escaping, then
+    // with it completed at noon in the household timezone.
+    await page("chores-empty", send("/wall/chores", wall));
+    assert.equal((await post("/admin/chores", { title: "Feed the cat & \"fish\"", notes: "Half a scoop <dry>", schedule: "daily" }, admin)).status, 303);
+    const chores = await (await send("/wall/chores", wall)).text();
+    await page("chores-open", send("/wall/chores", wall));
+    const chore = chores.match(/name="chore" value="([^"]+)"/)?.[1] ?? "";
+    assert.equal((await post("/wall/chores/completion", { chore, date: "2027-06-10", state: "completed" }, wall)).status, 303);
+    await page("chores-completed", send("/wall/chores", wall));
+    // Then with due and overdue occurrences: a chore scheduled every day from June 8 that nobody completed, and a
+    // weekly one on Tuesdays and Thursdays from then whose overdue occurrence on June 8 was completed today.
+    const choreDatabase = new DatabaseSync(join(directory, "household.sqlite3"));
+    try {
+      choreDatabase.exec(`
+        INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision) VALUES
+          ('${wateredPlants}', 'Water the plants', '', 'daily', '2027-06-08', '', NULL, 'b8c9d0e1-f2a3-4b4c-8d5e-6f7a8b9c0d1e'),
+          ('${sweptKitchen}', 'Sweep the kitchen', 'Under the table too', 'weekly', '2027-06-08', 'tuesday,thursday', NULL, 'c9d0e1f2-a3b4-4c5d-9e6f-7a8b9c0d1e2f');
+      `);
+    } finally {
+      choreDatabase.close();
+    }
+    assert.equal((await send("/wall/chores", wall)).status, 200);
+    assert.equal((await post("/wall/chores/completion", { chore: sweptKitchen, date: "2027-06-08", state: "completed" }, wall)).status, 303);
+    await page("chores-due-and-overdue", send("/wall/chores", wall));
+    // Then with the overdue occurrence of Water the plants on June 8 skipped by the administrator.
+    assert.equal((await post("/admin/chores/skip", { chore: wateredPlants, date: "2027-06-08" }, admin)).status, 303);
+    await page("chores-skipped", send("/wall/chores", wall));
     // The layout editor at the wall display: with no wall PIN set; then, with one set, the month view that offers
     // "Edit layout", the editor as opened, after a wrong PIN, and in the refusal period the fifth wrong PIN starts.
     // The wall PIN is removed again after, so that no other page offers "Edit layout".

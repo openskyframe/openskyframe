@@ -22,6 +22,7 @@ import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
 import { mealPlanTables, prepareMealPlan, type MealOverlayState, type MealSlotName } from "./meal-plan.ts";
+import { choreTables, prepareChores, type ChoreDraft, type CompletionState, type HouseholdToday } from "./chores.ts";
 import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
 import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
 import type { WidgetType } from "./wall-widgets.ts";
@@ -72,6 +73,7 @@ export const credentialRegistry: readonly TableDeclaration[] = [
   ...wallLayoutTables,
   ...sharedListTables,
   ...mealPlanTables,
+  ...choreTables,
   ...wallPinTables,
 ];
 
@@ -148,6 +150,7 @@ export function openHouseholdStore(
     const wallLayout = prepareWallLayout(database);
     const sharedLists = prepareSharedLists(database);
     const mealPlan = prepareMealPlan(database);
+    const chores = prepareChores(database);
     const wallPin = prepareWallPin(database);
     restored.putSettingsBack(credentials, directory, now());
 
@@ -320,6 +323,56 @@ export function openHouseholdStore(
       /** Saves a meal slot for a paired wall display: the pairing check, the revision check and the change are one transaction. */
       saveWallMealSlot(display: string, date: string, slot: MealSlotName, revision: string, typed: string) {
         return transaction("IMMEDIATE", () => displays.paired(display) ? mealPlan.save(date, slot, revision, typed) : { status: "unpaired" } as const);
+      },
+      /**
+       * The household's chore definitions, which administration keeps, after catching up to the household date given:
+       * reading them, adding one, editing one, archiving one, reading the overdue occurrences, skipping and undoing a
+       * skip, and reading history are each one transaction with the catching up.
+       */
+      chores: {
+        definitions(today: string) {
+          return transaction("IMMEDIATE", () => chores.definitions(today, updateHeld(directory)));
+        },
+        create(draft: ChoreDraft, today: string) {
+          return transaction("IMMEDIATE", () => chores.create(draft, today));
+        },
+        archive(id: string, today: string) {
+          return transaction("IMMEDIATE", () => chores.archive(id, today));
+        },
+        edit(id: string, revision: string, draft: ChoreDraft, today: string) {
+          return transaction("IMMEDIATE", () => chores.edit(id, revision, draft, today));
+        },
+        overdue(today: string) {
+          return transaction("IMMEDIATE", () => chores.overdue(today, updateHeld(directory)));
+        },
+        skip(definition: string, date: string, today: string, instant: number) {
+          return transaction("IMMEDIATE", () => chores.skip(definition, date, today, instant));
+        },
+        skipAll(definition: string, today: string, instant: number) {
+          return transaction("IMMEDIATE", () => chores.skipAll(definition, today, instant));
+        },
+        unskip(definition: string, date: string, today: string) {
+          return transaction("IMMEDIATE", () => chores.unskip(definition, date, today));
+        },
+        history(month: string, narrowing: { definition?: string }, today: string) {
+          return transaction("IMMEDIATE", () => chores.history(month, narrowing, today, updateHeld(directory)));
+        },
+      },
+      /**
+       * The chore occurrences a paired wall display shows on the household's current date, after catching up to it
+       * unless writes are paused, and the layout its page is drawn in, or nothing when the display is not paired.
+       */
+      readWallChores(display: string, household: HouseholdToday) {
+        return transaction("IMMEDIATE", () => displays.paired(display)
+          ? { occurrences: chores.shown(household, updateHeld(directory)), layout: wallLayout.read() } : undefined);
+      },
+      /**
+       * Gives a chore occurrence a completion state for a paired wall display: the pairing check, the catching up and
+       * the change are one transaction.
+       */
+      setWallChoreCompletion(display: string, definition: string, date: string, state: CompletionState, household: HouseholdToday, instant: number) {
+        return transaction("IMMEDIATE", () => displays.paired(display)
+          ? chores.setCompletion(definition, date, state, household, instant) : { status: "unpaired" } as const);
       },
       /**
        * Shows or hides the meal overlay for the household, for a paired wall display: the pairing check, the comparison

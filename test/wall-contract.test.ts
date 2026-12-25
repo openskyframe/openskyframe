@@ -208,7 +208,7 @@ test("no wall page has a style attribute", async () => {
   for (const [name, page] of Object.entries((await rendered()).pages)) assert.doesNotMatch(page, /\sstyle=/i, name);
 });
 
-test("a wall page's only scripts are the wall script, inline on a calendar view, the lists pages and the meal plan and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
+test("a wall page's only scripts are the wall script, inline on a calendar view, the lists pages, the meal plan and the chores page and at its address elsewhere, the disconnected calendar page's own, and the layout editor's at its address, which the layout editor at the wall display carries after the wall script", async () => {
   const { pages } = await rendered();
   const scripts = Object.fromEntries(Object.entries(sorted(pages)).map(([name, page]) => [name, page.match(/<script[^>]*>/g) ?? []]));
   const wallScriptAtItsAddress = ['<script src="/wall/client.js" defer>'];
@@ -246,6 +246,11 @@ test("a wall page's only scripts are the wall script, inline on a calendar view,
     "list-deletion-confirmation-after-too-many-wrong-passwords": wallScriptAtItsAddress,
     "list-deletion-confirmation-after-wrong-password": wallScriptAtItsAddress,
     "meal-plan": ["<script>"],
+    "chores-empty": ["<script>"],
+    "chores-open": ["<script>"],
+    "chores-completed": ["<script>"],
+    "chores-due-and-overdue": ["<script>"],
+    "chores-skipped": ["<script>"],
     "meal-slot-form": wallScriptAtItsAddress,
     "meal-slot-form-after-stale-save": wallScriptAtItsAddress,
     "meal-slot-form-after-stale-save-against-a-cleared-slot": wallScriptAtItsAddress,
