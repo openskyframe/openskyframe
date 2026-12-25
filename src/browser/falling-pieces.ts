@@ -1,9 +1,10 @@
 // "Falling pieces", the screensaver that comes with OpenSkyframe: the month comes loose. Its dates and entries dangle
 // by a corner, let go, and heap up along the bottom of the screen while the time stands large above them. Then the
 // month is dealt out again in date order, in another place. A piece is in the air, in the heap or on its own date.
+// When the calendar changes, what has not changed goes on as it was, and what is new comes from above.
 // Browser source (ADR-0013). Written to the contract of screensaver.ts: it draws what a moment looks like from the
-// moment alone, on the canvas it is given, and knows no page, no clock and no timer.
-import { between, dealtFrom, eased, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, stillFrom } from "./falling-motion.ts";
+// moment and the calendars it was given, on the canvas it is given, and knows no page, no clock and no timer.
+import { between, carryGlides, dealtFrom, eased, glided, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, stillFrom } from "./falling-motion.ts";
 import type { Fall, Pose, Spot } from "./falling-motion.ts";
 import { brushOf, paintedMonth, pictureCanvas, writeLine } from "./month-painting.ts";
 import type { Piece } from "./month-painting.ts";
@@ -20,6 +21,10 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
   const brush = brushOf(canvas);
   let scene = setScene();
   let bigClock = paintBigClock();
+  /** The seconds since the start that are on screen. */
+  let shown = 0;
+  /** How the month stood in the middle of the screen until the calendar changed, which can make it taller. */
+  let stood = { until: -Infinity, scale: scene.scale, home: scene.home };
 
   /** Everything painted once for a size, a calendar and a theme. The time is not among it. */
   function setScene() {
@@ -32,7 +37,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     return {
       month, scale, density, home,
       // The two pictures of the page's own size, which the opening alone needs and paints.
-      onPage: {} as { plain?: PaintedCanvas; coloured?: PaintedCanvas },
+      onPage: {} as { plain?: PaintedCanvas; coloured?: PaintedCanvas; grid?: PaintedCanvas; loosePlain?: PaintedCanvas; looseColoured?: PaintedCanvas },
       grid: month.canvas(density, { grid: true }),
       pieces: month.canvas(density, { grid: false, pieces: "coloured" }),
       title: paintTitle(month, density),
@@ -103,20 +108,52 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
   function roundOf(round: number) {
     const planned = scene.rounds.get(round);
     if (planned) return planned;
+    const ended = scene.rounds.get(round - 1);
+    const plan = newRound(round);
+    if (ended) plan.falls = carryGlides(plan.falls, ended.falls);
+    scene.rounds.clear();
+    scene.rounds.set(round, plan);
+    return plan;
+  }
+
+  /** Which round a moment is in, and how far into it. The opening is the time before the first. */
+  function roundAt(seconds: number) {
+    const since = seconds - openingLasts;
+    const round = Math.max(0, Math.floor(since / roundLasts));
+    return { round, time: since - round * roundLasts };
+  }
+
+  /** How the month stands in the middle of the screen, or as good as does on its way there from the calendar before. */
+  function standsAt(seconds: number) {
+    const share = glided(seconds - stood.until);
+    const home = placeOf(0);
+    return {
+      scale: between(stood.scale, scene.scale, share),
+      home: { x: between(stood.home.x, home.x, share), y: between(stood.home.y, home.y, share) },
+    };
+  }
+
+  /** Paints the scene anew, for another calendar or theme, with the round that is under way going on. */
+  function changeScene() {
+    const { round, time } = roundAt(shown);
+    const { falls } = roundOf(round);
+    stood = { until: shown, ...standsAt(shown) };
+    scene = setScene();
+    scene.rounds.set(round, newRound(round, { falls, time }));
+  }
+
+  function newRound(round: number, underWay?: { falls: Fall[]; time: number }) {
     const { month, scale } = scene;
     const [from, to] = [placeOf(round), placeOf(round + 1)];
     const middle = (month: Spot, piece: Piece) => ({ x: month.x + (piece.x + piece.width / 2) * scale, y: month.y + (piece.y + piece.height / 2) * scale });
     const falling = month.pieces.map((piece) => {
       const lane = data.profiles.findIndex(({ id }) => id === piece.profile);
       return {
-        kind: piece.kind, dayIndex: piece.dayIndex, width: piece.width * scale, height: piece.height * scale,
+        id: piece.id, kind: piece.kind, dayIndex: piece.dayIndex, width: piece.width * scale, height: piece.height * scale,
         from: middle(from, piece), to: middle(to, piece), lane: lane < 0 ? undefined : lane,
       };
     });
-    const plan = { from, to, falls: falling.length > 0 ? planRound(falling, { round, lanes: data.profiles.length, screen: size }) : [] };
-    scene.rounds.clear();
-    scene.rounds.set(round, plan);
-    return plan;
+    return { from, to, falls: falling.length > 0 ? planRound(falling, { round, lanes: data.profiles.length, screen: size, underWay }) : [] };
   }
 
   /** The ground, which sinks a little as the page's calendar becomes the picture. */
@@ -136,11 +173,9 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
 
   /** The calendar leaves its place on the page, and its entries take on the colours of whom they are for. */
   function drawOpening(seconds: number) {
-    const { month, scale, onPage } = scene;
+    const { month, onPage } = scene;
     const { calendar, title } = data.place;
-    const home = placeOf(0);
-    onPage.plain ??= month.canvas(size.pixelRatio, { grid: true, pieces: "plain" });
-    onPage.coloured ??= month.canvas(size.pixelRatio, { grid: true, pieces: "coloured" });
+    const { scale, home } = standsAt(seconds);
     const settled = eased((seconds - 1.6) / (openingLasts - 1.6));
     const coloured = eased((seconds - 4) / 7);
     const zoom = between(1, scale, settled);
@@ -154,10 +189,32 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     brush.beginPath();
     brush.rect(0, hiddenAbove, size.width, Math.max(0, between(calendar.bottom, size.height, settled) - hiddenAbove));
     brush.clip();
-    for (const [picture, share] of [[onPage.plain, coloured < 1 ? 1 : 0], [onPage.coloured, coloured]] as const) {
-      if (share === 0) continue;
-      brush.globalAlpha = share;
-      brush.drawImage(picture, 0, above, picture.width, picture.height - above, x, top, month.width * zoom, (month.height - month.titleRow) * zoom);
+    const drawMonth = (picture: PaintedCanvas) =>
+      brush.drawImage(picture, 0, above, picture.width, picture.height - above, x, top, picture.width / size.pixelRatio * zoom, (picture.height - above) / size.pixelRatio * zoom);
+    const gliding = scene.rounds.get(0)?.falls.map((fall) => ({ piece: month.pieces[fall.index], pose: poseAt(fall, seconds - openingLasts) }));
+    if (gliding?.some(({ pose }) => pose.glides)) {
+      // The calendar has just changed: its pieces are on the way to their places, each as far as it is in the month to come.
+      drawMonth(onPage.grid ??= month.canvas(size.pixelRatio, { grid: true }));
+      onPage.loosePlain ??= month.canvas(size.pixelRatio, { grid: false, pieces: "plain" });
+      onPage.looseColoured ??= month.canvas(size.pixelRatio, { grid: false, pieces: "coloured" });
+      const density = size.pixelRatio;
+      for (const [picture, share] of [[onPage.loosePlain, coloured < 1 ? 1 : 0], [onPage.looseColoured, coloured]] as const) {
+        if (share === 0) continue;
+        brush.globalAlpha = share;
+        for (const { piece, pose } of gliding) {
+          const [left, down] = [(pose.x - home.x) / scale - piece.width / 2, (pose.y - home.y) / scale - piece.height / 2 - month.titleRow];
+          brush.drawImage(picture, piece.x * density, piece.y * density, piece.width * density, piece.height * density,
+            x + left * zoom, top + down * zoom, piece.width * zoom, piece.height * zoom);
+        }
+      }
+    } else {
+      onPage.plain ??= month.canvas(size.pixelRatio, { grid: true, pieces: "plain" });
+      onPage.coloured ??= month.canvas(size.pixelRatio, { grid: true, pieces: "coloured" });
+      for (const [picture, share] of [[onPage.plain, coloured < 1 ? 1 : 0], [onPage.coloured, coloured]] as const) {
+        if (share === 0) continue;
+        brush.globalAlpha = share;
+        drawMonth(picture);
+      }
     }
     brush.restore();
     brush.save();
@@ -239,7 +296,10 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     let stillOnes = true;
     for (const fall of falls) {
       const pose = poseAt(fall, time);
-      if (pose.state === "standing") standing.add(month.pieces[fall.index]);
+      if (pose.glides) {
+        stillOnes = false;
+        (pose.state === "flying" || pose.state === "home" ? flying : moving).push([fall, pose]);
+      } else if (pose.state === "standing") standing.add(month.pieces[fall.index]);
       else if (pose.state === "home") dealt.add(month.pieces[fall.index]);
       else if (pose.state === "flying") flying.push([fall, pose]);
       // What came loose later lies over what came loose before: the heap is one picture up to the first that still moves.
@@ -258,14 +318,14 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
   return {
     frame(time) {
       const seconds = time / 1000;
+      shown = seconds;
       drawGround(seconds);
       if (seconds < openingLasts) drawOpening(seconds);
       else {
         // The two pictures of the page's size are not needed again.
         scene.onPage = {};
-        const since = seconds - openingLasts;
-        const round = Math.floor(since / roundLasts);
-        drawRound(round, since - round * roundLasts);
+        const { round, time: since } = roundAt(seconds);
+        drawRound(round, since);
       }
       if (seconds < arrivesIn) {
         brush.globalCompositeOperation = "destination-in";
@@ -276,8 +336,10 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
       }
     },
     update(changed) {
+      // The round as it was planned for the calendar until now.
+      roundOf(roundAt(shown).round);
       data = changed;
-      scene = setScene();
+      changeScene();
     },
     clock(next) {
       now = next;
@@ -290,11 +352,12 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
       canvas.width = Math.round(size.width * size.pixelRatio);
       canvas.height = Math.round(size.height * size.pixelRatio);
       scene = setScene();
+      stood = { until: -Infinity, scale: scene.scale, home: scene.home };
       bigClock = paintBigClock();
     },
     theme(next) {
       theme = next;
-      scene = setScene();
+      changeScene();
       bigClock = paintBigClock();
     },
     stop() {

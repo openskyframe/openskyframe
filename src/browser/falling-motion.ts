@@ -21,6 +21,8 @@ export type Spot = { x: number; y: number };
 
 /** What the motion needs to know of a piece: its middle in the month it leaves and in the one it is dealt back to. */
 type FallingPiece = {
+  /** The same for a piece that has not changed. */
+  id: string;
   kind: "date" | "entry" | "more";
   dayIndex: number;
   width: number;
@@ -37,7 +39,20 @@ export type Pose = Spot & {
   state: "standing" | "hanging" | "falling" | "lying" | "flying" | "home";
   /** From 0, as it is in the month, to 1, a piece on its own. */
   loose: number;
+  /** On its way to where the changed calendar has it. */
+  glides?: boolean;
 };
+
+/** How long a piece takes to where a changed calendar has it. */
+const glideLasts = 3;
+
+/** How far a piece that began to glide `after` seconds ago has come. */
+export function glided(after: number) {
+  return eased(after / glideLasts);
+}
+
+/** From `at` on, a piece comes from where it `was`, or without that from above the screen. */
+type Glide = { at: number; was?(time: number): Pose };
 
 export function limited(value: number, least = 0, most = 1) {
   return Math.min(most, Math.max(least, value));
@@ -125,16 +140,61 @@ function swingAt({ pinned, from, down, rate, damping }: Swing, time: number) {
   return { x: from.x + pinned.x + x, y: from.y + pinned.y + y, angle, turning, speed: { x: -turning * y, y: turning * x } };
 }
 
-/** What a piece does in one round. */
-export type Fall = ReturnType<typeof planRound>[number];
+/** When the first piece comes loose last of all, and for how long others may follow it and still lie still in time. */
+const lastRelease = { from: roundParts.whole + roundParts.loosening - 8.3, lasts: 4 };
 
-/** Works out a round. The pieces are given back in the order in which they come loose, each with its `index` in what was given. */
-export function planRound(pieces: readonly FallingPiece[], { round, lanes, screen }: {
+/** How long a piece falls, from how it hangs when it lets go to where it comes to lie. */
+function fallTime(letGo: ReturnType<typeof swingAt>, rest: Spot, leaf: boolean) {
+  const drop = rest.y - letGo.y;
+  // A leaf rocks down slowly, and on any screen lands before the pieces are dealt back. What has no way down, on a
+  // heap as high as the month, is carried like one.
+  const drifts = leaf || drop < 1;
+  return { drifts, fallsFor: drifts ? Math.min(14, 2.6 + Math.abs(drop) / 190) : (Math.sqrt(letGo.speed.y ** 2 + 2 * gravity * drop) - letGo.speed.y) / gravity };
+}
+
+/** What a piece does in one round. */
+export type Fall = {
+  id: string; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
+  leaf: boolean; drifts: boolean; fallsFor: number; hangsFor: number; spin: number; late: number; releasedAt: number; rocksFrom: number; bow: number;
+  dealtAt: number; fliesFor: number; glide?: Glide;
+};
+
+/** A piece that stays in a changed calendar goes on as it was planned. Only its place in the month can be another. */
+function keptFall(old: Fall, { from, to }: FallingPiece, index: number, time: number): Fall {
+  const kept = { ...old, index, to, glide: undefined };
+  if (time < old.releasedAt) {
+    kept.from = from;
+    kept.swing = { ...old.swing, from };
+    kept.letGo = swingAt(kept.swing, old.hangsFor);
+    Object.assign(kept, fallTime(kept.letGo, old.rest, old.leaf));
+  }
+  // A glide that is over is let go of, so that a calendar that changes for days leaves nothing behind.
+  const was = old.glide && time < old.glide.at + glideLasts ? old : { ...old, glide: undefined };
+  const [before, now] = [poseAt(was, time), poseAt(kept, time)];
+  return Math.hypot(before.x - now.x, before.y - now.y) < 0.01 ? kept : { ...kept, glide: { at: time, was: (then) => poseAt(was, then) } };
+}
+
+/** Has the pieces that still glide as a round ends go on doing so in the next. */
+export function carryGlides(falls: readonly Fall[], ended: readonly Fall[]) {
+  const gliding = new Map(ended.filter(({ glide }) => glide && glide.at + glideLasts > roundLasts).map((fall) => [fall.id, fall]));
+  return falls.map((fall): Fall => {
+    const old = gliding.get(fall.id);
+    return old ? { ...fall, glide: { at: 0, was: (time) => poseAt(old, time + roundLasts) } } : fall;
+  });
+}
+
+/**
+ * Works out a round. The pieces are given back in the order in which they come loose, each with its `index` in what was
+ * given. In a round that is under way, a piece that was in it goes on as planned. One that is new comes from above to
+ * where it would be, and comes loose after all others, since it lies on them.
+ */
+export function planRound(pieces: readonly FallingPiece[], { round, lanes, screen, underWay }: {
   round: number;
   /** How many profiles there are, each with a heap of its own when the round sorts them. */
   lanes: number;
   screen: { width: number; height: number };
-}) {
+  underWay?: { falls: readonly Fall[]; time: number };
+}): Fall[] {
   const next = seeded(round * 101 + 17);
   const manner = manners[round % manners.length];
   const heap = growingHeap(screen);
@@ -144,7 +204,15 @@ export function planRound(pieces: readonly FallingPiece[], { round, lanes, scree
   const order = pieces.map((piece, index) => ({ piece, index, turn: -(piece.from.y - top) / extent * 2.1 + next() * 0.5 }));
   order.sort((one, other) => one.turn - other.turn);
 
-  const falls = order.map(({ piece, index }, turn) => {
+  const planned = new Map(underWay?.falls.map((fall) => [fall.id, fall]));
+  const at = new Map(pieces.map((piece, index) => [piece.id, { piece, index }]));
+  const kept = (underWay?.falls ?? []).flatMap((old) => {
+    const now = at.get(old.id);
+    if (!now) return [];
+    heap.lay(old.rest.x, now.piece.width, now.piece.height, old.rest.angle);
+    return [keptFall(old, now.piece, now.index, underWay?.time ?? 0)];
+  });
+  const added = order.filter(({ piece }) => !planned.has(piece.id)).map(({ piece, index }, turn, all): Fall => {
     const { width, height, from, to } = piece;
     // It hangs by its top left corner or its top right one.
     const side = next() < 0.5 ? -1 : 1;
@@ -179,22 +247,23 @@ export function planRound(pieces: readonly FallingPiece[], { round, lanes, scree
 
     const hangsFor = 3.1 + next() * 1.1;
     const letGo = swingAt(swing, hangsFor);
-    const drop = rest.y - letGo.y;
-    // A leaf rocks down slowly, and on any screen lands before the pieces are dealt back. What has no way down, on a
-    // heap as high as the month, is carried like one.
-    const drifts = manner !== "tumble" || drop < 1;
-    const fallsFor = drifts ? Math.min(14, 2.6 + Math.abs(drop) / 190) : (Math.sqrt(letGo.speed.y ** 2 + 2 * gravity * drop) - letGo.speed.y) / gravity;
+    const leaf = manner !== "tumble";
+    const { drifts, fallsFor } = fallTime(letGo, rest, leaf);
     const spin = next() < 0.16 && !drifts ? -side * Math.PI * 2 : 0;
     const late = next();
     return {
-      index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, drifts, fallsFor, hangsFor, spin, late,
-      releasedAt: roundParts.whole + (turn / order.length) ** 0.86 * (roundParts.loosening - 9) + next() * 0.7,
+      id: piece.id, index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, spin, late,
+      releasedAt: kept.length > 0 ? lastRelease.from + (turn + next()) / all.length * lastRelease.lasts
+        : roundParts.whole + (turn / all.length) ** 0.86 * (roundParts.loosening - 9) + next() * 0.7,
       rocksFrom: next() * Math.PI * 2, bow: next() * 2 - 1, dealtAt: 0, fliesFor: 4.4 + late * 1.6,
+      glide: underWay && { at: underWay.time },
     };
   });
+  const falls = [...kept, ...added];
+  const isNew = new Set(added);
   // Dealt back in date order, each date before what is on it.
   [...falls].sort((one, other) => one.dayIndex - other.dayIndex || one.to.y - other.to.y).forEach((fall, turn) => {
-    fall.dealtAt = dealtFrom + turn / falls.length * (roundParts.dealing - 7.5) + fall.late * 0.3;
+    if (isNew.has(fall)) fall.dealtAt = dealtFrom + turn / falls.length * (roundParts.dealing - 7.5) + fall.late * 0.3;
   });
   return falls;
 }
@@ -204,8 +273,17 @@ export function stillFrom({ releasedAt, hangsFor, fallsFor }: Fall) {
   return releasedAt + hangsFor + fallsFor + settlesIn;
 }
 
-/** Where a piece is at a time of its round. */
+/** Where a piece is at a time of its round. Before the round, which the opening is, it stands. */
 export function poseAt(fall: Fall, time: number): Pose {
+  const pose = plannedPose(fall, time);
+  const { glide } = fall;
+  if (!glide || time >= glide.at + glideLasts) return pose;
+  const { x, y, angle } = glide.was?.(time) ?? { x: pose.x, y: -200, angle: 0 };
+  const share = glided(time - glide.at);
+  return { ...pose, x: between(x, pose.x, share), y: between(y, pose.y, share), angle: between(angle, pose.angle, share), glides: true };
+}
+
+function plannedPose(fall: Fall, time: number): Pose {
   const { from, to, swing, rest, letGo } = fall;
   if (time < fall.releasedAt) return { ...from, angle: 0, state: "standing", loose: 0 };
   const hanging = time - fall.releasedAt;

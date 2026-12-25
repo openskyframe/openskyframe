@@ -206,20 +206,107 @@ test("with no time and no date to tell, it draws neither, and the month as ever"
   }
 });
 
-test("changed events, a new size and a new theme do not start it again", () => {
+/** June with an entry more at the head of its fullest week, which pushes others down and makes the month taller. */
+const withOneMore: CalendarData = { ...june, days: june.days.map((day) => day.day === 8 ? { ...day, events: [{ ...june.days[2].events[0], id: "new", title: "New event" }, ...day.events] } : day) };
+const without = (gone: string): CalendarData => ({ ...june, days: june.days.map((day) => ({ ...day, events: day.events.filter(({ title }) => title !== gone) })) });
+const frame = 1 / 15;
+/** A moment in each part of the picture, in seconds from its start. */
+const phases: Record<string, number> = {
+  "the opening": 6, "the end of the opening": openingLasts - 0.5, "the whole month": inRound(0, 1), "coming loose": inRound(0, 14.3), "later, coming loose": inRound(1, 27),
+  "the heap": inRound(0, heapUp), "a heap of people": inRound(3, heapUp), "dealing": inRound(0, dealtFrom + 12), "the end of dealing": inRound(1, roundLasts - 6), "the end of a round": inRound(0, roundLasts - 0.5),
+};
+const small60 = { ...wallScreen, pixelRatio: 1 / 60 };
+
+test("a changed calendar moves no piece that has not changed by more than its ordinary step, in any part of a round, nor in the seconds after", () => {
+  for (const [name, moment] of Object.entries(phases)) {
+    for (const [change, data] of Object.entries({ "one more": withOneMore, "one fewer": without("Swimming") })) {
+      // The next round is planned for the changed month, so there the ordinary step is that of a picture that began with it.
+      const nextRound = inRound(Math.floor((moment - openingLasts) / roundLasts) + 1, 0);
+      const [changed, undisturbed, begunWithIt] = [start({ size: small60 }), start({ size: small60 }), start({ size: small60, data })];
+      const stays = pieces.filter((piece) => change !== "one fewer" || piece !== "Swimming");
+      const seen = (screen: Screen, time: number) => {
+        screen.running.frame(time * 1000);
+        return new Map(screen.words(0).map((words) => [words.text, words]));
+      };
+      let [before, ordinary] = [seen(changed, moment), seen(undisturbed, moment)];
+      changed.running.update?.(data);
+      for (let time = moment + frame; time < moment + 6; time += frame) {
+        const [now, asEver] = [seen(changed, time), seen(time < nextRound || moment < openingLasts ? undisturbed : begunWithIt, time)];
+        if (time >= nextRound && time - frame < nextRound && moment > openingLasts) ordinary = seen(begunWithIt, time - frame);
+        for (const piece of stays) {
+          const step = (one: Map<string, { x: number; y: number }>, other: typeof one) => {
+            const [from, to] = [one.get(piece), other.get(piece)];
+            return from && to ? Math.hypot(to.x - from.x, to.y - from.y) : 0;
+          };
+          if (time > openingLasts) assert.ok(now.get(piece), `${piece} is gone ${time - moment} s after ${change} in ${name}`);
+          const [taken, usual] = [step(before, now), step(ordinary, asEver)];
+          assert.ok(taken < usual + 12, `${piece} moved ${taken} px and not ${usual} px, ${JSON.stringify([before.get(piece), now.get(piece)])} ${time - moment} s after ${change} in ${name}`);
+        }
+        [before, ordinary] = [now, asEver];
+      }
+    }
+  }
+});
+
+test("a piece that has not changed keeps its path: it lies in the heap where it would have lain", () => {
+  for (const moment of [inRound(0, 1), inRound(0, 14.3), inRound(1, 27), inRound(1, heapUp)]) {
+    const [changed, undisturbed] = [start(), start()];
+    const round = moment < inRound(1, 0) ? 0 : 1;
+    for (const screen of [changed, undisturbed]) screen.draw(moment);
+    changed.running.update?.(withOneMore);
+    for (const screen of [changed, undisturbed]) screen.draw(inRound(round, dealtFrom - 0.1));
+    for (const piece of pieces) {
+      const [place, own] = [changed.placeOf(piece), undisturbed.placeOf(piece)];
+      assert.ok(place && own && Math.hypot(place.x - own.x, place.y - own.y) < 12, `${piece} after a change at ${moment} s: ${JSON.stringify([place, own])}`);
+    }
+  }
+});
+
+test("an added entry comes from above into whatever the picture is doing, a removed one is gone at once, and at the end of the round the month is whole", () => {
+  for (const [name, moment] of Object.entries(phases)) {
+    const round = Math.max(0, Math.floor((moment - openingLasts) / roundLasts));
+    const screen = start();
+    screen.draw(moment);
+    screen.running.update?.(withOneMore);
+    screen.draw(moment + 0.05);
+    assert.ok((screen.placeOf("New event")?.y ?? -1) < 0, `it is there at once in ${name}`);
+    screen.draw(moment + 4);
+    // The stand-in canvas keeps the words of an earlier frame that lie off the screen.
+    const places = screen.words().filter(({ text }) => text === "New event");
+    assert.ok(places.some(({ x, y }) => x > 0 && x < 1920 && y > 0 && y < 1080), `${name}: ${JSON.stringify(places)}`);
+    screen.running.update?.(without("Swimming"));
+    screen.draw(moment + 4.05);
+    assert.deepEqual(screen.words().filter(({ text, y }) => ["New event", "Swimming"].includes(text) && y > 0), [], name);
+    screen.running.update?.(withOneMore);
+    // A round on, nothing is left of the changes: it is the month of a picture that began with it.
+    const [later, fresh] = [inRound(round + 2, 1), start({ data: withOneMore })];
+    assert.deepEqual(screen.draw(later), fresh.draw(later), name);
+  }
+});
+
+test("a new theme leaves every piece where a changed calendar put it", () => {
+  const screen = start();
+  screen.draw(inRound(0, 27));
+  screen.running.update?.(withOneMore);
+  screen.draw(inRound(0, heapUp));
+  const before = screen.words(0);
+  screen.running.theme?.(themeOf("dark"));
+  screen.draw(inRound(0, heapUp));
+  assert.deepEqual(screen.words(0), before);
+});
+
+test("a new size and a new theme do not start it again", () => {
   const moment = inRound(1, heapUp);
   const { place } = june;
-  const changed = { ...june, days: june.days.map((day) => day.day === 15 ? { ...day, events: [{ ...june.days[2].events[0], id: "new", title: "New event" }] } : day) };
   const small: ScreenSize = { width: 1280, height: 800, pixelRatio: 1 / 8 };
   for (const [name, change, same] of [
-    ["update", (screen) => screen.running.update?.(changed), { data: changed }],
     ["resize", (screen) => screen.running.resize?.(small, place), { size: small }],
     ["theme", (screen) => screen.running.theme?.(themeOf("dark")), { theme: "dark" }],
   ] as [string, (screen: Screen) => void, Parameters<typeof start>[0]][]) {
     const screen = start();
     screen.draw(moment);
     change(screen);
-    // The heap of the second round is on screen as before, drawn as one that had the change from the start.
+    // The heap of the second round is on screen as before, drawn as one that had it from the start.
     assert.deepEqual(screen.draw(moment), start(same).draw(moment), name);
     assert.ok(screen.placeOf("12:20 PM"), name);
   }
