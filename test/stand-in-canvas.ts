@@ -3,7 +3,7 @@
 // how much of it shows, from canvas to canvas, so that a test can say where a date or an entry is on the screen.
 // Words are bars of their colour, or strokes where there are pixels enough for them; corners are square, and shadows
 // are not drawn. A screen of full size need not have every pixel: see `every` in onStandInScreen.
-import type { Brush, PaintedCanvas, Screensaver, ScreensaverStart } from "../src/browser/screensaver.ts";
+import type { Brush, PaintedCanvas, RunningScreensaver, ScreensaverStart } from "../src/browser/screensaver.ts";
 
 type Matrix = [a: number, b: number, c: number, d: number, e: number, f: number];
 type Colour = [r: number, g: number, b: number, a: number];
@@ -259,14 +259,28 @@ export class StandInCanvas implements PaintedCanvas {
         const size = fontSize();
         const [r, g, b] = colour;
         const box = [left, y - 0.72 * size, left + width, y];
-        // Small letters are a third of their line in one tone. Larger ones have two strokes each, which flash as Firefox's
-        // letters do as they pass a place (docs/adr/0025).
-        if (size * Math.hypot(state.matrix[0], state.matrix[1]) < 8) paint(state.matrix, box, undefined, [r * 0.35, g * 0.35, b * 0.35, 0.35]);
-        else paint(state.matrix, box, (ownX) => (ownX - left) / size % 0.27 < 0.14, colour);
+        // Small letters are a third of their line in one tone. Larger ones have strokes, down and across, much like an R's:
+        // they have as many edges as Firefox's letters, along a line and across it (docs/adr/0025).
+        const stroke = (ownX: number, ownY: number) => {
+          const [along, down] = [(ownX - left) / size % 0.54, (ownY - y) / size + 0.72];
+          return along < 0.13 || along < 0.44 && down < 0.44 && (along >= 0.31 || down < 0.13 || down >= 0.31);
+        };
+        if (size * Math.hypot(state.matrix[0], state.matrix[1]) < 5) paint(state.matrix, box, undefined, [r * 0.35, g * 0.35, b * 0.35, 0.35]);
+        else paint(state.matrix, box, stroke, colour);
         const [px, py] = at(state.matrix, left, y);
         if (screen.every === 1 || screen.every === Infinity) canvas.words.push({ text, x: px, y: py, alpha: state.globalAlpha });
       },
       measureText(text: string) { return { width: [...text].length * fontSize() * 0.54 }; },
+      getImageData(x: number, y: number, width: number, height: number) {
+        // Only whole rows of a canvas that is not a screen: one with words alone has no pixels to give.
+        if (x || width !== canvas.width) throw new Error("The stand-in canvas is read by whole rows");
+        const from = Math.min(y, canvas.down) * canvas.across * 4;
+        const { pixels } = canvas;
+        const data = new Uint8ClampedArray(Math.min(height, canvas.down - Math.min(y, canvas.down)) * canvas.across * 4);
+        // A browser gives the colours as they are, not multiplied by their opacity.
+        for (let index = 0; index < data.length; index++) data[index] = index % 4 === 3 ? pixels[from + index] : pixels[from + index] * 255 / (pixels[from + (index | 3)] || 1);
+        return { width: canvas.across, height: data.length / 4 / Math.max(1, canvas.across), data };
+      },
       createLinearGradient: (...line: [number, number, number, number]) => new Gradient(...line),
       drawImage(image: PaintedCanvas, ...where: number[]) {
         if (!(image instanceof StandInCanvas)) throw new Error("The stand-in canvas draws only its own kind");
@@ -299,7 +313,7 @@ export class StandInCanvas implements PaintedCanvas {
  * on the whole screen, so that a share of them is that share of the screen, in full detail and in little time. With
  * `Infinity` there are words and no pixels. Two screens in use at once are of the same size and keep the same.
  */
-export function onStandInScreen(screensaver: Screensaver, { size, every = 1, ...options }: Omit<ScreensaverStart, "canvas" | "notice" | "moved"> & { every?: number }) {
+export function onStandInScreen<Running extends RunningScreensaver>(screensaver: { start(options: ScreensaverStart): Running }, { size, every = 1, ...options }: Omit<ScreensaverStart, "canvas" | "notice" | "moved"> & { every?: number }) {
   Object.assign(globalThis, { OffscreenCanvas: StandInCanvas });
   const [width, height] = [size.width, size.height].map((length) => Math.round(length * size.pixelRatio));
   screen = { width, height, every };

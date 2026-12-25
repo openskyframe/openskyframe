@@ -32,15 +32,15 @@ export type Piece = {
 };
 
 /** A canvas of `width` by `height` px, `density` of its own pixels to each, with a brush that measures in px. */
-export function pictureCanvas(width: number, height: number, density: number) {
+export function pictureCanvas(width: number, height: number, density: number, options?: { willReadFrequently: boolean }) {
   const canvas = new OffscreenCanvas(Math.max(1, Math.ceil(width * density)), Math.max(1, Math.ceil(height * density)));
-  const brush = brushOf(canvas);
+  const brush = brushOf(canvas, options);
   brush.scale(density, density);
   return { canvas, brush };
 }
 
-export function brushOf(canvas: PaintedCanvas) {
-  const brush = canvas.getContext("2d");
+export function brushOf(canvas: PaintedCanvas, options?: { willReadFrequently: boolean }) {
+  const brush = canvas.getContext("2d", options);
   if (!brush) throw new Error("This browser gives no canvas to draw on");
   return brush;
 }
@@ -85,21 +85,31 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
   const colourOf = (id: string) => colours[profiles.get(id)?.colour ?? ""] ?? colours.secondary;
   const measuring = pictureCanvas(1, 1, 1).brush;
 
+  /** Measured once: many entries have the same names and times, and measuring takes a while. */
+  const widths = new Map<string, number>();
   function widthOf(words: string, size: number, weight: number) {
-    measuring.font = `${weight} ${size}px ${pictureFonts}`;
-    return measuring.measureText(words).width;
+    const font = `${weight} ${size}px ${pictureFonts}`;
+    const known = widths.get(font + words);
+    if (known !== undefined) return known;
+    measuring.font = font;
+    const { width } = measuring.measureText(words);
+    widths.set(font + words, width);
+    return width;
   }
 
   /** The words, or as many of them as fit the room with an ellipsis after. */
   function fitted(words: string, size: number, weight: number, room: number) {
     if (widthOf(words, size, weight) <= room) return words;
     const letters = [...words];
-    while (letters.length > 0) {
-      letters.pop();
-      const shorter = letters.join("").trimEnd() + "…";
-      if (widthOf(shorter, size, weight) <= room) return shorter;
+    const shorter = (count: number) => letters.slice(0, count).join("").trimEnd() + "…";
+    // Halved again and again, as measuring takes a while and a month has many titles.
+    let [fits, tooMany] = [-1, letters.length];
+    while (tooMany - fits > 1) {
+      const count = (fits + tooMany) >> 1;
+      if (widthOf(shorter(count), size, weight) <= room) fits = count;
+      else tooMany = count;
     }
-    return "";
+    return fits < 0 ? "" : shorter(fits);
   }
 
   function layOutEntry(entry: CalendarEntry) {
@@ -255,6 +265,17 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     brush.stroke();
   }
 
+  function paintLoose(brush: Brush, piece: Piece, density: number) {
+    brush.translate(shadowRoom, shadowRoom);
+    brush.save();
+    brush.shadowColor = theme.name === "dark" ? "rgb(0 0 0 / 0.55)" : "rgb(0 0 0 / 0.24)";
+    brush.shadowBlur = 10 * density;
+    brush.shadowOffsetY = 3 * density;
+    fillRounded(brush, 0.5, 0.5, piece.width - 1, piece.height - 1, piece.kind === "date" ? 14 : 8, colours.surface);
+    brush.restore();
+    piece.draw(brush, "coloured", true);
+  }
+
   return {
     width, height, titleRow, pieces, weeks: rows.map(({ y, height: tall }) => ({ y, height: tall })),
     /** The grid with its weekdays and nothing on it, or on nothing every piece in its place, or both. */
@@ -274,15 +295,20 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordle
     /** One piece as it is once it has come loose, with the shadow it casts in the room round it. */
     loosePiece(piece: Piece, density: number) {
       const { canvas, brush } = pictureCanvas(piece.width + 2 * shadowRoom, piece.height + 2 * shadowRoom, density);
-      brush.translate(shadowRoom, shadowRoom);
-      brush.save();
-      brush.shadowColor = theme.name === "dark" ? "rgb(0 0 0 / 0.55)" : "rgb(0 0 0 / 0.24)";
-      brush.shadowBlur = 10 * density;
-      brush.shadowOffsetY = 3 * density;
-      fillRounded(brush, 0.5, 0.5, piece.width - 1, piece.height - 1, piece.kind === "date" ? 14 : 8, colours.surface);
-      brush.restore();
-      piece.draw(brush, "coloured", true);
+      paintLoose(brush, piece, density);
       return { canvas, room: shadowRoom };
+    },
+    /** The pixels of the same, or of the part of the month that a box holds, for one who counts what is on it. */
+    pixels(of: Piece | { x: number; y: number; width: number; height: number; draw(brush: Brush): void }, density: number) {
+      const loose = "kind" in of;
+      const room = loose ? 2 * shadowRoom : 0;
+      const { canvas, brush } = pictureCanvas(of.width + room, of.height + room, density, { willReadFrequently: true });
+      if (loose) paintLoose(brush, of, density);
+      else {
+        brush.translate(-of.x, -of.y);
+        of.draw(brush);
+      }
+      return brush.getImageData(0, 0, canvas.width, canvas.height);
     },
     /** The month's name, and at the other end of its row the time and the date, which show by `share`. */
     drawTitle(brush: Brush, now: ScreensaverNow, share: number) {

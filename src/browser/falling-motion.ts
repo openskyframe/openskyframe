@@ -9,8 +9,9 @@ export const roundLasts = roundParts.whole + roundParts.loosening + roundParts.h
 export const heapFrom = roundParts.whole + roundParts.loosening;
 export const dealtFrom = heapFrom + roundParts.heap;
 
-/** Paper falls slower than lead: px/s². */
+/** Paper falls slower than lead, in px/s², and no faster than the air lets it, in px/s: a card that shot past would flash. */
 const gravity = 340;
+const fastest = 130;
 /** How long a piece that has landed hops and rocks before it lies still. */
 const settlesIn = 2;
 
@@ -20,7 +21,7 @@ const manners = ["tumble", "leaves", "tumble", "people"] as const;
 export type Spot = { x: number; y: number };
 
 /** What the motion needs to know of a piece: its middle in the month it leaves and in the one it is dealt back to. */
-type FallingPiece = {
+export type FallingPiece = {
   /** The same for a piece that has not changed. */
   id: string;
   kind: "date" | "entry" | "more";
@@ -136,145 +137,137 @@ function swingAt({ pinned, from, down, rate, damping }: Swing, time: number) {
   return { x: from.x + pinned.x + x, y: from.y + pinned.y + y, angle, turning, speed: { x: -turning * y, y: turning * x } };
 }
 
+/** How far a piece has fallen after a time, if it let go at some speed. */
+function fallen(speed: number, time: number) {
+  const takes = fastest / gravity;
+  return fastest * time + (speed - fastest) * takes * (1 - Math.exp(-time / takes));
+}
+
 /** How long a piece falls, from how it hangs when it lets go to where it comes to lie. */
 function fallTime(letGo: ReturnType<typeof swingAt>, rest: Spot, leaf: boolean) {
   const drop = rest.y - letGo.y;
   // A leaf rocks down slowly, and on any screen lands before the pieces are dealt back. What has no way down, on a
   // heap as high as the month, is carried like one.
   const drifts = leaf || drop < 1;
-  return { drifts, fallsFor: drifts ? Math.min(14, 2.6 + Math.abs(drop) / 190) : (Math.sqrt(letGo.speed.y ** 2 + 2 * gravity * drop) - letGo.speed.y) / gravity };
+  if (drifts) return { drifts, fallsFor: Math.min(14, 2.6 + Math.abs(drop) / 190) };
+  let [least, most] = [0, 14];
+  for (let halving = 0; halving < 40; halving++) {
+    const middle = (least + most) / 2;
+    if (fallen(letGo.speed.y, middle) < drop) least = middle;
+    else most = middle;
+  }
+  return { drifts, fallsFor: most };
+}
+
+/** How far a piece has turned, a whole turn being none. */
+export function turned(from: number, to: number) {
+  const turn = Math.abs(to - from) % (2 * Math.PI);
+  return Math.min(turn, 2 * Math.PI - turn);
 }
 
 /** How far from its turn a piece may come loose or be dealt back, in seconds. */
 const reach = 14;
-/**
- * The most flashes that the pieces on their way may be counted to make in a part of the screen in one second (WCAG
- * 2.3.1). What a piece makes is counted as if it were written on in full, whatever its title is. What the pieces of a
- * full month made came to 1.35 times the count at the most where the count was near this: under 1.8.
- */
-const mostAtOnce = 1.3;
-/** The same for a round that is under way, so that what stays in the calendar goes on as it was, but for good reason. */
-const tooFull = 1.05 * mostAtOnce;
-/** How often all moments of a round are gone through for better ones to stay below that, and how many rounds are tried. */
-const passes = 6;
-const tries = 4;
+/** How often the moments of all pieces are gone through for better ones. */
+const passes = 3;
 
-/** What a piece flashes on its way, and where: a place in the count of `traffic` if it began at 0, and how much. */
-type Way = { places: number[]; flashes: number[] };
+/** What a piece adds on its way to each of the parts of the screen: a place in the count of `traffic` if it began at 0, and how much. */
+type Way = { steps: { after: number; parts: number[]; adds: number[] }[] };
 /** Something that can begin earlier or later than in its turn, within bounds that depend on where the others are. */
 type Begins = { way: Way; at(): number; begin(at: number): void; bounds(): readonly [least: number, most: number] };
 
 /**
- * Counts what flashes in each part of the screen in each second of a round that is so much slowed down. Pieces that pass
- * one place together flash there (WCAG 2.3.1, whose parts are a third of the screen each way), so each comes loose, and
- * is dealt back, somewhat before or after its turn: when the parts that it passes have the least in them.
+ * Counts how much moves in each part of the screen at each moment of a round. A round goes as slowly as its fullest part
+ * asks for (falling-pace.ts), so the pieces keep out of each other's way: each comes loose, and is dealt back, somewhat
+ * before or after its turn, when the parts that it passes have the least in them. This is about how long a round takes
+ * and not about what it may flash, so what is written on a piece is only guessed at, by its size.
  */
-function traffic(screen: { width: number; height: number }, slowness: number, now: number) {
-  // Half a second as it is seen, so that a place of the count is one second of a part.
-  const step = 0.5 / slowness;
+function traffic(screen: { width: number; height: number }) {
+  const step = 0.5;
   const steps = Math.ceil((roundLasts + 20) / step);
-  // Parts overlap by half, so that there are five across and five down.
+  // Parts are a third of the screen each way and overlap by half, so that there are five across and five down.
   const inARow = 5;
-  const seconds = new Float64Array(inARow ** 2 * steps);
+  const counts = new Float64Array(inARow ** 2 * steps);
+  /** Of each moment, all its parts to the eighth power together: next to nothing but the fullest counts. */
+  const sums = new Float64Array(steps);
+  const eighth = (value: number) => ((value * value) ** 2) ** 2;
   /** How much of a length is in one of the parts along a side of the screen. */
   const shareOf = (middle: number, length: number, side: number, part: number) =>
     limited((Math.min(middle + length / 2, (part + 2) * side / 6) - Math.max(middle - length / 2, part * side / 6)) / length);
 
-  /**
-   * What a piece flashes in half a second, for a part of the screen that holds all of it. It has lines of words along it,
-   * so it flashes by its height, more when it moves across its lines than along them; and not much more the faster it is,
-   * once its words are past before they are seen. The figures are those that fit best what the pictures were measured to
-   * flash (ADR-0025).
-   */
-  function flashesOf({ kind, width, height }: Pick<FallingPiece, "kind" | "width" | "height">, last: Pose, pose: Pose) {
-    const [x, y, cos, sin] = [pose.x - last.x, pose.y - last.y, Math.cos(pose.angle), Math.sin(pose.angle)];
-    const across = Math.abs(y * cos - x * sin);
-    const far = across + Math.abs(x * cos + y * sin) + Math.abs(pose.angle - last.angle) * width / 4;
-    if (far < 1e-6) return 0;
-    const written = kind === "date" ? 2.2 * width : width + 100 + 200 * across / far;
-    return 5 * height * written * far / (far + 60) / (screen.width * screen.height / 9);
-  }
-
   /** A piece on its way from a moment on. */
-  function wayOf(piece: FallingPiece, from: number, lasts: number, poseOf: (time: number) => Pose): Way {
-    const way: Way = { places: [], flashes: [] };
+  function wayOf({ kind, width, height }: FallingPiece, from: number, lasts: number, poseOf: (time: number) => Pose): Way {
+    const way: Way = { steps: [] };
+    const written = (kind === "date" ? 0 : width * height / 24) + 0.7 * (width + height);
     let last = poseOf(from);
-    for (let after = 1; (after - 1) * step < lasts; after++) {
-      const pose = poseOf(from + after * step);
-      const all = flashesOf(piece, last, pose);
+    for (let after = 0; after * step < lasts; after++) {
+      const pose = poseOf(from + (after + 1) * step);
+      const adds = written * (Math.hypot(pose.x - last.x, pose.y - last.y) + turned(last.angle, pose.angle) * width / 4) / (screen.width * screen.height / 36);
       last = pose;
-      if (all === 0) continue;
-      for (let row = 0; row < inARow; row++) {
-        const down = shareOf(pose.y, piece.height, screen.height, row);
+      const [parts, shares]: [number[], number[]] = [[], []];
+      for (let row = 0; adds > 0 && row < inARow; row++) {
+        const down = shareOf(pose.y, height, screen.height, row);
         for (let column = 0; down > 0 && column < inARow; column++) {
-          const flashes = all * shareOf(pose.x, piece.width, screen.width, column) * down;
-          if (flashes === 0) continue;
-          // In the second that ends then and in the one that ends half a second later.
-          const place = (row * inARow + column) * steps + after;
-          way.places.push(place, place + 1);
-          way.flashes.push(flashes, flashes);
+          const across = shareOf(pose.x, width, screen.width, column);
+          if (across > 0) {
+            parts.push(row * inARow + column);
+            shares.push(adds * across * down);
+          }
         }
       }
+      if (parts.length > 0) way.steps.push({ after, parts, adds: shares });
     }
     return way;
   }
 
-  function add({ places, flashes }: Way, at: number, times = 1) {
-    const begins = Math.floor(at / step);
-    for (let index = 0; index < places.length; index++) seconds[places[index] + begins] += times * flashes[index];
+  function add({ steps: all }: Way, at: number, times = 1) {
+    const begins = Math.round(at / step);
+    for (const { after, parts, adds } of all) {
+      const place = (begins + after) * inARow ** 2;
+      let sum = 0;
+      for (let index = 0; index < parts.length; index++) counts[place + parts[index]] = Math.max(0, counts[place + parts[index]] + times * adds[index]);
+      for (let part = 0; part < inARow ** 2; part++) sum += eighth(counts[place + part]);
+      sums[begins + after] = sum;
+    }
   }
 
-  /** So steep that a second that is full counts for more than all the others together. */
-  function costs(flashes: number) {
-    const squared = (flashes / mostAtOnce) ** 2;
-    const fourth = squared * squared;
-    return fourth * fourth;
-  }
-
-  /** What a way adds to the crowd if it begins then. It is not counted further than up to what is too much. */
-  function crowd({ places, flashes }: Way, at: number, tooMuch = Infinity) {
-    const begins = Math.floor(at / step);
+  /** What a way adds to the crowd if it begins then. */
+  function crowd({ steps: all }: Way, at: number, tooMuch = Infinity) {
+    const begins = Math.round(at / step);
     let sum = 0;
-    for (let index = 0; index < places.length && sum < tooMuch; index++) {
-      const there = seconds[places[index] + begins];
-      sum += costs(there + flashes[index]) - costs(there);
+    for (let index = 0; index < all.length && sum < tooMuch; index++) {
+      const { after, parts, adds } = all[index];
+      const place = (begins + after) * inARow ** 2;
+      let more = sums[begins + after];
+      for (let at = 0; at < parts.length; at++) {
+        const there = counts[place + parts[at]];
+        more += eighth(there + adds[at]) - eighth(there);
+      }
+      sum += Math.sqrt(Math.sqrt(Math.max(0, more))) - Math.sqrt(Math.sqrt(sums[begins + after]));
     }
     return sum;
   }
 
-  /** What the fullest second between two moments is counted to flash, of those that are still to come. */
-  function fullest(from = 0, to = Infinity) {
-    let most = 0;
-    for (let place = 0; place < seconds.length; place++) {
-      const at = place % steps * step;
-      if (at > Math.max(from, now) && at <= to) most = Math.max(most, seconds[place]);
-    }
-    return most;
-  }
-
   return {
-    wayOf, add, fullest,
-    /**
-     * Gives each of these, which are all counted as they begin in their turn, a better moment, one after another, over and
-     * over until no second between two moments is too full.
-     */
-    spread(all: readonly Begins[], tooFull: number, from: number, to?: number) {
+    wayOf, add,
+    /** Gives each of these, which are all counted as they begin in their turn, a better moment, one after another. */
+    *spread(all: readonly Begins[]) {
       const turns = all.map(({ at }) => at());
-      for (let pass = 0; pass < passes && fullest(from, to) > tooFull; pass++) {
-        all.forEach(({ way, at, begin, bounds }, index) => {
+      for (let pass = 0; pass < passes; pass++) {
+        for (const [index, { way, at, begin, bounds }] of all.entries()) {
           add(way, at(), -1);
           const [least, most] = bounds();
           let [best, fewest] = [at(), crowd(way, at())];
-          // A second as it is seen apart, and the nearest to its turn first.
-          for (let aside = 0; aside <= reach / step; aside++) {
-            const other = turns[index] + (aside % 2 ? -1 : 1) * Math.ceil(aside / 2) * 2 * step;
+          // The nearest to its turn first.
+          for (let aside = 0; aside <= 2 * reach / step; aside++) {
+            const other = turns[index] + (aside % 2 ? -1 : 1) * Math.ceil(aside / 2) * step;
             if (other < least || other > most) continue;
             const there = crowd(way, other, fewest);
             if (there < fewest * 0.999) [best, fewest] = [other, there];
           }
           begin(best);
           add(way, best);
-        });
+          yield;
+        }
       }
     },
   };
@@ -324,29 +317,17 @@ type RoundOptions = {
   /** How many profiles there are, each with a heap of its own when the round sorts them. */
   lanes: number;
   screen: { width: number; height: number };
-  /** How many seconds a second of the round takes. */
-  slowness: number;
   underWay?: UnderWay;
 };
 
 /**
- * Works out a round in which no second is too full (`mostAtOnce`): of a few that differ in where each piece falls, the
- * first that is so, or else the one that is nearest to it. The pieces are given back in the order in which they come
- * loose, each with its `index` in what was given. In a round that is under way, a piece that was in it goes on as
- * planned, unless that is too full, and one that is new is where it would be had it been in it from the start.
+ * Works out how the pieces of a round fall, a little at a time, as it takes longer than a frame has. They are given back
+ * in the order in which they come loose, each with its `index` in what was given. In a round that is under way, a piece
+ * that was in it goes on as planned, and one that is new is where it would be had it been in it from the start.
  */
-export function planRound(pieces: readonly FallingPiece[], options: RoundOptions): Fall[] {
-  let best = planOnce(pieces, options, 0);
-  for (let attempt = 1; attempt < tries && best.fullest > (options.underWay ? tooFull : mostAtOnce); attempt++) {
-    const other = planOnce(pieces, options, attempt);
-    if (other.fullest < best.fullest) best = other;
-  }
-  return best.falls;
-}
-
-function planOnce(pieces: readonly FallingPiece[], { round, lanes, screen, slowness, underWay }: RoundOptions, attempt: number) {
-  const next = seeded(round * 101 + 17 + attempt * 7919);
-  const now = underWay?.time ?? 0;
+export function* planRound(pieces: readonly FallingPiece[], { round, lanes, screen, underWay }: RoundOptions): Generator<void, Fall[]> {
+  if (pieces.length === 0) return [];
+  const next = seeded(round * 101 + 17);
   const manner = manners[round % manners.length];
   const heap = growingHeap(screen);
   const top = Math.min(...pieces.map(({ from }) => from.y));
@@ -357,9 +338,8 @@ function planOnce(pieces: readonly FallingPiece[], { round, lanes, screen, slown
 
   const releases = order.map(({ piece, index }, turn) =>
     ({ piece, index, at: roundParts.whole + (turn / order.length) ** 0.86 * (roundParts.loosening - 6) + next() * 0.3 }));
-  // What was to fall in a round that is too full with it falls somewhere else, though not before now.
-  const going = new Map((underWay ? goOn(pieces, underWay) : []).filter(({ releasedAt }) => attempt === 0 || releasedAt <= now).map((fall) => [fall.id, fall]));
-  for (const release of releases) release.at = going.get(release.piece.id)?.turnAt ?? (attempt === 0 ? release.at : Math.max(release.at, now));
+  const going = new Map((underWay ? goOn(pieces, underWay) : []).map((fall) => [fall.id, fall]));
+  for (const release of releases) release.at = going.get(release.piece.id)?.turnAt ?? release.at;
   releases.sort((one, other) => one.at - other.at);
   // The heap of a profile is as wide as it has entries: one with nearly all of them has nearly the whole floor, since
   // they would else all pass one place.
@@ -386,7 +366,7 @@ function planOnce(pieces: readonly FallingPiece[], { round, lanes, screen, slown
       // Until its middle is straight below the pin: clockwise from the left corner, the other way from the right.
       down: Math.PI / 2 - Math.atan2(-pinned.y, -pinned.x),
       // A date is small and swings quicker.
-      rate: (piece.kind === "date" ? 5.2 : 3.5) * (0.9 + next() * 0.2),
+      rate: (piece.kind === "date" ? 4.4 : 2.9) * (0.9 + next() * 0.2),
       damping: 0.85 + next() * 0.3,
     };
     const hangsAt = from.y + pinned.y + Math.hypot(pinned.x, pinned.y);
@@ -421,7 +401,7 @@ function planOnce(pieces: readonly FallingPiece[], { round, lanes, screen, slown
       id: piece.id, kind: piece.kind, index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, spin, late,
       turnAt: at, releasedAt: at, rocksFrom: next() * Math.PI * 2, bow: inwards(rest.x, next() * 2 - 1), dealtAt: 0,
       // The dates take nearly the same time, so that they come home in their order.
-      fliesFor: piece.kind === "date" ? 5.1 + late * 0.2 : 4.4 + late * 1.6,
+      fliesFor: piece.kind === "date" ? 7.3 + late * 0.2 : 6.4 + late * 1.6,
     };
     news.push(fall);
     return fall;
@@ -429,24 +409,22 @@ function planOnce(pieces: readonly FallingPiece[], { round, lanes, screen, slown
   // Dealt back in date order, each date before what is on it.
   const dealing = [...falls].sort((one, other) => one.dayIndex - other.dayIndex || one.to.y - other.to.y);
   dealing.forEach((fall, turn) => {
-    if (news.includes(fall)) fall.dealtAt = dealtFrom + turn / falls.length * (roundParts.dealing - 7.5) + fall.late * 0.3;
+    if (news.includes(fall)) fall.dealtAt = dealtFrom + turn / falls.length * (roundParts.dealing - 9.5) + fall.late * 0.3;
   });
-  return { falls, fullest: spreadOut(falls, news, dealing, pieces, traffic(screen, slowness, now), now, attempt === 0 ? 0 : now) };
+  yield;
+  yield* spreadOut(falls, news, dealing, pieces, traffic(screen));
+  return falls;
 }
 
-/**
- * Moves the turns of the pieces of a round so that no part of the screen has too much in it at a time, and returns what
- * the fullest second is counted to flash. In a round that is under way that is done to the new pieces, and only if it
- * does not suffice, since the cards of a month with fewer entries are larger, to those too that have yet to begin.
- * None of these begins before now, and no new piece before `least`.
- */
-function spreadOut(falls: readonly Fall[], news: readonly Fall[], dealing: readonly Fall[], pieces: readonly FallingPiece[], { wayOf, add, spread, fullest }: ReturnType<typeof traffic>, now: number, least: number) {
+/** Moves the turns of the new pieces of a round so that no part of the screen has much more in it at a time than others. */
+function* spreadOut(falls: readonly Fall[], news: readonly Fall[], dealing: readonly Fall[], pieces: readonly FallingPiece[], { wayOf, add, spread }: ReturnType<typeof traffic>) {
   const isNew = new Set(news);
   const lasts = (fall: Fall) => fall.hangsFor + fall.fallsFor;
   // The last ones are home before the round is over.
-  const lastDealt = dealtFrom + roundParts.dealing - 7.2;
+  const lastDealt = dealtFrom + roundParts.dealing - 9.2;
   const dates = dealing.filter(({ kind }) => kind === "date");
-  const releases = falls.map((fall, place) => {
+  const releases: { fall: Fall; begins: Begins }[] = [];
+  for (const [place, fall] of falls.entries()) {
     // It lands after those that it lies on, and before those that lie on it.
     const touching = falls.map((other, at) => ({ other, below: at < place }))
       .filter(({ other }) => other !== fall && Math.abs(other.rest.x - fall.rest.x) < (pieces[other.index].width + pieces[fall.index].width) / 2);
@@ -455,15 +433,16 @@ function spreadOut(falls: readonly Fall[], news: readonly Fall[], dealing: reado
       at: () => fall.releasedAt, begin: (at) => { fall.releasedAt = at; },
       bounds: () => {
         const landed = (is: boolean) => touching.filter(({ below }) => below === is).map(({ other }) => other.releasedAt + lasts(other) - lasts(fall));
-        return [Math.max(roundParts.whole, isNew.has(fall) ? least : now, ...landed(true)), Math.min(heapFrom - 5.7, ...landed(false))];
+        return [Math.max(roundParts.whole, ...landed(true)), Math.min(heapFrom - 5.7, ...landed(false))];
       },
     };
-    return { fall, begins };
-  });
-  const returns = dealing.map((fall) => {
+    releases.push({ fall, begins });
+    yield;
+  }
+  const returns: typeof releases = [];
+  for (const fall of dealing) {
     const date = dates.findIndex(({ dayIndex }) => dayIndex === fall.dayIndex);
     const own = dealing.filter(({ dayIndex, kind }) => dayIndex === fall.dayIndex && kind !== "date");
-    const first = Math.max(dealtFrom, isNew.has(fall) ? 0 : now);
     const [dateBefore, dateAfter] = [dates[date - 1], dates[date + 1]];
     /** When it would have to be dealt to come home together with another. */
     const homeWith = (other: Fall) => other.dealtAt + other.fliesFor - fall.fliesFor;
@@ -471,20 +450,15 @@ function spreadOut(falls: readonly Fall[], news: readonly Fall[], dealing: reado
       way: wayOf(pieces[fall.index], fall.dealtAt, fall.fliesFor, (time) => poseAt(fall, time)),
       at: () => fall.dealtAt, begin: (at) => { fall.dealtAt = at; },
       bounds: () => fall.kind === "date"
-        ? [Math.max(first, dateBefore ? homeWith(dateBefore) : 0), Math.min(lastDealt, dateAfter ? homeWith(dateAfter) : Infinity, ...own.map(({ dealtAt }) => dealtAt))]
-        : [Math.max(first, dates[date]?.dealtAt ?? 0), lastDealt],
+        ? [Math.max(dealtFrom, dateBefore ? homeWith(dateBefore) : 0), Math.min(lastDealt, dateAfter ? homeWith(dateAfter) : Infinity, ...own.map(({ dealtAt }) => dealtAt))]
+        : [Math.max(dealtFrom, dates[date]?.dealtAt ?? 0), lastDealt],
     };
-    return { fall, begins };
-  });
-  for (const { begins } of [...releases, ...returns]) add(begins.way, begins.at());
-  const movable = (all: typeof releases, is: (fall: Fall) => boolean) => all.filter(({ fall }) => is(fall)).map(({ begins }) => begins);
-  spread(movable(releases, (fall) => isNew.has(fall)), mostAtOnce, 0, dealtFrom);
-  spread(movable(returns, (fall) => isNew.has(fall)), mostAtOnce, dealtFrom);
-  if (news.length < falls.length) {
-    spread(movable(releases, (fall) => isNew.has(fall) || fall.releasedAt > now), tooFull, 0, dealtFrom);
-    spread(movable(returns, (fall) => isNew.has(fall) || fall.dealtAt > now), tooFull, dealtFrom);
+    returns.push({ fall, begins });
+    yield;
   }
-  return fullest();
+  for (const { begins } of [...releases, ...returns]) add(begins.way, begins.at());
+  yield;
+  for (const all of [releases, returns]) yield* spread(all.filter(({ fall }) => isNew.has(fall)).map(({ begins }) => begins));
 }
 
 /** When a piece lies still in the heap, until it is dealt back. */
@@ -509,17 +483,17 @@ export function poseAt(fall: Fall, time: number): Pose {
     if (landed >= settlesIn) return { ...rest, state: "lying", loose: 1 };
     // A small hop, and it rocks to rest.
     const fade = Math.exp(-landed * 4.2) * (1 - landed / settlesIn);
-    const hop = fall.drifts ? 0 : Math.abs(Math.sin(landed * 7.5)) * 15;
+    const hop = fall.drifts ? 0 : Math.abs(Math.sin(landed * 7.5)) * 9;
     const rock = Math.sin(landed * 11) * (fall.drifts ? 0.03 : 0.075);
     return { x: rest.x, y: rest.y - hop * fade, angle: rest.angle + rock * fade, state: "falling", loose: 1 };
   }
   const share = limited((time - fall.dealtAt) / fall.fliesFor);
   if (share >= 1) return { ...to, angle: 0, state: "home", loose: 0 };
-  const along = eased(share);
+  const along = steady(share);
   const arc = Math.sin(along * Math.PI);
   return {
-    x: between(rest.x, to.x, along) + fall.bow * 230 * arc,
-    y: between(rest.y, to.y, along) - (60 + fall.late * 90) * arc,
+    x: between(rest.x, to.x, along) + fall.bow * 140 * arc,
+    y: between(rest.y, to.y, along) - (40 + fall.late * 60) * arc,
     angle: rest.angle * (1 - along) + Math.sin(along * Math.PI * 2) * 0.3 * fall.bow,
     state: "flying", loose: 1 - eased((share - 0.8) / 0.2),
   };
@@ -532,7 +506,7 @@ function tumbling({ rest, letGo, fallsFor, spin }: Fall, time: number) {
   const carried = time * (1 - share) ** 2;
   return {
     x: between(letGo.x, rest.x, along) + letGo.speed.x * carried,
-    y: letGo.y + letGo.speed.y * time + gravity / 2 * time * time,
+    y: letGo.y + (rest.y - letGo.y) * fallen(letGo.speed.y, time) / fallen(letGo.speed.y, fallsFor),
     angle: between(letGo.angle, rest.angle + spin, along) + letGo.turning * carried,
   };
 }
@@ -546,8 +520,8 @@ function drifting({ rest, letGo, fallsFor, rocksFrom }: Fall, time: number) {
   const rocking = time * 1.9 + rocksFrom;
   const free = eased(share / 0.3) * eased((1 - share) / 0.3);
   return {
-    x: between(letGo.x, rest.x, along) + letGo.speed.x * carried + Math.sin(rocking) * 74 * free,
+    x: between(letGo.x, rest.x, along) + letGo.speed.x * carried + Math.sin(rocking) * 50 * free,
     y: letGo.y + (rest.y - letGo.y) * sunk(time) / sunk(fallsFor) + letGo.speed.y * carried - Math.cos(rocking * 2) * 9 * free,
-    angle: between(letGo.angle, rest.angle, along) + letGo.turning * carried + Math.cos(rocking) * 0.42 * free,
+    angle: between(letGo.angle, rest.angle, along) + letGo.turning * carried + Math.cos(rocking) * 0.3 * free,
   };
 }
