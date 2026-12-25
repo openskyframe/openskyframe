@@ -1,0 +1,65 @@
+// What a screensaver is told of the calendar (screensaver.ts), read from the markup of the calendar view itself, so
+// that it cannot differ from what the view shows or say more: of an event its title, its time and whom it is for. Its
+// location, its notes, its links and its identifier are not read, and neither are meals.
+// Browser source (ADR-0013).
+import { hookSelector, wallHooks } from "./wall-markup.ts";
+import type { CalendarData, CalendarDay, CalendarEntry } from "./screensaver.ts";
+
+/** What reading a calendar uses of an element. */
+export type ReadElement = {
+  textContent: string | null;
+  className: string;
+  getAttribute(name: string): string | null;
+  hasAttribute(name: string): boolean;
+  querySelector(selector: string): ReadElement | null;
+  querySelectorAll(selector: string): Iterable<ReadElement>;
+};
+
+/** An element's words on one line. */
+function wordsOf(element: ReadElement | null) {
+  return (element?.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** The month view of a live page, or of a snapshot reply, whose markup is the same without links. */
+export function monthCalendar(calendar: ReadElement, title: string): Omit<CalendarData, "place"> {
+  const profiles = new Map<string, CalendarData["profiles"][number]>();
+  const seen = new Map<string, number>();
+
+  function readEntry(entry: ReadElement, date: string): CalendarEntry {
+    const timing = entry.querySelector(".event-timing");
+    const clockTimes = Array.from(timing?.querySelectorAll("time") ?? [], wordsOf);
+    const allDay = clockTimes.length === 0;
+    // The mark of an event that repeats stands beside its time.
+    const time = allDay ? wordsOf(timing).replace(wordsOf(timing?.querySelector('[role="img"]') ?? null), "").trim() : clockTimes.join(" – ");
+    const isFor = Array.from(entry.querySelectorAll(".profile-label"), (label) => {
+      // No two profiles of a household share a name.
+      const name = wordsOf(label);
+      const colour = /(?:^|\s)profile-(?!label)(\w+)/.exec(label.className)?.[1] ?? "";
+      profiles.set(name, { id: name, name, colour });
+      return name;
+    });
+    const shown = [date, time, wordsOf(entry.querySelector(".event-title")), ...isFor].join(" · ");
+    const alike = (seen.get(shown) ?? 0) + 1;
+    seen.set(shown, alike);
+    return {
+      id: alike === 1 ? shown : `${shown} · ${alike}`,
+      title: wordsOf(entry.querySelector(".event-title")), time, allDay, from: null, to: null, profiles: isFor,
+    };
+  }
+
+  function readDay(cell: ReadElement, column: number): CalendarDay {
+    const number = cell.querySelector(".day-number");
+    const date = number?.getAttribute("datetime") ?? null;
+    const entries = Array.from(cell.querySelectorAll(".events li")).filter((entry) => entry.querySelector(".event-title") !== null);
+    const more = cell.querySelector(hookSelector(wallHooks.moreOnDate));
+    return {
+      date, day: number ? Number(wordsOf(number)) : null, heading: wordsOf(number),
+      weekend: column === 0 || column === 6, today: number?.hasAttribute("aria-current") ?? false,
+      events: date === null ? [] : entries.map((entry) => readEntry(entry, date)),
+      more: more ? Number(/\d+/.exec(wordsOf(more))?.[0] ?? 0) : 0,
+    };
+  }
+
+  const days = Array.from(calendar.querySelectorAll("tbody td"), (cell, index) => readDay(cell, index % 7));
+  return { view: "month", title, weekdays: Array.from(calendar.querySelectorAll("thead th"), wordsOf), days, profiles: [...profiles.values()] };
+}
