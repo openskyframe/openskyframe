@@ -82,9 +82,9 @@ export function passwordFieldOf(page: string) {
 
 const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 
-/** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its timing. */
+/** The cards in each day's cell that has any, by date, without the meals the meal overlay lists after them: each card's title, whether it carries the repeat marker, and its timing. */
 export function cardsByDate(page: string) {
-  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul><\/td>/gs);
+  const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul>(?:<ul class="meals"[^>]*>.*?<\/ul>)?<\/td>/gs);
   return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
@@ -99,7 +99,7 @@ export function datesShowing(page: string, title: string) {
 
 /** Every link of a page: its text, and its address. An event's entry is given by its title, without the day it is on. */
 export function linksOf(page: string) {
-  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>(?:<span class="event-title">)?([^<]+)</g), ([, href, name]) => ({ name, href: unescaped(href) }));
+  return Array.from(page.matchAll(/<a[^>]+href="([^"]+)"[^>]*>(?:<span class="(?:event-title|visually-hidden)">)?([^<]+)</g), ([, href, name]) => ({ name, href: unescaped(href) }));
 }
 
 /** A calendar view's toolbar, apart from the links the regions and the navigation bar add. */
@@ -114,7 +114,7 @@ export function toolbarOf(page: string) {
  * calendar view can be compared.
  */
 export function withoutReturnAddress(page: string) {
-  return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/, "")
+  return page.replace(/<input type="hidden" name="returnTo" value="[^"]*">/g, "")
     .replace(/<nav class="navigation-bar"[\s\S]*?<\/nav>/, (bar) => bar.replace(/href="([^"?]+)\?[^"]*"/g, 'href="$1"'));
 }
 
@@ -156,11 +156,11 @@ export const recital = { title: "Recital", startsAt: "2027-06-18T18:30", endsAt:
  */
 export async function seriesHousehold(
   t: TestContext,
-  { passwordWaitTimer, profileDeletionChecks }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer" | "profileDeletionChecks"> = {},
+  { passwordWaitTimer, profileDeletionChecks, log }: Pick<Parameters<typeof openAdministration>[0], "passwordWaitTimer" | "profileDeletionChecks" | "log"> = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-"));
   let time = Date.UTC(2027, 0, 4, 12);
-  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer, profileDeletionChecks });
+  const open = () => openAdministration({ directory, origin, now: () => time, passwordCost: 1024, passwordWaitTimer, profileDeletionChecks, log });
   let app = open();
   t.after(() => {
     app.close();

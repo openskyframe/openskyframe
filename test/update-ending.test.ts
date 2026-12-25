@@ -9,11 +9,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
+import { applicationVersion } from "../src/application-version.ts";
 import { runCommand, type CommandOptions } from "../src/command.ts";
 import { householdMigrations, type Migration } from "../src/household-migrations.ts";
 import { recordedWall, withDatabase } from "./recorded-household.ts";
 import {
-  acceptsAnEvent, destination, hold, manifest, opened, prepare, rollbackCopy, served, stoppedHousehold, updatesNotice, wallMonths, type Requests,
+  acceptsAnEvent, destination, hold, opened, prepare, rollbackCopy, served, stoppedHousehold, updatesNotice, wallMonths, type Requests,
 } from "./update-household.ts";
 
 const previousSchemaVersion = householdMigrations.length;
@@ -23,7 +24,7 @@ const laterMigration: Migration = {
   number: newSchemaVersion, name: "later build", change: (database) => database.exec("CREATE TABLE later_build (id INTEGER PRIMARY KEY) STRICT"),
 };
 const newBuild = [...householdMigrations, laterMigration];
-const version = manifest.version.replaceAll(".", "\\.");
+const version = applicationVersion.replaceAll(".", "\\.");
 
 const schemaVersionOf = (directory: string) => withDatabase(directory, (database) => database.prepare("PRAGMA user_version").get()?.user_version);
 
@@ -35,7 +36,7 @@ test("after prepare, a start under the hold with one more migration, a passing h
   const { directory } = await stoppedHousehold(t);
   assert.equal((await prepare(directory)).status, 0);
   const household = await served(t, directory, { migrations: newBuild });
-  const checked = await runCommand(["health", "--expect-version", manifest.version, "--expect-schema-version", String(newSchemaVersion)], { environment: household.environment });
+  const checked = await runCommand(["health", "--expect-version", applicationVersion, "--expect-schema-version", String(newSchemaVersion)], { environment: household.environment });
   assert.equal(checked.status, 0, checked.output);
 
   const result = await complete(directory, { migrations: newBuild });

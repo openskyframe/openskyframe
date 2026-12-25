@@ -14,11 +14,11 @@ export { testCertificates };
 
 /**
  * What a browser is set up to ask a page for, such as its viewport and its colour-scheme preference, whether it
- * runs scripts, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
+ * runs scripts, its own timezone, and whether it has a touch screen. `textSize` is the size of text, in percent, that a person sets in Firefox's settings, which enlarges
  * text alone and not the page.
  */
 export type BrowserPreferences =
-  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch"> & { textSize?: number };
+  Pick<BrowserContextOptions, "viewport" | "colorScheme" | "reducedMotion" | "forcedColors" | "javaScriptEnabled" | "hasTouch" | "timezoneId"> & { textSize?: number };
 
 export function launchTrustedFirefox(profile: string, caPath: string, { textSize, ...preferences }: BrowserPreferences = {}) {
   mkdirSync(profile, { recursive: true });
@@ -78,6 +78,23 @@ export async function signInTestAdministrator(admin: Page) {
   await admin.getByRole("heading", { name: "Household administration" }).waitFor();
 }
 
+type Point = readonly [x: number, y: number];
+
+/**
+ * Fingers on the page's touch screen, for a browser that has one: each call names every finger there is, at its place
+ * in the window. Playwright itself offers only a tap (`touchscreen.tap`), which it makes of the same two messages to
+ * Firefox: this sends them, and the two others there are, through the Playwright version package.json pins. A panel's own
+ * gestures, such as the long press that opens something or a swipe that pans, are made below this and do not come of it.
+ */
+export function fingersOn(page: Page) {
+  type Session = { send(message: "Page.dispatchTouchEvent", touch: { type: string; modifiers: number; touchPoints: { x: number; y: number }[] }): Promise<unknown> };
+  const { _connection } = page as unknown as { _connection: { toImpl(page: Page): { delegate: { _session: Session } } } };
+  const session = _connection.toImpl(page).delegate._session;
+  const tells = (type: string) => (...fingers: Point[]) =>
+    session.send("Page.dispatchTouchEvent", { type, modifiers: 0, touchPoints: fingers.map(([x, y]) => ({ x, y })) });
+  return { press: tells("touchStart"), move: tells("touchMove"), lift: tells("touchEnd"), cancel: tells("touchCancel") };
+}
+
 /** Claims the installation with the setup code and signs the administrator in, pairing no wall display. */
 export async function claimHousehold(admin: Page, origin: string, setupCode: string) {
   await admin.goto(origin);
@@ -95,9 +112,22 @@ export async function claimAndPairWall(admin: Page, wall: Page, origin: string, 
 
 export async function pairWall(admin: Page, wall: Page, origin: string) {
   await wall.goto(origin + "/wall");
+  await connectAndApproveWall(admin, wall, origin);
+}
+
+/** From the wall's connect page, already open on the wall display: connects it and approves its display pairing. */
+export async function connectAndApproveWall(admin: Page, wall: Page, origin: string) {
   await wall.getByLabel("Server URL").fill(origin);
   await wall.getByRole("button", { name: "Connect display" }).click();
-  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor();
+  await approveShownPairingCode(admin, wall);
+}
+
+/**
+ * Once the wall display shows its pairing code, or is about to, with no address entered on the wall page: approves
+ * the code in administration and waits for the calendar.
+ */
+export async function approveShownPairingCode(admin: Page, wall: Page, { timeout }: { timeout?: number } = {}) {
+  await wall.getByRole("heading", { name: "Pair this wall display" }).waitFor({ timeout });
   const code = (await wall.locator("code").innerText()).trim();
   await admin.getByLabel("Pairing code").fill(code);
   await admin.getByRole("button", { name: "Approve display" }).click();
@@ -106,16 +136,18 @@ export async function pairWall(admin: Page, wall: Page, origin: string) {
 }
 
 /**
- * What a test's household is set up with: the browsers' preferences and, if it brings them, the checks asked before
- * a household profile is deleted.
+ * What a test's household is set up with: the browsers' preferences, if it brings them, the checks asked before a
+ * household profile is deleted, and `prepareWallProfile`, which is given the wall display's Firefox profile directory
+ * before Firefox first starts on it.
  */
-export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks">;
+export type HouseholdOptions = BrowserPreferences & Pick<Parameters<typeof startAdministrationServer>[0], "profileDeletionChecks">
+  & { prepareWallProfile?: (profile: string) => Promise<void> };
 
 /**
  * A server whose installation is not claimed yet, with an administrator's browser and a wall display's browser, each
  * set up with the preferences of `options`. Everything is closed and removed after the test.
  */
-export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, ...preferences }: HouseholdOptions = {}) {
+export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks, prepareWallProfile, ...preferences }: HouseholdOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openskyframe-editing-browser-"));
   const host = process.env.OPENSKYFRAME_TEST_LAN_HOST ?? "127.0.0.1";
   const certificates = testCertificates(directory, host);
@@ -131,12 +163,13 @@ export async function unclaimedHousehold(t: TestContext, { profileDeletionChecks
   const { origin, setupCode } = server;
   assert.ok(setupCode);
   for (const role of ["admin", "wall"]) {
+    if (role === "wall") await prepareWallProfile?.(join(directory, role));
     contexts.push(await launchTrustedFirefox(join(directory, role), certificates.caPath, preferences));
   }
   const admin = await contexts[0].newPage();
   const wall = await contexts[1].newPage();
   return {
-    admin, wall, origin, setupCode, display: contexts[1],
+    admin, wall, origin, setupCode, display: contexts[1], wallProfile: join(directory, "wall"),
     /** The running server's data directory, for a test that stores something directly in the household database. */
     dataDirectory: configuration.directory,
     /** Pairs a second wall display, in a browser of its own, and returns its page on the month view. */

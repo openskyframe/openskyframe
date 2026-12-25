@@ -448,6 +448,107 @@ function sharedLists(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 18: the household's meal plan. One record for each meal slot that has ever been saved, by its
+ * calendar date and its slot name, holding its meal entry, or nothing once the slot was cleared, and the revision
+ * that every stored change to it replaces. A slot without a record is empty at the initial revision, which is how a
+ * household from before is shown every slot.
+ */
+function mealPlan(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE meal_slots (
+      date TEXT NOT NULL,
+      slot TEXT NOT NULL CHECK (slot IN ('breakfast', 'lunch', 'dinner', 'snack')),
+      entry TEXT,
+      revision TEXT NOT NULL,
+      PRIMARY KEY (date, slot)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 19: the meal overlay, one record beside the household record that says whether the calendar shows
+ * meal entries on their dates. A household from before has none, which is the overlay hidden, and keeps every meal
+ * entry it holds.
+ */
+function mealOverlay(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE meal_overlay (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      shown INTEGER NOT NULL CHECK (shown IN (0, 1))
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 20: chores. Each chore definition holds the identity the server drew for it, its title, its notes,
+ * the household date its schedule starts on, the last household date its occurrences were created through, or
+ * nothing before the first, and its revision. Every definition so far is a shared chore scheduled every day. Each
+ * chore occurrence is one definition on one due date, at most one for each pair, holding the time it was completed,
+ * or nothing while it is open. A household from before has no chores.
+ */
+function chores(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE chore_definitions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      first_date TEXT NOT NULL,
+      caught_up_to TEXT,
+      revision TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE chore_occurrences (
+      definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
+      due_date TEXT NOT NULL,
+      completed_at INTEGER,
+      PRIMARY KEY (definition_id, due_date)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 21: chore schedules. Each chore definition holds its schedule's kind: once on its first date, every
+ * day from it, or every week from it on the weekdays it holds, named and separated by commas as a weekly series'
+ * weekdays are, and empty for any other kind. A household from before has only chores scheduled every day.
+ */
+function choreSchedules(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE chore_definitions ADD COLUMN schedule TEXT NOT NULL DEFAULT 'daily' CHECK (schedule IN ('once', 'daily', 'weekly'));
+    ALTER TABLE chore_definitions ADD COLUMN weekdays TEXT NOT NULL DEFAULT '';
+  `);
+}
+
+/**
+ * Schema version 22: chore archival. Each chore definition holds the household date it was archived on, from which
+ * it produces no further occurrence, or nothing while it is current. A household from before has no archived chore.
+ */
+function choreArchival(database: DatabaseSync) {
+  database.exec("ALTER TABLE chore_definitions ADD COLUMN archived_on TEXT;");
+}
+
+/**
+ * Schema version 23: skipped chore occurrences. Each chore occurrence holds the instant the administrator skipped it,
+ * or nothing while it is not skipped; a skipped occurrence was open and is never completed as well. A household from
+ * before has no skipped occurrence.
+ */
+function skippedChoreOccurrences(database: DatabaseSync) {
+  database.exec("ALTER TABLE chore_occurrences ADD COLUMN skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL);");
+}
+
+/**
+ * Schema version 24: the recognized browsers, the browsers the administrator has signed in from. Each holds the
+ * SHA-256 hash of the token the last sign-in gave the browser, in hexadecimal, and when the token was issued. The
+ * token itself is never stored.
+ */
+function recognizedBrowsers(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE recognized_browser (
+      token_hash TEXT PRIMARY KEY CHECK (length(token_hash) = 64),
+      issued_at INTEGER NOT NULL
+    ) STRICT;
+  `);
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -470,6 +571,13 @@ export const householdMigrations: readonly Migration[] = [
   { number: 15, name: "calendar-only mode", change: wallLayoutCalendarOnly },
   { number: 16, name: "wall PIN", change: wallPin },
   { number: 17, name: "shared lists", change: sharedLists },
+  { number: 18, name: "meal plan", change: mealPlan },
+  { number: 19, name: "meal overlay", change: mealOverlay },
+  { number: 20, name: "chores", change: chores },
+  { number: 21, name: "chore schedules", change: choreSchedules },
+  { number: 22, name: "chore archival", change: choreArchival },
+  { number: 23, name: "skipped chore occurrences", change: skippedChoreOccurrences },
+  { number: 24, name: "recognized browsers", change: recognizedBrowsers },
 ];
 
 /**

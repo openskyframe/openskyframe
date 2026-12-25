@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 17;
+PRAGMA user_version = 24;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -228,5 +228,39 @@ CREATE TABLE shared_list_items (
     ) STRICT;
 
 CREATE INDEX shared_list_items_in_order ON shared_list_items (list_id, position);
+
+CREATE TABLE meal_slots (
+      date TEXT NOT NULL,
+      slot TEXT NOT NULL CHECK (slot IN ('breakfast', 'lunch', 'dinner', 'snack')),
+      entry TEXT,
+      revision TEXT NOT NULL,
+      PRIMARY KEY (date, slot)
+    ) STRICT;
+
+CREATE TABLE meal_overlay (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      shown INTEGER NOT NULL CHECK (shown IN (0, 1))
+    ) STRICT;
+
+CREATE TABLE chore_definitions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      first_date TEXT NOT NULL,
+      caught_up_to TEXT,
+      revision TEXT NOT NULL
+    , schedule TEXT NOT NULL DEFAULT 'daily' CHECK (schedule IN ('once', 'daily', 'weekly')), weekdays TEXT NOT NULL DEFAULT '', archived_on TEXT) STRICT;
+
+CREATE TABLE chore_occurrences (
+      definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
+      due_date TEXT NOT NULL,
+      completed_at INTEGER, skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL),
+      PRIMARY KEY (definition_id, due_date)
+    ) STRICT;
+
+CREATE TABLE recognized_browser (
+      token_hash TEXT PRIMARY KEY CHECK (length(token_hash) = 64),
+      issued_at INTEGER NOT NULL
+    ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

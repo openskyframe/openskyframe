@@ -315,6 +315,11 @@ test("the calendar revision of a filtered display changes when an event its filt
   assert.notEqual(hidden.revision, empty.revision);
 });
 
+/** What each receipt of a page says, in order. */
+function receiptsOf(page: string) {
+  return Array.from(page.matchAll(/<p class="receipt" role="status">([^<]*)<\/p>/g), ([, says]) => says.replaceAll("&#39;", "'"));
+}
+
 test("saving an event whose profiles are all hidden by the display's filter is answered with a month view whose receipt says it is hidden by the filter, and the filter is as it was", async (t) => {
   const home = await filteredHousehold(t);
   await filtered(home, { hide: home.id("Teen") });
@@ -323,7 +328,9 @@ test("saving an event whose profiles are all hidden by the display's filter is a
   assert.equal(answer.status, 303);
   const shown = await (await home.send(answer.headers.get("location") ?? "", home.wall)).text();
 
-  assert.match(shown, /<p class="receipt" role="status">Event saved\. It is hidden by this wall display&#39;s profile filter\.<\/p>/);
+  // The toolbar, whose height is fixed, says what was done, and the filter bar under it what the filter did.
+  assert.deepEqual(receiptsOf(shown), ["Event saved.", "It is hidden by this wall display's profile filter."]);
+  assert.match(shown, /<form class="profile-filter"[\s\S]*It is hidden by this wall display&#39;s profile filter\.<\/p>\s*<\/form>/);
   assert.deepEqual(cardsOf(shown, "Choir practice"), []);
   assert.equal(hiddenLine(shown), "Hidden: events for Teen.");
 
@@ -331,7 +338,7 @@ test("saving an event whose profiles are all hidden by the display's filter is a
   for (const profiles of [home.id("Parent"), [home.id("Teen"), home.id("Parent")]]) {
     const plain = await home.add({ title: "Rehearsal", profiles });
     const page = await (await home.send(plain.headers.get("location") ?? "", home.wall)).text();
-    assert.match(page, /<p class="receipt" role="status">Event saved\.<\/p>/);
+    assert.deepEqual(receiptsOf(page), ["Event saved."]);
   }
 });
 
@@ -344,7 +351,7 @@ test("saving one occurrence for a hidden profile alone is acknowledged as hidden
 
   const shown = await (await home.send(answer.headers.get("location") ?? "", home.wall)).text();
 
-  assert.match(shown, /<p class="receipt" role="status">Occurrence saved\. It is hidden by this wall display&#39;s profile filter\.<\/p>/);
+  assert.deepEqual(receiptsOf(shown), ["Occurrence saved.", "It is hidden by this wall display's profile filter."]);
 });
 
 test("a filter post from an unpaired display is answered as the calendar is for one and stores nothing", async (t) => {

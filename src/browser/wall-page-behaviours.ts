@@ -5,16 +5,19 @@
 // page's script touches the browser itself. The Firefox suite is what proves it.
 import { keepAllDayLength } from "./all-day-length.ts";
 import { showEventTypeFields } from "./event-type-fields.ts";
+import { fallingPieces } from "./falling-pieces.ts";
 import { keepFocusedFieldInView } from "./focused-field.ts";
+import { startBrowserIdleDisplay } from "./idle-display-browser.ts";
 import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
-import { rememberServerAddress } from "./server-address.ts";
-import { keepToolbarClear } from "./text-size-fit.ts";
-import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepWeekFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
-import { hookDataKey, hookSelector, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
+import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
+import { keepBarClear } from "./text-size-fit.ts";
+import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
+import { hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { FocusedElement } from "./focused-field.ts";
+import type { IdleWindow } from "./idle-display-browser.ts";
 
 type Field = PageElement & { value: string; disabled: boolean };
 type Checkbox = Field & { checked: boolean };
@@ -23,7 +26,8 @@ type ChangingField = Field & { addEventListener(type: Change, listener: () => vo
 
 /** The parts of a browser window a live wall page uses. A page passes its own global object. */
 export type WallPageWindow = BrowserWindow & {
-  location: { origin: string };
+  location: { origin: string; pathname: string; hash: string };
+  sessionStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   fetch(path: string): Promise<{ status: number }>;
   ResizeObserver: NonNullable<BrowserWindow["ResizeObserver"]>;
   document: { activeElement: unknown };
@@ -62,25 +66,39 @@ export function startWallPage(browser: WallPageWindow) {
     whenResized: (action) => browser.addEventListener("resize", action),
   });
 
-  const toolbar = find(hookSelector(wallHooks.toolbar)) as SizedElement | null;
-  const centre = toolbar?.closest("main") as SizedElement | null | undefined;
-  if (toolbar && centre) {
-    keepToolbarClear({ toolbar, centre, property: toolbarHeightProperty, whenResized: whenResized([toolbar]) });
+  // The header, a calendar view's toolbar among them, and the navigation bar float over what the page scrolls, at
+  // whatever height the text size gives them.
+  const page = browser.document.documentElement as unknown as SizedElement;
+  for (const [selector, property] of [
+    [".wall-calendar main > header", toolbarHeightProperty], [".navigation-bar", navigationBarHeightProperty],
+  ] as const) {
+    const bar = find(selector) as SizedElement | null;
+    if (bar) keepBarClear({ bar, page, property, whenResized: whenResized([bar]) });
   }
-  // A week view's row of date headings grows when a heading needs a third line, and what takes focus below it is
-  // brought clear of it.
-  const centreOfPage = find("main");
-  if (centreOfPage) {
-    fitWeekHeadings(browser, centreOfPage);
-    keepWeekFocusClear(centreOfPage);
+  // A week view's row of date headings grows when a heading needs a third line, and what takes focus is brought clear
+  // of it and of the bars.
+  const centre = find("main");
+  if (centre) {
+    fitWeekHeadings(browser, centre);
+    keepFocusClear(centre);
   }
 
+  const addressField = find('input[name="' + wallFormFields.serverUrl + '"]') as (Field & { form: { requestSubmit(): void } | null }) | null;
   rememberServerAddress({
     origin: browser.location.origin,
     showsMonthView: find(hookSelector(wallHooks.pairedCalendar)) !== null,
-    addressField: find('input[name="' + wallFormFields.serverUrl + '"]') as Field | null,
+    addressField,
     // Reading `localStorage` itself can throw, so it is read where the behaviour expects that.
     storage: () => browser.localStorage,
+  });
+  connectHandedOverAddress({
+    origin: browser.location.origin,
+    path: browser.location.pathname,
+    fragment: browser.location.hash,
+    addressField,
+    submit: () => addressField?.form?.requestSubmit(),
+    // Reading `sessionStorage` itself can throw, so it is read where the behaviour expects that.
+    session: () => browser.sessionStorage,
   });
 
   if (find(hookSelector(wallHooks.pairingCode))) {
@@ -139,6 +157,25 @@ export function startWallPage(browser: WallPageWindow) {
       whenPageShown: (listener) => browser.addEventListener("pageshow", listener),
     });
   }
+
+  // The screensaver of a wall display that nobody touches. Every live page counts touches, and one with the
+  // month view starts it. The disconnected calendar page, which this does not run on, counts its own (last-touch.ts).
+  startBrowserIdleDisplay(browser as unknown as IdleWindow, {
+    clock: {
+      now: () => browser.Date.now(),
+      wait(delay, action) {
+        const timer = browser.setTimeout(action, delay);
+        return () => browser.clearTimeout(timer);
+      },
+    },
+    // Reading `localStorage` itself can throw, so it is read where the module expects that.
+    storage: {
+      getItem: (key) => browser.localStorage.getItem(key),
+      setItem: (key, value) => browser.localStorage.setItem(key, value),
+    },
+    displayTimeAtRefresh,
+    whenResized: (elements) => whenResized(elements as PageElement[]),
+  }, fallingPieces);
 
   connectBrowserWallDisplay(browser);
 }
