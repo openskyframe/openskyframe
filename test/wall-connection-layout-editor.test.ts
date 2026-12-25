@@ -1,0 +1,163 @@
+// The layout editor at the wall display on the wall display's connection module (#146), told through the in-memory
+// adapters: what it does when the server is lost, with no draft open and with one, and what it keeps of a Save.
+import assert from "node:assert/strict";
+import { setImmediate as settled } from "node:timers/promises";
+import { test } from "node:test";
+import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
+import { connectWallDisplay } from "../src/browser/wall-connection.ts";
+import { layoutEditorMessages } from "../src/browser/wall-connection-layout-editor.ts";
+import { inMemoryClock, inMemoryNetwork, inMemoryPage, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
+
+const day = 24 * 60 * 60 * 1000;
+const noon = Date.UTC(2027, 5, 1, 12);
+const june = "<table><tr><td>Dentist</td></tr></table>";
+const disconnectedJune = "go to /wall/calendar?disconnected=1&month=2027-06";
+const pin = "86420975";
+
+/** What the server answers a snapshot request with. */
+function snapshotReply(refreshedAt: number) {
+  return { version: 1, title: "June 2027", month: "2027-06", calendarHtml: june, refreshedAt, expiresAt: refreshedAt + day, canEdit: true, revision: "revision-1" };
+}
+
+/** A wall display with nothing kept, whose clock reads noon on June 1, 2027. Every page opened on it shares its storage. */
+function wallDisplay() {
+  const storage = inMemoryStorage();
+  const clock = inMemoryClock(noon);
+  const snapshots = snapshotStore({ storage, lock: storage.lock, now: clock.now });
+  /** Opens the wall layout editor, holding a draft that differs from the stored layout or not. */
+  function openEditor(draftChanged: boolean) {
+    const network = inMemoryNetwork(clock);
+    const page = inMemoryPage({ kind: "layout editor", month: "2027-06", draftChanged });
+    connectWallDisplay({ storage, clock, network, page });
+    return { network, page };
+  }
+  /** Opens the disconnected calendar page at the address given. */
+  function openDisconnectedPage(month: string) {
+    const network = inMemoryNetwork(clock);
+    const page = inMemoryPage({ kind: "disconnected", shows: { kind: "month", date: month + "-01" } });
+    connectWallDisplay({ storage, clock, network, page });
+    return { network, page };
+  }
+  return { storage, clock, snapshots, openEditor, openDisconnectedPage };
+}
+
+/** An editor whose first snapshot request was answered: the server is there, and Save can be pressed. */
+async function connectedEditor(draftChanged: boolean, display = wallDisplay()) {
+  const editor = display.openEditor(draftChanged);
+  await settled();
+  assert.equal(editor.network.requests[0].url, "/wall/snapshot?month=2027-06");
+  editor.network.requests[0].reply(200, snapshotReply(display.clock.now()));
+  await settled();
+  assert.deepEqual(editor.page.editor.shown, { message: "", canSave: true });
+  return { display, ...editor };
+}
+
+test("a wall editor with no draft open leaves for the disconnected calendar when the server is lost", async () => {
+  const { display, network, page } = await connectedEditor(false);
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[1].fail();
+  await settled();
+
+  assert.deepEqual(page.instructions, ["reveal", "show editor", "hide", disconnectedJune]);
+  assert.equal(display.snapshots.wasDisconnected(), true);
+});
+
+test("a wall editor with no draft open that goes offline leaves for the disconnected calendar at once", async () => {
+  const { network, page } = await connectedEditor(false);
+
+  network.goOffline();
+  await settled();
+
+  assert.equal(page.instructions.at(-1), disconnectedJune);
+});
+
+test("a wall editor holding a draft that differs from the stored layout stays when the server is lost, with the draft kept and Save paused until the server answers again", async () => {
+  const { display, network, page } = await connectedEditor(true);
+  Object.assign(page.form.fields, { "right.1.size": "medium", pin });
+  display.clock.advance(15_000);
+  await settled();
+
+  network.requests[1].fail();
+  await settled();
+
+  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canSave: false });
+  assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to") || instruction === "reload" || instruction === "hide"), false);
+  assert.deepEqual(page.form.fields, { "right.1.size": "medium", pin });
+  assert.deepEqual(page.form.reads, []);
+
+  // It asks again soon, and the first answer brings Save back.
+  display.clock.advance(5_000);
+  await settled();
+  network.requests[2].fail();
+  await settled();
+  assert.equal(page.editor.shown?.canSave, false);
+  display.clock.advance(5_000);
+  await settled();
+  network.requests[3].reply(200, snapshotReply(display.clock.now()));
+  await settled();
+  assert.deepEqual(page.editor.shown, { message: "", canSave: true });
+  assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
+});
+
+test("a wall editor holding a draft that goes offline stays with Save paused, and Save comes back when the server answers", async () => {
+  const { display, network, page } = await connectedEditor(true);
+
+  network.goOffline();
+  await settled();
+  assert.deepEqual(page.editor.shown, { message: layoutEditorMessages.connectionLost, canSave: false });
+
+  display.clock.advance(1_000);
+  network.comeOnline();
+  await settled();
+  network.requests.at(-1)?.reply(200, snapshotReply(display.clock.now()));
+  await settled();
+  assert.deepEqual(page.editor.shown, { message: "", canSave: true });
+  assert.equal(page.instructions.some((instruction) => instruction.startsWith("go to")), false);
+});
+
+test("after the wall editor has left for the disconnected calendar, the wall display is on the calendar when the server answers again, and not on the editor", async () => {
+  const { display, network, page } = await connectedEditor(false);
+  network.goOffline();
+  await settled();
+  const left = page.instructions.at(-1) ?? "";
+  assert.equal(left, disconnectedJune);
+
+  const disconnected = display.openDisconnectedPage(new URL(left.slice("go to ".length), "https://wall.invalid").searchParams.get("month") ?? "");
+  await settled();
+  const lookedFor = disconnected.network.requests.at(-1);
+  assert.ok(lookedFor);
+  lookedFor.reply(200);
+  await settled();
+
+  assert.equal(disconnected.page.instructions.at(-1), "go to /wall/calendar?month=2027-06");
+  assert.equal(disconnected.page.instructions.some((instruction) => instruction.includes("/wall/layout")), false);
+});
+
+test("after a wall Save, no kept snapshot and no kept draft holds the wall PIN: the editor never reads its form, and the browser sends it", async () => {
+  const { display, network, page } = await connectedEditor(true);
+  Object.assign(page.form.fields, { "right.1.size": "medium", pin });
+
+  page.pressSubmit();
+  page.startLeaving();
+  for (const request of network.requests.slice(1)) request.cancel();
+  page.putAway();
+  await settled();
+
+  assert.equal(page.form.nativeSubmissions, 1);
+  assert.deepEqual(page.form.reads, []);
+  // The calendar the Save is answered with keeps its own snapshot.
+  const calendar = inMemoryPage({
+    kind: "calendar", shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: june, refreshedAt: display.clock.now(), revision: "revision-2",
+    requestedAt: display.clock.now(), perimeterHtml: "",
+  });
+  const calendarNetwork = inMemoryNetwork(display.clock);
+  connectWallDisplay({ storage: display.storage, clock: display.clock, network: calendarNetwork, page: calendar });
+  await settled();
+  calendarNetwork.requests[0].reply(200, snapshotReply(display.clock.now()));
+  await settled();
+
+  assert.ok(display.storage.entries.size > 0, "Expected the calendar's snapshot to be kept");
+  for (const [key, value] of display.storage.entries) assert.equal(`${key}=${value}`.includes(pin), false, key);
+});

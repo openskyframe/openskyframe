@@ -62,7 +62,9 @@ export type LogEntry =
    * token a presented one replaced was not withdrawn and stays valid until it expires or a later presentation
    * withdraws it.
    */
-  | { step: "recognized-browser"; outcome: "not-recognized" | "replaced-token-not-withdrawn" };
+  | { step: "recognized-browser"; outcome: "not-recognized" | "replaced-token-not-withdrawn" }
+  /** A widget whose rendering failed, by its registered type, and nothing of its content. */
+  | { step: "widget"; outcome: "failed"; type: string };
 
 /** Writes one line of the operational log. */
 export type OperationalLog = (entry: LogEntry) => void;

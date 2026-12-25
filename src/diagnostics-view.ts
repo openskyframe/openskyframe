@@ -1,6 +1,7 @@
 // The Diagnostics page of administration: the sections and fields of the Diagnostics report, with the report to download.
 import { adminPage, escapeHtml } from "./admin-view.ts";
-import { diagnosticsPaths, oneLine, type Diagnostics, type DiagnosticsField } from "./diagnostics.ts";
+import { diagnosticsPaths, type DiagnosticsField } from "./diagnostics-fields.ts";
+import { oneLine, type Diagnostics } from "./diagnostics.ts";
 
 function fieldList(fields: readonly DiagnosticsField[]) {
   return `<dl>${fields.map(({ name, value }) => `

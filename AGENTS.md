@@ -15,3 +15,7 @@ When reviewing code or choosing where a test goes, apply [CODING_STANDARDS.md](C
 ### Domain docs
 
 Before exploring domain behavior or terminology, read the [domain docs guide](docs/agents/domain.md).
+
+### Spec-branch flow
+
+Before flowing `main` into a spec branch or landing a spec PR, read [spec-branch flow](docs/agents/spec-branch-flow.md).

@@ -1,10 +1,10 @@
-import { dateOf, dayOf, isCalendarDate } from "./browser/calendar-date.ts";
-import { calendarDateFormat } from "./calendar-date.ts";
+import {
+  calendarDateFormat, dateOf, dayCountOf, dayOf, householdDayAt, isCalendarDate, millisecondsInADay as day, placedDays, weekdayNames,
+  weekdayOf, type Weekday,
+} from "./calendar-date.ts";
+import { rangeText } from "./date-range.ts";
 
-export { isCalendarDate };
-
-export const weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
-export type Weekday = (typeof weekdayNames)[number];
+export { isCalendarDate, weekdayNames, type Weekday };
 
 export const recurrenceFrequencies = ["daily", "weekly", "monthly", "yearly"] as const;
 
@@ -84,20 +84,17 @@ function exclusiveEndDate(lastDate: string) {
 }
 
 // Calendar dates are counted as whole days (dayOf and dateOf) when they are compared or stepped through.
-const day = 24 * hour;
-
-/** The day count of the household's date at an instant. */
-function householdDayOf(instant: number | Date, householdDate: Intl.DateTimeFormat) {
-  const part = Object.fromEntries(householdDate.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
-  // Not Date.UTC, which reads a year below 100 as one in the twentieth century.
-  return Math.floor(new Date(0).setUTCFullYear(part.year, part.month - 1, part.day) / day);
-}
 
 /** The day counts of the first and last household dates an event occupies. */
 function occupiedDays({ kind, startsAt, endsAt }: EventTiming, household: ZoneClock) {
   return kind === "all-day"
     ? { first: dayOf(startsAt), last: Math.floor(lastMoment(endsAt).getTime() / day) }
     : { first: zoneDayAt(Date.parse(startsAt), household), last: zoneDayAt(lastMoment(endsAt).getTime(), household) };
+}
+
+/** The last calendar date an all-day event or occurrence occupies, wherever a view period cuts it short. */
+export function allDayLastDate({ endsAt }: Pick<EventTiming, "endsAt">) {
+  return lastMoment(endsAt).toISOString().slice(0, 10);
 }
 
 /**
@@ -130,7 +127,7 @@ function firstInstant(near: string, householdDate: Intl.DateTimeFormat, reached:
   let from = midnight + 3 * day;
   while (from - before > 1) {
     const middle = Math.floor((before + from) / 2);
-    if (reached(householdDayOf(middle, householdDate))) from = middle;
+    if (reached(householdDayAt(middle, householdDate))) from = middle;
     else before = middle;
   }
   return new Date(Math.min(from, lastComparableInstant)).toISOString();
@@ -162,7 +159,7 @@ export interface Occurrence<Event extends EventTiming = EventTiming> {
   replacement?: ReplacementOf<Event>;
   /** Each household date in the period on which the occurrence is shown, in order. */
   dates: string[];
-  /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight. */
+  /** A timed occurrence's start and end as the household reads them, dated when it crosses midnight or lasts 24 hours or longer. */
   clock?: { start: string; end: string };
 }
 
@@ -210,12 +207,6 @@ export function supportsEventTimezone(timeZone: string) {
   } catch {
     return false;
   }
-}
-
-/** The count of a calendar date given as numbers, with the month counted from zero. A date past a month's end runs on. */
-function dayCountOf(year: number, month: number, dayOfMonth: number) {
-  // Not Date.UTC, which reads a year below 100 as one in the twentieth century.
-  return Math.floor(new Date(0).setUTCFullYear(year, month, dayOfMonth) / day);
 }
 
 /**
@@ -286,11 +277,6 @@ function zoneDayAt(instant: number, clock: ZoneClock) {
 // The last calendar date that can be written with a four-digit year.
 const lastCalendarDay = dayCountOf(9999, 11, 31);
 
-function weekdayOf(dayCount: number) {
-  // The day counted as zero, January 1, 1970, was a Thursday.
-  return ((dayCount % 7) + 11) % 7;
-}
-
 /**
  * A series as its occurrences are worked out. Dates are day counts in the event timezone, or of the plain dates of
  * an all-day series.
@@ -327,39 +313,21 @@ function seriesPlan(series: EventTiming, rule: RecurrenceRule): SeriesPlan | und
 }
 
 /**
+ * A weekly series' weekdays: those its rule lists and the weekday of its first day, which is always one of them,
+ * listed or not. In the order of weekdayNames, from Sunday.
+ */
+function seriesWeekdays(weekdays: readonly Weekday[], firstDay: number): Weekday[] {
+  const firstWeekday = weekdayNames[weekdayOf(firstDay)];
+  return weekdayNames.filter((weekday) => weekday === firstWeekday || weekdays.includes(weekday));
+}
+
+/**
  * The dates from one to another, both included, on which the rule places an occurrence, in order. The work is
  * bounded by the dates asked for, not by how long the series has run.
  */
-function* candidateDays({ rule, firstDay }: SeriesPlan, from: number, to: number) {
-  const start = Math.max(from, firstDay);
-  if (rule.frequency === "daily") {
-    for (let candidate = start; candidate <= to; candidate++) yield candidate;
-    return;
-  }
-  if (rule.frequency === "weekly") {
-    const selected = new Set([weekdayOf(firstDay), ...rule.weekdays.map((weekday) => weekdayNames.indexOf(weekday))]);
-    for (let candidate = start; candidate <= to; candidate++) {
-      if (selected.has(weekdayOf(candidate))) yield candidate;
-    }
-    return;
-  }
-  const first = new Date(firstDay * day);
-  const dayOfMonth = first.getUTCDate();
-  const from0 = new Date(start * day);
-  if (rule.frequency === "monthly") {
-    for (let year = from0.getUTCFullYear(), month = from0.getUTCMonth(); dayCountOf(year, month, 1) <= to; month++) {
-      const candidate = dayCountOf(year, month, dayOfMonth);
-      // A month without the date does not have the occurrence: the date that runs on into the next month is not it.
-      if (candidate >= start && candidate <= to && candidate < dayCountOf(year, month + 1, 1)) yield candidate;
-    }
-    return;
-  }
-  const month = first.getUTCMonth();
-  for (let year = from0.getUTCFullYear(); dayCountOf(year, 0, 1) <= to; year++) {
-    const candidate = dayCountOf(year, month, dayOfMonth);
-    // February 29 of a year that is not a leap year runs on into March.
-    if (candidate >= start && candidate <= to && candidate < dayCountOf(year, month + 1, 1)) yield candidate;
-  }
+function candidateDays({ rule, firstDay }: SeriesPlan, from: number, to: number) {
+  const weekdays = rule.frequency === "weekly" ? seriesWeekdays(rule.weekdays, firstDay) : [];
+  return placedDays({ frequency: rule.frequency, weekdays }, firstDay, { from, to });
 }
 
 /** The start and end of the occurrence on a date the rule places one on, or nothing when it does not occur. */
@@ -529,12 +497,81 @@ export function occurrencesIn<Event extends EventTiming>(events: readonly Event[
       if (kind === "all-day") return [{ event, ...happening, dates }];
       const start = Date.parse(startsAt);
       const end = Date.parse(endsAt);
-      // An end at midnight is written with its date, although the occurrence is not shown on that date.
-      const written = first === zoneDayAt(end, household)
+      // An end at midnight is written with its date, although the occurrence is not shown on that date. An occurrence
+      // of 24 hours or longer, which the all-day region shows, is written with its dates even within one 25-hour date.
+      const written = first === zoneDayAt(end, household) && end - start < longestBlock
         ? { start: clockTime(start), end: clockTime(end) }
         : { start: dateAndClock.format(start), end: dateAndClock.format(end) };
       return [{ event, ...happening, dates, clock: written }];
     });
+  });
+}
+
+/** How long a timed occurrence lasts, at the least, to be shown in the all-day region rather than as a block. */
+const longestBlock = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a calendar view shows an occurrence in its all-day region: an all-day occurrence, or a timed one of 24
+ * hours or longer, which has no block in the timed region.
+ */
+export function inAllDayRegion({ event, startsAt, endsAt }: Pick<Occurrence, "event" | "startsAt" | "endsAt">) {
+  return event.kind === "all-day" || Date.parse(endsAt) - Date.parse(startsAt) >= longestBlock;
+}
+
+/**
+ * The order of a date's entries: those of the all-day region first (all-day occurrences and timed ones of 24 hours
+ * or longer), then the other timed ones by start, ties in the order given.
+ */
+export function inDayOrder<Event extends EventTiming>(occurrences: readonly Occurrence<Event>[]) {
+  const startOf = (occurrence: Occurrence<Event>) => inAllDayRegion(occurrence) ? -Infinity : Date.parse(occurrence.startsAt);
+  return [...occurrences].sort((one, other) => {
+    const [a, b] = [startOf(one), startOf(other)];
+    return a === b ? 0 : a < b ? -1 : 1;
+  });
+}
+
+const minute = 60 * 1000;
+/** The minutes of a household date's clock, from its midnight to the next. */
+export const minutesInADay = 24 * 60;
+
+/**
+ * A timed occurrence's part on one household date it is shown on: the clock time at which it starts there and the
+ * one at which it ends there, in minutes from that date's midnight as the household's clock reads them. A part that
+ * continues from the day before starts at 0, midnight, and one that continues into the next ends at 1440, the next
+ * midnight. On a date the clocks change, the clock times are those the clock shows: a part through the hour the
+ * clocks skip spans it, and a part in the hour the clocks show twice can end at or before the time it starts.
+ */
+export interface ClockPart {
+  date: string;
+  start: number;
+  end: number;
+}
+
+/** The parts of a timed occurrence, one on each household date it is shown on, in the order of its dates. */
+export function clockParts({ startsAt, endsAt, dates }: Pick<Occurrence, "startsAt" | "endsAt" | "dates">, householdTimezone: string): ClockPart[] {
+  const household = zoneClock(householdTimezone);
+  const [start, end] = [startsAt, endsAt].map((instant) => localTimeAt(Date.parse(instant), household));
+  return dates.map((date) => {
+    const midnight = dayOf(date) * day;
+    return {
+      date,
+      start: start >= midnight ? (start - midnight) / minute : 0,
+      end: end < midnight + day ? (end - midnight) / minute : minutesInADay,
+    };
+  });
+}
+
+/**
+ * The labels of a household date's hours, as the household reads its clock: for each of the 24 clock hours from
+ * midnight, the hour as it is written ("7 AM"), or nothing for an hour whose start the clocks skip on that date.
+ * An hour the clocks show twice is labelled once.
+ */
+export function hourLabels(date: string, householdTimezone: string): (string | undefined)[] {
+  const household = zoneClock(householdTimezone);
+  const written = new Intl.DateTimeFormat("en-US", { timeZone: householdTimezone, hour: "numeric" });
+  return Array.from({ length: 24 }, (_, clockHour) => {
+    const instant = instantAt(dayOf(date) * day + clockHour * hour, household);
+    return instant === undefined ? undefined : written.format(instant);
   });
 }
 
@@ -611,10 +648,10 @@ export function seriesEndsBefore(series: EventTiming, period: Period) {
 export function eventTimingText({ kind, startsAt, endsAt }: EventTiming, householdTimezone: string) {
   if (kind === "all-day") {
     const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
-    return `${date.formatRange(new Date(startsAt), lastMoment(endsAt))} · All day`;
+    return `${rangeText(date, new Date(startsAt), lastMoment(endsAt))} · All day`;
   }
   const time = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: householdTimezone });
-  return `${time.formatRange(new Date(startsAt), new Date(endsAt))} (${householdTimezone})`;
+  return `${rangeText(time, new Date(startsAt), new Date(endsAt))} (${householdTimezone})`;
 }
 
 const longDate = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
@@ -637,9 +674,8 @@ export function recurrenceRuleText(series: EventTiming, householdTimezone: strin
   const first = new Date(firstDay * day);
   let repeats = "Every day";
   if (rule.frequency === "weekly") {
-    const selected = new Set([weekdayOf(firstDay), ...rule.weekdays.map((weekday) => weekdayNames.indexOf(weekday))]);
     // In the order of the week as the month view lays it out, from Sunday: the day counted as three, January 4, 1970, was one.
-    const names = weekdayNames.flatMap((_, weekday) => selected.has(weekday) ? [weekdayName.format((weekday + 3) * day)] : []);
+    const names = seriesWeekdays(rule.weekdays, firstDay).map((weekday) => weekdayName.format((weekdayNames.indexOf(weekday) + 3) * day));
     repeats = `Every week on ${listed.format(names)}`;
   } else if (rule.frequency === "monthly") {
     const dayOfMonth = first.getUTCDate();
@@ -716,9 +752,7 @@ function recurrenceFromFields(
   const rule: RecurrenceRule = { frequency: repeats, weekdays: [], endDate: null, count: null };
   if (repeats === "weekly") {
     if (!weekdays.every(isWeekday)) return { error: "Choose the weekdays the series repeats on." };
-    // The weekday of the first occurrence is always one of them.
-    const selected = new Set<string>([weekdayNames[weekdayOf(dayOf(firstDate))], ...weekdays]);
-    rule.weekdays = weekdayNames.filter((weekday) => selected.has(weekday));
+    rule.weekdays = seriesWeekdays(weekdays, dayOf(firstDate));
   }
   if (ends === "on-date") {
     if (!isCalendarDate(endDate)) return { error: "Choose a valid end date for the series." };

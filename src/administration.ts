@@ -1,22 +1,34 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { adminPage, householdPage, setupPage, signInPage } from "./admin-view.ts";
+import {
+  adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, errorMessage, escapeHtml, householdPage, setupPage, signInPage,
+  wallPasswordRefusalPeriodMessage, type FieldInError,
+} from "./admin-view.ts";
+import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
 import { snapshotLifetime } from "./browser/calendar-snapshot.ts";
 import { changeReplyStatus, type ChangeReply } from "./browser/change-reply.ts";
 import type { SnapshotEventState, SnapshotReply } from "./browser/snapshot-reply.ts";
 import {
-  changeScopes, newWallEventPath, occurrenceParameter, scopeParameter, wallCalendarPath, wallCalendarUrl, wallConnectPath,
+  calendarViewUrl, changeScopes, newWallEventPath, occurrenceParameter, returnViewNamed, scopeParameter, wallCalendarPath, wallConnectPath,
   wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath, wallPairingPath, wallPairingStatusPath, wallRootPath,
-  wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
+  wallCalendarOnlyPath, wallCalendarReturnAddress, wallLayoutEditorPath, wallScriptPath, wallSnapshotPath, wallSnapshotWorkerPath,
+  listParameter, wallListItemsPath, wallListPath, wallListsPath, wallListUrl,
+  wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
+  wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
+  mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
+  wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath,
+  carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
-import { seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
+import type { MealPlanReply } from "./browser/meal-plan-reply.ts";
+import { choreFormFields, listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
-  currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isEventRequestId, newEventPage,
-  occurrenceFields, readEventFields, readRepeatingEventFields, savedEventFields, seriesDeletionPage, seriesReviewPage, staleDeletionMessage,
-  validateEvent, wallEventDeletionPage, wallEventDetailsPage,
+  currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isRequestId, newEventPage,
+  occurrenceFields, readEventFields, readRepeatingEventFields, removedProfileRefusal, savedEventFields, seriesDeletionPage, seriesReviewPage,
+  staleDeletionMessage, validateEvent, wallEventDeletionPage, wallEventDetailsPage,
   type EventView, type OccurrenceView, type SeriesView,
 } from "./event-editor.ts";
 import {
@@ -32,16 +44,20 @@ import {
 import type { TableDeclaration } from "./credential-registry.ts";
 import { DataDirectoryInUse, lockDataDirectory } from "./directory-lock.ts";
 import { noOperationalLog, type OperationalLog } from "./operational-log.ts";
-import { diagnosticsPaths, diagnosticsReport, readDiagnostics, type DiagnosticsSectionSource } from "./diagnostics.ts";
+import { diagnosticsPaths } from "./diagnostics-fields.ts";
+import { diagnosticsReport, readDiagnostics, type DiagnosticsSectionSource } from "./diagnostics.ts";
 import { diagnosticsPage } from "./diagnostics-view.ts";
 import { eventTimingFields, isCalendarDate, occurrenceOn, unmatchedExceptions } from "./event-timing.ts";
 import { healthPath, healthReplyStatus, type HealthReply } from "./health.ts";
 import { administratorPasswordLength, householdTimezones, validAdministratorPasswordLength } from "./household.ts";
 import type { Migration } from "./household-migrations.ts";
 import { credentialRegistry, openHouseholdStore } from "./household-store.ts";
-import { disconnectedMonthPage, monthPage, monthPeriod, wallMonth, type EventReceiptKind } from "./month-view.ts";
-import { isCalendarVisibility, storesTheSame } from "./native-calendar.ts";
-import { pageStyleSources } from "./page-shell.ts";
+import {
+  addFormDate, calendarViewPage, calendarViewPeriod, calendarViewSnapshot, disconnectedCalendarPage, requestedCalendarView, type EventReceiptKind,
+} from "./calendar-view.ts";
+import { isCalendarVisibility, sameProfiles, storesTheSame } from "./native-calendar.ts";
+import { pageStyleSources, statingAppearance } from "./page-shell.ts";
+import { profilesShown, readProfileFilterChange, showsEveryone, wallProfileFilterPath } from "./profile-filter.ts";
 import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
@@ -51,10 +67,89 @@ import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
 import { restoredPaths, restoredSection } from "./restore-view.ts";
+import { firstUnusedPaletteKey, isProfileMove, profilesPaths, type ProfileDeletionCheck } from "./household-profiles.ts";
+import {
+  missingProfilePage, profileDeletionPage, profileEditPage, profileRefusalMessage, profilesPage, type ProfileDraft,
+} from "./profiles-view.ts";
 import { systemClock } from "./system-clock.ts";
+import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
+import {
+  calendarPageRevision, disconnectedRegions, periodKey, sameArrangement, wallLayoutPaths, wallRegions, widgetPeriods,
+  type LayoutArrangement, type LayoutSave, type WidgetPage,
+} from "./wall-layout.ts";
+import {
+  isWallPinShape, wallLayoutWithoutPinPage, wallPinField, wallPinPaths, wallPinRefusal, wallPinRefusalPeriodMessage, wallPinRefusals,
+  wallPinSection, type StoredWallPin, type WallPinNotice,
+} from "./wall-pin.ts";
+import { applyStep, layoutEditorPage, layoutEditorScript, readPostedDraft, refusedDraftPage, wallLayoutSection, type EditorNotice } from "./layout-editor.ts";
+import { listsWidget } from "./lists-widget.ts";
+import { mealsWidget } from "./meals-widget.ts";
+import { registeredWidgetTypes, type WidgetType } from "./wall-widgets.ts";
+import {
+  currentItemContent, currentNameContent, editItemPage, invalidListRequestMessage, itemConflictMessage, listConflictMessage, listContent, listPage,
+  listRefusalMessage, listsDestination, listsIndexContent, listsIndexPage, listsIndexRevision, listsPageRevision, missingItemPage, missingListPage, removeCheckedPage, deleteListPage, listDeletionRefusalMessage, staleListDeletionMessage,
+  renameListPage, staleItemMessage, staleRenameMessage, type ListDraft, type ListEditDraft, type ListsBarState,
+} from "./lists-view.ts";
+import { isMealOverlayState, isMealSlot, type MealSlotName, type MealSlotState } from "./meal-plan.ts";
+import {
+  changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealPlanPageRevision, mealSlotPage, mealsDestination,
+  mealSlotReturnUrl, missingMealSlotPage,
+} from "./meals-view.ts";
+import { choresPaths, draftOf, isCompletionState, type ChoreDraft } from "./chores.ts";
+import {
+  alreadyArchivedMessage, archivedChoreMessage, changedChoreMessage, choreArchiveField, choreArchivePage, choreDefinitionFields,
+  choreDefinitionsPage, choreEditPage, choreHistoryAddress, choreHistoryPage, choreNotArchivablePage, choreRefusalMessage, choreRevisionField,
+  choreSkipFields, choresDestination, choresPage, missingOccurrenceMessage, notOverdueMessage, notSkippedMessage, overdueChoresPage,
+  skippedOccurrenceMessage,
+} from "./chores-view.ts";
+import type { SharedList } from "./shared-lists.ts";
+import type { WallFrame } from "./wall-frame.ts";
 
-const snapshotWorker = wallSnapshotWorker(disconnectedMonthPage, [
-  "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath,
+/**
+ * What a request to an address of the lists pages is, by its method and its address: the index, and the list it
+ * creates; a list's page, and the item it adds; the lists reply; a check-off or an uncheck; the forms that rename a
+ * list and edit an item; a move or a removal of an item, and the confirmation that removes the checked items; and
+ * the confirmation that deletes a list. The request handling and the service worker take the list addresses from here.
+ */
+type ListRoute = "index" | "list" | "reply" | "mark" | "edit" | "move or remove" | "delete";
+const listRoutes: Record<"GET" | "POST", ReadonlyMap<string, ListRoute>> = {
+  GET: new Map([
+    [wallListsPath, "index"], [wallListPath, "list"], [wallListsReplyPath, "reply"], [wallListRenamePath, "edit"],
+    [wallListItemEditPath, "edit"], [wallListRemoveCheckedPath, "move or remove"], [wallListDeletePath, "delete"],
+  ]),
+  POST: new Map([
+    [wallListsPath, "index"], [wallListItemsPath, "list"], [wallListItemCheckPath, "mark"], [wallListItemUncheckPath, "mark"],
+    [wallListRenamePath, "edit"], [wallListItemEditPath, "edit"], [wallListItemMoveUpPath, "move or remove"],
+    [wallListItemMoveDownPath, "move or remove"], [wallListItemRemovePath, "move or remove"], [wallListRemoveCheckedPath, "move or remove"],
+    [wallListDeletePath, "delete"],
+  ]),
+};
+
+/** What a request to the lists pages is, or undefined for a request to any other address, or with any other method. */
+function listRouteOf(request: Request, path: string) {
+  return request.method === "GET" || request.method === "POST" ? listRoutes[request.method].get(path) : undefined;
+}
+
+/** Whether a request to the lists pages is a rename or item form the wall display's script sends, or its request for the list or item as it is now. */
+function listSentByScript(request: Request, route: ListRoute | undefined) {
+  return route === "edit" && request.headers.get("accept") === "application/json";
+}
+
+/** The addresses of the lists pages that are given the method's routes, in the table's order. */
+function listAddresses(method: keyof typeof listRoutes, routes: readonly ListRoute[]) {
+  return Array.from(listRoutes[method]).filter(([, route]) => routes.includes(route)).map(([path]) => path);
+}
+
+const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
+  "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath, wallLayoutEditorPath,
+  // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
+  ...listAddresses("GET", ["index", "list", "edit", "move or remove", "delete"]),
+  wallMealsPath, wallMealSlotPath, wallChoresPath,
+], [
+  // The one-press controls of a list's page and the confirmation that removes the checked items, the chores page's
+  // Complete and Undo, the month view's meal overlay switch and the calendar-only switch: pressed as the server is
+  // lost, each lands on the disconnected calendar, and nothing is queued or sent again.
+  ...listAddresses("POST", ["mark", "move or remove"]), wallChoreCompletionPath, wallMealOverlayPath, wallCalendarOnlyPath,
 ]);
 
 const headers = {
@@ -285,12 +380,34 @@ interface AdministrationOptions {
   log?: OperationalLog;
   /** Diagnostics sections registered beside the components' own. A test brings its own to stand in for a component's. */
   diagnosticsSections?: readonly DiagnosticsSectionSource[];
+  /**
+   * The navigation destinations registered beside the calendar's own, one for each other component's main screen. A
+   * test brings its own to stand in for the components'.
+   */
+  navigationDestinations?: readonly NavigationDestination[];
+  /**
+   * The widget types the regions are rendered with: the registered ones, the lists widget, which reads the household's
+   * lists, and the meals widget, which reads the household's meal plan. A test brings its own to stand in for a
+   * component's.
+   */
+  widgetTypes?: readonly WidgetType[];
+  /**
+   * The checks asked before a household profile is deleted, each of which may refuse with a reason the administrator
+   * is shown. A test brings its own to stand in for a component that refuses, such as chores.
+   */
+  profileDeletionChecks?: readonly ProfileDeletionCheck[];
+}
+
+/** The notice about the wall PIN that administration's address asks for, if it asks for one. */
+function wallPinNoticeOf(asked: string | null): WallPinNotice | undefined {
+  return asked === "set" || asked === "removed" ? asked : undefined;
 }
 
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [],
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination, choresDestination], widgetTypes: givenWidgetTypes,
+  profileDeletionChecks,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
   let releaseDataDirectory: () => void;
@@ -303,7 +420,7 @@ export function openAdministration({
   }
   let store: ReturnType<typeof openHouseholdStore>;
   try {
-    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now });
+    store = openHouseholdStore(directory, { migrations, log, credentials: [...credentialRegistry, ...credentials], now, profileDeletionChecks });
   } catch (error) {
     releaseDataDirectory();
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
@@ -321,6 +438,9 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
+  // The lists widget and the meals widget read the household's lists and meal plan through the store, so they are built
+  // here, beside the registered types.
+  const widgetTypes = givenWidgetTypes ?? [...registeredWidgetTypes, listsWidget(store.sharedLists), mealsWidget(store.plannedMeals)];
   const startedAt = now();
   let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
@@ -333,7 +453,9 @@ export function openAdministration({
   const sharedSignInCount = "sign-in:shared";
   const recognizedSignInCount = (lineage: string) => `sign-in:${lineage}`;
   const sessions = new Map<string, number>();
-  const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind }>();
+  // A receipt of a save also holds the profiles of what was saved, so that the month view can say when the wall
+  // display's profile filter hides it.
+  const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind; profiles?: readonly string[] }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
   const recognizedBrowserCookie = "__Host-openskyframe-browser";
@@ -419,7 +541,10 @@ export function openAdministration({
 
   function administrationPage(
     household: { timezone: string },
-    { backupNotice, ...options }: { error?: string; approved?: boolean; calendarSaved?: boolean; backupNotice?: BackupNotice } = {},
+    { backupNotice, wallPinNotice, wallPinRefused, ...options }: {
+      error?: string; inError?: FieldInError; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number;
+      backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice; wallPinRefused?: boolean;
+    } = {},
     status = 200,
   ) {
     const backups = backupsState();
@@ -430,6 +555,8 @@ export function openAdministration({
       backupFailure: backupFailureNotice(backups.latestRun, household.timezone),
       updates: updatesSection(readUpdateHold(directory), store.updates.latest(), household.timezone),
       restored: restoredSection(store.restored.latest(), household.timezone),
+      wallLayout: wallLayoutSection(store.wallLayout.read().calendarOnly)
+        + wallPinSection(store.wallPin.read() !== undefined, { notice: wallPinNotice, refused: wallPinRefused }),
     }), status);
   }
 
@@ -483,7 +610,7 @@ export function openAdministration({
       publicKey = undefined;
     }
     if (publicKey !== shown) {
-      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it."), 400);
+      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it.", true), 400);
     }
     store.backups.savePublicKey(publicKey, now());
     shownRecoveryKeys.delete(session);
@@ -564,11 +691,11 @@ export function openAdministration({
     const paused = refusedWhilePaused({ page: setupPage });
     if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
-      return html(setupPage("Enter the one-time setup code shown on the server console."), 400);
+      return html(setupPage("Enter the one-time setup code shown on the server console.", "setupCode"), 400);
     }
     if (!validAdministratorPasswordLength(password) || !householdTimezones.includes(timezone)) {
       const { min, max } = administratorPasswordLength;
-      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`), 400);
+      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`, "password"), 400);
     }
     if (!passwordTurn.takeIfFree()) return html(setupPage("Another setup request is in progress. Try again."), 429);
 
@@ -643,7 +770,7 @@ export function openAdministration({
     // as at a wall display: it was checked before the period began, so the period did not refuse it.
     const wrongPassword = () => {
       wrongPasswords.countWrongPassword(count);
-      return html(signInPage("The password is incorrect."), 401);
+      return html(signInPage("The password is incorrect.", true), 401);
     };
     const administrator = checkableAgainst(password);
     if (!administrator) return wrongPassword();
@@ -680,48 +807,40 @@ export function openAdministration({
   }
 
   /**
-   * Whether the administrator password posted with a series edit or a series deletion authorizes that one action
-   * at this wall display, and when it does not, what the display is told and the status it is told with. Nothing
-   * is kept of an authorization: no session is created, and the next action needs the password again.
+   * Whether the administrator password posted with an action at a wall display that needs it authorizes that one
+   * action: a series edit, a series deletion or a list deletion. When it does not, it says why, and the caller says
+   * what the display is told and with what status. Nothing is kept of an authorization: no session is created, and
+   * the next action needs the password again.
    *
-   * Wrong passwords are counted for each wall display, so failures at a wall display never reach the sign-in page.
-   * The fifth consecutive one starts a refusal period, and each one after it the next, longer period. During a
-   * period the password is not checked at all, and a refused post neither counts nor extends the period: it is told
-   * how many seconds of the period are left. An empty password and one of a length no administrator password has
-   * count as wrong. A correct one clears the count.
+   * Wrong passwords are counted for each wall display, one count for every such action there, so that switching
+   * action does not sidestep the limit, and failures at a wall display never reach the sign-in page. The fifth
+   * consecutive one starts a refusal period, and each one after it the next, longer period. During a period the
+   * password is not checked at all, and a refused post neither counts nor extends the period: it is told how much
+   * of the period is left. An empty password and one of a length no administrator password has count as wrong. A
+   * correct one clears the count.
    *
    * The check waits its turn when another password is being checked: for at most ten seconds, one check for each
    * wall display and four in all. A wall display in its refusal period is refused before that, so it never waits and
    * never costs a check, and one whose period began while its check waited is refused when its turn comes. A check
    * that cannot wait, or waits out the limit, is told to try again shortly: nothing was checked, so nothing is counted.
    */
-  async function authorizeSeriesChange(display: string, password: string) {
+  async function authorizeAtWallDisplay(display: string, password: string) {
     const refusedInPeriod = () => {
       const remaining = wrongPasswords.refusalPeriodLeft(display);
-      if (remaining <= 0) return undefined;
-      const { wait, headers: waitHeaders } = refusalWait(remaining);
-      return {
-        refusal: `Too many wrong passwords were entered at this wall display. Nothing was changed. Try again in ${wait}.`,
-        status: 429,
-        headers: waitHeaders,
-      } as const;
+      return remaining > 0 ? { reason: "refusal-period", remaining } as const : undefined;
     };
     // The count is read when the password has been found wrong, after its check and whatever wait came before it:
     // another wrong password at this wall display may have been counted meanwhile, and both count.
     const countWrongPassword = () => {
       wrongPasswords.countWrongPassword(display);
-      return { refusal: "The administrator password is incorrect. Nothing was changed.", status: 401, headers: {} } as const;
+      return { reason: "wrong" } as const;
     };
     const refused = refusedInPeriod();
     if (refused) return refused;
     const administrator = checkableAgainst(password);
     if (!administrator) return countWrongPassword();
-    if (!await passwordTurn.takeOrWait(display)) {
-      // Nothing was checked, so nothing is counted.
-      return {
-        refusal: "Another password is being checked. Nothing was changed. Try again.", status: 503, headers: retryAfter(busyRetrySeconds),
-      } as const;
-    }
+    // Nothing was checked, so nothing is counted.
+    if (!await passwordTurn.takeOrWait(display)) return { reason: "busy" } as const;
     try {
       const refusedSince = refusedInPeriod();
       if (refusedSince) return refusedSince;
@@ -735,12 +854,78 @@ export function openAdministration({
     }
   }
 
-  function unavailableEvent(title: string, status: number, month: string) {
-    return wallHtml(adminPage(title, `<a href="${wallCalendarUrl(month)}">Return to calendar</a>`, wallScriptPath), status);
+  /** The status, and the wait in whole seconds, that a password refused at a wall display is answered with. */
+  function wallPasswordRefusal(refused: Exclude<Awaited<ReturnType<typeof authorizeAtWallDisplay>>, "authorized">) {
+    switch (refused.reason) {
+      case "wrong": return { status: 401, headers: {} } as const;
+      case "refusal-period": return { status: 429, headers: refusalWait(refused.remaining).headers } as const;
+      case "busy": return { status: 503, headers: retryAfter(busyRetrySeconds) } as const;
+    }
   }
 
-  function restrictedEvent(month: string, sentByScript: boolean) {
-    return sentByScript ? changeReply({ outcome: "not-permitted" }) : unavailableEvent("Event details are unavailable", 403, month);
+  /** Whether the administrator password posted with a series edit or a series deletion authorizes it, and if not, what the display is told. */
+  async function authorizeSeriesChange(display: string, password: string) {
+    const authorized = await authorizeAtWallDisplay(display, password);
+    if (authorized === "authorized") return authorized;
+    const { status, headers } = wallPasswordRefusal(authorized);
+    switch (authorized.reason) {
+      case "wrong": return { refusal: "The administrator password is incorrect. Nothing was changed.", status, headers };
+      case "refusal-period":
+        return { refusal: wallPasswordRefusalPeriodMessage(Math.ceil(authorized.remaining / 60_000), "changed"), status, headers };
+      case "busy": return { refusal: "Another password is being checked. Nothing was changed. Try again.", status, headers };
+    }
+  }
+
+  /**
+   * Whether the wall PIN posted with a Save at the wall layout editor is the stored one, which authorizes that one
+   * save at this wall display; when it is not, what the editor says and the status it is answered with. Nothing is
+   * kept of an authorization: no session is created, and the next Save needs the PIN again.
+   *
+   * Wrong PINs are counted for each wall display by the one limit on wrong passwords, under a count of their own
+   * beside that display's count of wrong series passwords, so neither counts towards the other. The schedule is the
+   * limit's: the fifth consecutive wrong PIN starts a refusal period, during which a Save is refused before its PIN
+   * is checked and counts nothing. An empty PIN and one that is not 4 to 8 digits count as wrong without a check. A
+   * correct PIN clears the count. The check takes its turn as a wall display's password check does.
+   */
+  async function authorizeWallPin(display: string, pin: string, stored: StoredWallPin) {
+    const countedFor = `wall PIN at ${display}`;
+    const refusedInPeriod = () => {
+      const remaining = wrongPasswords.refusalPeriodLeft(countedFor);
+      if (remaining <= 0) return undefined;
+      return {
+        refusal: wallPinRefusalPeriodMessage(Math.ceil(remaining / 60_000)), status: 429, headers: retryAfter(Math.ceil(remaining / 1000)),
+      } as const;
+    };
+    const countWrongPin = () => {
+      wrongPasswords.countWrongPassword(countedFor);
+      return { refusal: wallPinRefusals.wrong.message, status: wallPinRefusals.wrong.status, headers: {} } as const;
+    };
+    const refused = refusedInPeriod();
+    if (refused) return refused;
+    if (!isWallPinShape(pin)) return countWrongPin();
+    if (!await passwordTurn.takeOrWait(display)) {
+      // Nothing was checked, so nothing is counted.
+      return { refusal: wallPinRefusals.busy.message, status: wallPinRefusals.busy.status, headers: retryAfter(busyRetrySeconds) } as const;
+    }
+    try {
+      const refusedSince = refusedInPeriod();
+      if (refusedSince) return refusedSince;
+      // The hashes are compared in constant time. The PIN goes nowhere but into the hash.
+      const hash = await passwordHash(pin, Buffer.from(stored.salt, "hex"), passwordCost);
+      if (!timingSafeEqual(hash, Buffer.from(stored.hash, "hex"))) return countWrongPin();
+      wrongPasswords.clear(countedFor);
+      return "authorized" as const;
+    } finally {
+      passwordTurn.pass();
+    }
+  }
+
+  function unavailableEvent(title: string, status: number, returnView: CalendarViewAddress) {
+    return wallHtml(adminPage(title, `<a href="${escapeHtml(calendarViewUrl(returnView))}">Return to calendar</a>`, wallScriptPath), status);
+  }
+
+  function restrictedEvent(returnView: CalendarViewAddress, sentByScript: boolean) {
+    return sentByScript ? changeReply({ outcome: "not-permitted" }) : unavailableEvent("Event details are unavailable", 403, returnView);
   }
 
   /**
@@ -748,62 +933,87 @@ export function openAdministration({
    * occurrence, which a request names by its date, or an event.
    */
   function missingEvent(
-    month: string, asked: Pick<SavedEventRequest, "occurrenceDate" | "scope" | "sentByScript">,
+    returnView: CalendarViewAddress, asked: Pick<SavedEventRequest, "occurrenceDate" | "scope" | "sentByScript">,
   ) {
     if (asked.sentByScript) return changeReply({ outcome: "missing" });
     const subject = asked.scope === changeScopes.series ? "Series" : asked.occurrenceDate !== null ? "Occurrence" : "Event";
-    return unavailableEvent(`${subject} no longer available`, 404, month);
+    return unavailableEvent(`${subject} no longer available`, 404, returnView);
   }
 
-  function readOnlyCalendar(month: string, sentByScript: boolean) {
+  function readOnlyCalendar(returnView: CalendarViewAddress, sentByScript: boolean) {
     if (sentByScript) return changeReply({ outcome: "not-permitted" });
-    return html(adminPage("Calendar is read-only", `<p><a href="${wallCalendarUrl(month)}">Return to calendar</a></p>`), 403);
+    return html(adminPage("Calendar is read-only", `<p><a href="${escapeHtml(calendarViewUrl(returnView))}">Return to calendar</a></p>`), 403);
+  }
+
+  /**
+   * The calendar view a change lands on with its receipt: the return view, unless that is the month view, in which
+   * case it is the month view of the month the change was saved in, when it saved an event there.
+   */
+  function landingView(returnView: CalendarViewAddress, savedMonth: string | undefined): CalendarViewAddress {
+    return returnView.kind === "month" && savedMonth !== undefined ? { kind: "month", date: savedMonth + "-01" } : returnView;
+  }
+
+  /**
+   * The return view that an event page's `month`, `view` and `date` name: an invalid `month` is the month of `today`,
+   * the household's current date, and an unknown `view` or an invalid `date` is the month view of `month`.
+   */
+  function returnViewIn({ month, view, date }: { month: string | null; view: string | null; date: string | null }, today: string) {
+    return returnViewNamed(calendarMonth(month, today), { view, date });
+  }
+
+  /** The return view an event page's address names in its query. */
+  function returnViewInAddress(url: URL, today: string) {
+    return returnViewIn({ month: url.searchParams.get("month"), view: url.searchParams.get("view"), date: url.searchParams.get("date") }, today);
   }
 
   // Returns the calendar address that shows the display its receipt once.
-  function issueEventReceipt(display: string, month: string, kind: EventReceiptKind) {
+  function issueEventReceipt(display: string, view: CalendarViewAddress, kind: EventReceiptKind, saved?: { profiles?: readonly string[] }) {
     const issuedAt = now();
     for (const [token, receipt] of eventReceipts) {
       if (receipt.expires <= issuedAt) eventReceipts.delete(token);
     }
     const token = randomUUID();
-    eventReceipts.set(token, { display, expires: issuedAt + 60_000, kind });
-    return `${wallCalendarUrl(month)}&saved=${token}`;
+    eventReceipts.set(token, { display, expires: issuedAt + 60_000, kind, ...(saved ? { profiles: saved.profiles ?? [] } : {}) });
+    return `${calendarViewUrl(view)}&saved=${token}`;
   }
 
   async function createWallEvent(request: Request, url: URL, display: string, timezone: string) {
     const today = calendarDateFormat(timezone).format(now());
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
-    const month = calendarMonth(form ? form.get(wallFormFields.month) : url.searchParams.get("month"), today);
-    if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(month, false);
+    // The add form names its return view as an event page's address does, and posts it in its hidden fields.
+    const returnView = form
+      ? returnViewIn({ month: form.get(wallFormFields.month), view: form.get(wallFormFields.view), date: form.get(wallFormFields.viewDate) }, today)
+      : returnViewInAddress(url, today);
+    if (!store.displays.paired(display) || !store.nativeCalendar.wallCanEdit()) return readOnlyCalendar(returnView, false);
 
     if (!form) {
-      const date = today.startsWith(month) ? today : month + "-01";
+      const date = addFormDate(returnView, today);
       const fields = readEventFields(new URLSearchParams({
         requestId: randomUUID(), kind: "timed", date,
         startsAt: date + "T09:00", endsAt: date + "T10:00",
       }), timezone);
-      return wallHtml(newEventPage(fields, month));
+      return wallHtml(newEventPage(fields, returnView, store.profiles.list()));
     }
 
     const fields = readRepeatingEventFields(form, timezone);
-    const validated = validateEvent(fields, timezone, { form: "add" });
+    const profiles = store.profiles.list();
+    const validated = validateEvent(fields, timezone, { form: "add" }, profiles);
     if ("error" in validated) {
-      if (!isEventRequestId(fields.requestId)) fields.requestId = randomUUID();
-      return wallHtml(newEventPage(fields, month, validated.error), 400);
+      if (!isRequestId(fields.requestId)) fields.requestId = randomUUID();
+      return wallHtml(newEventPage(fields, returnView, profiles, validated), 400);
     }
 
-    const paused = refusedWhilePaused({ wall: true, page: (error) => newEventPage(fields, month, error) });
+    const paused = refusedWhilePaused({ wall: true, page: (error) => newEventPage(fields, returnView, profiles, { error }) });
     if (paused) return paused;
     const { event, calendarDate } = validated;
     const result = store.createWallEvent(display, event);
-    if (result === "denied") return readOnlyCalendar(month, false);
+    if (result === "denied") return readOnlyCalendar(returnView, false);
     if (result === "conflict") {
       fields.requestId = randomUUID();
-      return wallHtml(newEventPage(fields, month,
-        "This form already saved a different event. Review the details before saving again."), 409);
+      return wallHtml(newEventPage(fields, returnView, profiles,
+        { error: "This form already saved a different event. Review the details before saving again." }), 409);
     }
-    return redirect(issueEventReceipt(display, calendarDate.slice(0, 7), "saved"));
+    return redirect(issueEventReceipt(display, landingView(returnView, calendarDate.slice(0, 7)), "saved", event));
   }
 
   type WallEventAccess = ReturnType<typeof store.readWallEvent>;
@@ -923,7 +1133,7 @@ export function openAdministration({
   interface SavedEventRequest {
     display: string;
     timezone: string;
-    month: string;
+    returnView: CalendarViewAddress;
     id: string;
     /** The date the request named an occurrence by, if it named one. */
     occurrenceDate: string | null;
@@ -940,45 +1150,49 @@ export function openAdministration({
      * other request is answered with a page or a redirect, as the browser's own request is.
      */
     sentByScript: boolean;
-    // Issues the receipt for an applied change and sends the display to the calendar that shows it.
-    respondWithReceipt(month: string, kind: EventReceiptKind): Response;
+    /**
+     * Issues the receipt for an applied change and sends the display to the calendar view that shows it: the return
+     * view, or for the month view the month the change saved an event in (`savedMonth`) when it saved one. A save
+     * names what it saved, an event or an occurrence's replacement, for the profiles it is for.
+     */
+    respondWithReceipt(kind: EventReceiptKind, savedMonth?: string, saved?: { profiles?: readonly string[] }): Response;
   }
 
   async function openSavedWallEvent(
     request: Request, url: URL, display: string, timezone: string,
     respond: (opened: SavedEventRequest, access: StoredWallEvent) => Response | Promise<Response>,
   ) {
-    const month = calendarMonth(url.searchParams.get("month"), calendarDateFormat(timezone).format(now()));
+    const returnView = returnViewInAddress(url, calendarDateFormat(timezone).format(now()));
     const id = url.searchParams.get("event") ?? "";
     const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
     const sentByScript = sendsChangeFromScript(request, form) || asksForCurrentEvent(request, url);
     const occurrenceDate = url.searchParams.get(occurrenceParameter);
     const scope = namedOnce(form ? form.getAll(wallFormFields.scope) : url.searchParams.getAll(scopeParameter));
     const access = store.readWallEvent(display, id, occurrenceDate);
-    if (access.status === "unpaired") return form || sentByScript ? restrictedEvent(month, sentByScript) : redirect(wallPairingPath);
-    if (access.status === "restricted") return restrictedEvent(month, sentByScript);
+    if (access.status === "unpaired") return form || sentByScript ? restrictedEvent(returnView, sentByScript) : redirect(wallPairingPath);
+    if (access.status === "restricted") return restrictedEvent(returnView, sentByScript);
     return respond({
-      display, timezone, month, id, occurrenceDate, scope, form, sentByScript,
-      respondWithReceipt(receiptMonth, kind) {
-        const location = issueEventReceipt(display, receiptMonth, kind);
+      display, timezone, returnView, id, occurrenceDate, scope, form, sentByScript,
+      respondWithReceipt(kind, savedMonth, saved) {
+        const location = issueEventReceipt(display, landingView(returnView, savedMonth), kind, saved);
         return sentByScript ? changeReply({ outcome: "applied", location }) : redirect(location);
       },
     }, access);
   }
 
   function showWallEvent(opened: SavedEventRequest, access: StoredWallEvent) {
-    const { timezone, month } = opened;
+    const { timezone, returnView } = opened;
     if (access.status === "visible") {
       // A series is shown one occurrence at a time. A single event is its own occurrence, and no date identifies it.
       const date = opened.occurrenceDate ?? "";
       const occurrence = occurrenceOn(access.event, date);
       if (!access.event.recurrence || occurrence) {
         return wallHtml(wallEventDetailsPage({
-          event: access.event, householdTimezone: timezone, month, occurrence: occurrence && { date, ...occurrence },
+          event: access.event, householdTimezone: timezone, returnView, profiles: access.profiles, occurrence: occurrence && { date, ...occurrence },
         }, access.canEdit));
       }
     }
-    return missingEvent(month, { ...opened, scope: null });
+    return missingEvent(returnView, { ...opened, scope: null });
   }
 
   type Responder<View> = (opened: SavedEventRequest, current: View) => Response | Promise<Response>;
@@ -1002,11 +1216,11 @@ export function openAdministration({
     { makesSeries = false } = {},
   ) {
     return (opened: SavedEventRequest, access: StoredWallEvent) => {
-      const { timezone, month, occurrenceDate, scope, form, sentByScript } = opened;
-      if (!access.canEdit) return readOnlyCalendar(month, sentByScript);
-      if (access.status === "missing") return missingEvent(month, opened);
-      const { event } = access;
-      const current = { event, householdTimezone: timezone, month };
+      const { timezone, returnView, occurrenceDate, scope, form, sentByScript } = opened;
+      if (!access.canEdit) return readOnlyCalendar(returnView, sentByScript);
+      if (access.status === "missing") return missingEvent(returnView, opened);
+      const { event, profiles } = access;
+      const current = { event, householdTimezone: timezone, returnView, profiles };
       if (!event.recurrence) {
         return makesSeries && scope === changeScopes.series ? respondForSeries(opened, current) : respond(opened, current);
       }
@@ -1021,17 +1235,17 @@ export function openAdministration({
           return respondForSeries(opened, occurrenceDate === null ? current : { ...current, occurrence: reachedFrom(event, occurrenceDate) });
         }
       }
-      return missingEvent(month, opened);
+      return missingEvent(returnView, opened);
     };
   }
 
   // The response to a change the store did not apply, given how this route shows an event that changed since it was read.
-  function refusedChange<View extends Pick<EventView, "event" | "month">>(
+  function refusedChange<View extends Pick<EventView, "event" | "returnView">>(
     result: WallEventChange, current: View, staleRevision: (current: View) => Response, sentByScript: boolean,
   ) {
-    if (result.status === "denied") return readOnlyCalendar(current.month, sentByScript);
+    if (result.status === "denied") return readOnlyCalendar(current.returnView, sentByScript);
     if (result.status === "missing") {
-      return missingEvent(current.month, { occurrenceDate: null, scope: current.event.recurrence ? changeScopes.series : null, sentByScript });
+      return missingEvent(current.returnView, { occurrenceDate: null, scope: current.event.recurrence ? changeScopes.series : null, sentByScript });
     }
     if (result.status === "stale") return staleRevision({ ...current, event: result.event });
     return undefined;
@@ -1044,17 +1258,17 @@ export function openAdministration({
   function refusedOccurrenceChange(
     result: WallEventChange, opened: SavedEventRequest, staleRevision: (current: OccurrenceView) => Response,
   ) {
-    const { display, timezone, month, id, occurrenceDate, sentByScript } = opened;
-    if (result.status === "denied") return readOnlyCalendar(month, sentByScript);
-    if (result.status === "missing") return missingEvent(month, opened);
+    const { display, timezone, returnView, id, occurrenceDate, sentByScript } = opened;
+    if (result.status === "denied") return readOnlyCalendar(returnView, sentByScript);
+    if (result.status === "missing") return missingEvent(returnView, opened);
     if (result.status !== "stale") return undefined;
     const access = store.readWallEvent(display, id, occurrenceDate);
-    if (access.status === "unpaired" || access.status === "restricted") return restrictedEvent(month, sentByScript);
-    if (!access.canEdit) return readOnlyCalendar(month, sentByScript);
+    if (access.status === "unpaired" || access.status === "restricted") return restrictedEvent(returnView, sentByScript);
+    if (!access.canEdit) return readOnlyCalendar(returnView, sentByScript);
     const date = occurrenceDate ?? "";
     const occurrence = access.status === "visible" ? occurrenceOn(access.event, date) : undefined;
-    if (access.status === "missing" || !occurrence) return missingEvent(month, opened);
-    return staleRevision({ event: access.event, householdTimezone: timezone, month, occurrence: { date, ...occurrence } });
+    if (access.status === "missing" || !occurrence) return missingEvent(returnView, opened);
+    return staleRevision({ event: access.event, householdTimezone: timezone, returnView, profiles: access.profiles, occurrence: { date, ...occurrence } });
   }
 
   /** What a deletion or a cancellation shows of its event, or its occurrence's series, as it is now. */
@@ -1074,7 +1288,7 @@ export function openAdministration({
 
   /** Cancels one occurrence: the series is otherwise untouched, and no password is asked for. */
   const cancelWallOccurrence = (opened: SavedEventRequest, current: OccurrenceView) => {
-    const { display, id, month, form, respondWithReceipt } = opened;
+    const { display, id, form, respondWithReceipt } = opened;
     if (!form) return showDeletion(opened, current);
     const revision = form.get(wallFormFields.revision) ?? "";
     const staleRevision = (changed: OccurrenceView) => staleDeletion(opened, changed);
@@ -1082,7 +1296,7 @@ export function openAdministration({
     const paused = refusedChangeWhilePaused(opened, (error) => wallEventDeletionPage(current, { error }));
     if (paused) return paused;
     const result = store.changeWallOccurrence(display, id, revision, { occurrenceDate: current.occurrence.date });
-    return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(month, "occurrence cancelled");
+    return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt("occurrence cancelled");
   };
 
   /** Changes one occurrence to a complete replacement. Its event type and its event timezone stay the series'. */
@@ -1099,25 +1313,25 @@ export function openAdministration({
       editOccurrencePage(fields, changed, { error: message, showCurrent: true }));
     if (revision !== event.revision) return staleRevision(current);
     // The form was filled from the occurrence as it is now, at the revision just checked, and is read with it.
-    const validated = validateEvent(fields, timezone, { form: "occurrence", saved: event, filledFrom: occurrence });
+    const validated = validateEvent(fields, timezone, { form: "occurrence", saved: event, filledFrom: occurrence }, current.profiles);
     if ("error" in validated) {
       return opened.sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
-        : wallHtml(editOccurrencePage(fields, current, { error: validated.error }), 400);
+        : wallHtml(editOccurrencePage(fields, current, validated), 400);
     }
-    const { startsAt, endsAt, title, notes, location } = validated.event;
+    const { startsAt, endsAt, title, notes, location, profiles } = validated.event;
     const receiptMonth = validated.calendarDate.slice(0, 7);
     // Saving an unchanged occurrence stores nothing: the occurrence keeps following the series, or stays the
-    // replacement it already is, and the series' revision is what it was.
+    // replacement it already is, and the series' revision is what it was. Who it is for is part of what it is.
     const shown = occurrence.replacement ?? event;
     const unchanged = startsAt === occurrence.startsAt && endsAt === occurrence.endsAt
-      && title === shown.title && notes === shown.notes && location === shown.location;
-    if (unchanged) return respondWithReceipt(receiptMonth, "occurrence saved");
+      && title === shown.title && notes === shown.notes && location === shown.location && sameProfiles(profiles, shown.profiles);
+    if (unchanged) return respondWithReceipt("occurrence saved", receiptMonth, { profiles });
     const paused = refusedChangeWhilePaused(opened, (error) => editOccurrencePage(fields, current, { error }));
     if (paused) return paused;
     const result = store.changeWallOccurrence(display, id, revision, {
-      occurrenceDate: occurrence.date, replacement: { startsAt, endsAt, title, notes, location },
+      occurrenceDate: occurrence.date, replacement: { startsAt, endsAt, title, notes, location, ...(profiles ? { profiles } : {}) },
     });
-    return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt(receiptMonth, "occurrence saved");
+    return refusedOccurrenceChange(result, opened, staleRevision) ?? respondWithReceipt("occurrence saved", receiptMonth, { profiles });
   };
 
   /**
@@ -1125,7 +1339,7 @@ export function openAdministration({
    * password is checked last, on a confirmation that is not out of date.
    */
   const deleteWallSeries = async (opened: SavedEventRequest, current: SeriesView) => {
-    const { display, id, month, form, respondWithReceipt } = opened;
+    const { display, id, form, respondWithReceipt } = opened;
     if (!form) return wallHtml(seriesDeletionPage(current));
     const revision = form.get(wallFormFields.revision) ?? "";
     // The series changed, and the occurrence this confirmation was reached from may have changed with it.
@@ -1138,10 +1352,10 @@ export function openAdministration({
     if (paused) return paused;
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
-      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal }), authorized.status, authorized.headers);
+      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal, passwordRefused: true }), authorized.status, authorized.headers);
     }
     const result = store.deleteWallEvent(display, id, revision);
-    return refusedChange(result, current, staleRevision, false) ?? respondWithReceipt(month, "series deleted");
+    return refusedChange(result, current, staleRevision, false) ?? respondWithReceipt("series deleted");
   };
 
   /**
@@ -1154,7 +1368,7 @@ export function openAdministration({
    * series form again.
    */
   const editWallSeries = async (opened: SavedEventRequest, current: SeriesView) => {
-    const { display, timezone, month, form, respondWithReceipt } = opened;
+    const { display, timezone, form, respondWithReceipt } = opened;
     const { event } = current;
     if (!form) return wallHtml(editSeriesPage(savedEventFields(event, timezone), current));
 
@@ -1178,9 +1392,9 @@ export function openAdministration({
     if (form.has(seriesFormFields.back)) return wallHtml(editSeriesPage(fields, current));
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
-    const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined });
-    if ("error" in validated) return wallHtml(editSeriesPage(fields, current, { error: validated.error }), 400);
-    const receipt = () => respondWithReceipt(validated.calendarDate.slice(0, 7), validated.event.recurrence ? "series saved" : "saved");
+    const validated = validateEvent(fields, timezone, { form: "series", saved: event, filledFrom: event.kind === "timed" ? event : undefined }, current.profiles);
+    if ("error" in validated) return wallHtml(editSeriesPage(fields, current, validated), 400);
+    const receipt = () => respondWithReceipt(validated.event.recurrence ? "series saved" : "saved", validated.calendarDate.slice(0, 7), validated.event);
     // A form that would store what is stored already changes nothing, so there is nothing for the password to
     // authorize: nothing is stored, the event keeps its revision, and the wall display goes where a save takes it.
     // What is compared is what would be stored, not what was typed: a title with spaces around it is the same title.
@@ -1192,7 +1406,7 @@ export function openAdministration({
     // review page says which it listed when it is posted.
     const unmatched = unmatchedExceptions(event, validated.event, store.nativeCalendar.findExceptions(event.id));
     const unmatchedDates = unmatched.map(({ occurrenceDate }) => occurrenceDate);
-    const review = (error?: string) => seriesReviewPage(fields, current, unmatched, { error });
+    const review = (error?: string, passwordRefused = false) => seriesReviewPage(fields, current, unmatched, { error, passwordRefused });
     if (unmatched.length > 0 && form.get(seriesFormFields.reviewed) !== unmatchedDates.join(",")) return wallHtml(review(), 428);
     // Nothing would be stored, so the password is neither checked nor counted.
     const paused = refusedChangeWhilePaused(opened, (error) => unmatched.length > 0 ? review(error) : editSeriesPage(fields, current, { error }));
@@ -1201,23 +1415,30 @@ export function openAdministration({
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
       const { refusal, status } = authorized;
-      return wallHtml(unmatched.length > 0 ? review(refusal) : editSeriesPage(fields, current, { error: refusal }), status, authorized.headers);
+      return wallHtml(
+        unmatched.length > 0 ? review(refusal, true) : editSeriesPage(fields, current, { error: refusal, passwordRefused: true }), status, authorized.headers,
+      );
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
+    // A profile the edit assigns was deleted while the password was checked: the form is refused as one posted with
+    // that profile is, with the profiles there are now.
+    if (result.status === "removed profile") {
+      return wallHtml(editSeriesPage(fields, { ...current, profiles: result.profiles }, removedProfileRefusal(result.profiles)), 400);
+    }
     return refusedChange(result, current, staleRevision, false) ?? receipt();
   };
 
   const deleteWallEvent = changingWallEvent((opened, current) => {
-    const { display, id, month, form, sentByScript, respondWithReceipt } = opened;
+    const { display, id, form, sentByScript, respondWithReceipt } = opened;
     if (!form) return showDeletion(opened, current);
     const paused = refusedChangeWhilePaused(opened, (error) => wallEventDeletionPage(current, { error }));
     if (paused) return paused;
     const result = store.deleteWallEvent(display, id, form.get(wallFormFields.revision) ?? "");
-    return refusedChange(result, current, (changed) => staleDeletion(opened, changed), sentByScript) ?? respondWithReceipt(month, "deleted");
+    return refusedChange(result, current, (changed) => staleDeletion(opened, changed), sentByScript) ?? respondWithReceipt("deleted");
   }, cancelWallOccurrence, deleteWallSeries);
 
   const editWallEvent = changingWallEvent((opened, current) => {
-    const { display, timezone, month, form, sentByScript, respondWithReceipt } = opened;
+    const { display, timezone, form, sentByScript, respondWithReceipt } = opened;
     const message = "Another wall display changed this event. Review the current event before saving your changes.";
     const eventShown = (view: EventView) => ({ message, panel: currentEventPanel(view), revision: view.event.revision });
     if (!form) return showForm(opened, eventShown(current), () => editEventPage(savedEventFields(current.event, timezone), current));
@@ -1230,16 +1451,657 @@ export function openAdministration({
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const { event } = current;
-    const validated = validateEvent(fields, timezone, { form: "edit", saved: event, filledFrom: event.kind === "timed" ? event : undefined });
+    const validated = validateEvent(fields, timezone, { form: "edit", saved: event, filledFrom: event.kind === "timed" ? event : undefined }, current.profiles);
     if ("error" in validated) {
       return sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
-        : wallHtml(editEventPage(fields, current, { error: validated.error }), 400);
+        : wallHtml(editEventPage(fields, current, validated), 400);
     }
     const paused = refusedChangeWhilePaused(opened, (error) => editEventPage(fields, current, { error }));
     if (paused) return paused;
     const result = store.updateWallEvent(display, validated.event, revision);
-    return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt(validated.calendarDate.slice(0, 7), "saved");
+    return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt("saved", validated.calendarDate.slice(0, 7), validated.event);
   }, editWallOccurrence, editWallSeries, { makesSeries: true });
+
+  function displayAccessRequired() {
+    return wallHtml(adminPage("Display access required",
+      `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
+  }
+
+  /**
+   * The lists pages and their changes, for a household that is claimed and a wall display that was paired when the
+   * request arrived. Each reads or changes the lists in a transaction that finds the display paired first.
+   */
+  async function manageLists(request: Request, url: URL, display: string) {
+    const path = url.pathname;
+    const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
+    const route = listRouteOf(request, path);
+    // The lists reply, about a list's page when it names a list and about the index otherwise.
+    const replying = route === "reply";
+    const marking = route === "mark";
+    const renaming = path === wallListRenamePath;
+    const editing = route === "edit";
+    const movingOrRemoving = route === "move or remove";
+    const deleting = route === "delete";
+    const aboutOneList = route !== "index" && (!replying || url.searchParams.has(listParameter));
+    const listId = !aboutOneList ? undefined : (form ? form.get(listFormFields.list) : url.searchParams.get(listParameter)) ?? "";
+    const sentByScript = listSentByScript(request, route);
+    // The calendar view the wall last showed, which every lists address carries and every lists page leads back to.
+    const carried = carriedCalendarView(url.search);
+    const view = store.readWallLists(display, listId);
+    if (!view) return sentByScript ? changeReply({ outcome: "not-permitted" }) : form || replying ? displayAccessRequired() : redirect(wallPairingPath);
+    // The lists' main screen offers "Edit layout" while a wall PIN is set, as every main screen does, and says
+    // whether the display may edit the calendar, as every main screen's bar does. The calendar-only switch stays on
+    // the calendar page alone.
+    const bar = { canEdit: store.nativeCalendar.wallCanEdit(), editLayout: store.wallPin.read() !== undefined };
+    const navigation = navigationBar(navigationDestinations, listsDestination.name, view.layout.navigation, undefined, { ...bar, view: carried });
+    const { lists, list } = view;
+    if (replying) {
+      if (aboutOneList && !list) return new Response(null, { status: 404, headers });
+      const withContent = url.searchParams.has(contentParameter);
+      const reply: ListsReply = list
+        ? { revision: listsPageRevision(list.revision, bar), ...(withContent ? { content: listContent(list, carried) } : {}) }
+        : { revision: listsPageRevision(listsIndexRevision(lists), bar), ...(withContent ? { content: listsIndexContent(lists, carried) } : {}) };
+      return Response.json(reply, { headers });
+    }
+    if (aboutOneList && !list) return sentByScript ? listGoneReply() : wallHtml(missingListPage(carried), 404);
+    if (editing && list) return editListOrItem(form, url, display, list, renaming, sentByScript, carried);
+    if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation, carried, bar);
+    if (deleting && list) return deleteList(form, display, list, carried);
+    const page = (draft: ListDraft, error?: string) =>
+      list ? listPage(list, navigation, { draft, error, view: carried, bar }) : listsIndexPage(lists, navigation, { draft, error, view: carried, bar });
+    if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
+    if (marking && list) {
+      // Checking and unchecking say what is wanted and carry no revision: they apply to the list as it is now. An
+      // item the list does not have is answered as missing before writes paused, as a move or a removal is.
+      const item = form.get(listFormFields.item) ?? "";
+      if (![...list.unchecked, ...list.checked].some(({ id }) => id === item)) return wallHtml(missingItemPage(list.id, carried), 404);
+      const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId: randomUUID(), typed: "" }, error) });
+      if (paused) return paused;
+      const result = store.forPairedDisplay(display, (lists) => lists.mark(list.id, item, path === wallListItemCheckPath ? now() : undefined));
+      switch (result.status) {
+        case "unpaired": return displayAccessRequired();
+        case "missing": return wallHtml(missingListPage(carried), 404);
+        case "item-missing": return wallHtml(missingItemPage(list.id, carried), 404);
+        // From the lists widget, the check returns to the calendar address the widget is on, with the view it shows.
+        case "marked": case "unchanged": {
+          const returnTo = form.get(wallFormFields.returnTo);
+          return redirect(returnTo === null ? wallListUrl(list.id, carried) : wallCalendarReturnAddress(returnTo));
+        }
+      }
+    }
+
+    const typed = form.get(list ? listFormFields.text : listFormFields.name) ?? "";
+    const requestId = form.get(listFormFields.requestId) ?? "";
+    // A refused draft is shown again as typed. Its request identifier is kept, as nothing was stored under it,
+    // unless it is not one or something else was stored under it.
+    const refused = (error: string, status: number, sameRequest = true) =>
+      wallHtml(page({ requestId: sameRequest && isRequestId(requestId) ? requestId : randomUUID(), typed }, error), status);
+    if (!isRequestId(requestId)) return refused(invalidListRequestMessage, 400);
+    const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId, typed }, error) });
+    if (paused) return paused;
+    const result = store.forPairedDisplay(display, (lists) => list ? lists.addItem(list.id, requestId, typed) : lists.create(requestId, typed));
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "missing": return wallHtml(missingListPage(carried), 404);
+      case "refused": return refused(listRefusalMessage(result.refusal), 400);
+      case "conflict": return refused(list ? itemConflictMessage : listConflictMessage, 409, false);
+      case "created": return redirect(wallListUrl(requestId, carried));
+      case "added": return redirect(wallListUrl(list?.id ?? "", carried));
+    }
+  }
+
+  /**
+   * The meals pages and the saving of a meal slot, for a household that is claimed and a wall display that was paired
+   * when the request arrived. The clock is read once, for the household date that decides the current week. A save
+   * is answered in this order: the display is not paired, the address names no meal slot (404), writes are paused
+   * (503), the form's revision is not the slot's (409), the entry cannot be stored (400).
+   *
+   * The wall display's script sends the save asking for JSON, and is answered with a change reply in place of each
+   * page. A GET of the slot's form it sends asking for JSON asks for the slot as it is now, and is answered as a save
+   * refused because the slot changed is, without the page. An open plan page asks the meal plan reply whether its
+   * week has changed.
+   */
+  async function manageMeals(request: Request, url: URL, display: string, timezone: string) {
+    if (url.pathname === wallMealOverlayPath) return showMealOverlay(new URLSearchParams(await request.text()), display);
+    // The calendar view the address carries, as a lists address does: every meals address on the page carries it on,
+    // Calendar, Cancel and every save lead back to it, and a lost connection drops to its disconnected page. The meal
+    // plan reply carries none, as it holds no address.
+    const carried = carriedCalendarView(url.search);
+    const replying = url.pathname === wallMealPlanReplyPath;
+    if (url.pathname === wallMealsPath || replying) {
+      const today = calendarDateFormat(timezone).format(now());
+      const asked = url.searchParams.get(weekParameter) ?? "";
+      const view = store.readWallMealWeek(display, isCalendarDate(asked) ? asked : today);
+      // The reply is read by the wall display's script, which a redirect would not tell.
+      if (!view) return replying ? displayAccessRequired() : redirect(wallPairingPath);
+      const canEdit = store.nativeCalendar.wallCanEdit();
+      if (replying) return Response.json({ revision: mealPlanPageRevision(view.week, canEdit) } satisfies MealPlanReply, { headers });
+      // The meal plan's main screen offers "Edit layout" while a wall PIN is set, as every main screen does, and says
+      // whether the display may edit the calendar, as every main screen's bar does. The calendar-only switch stays on
+      // the calendar page alone.
+      const navigation = navigationBar(navigationDestinations, mealsDestination.name, view.layout.navigation, undefined, {
+        editLayout: store.wallPin.read() !== undefined, view: carried, canEdit,
+      });
+      return wallHtml(mealPlanPage(view.week, today, navigation, canEdit, carried));
+    }
+    const form = request.method === "POST" ? new URLSearchParams(await request.text()) : undefined;
+    const sentByScript = request.headers.get("accept") === "application/json";
+    const date = url.searchParams.get(mealDateParameter) ?? "";
+    const slot = url.searchParams.get(mealSlotParameter) ?? "";
+    // A form opened from a calendar view's meal overlay returns to the view it carries, which is only ever one of the
+    // calendar's; any other returns to the slot's week, carrying the view.
+    const fromCalendar = mealSlotOpenedFromCalendar(url.search);
+    const shape = { view: carried, fromCalendar };
+    const missing = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingMealSlotPage(carried), 404);
+    const notPermitted = () => sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
+    // The slot as it is now beside the draft, with its revision, so that the same form posted again saves.
+    const stale = (name: MealSlotName, typed: string, current: MealSlotState) => {
+      const message = current.entry === undefined ? clearedSlotMessage : changedSlotMessage;
+      if (sentByScript) return changeReply({ outcome: "stale", message, currentEventHtml: currentMealContent(current).trim(), revision: current.revision });
+      return wallHtml(mealSlotPage(date, name, { typed, revision: current.revision }, { error: message, current, ...shape }), 409);
+    };
+    if (!form) {
+      const current = isMealSlot(date, slot) ? store.readWallMealSlot(display, date, slot as MealSlotName) : undefined;
+      if (!current) {
+        if (!isMealSlot(date, slot)) return missing();
+        return sentByScript ? changeReply({ outcome: "not-permitted" }) : redirect(wallPairingPath);
+      }
+      if (sentByScript) return stale(slot as MealSlotName, "", current);
+      return wallHtml(mealSlotPage(date, slot as MealSlotName, { typed: current.entry ?? "", revision: current.revision }, shape));
+    }
+    if (!isMealSlot(date, slot)) return store.displays.paired(display) ? missing() : notPermitted();
+    const name = slot as MealSlotName;
+    const draft = { typed: form.get(mealFormFields.entry) ?? "", revision: form.get(wallFormFields.revision) ?? "" };
+    const paused = refusedWhilePaused({ wall: true, sentByScript, page: (error) => mealSlotPage(date, name, draft, { error, ...shape }) });
+    if (paused) return paused;
+    const result = store.saveWallMealSlot(display, date, name, draft.revision, draft.typed);
+    switch (result.status) {
+      case "unpaired": return notPermitted();
+      case "stale": return stale(name, draft.typed, result.current);
+      case "refused": {
+        const message = entryRefusalMessage(result.refusal);
+        if (sentByScript) return changeReply({ outcome: "invalid", message });
+        return wallHtml(mealSlotPage(date, name, draft, { error: message, ...shape, refused: true }), 400);
+      }
+      case "saved":
+      case "unchanged": {
+        const location = mealSlotReturnUrl(date, carried, fromCalendar);
+        return sentByScript ? changeReply({ outcome: "applied", location }) : redirect(location);
+      }
+    }
+  }
+
+  /**
+   * The chores page and the completion and undo of a chore occurrence, for a household that is claimed and a wall
+   * display that was paired when the request arrived. The clock is read once, for the household date and the
+   * completion time. A post is answered in this order: writes are paused (503), the display is not paired, the
+   * occurrence is not one the page shows (404, with the page as it stands), it is skipped (409, with the page as it
+   * stands); otherwise it redirects to the page.
+   */
+  async function manageChores(request: Request, url: URL, display: string, timezone: string) {
+    // The calendar view the address carries, as a lists address does: the navigation bar and every completion carry
+    // it on, and lead back to it.
+    const view = carriedCalendarView(url.search);
+    const instant = now();
+    const householdDate = calendarDateFormat(timezone);
+    const household = { today: householdDate.format(instant), dateAt: (at: number) => householdDate.format(at) };
+    const { today } = household;
+    const page = (status: number, error?: string) => {
+      const shown = store.readWallChores(display, household);
+      if (!shown) return status === 200 ? redirect(wallPairingPath) : displayAccessRequired();
+      // The chores' main screen offers "Edit layout" while a wall PIN is set, and says whether the display may edit
+      // the calendar, as every main screen's bar does. The calendar-only switch stays on the calendar page alone.
+      const navigation = navigationBar(navigationDestinations, choresDestination.name, shown.layout.navigation, undefined, {
+        editLayout: store.wallPin.read() !== undefined, view, canEdit: store.nativeCalendar.wallCanEdit(),
+      });
+      return wallHtml(choresPage(shown.occurrences, today, timezone, navigation, { error, view }), status,
+        status === writePauseStatus ? writePauseHeaders : {});
+    };
+    if (url.pathname === wallChoresPath) return page(200);
+    const form = new URLSearchParams(await request.text());
+    if (store.writesPaused()) return page(writePauseStatus, writePauseMessage);
+    const state = form.get(choreFormFields.state);
+    const result = isCompletionState(state)
+      ? store.setWallChoreCompletion(display, form.get(choreFormFields.definition) ?? "", form.get(choreFormFields.date) ?? "", state, household, instant)
+      : { status: "not-shown" } as const;
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "not-shown": return page(404, missingOccurrenceMessage);
+      case "skipped": return page(409, skippedOccurrenceMessage);
+      case "changed":
+      case "unchanged": return redirect(carryingCalendarView(wallChoresPath, view));
+    }
+  }
+
+  function showChoreDefinitions(today: string, options: Parameters<typeof choreDefinitionsPage>[2] = {}, status = 200) {
+    return html(choreDefinitionsPage(store.chores.definitions(today), today, options), status);
+  }
+
+  /** The chore definition typed into a form that adds or edits one. */
+  function choreDraftFrom(form: URLSearchParams): ChoreDraft {
+    return {
+      title: form.get(choreDefinitionFields.title) ?? "", notes: form.get(choreDefinitionFields.notes) ?? "",
+      schedule: form.get(choreDefinitionFields.schedule) ?? "", date: form.get(choreDefinitionFields.date) ?? "",
+      weekdays: form.getAll(choreDefinitionFields.weekdays),
+    };
+  }
+
+  /**
+   * The edit form of a chore definition and the post that saves it. A chore the household does not have is answered
+   * with status 404 and an archived one with status 409, and neither changes anything. A post is answered in this
+   * order: writes are paused (503), the chore is missing (404) or archived (409), the form is out of date (409, with
+   * the draft posted and the revision stored now), the draft is refused (400, with the draft); otherwise it redirects
+   * to the chores page of administration.
+   */
+  async function editChore(request: Request, url: URL, today: string) {
+    const form = request.method === "GET" ? url.searchParams : new URLSearchParams(await request.text());
+    const id = form.get(choreArchiveField) ?? "";
+    const archived = (title: string) => html(choreNotArchivablePage({ heading: "Chore archived", error: archivedChoreMessage(title) }), 409);
+    const definition = store.chores.definitions(today).find((stored) => stored.id === id);
+    if (!definition) return html(choreNotArchivablePage(), 404);
+    if (definition.archivedOn !== undefined) return archived(definition.title);
+    if (request.method === "GET") return html(choreEditPage(definition, { draft: draftOf(definition), revision: definition.revision }));
+    const draft = choreDraftFrom(form);
+    const revision = form.get(choreRevisionField) ?? "";
+    const paused = refusedWhilePaused({ page: (error) => choreEditPage(definition, { draft, revision, error }) });
+    if (paused) return paused;
+    const edited = store.chores.edit(id, revision, draft, today);
+    switch (edited.status) {
+      case "missing": return html(choreNotArchivablePage(), 404);
+      case "archived": return archived(edited.title);
+      case "stale": return html(choreEditPage(edited.current, { draft, revision: edited.current.revision, error: changedChoreMessage }), 409);
+      case "refused": return html(choreEditPage(definition, {
+        draft, revision, error: choreRefusalMessage(edited.refusal, true), inError: edited.refusal,
+      }), 400);
+      case "saved":
+      case "unchanged": return redirect(choresPaths.page);
+    }
+  }
+
+  /**
+   * Shows or hides the meal overlay for the household as the calendar's control posted asks, and returns to the
+   * calendar address it was pressed on. Anyone at a paired wall display may, with no permission: it changes what the
+   * calendar shows and stores no meal. A post that asks for neither state is refused, and so is any while writes are
+   * paused; asking for the state the household has already stores nothing and is answered as a change is.
+   */
+  function showMealOverlay(form: URLSearchParams, display: string) {
+    const returnTo = wallCalendarReturnAddress(form.get(wallFormFields.returnTo));
+    const page = (error: string) => adminPage("Meals not shown or hidden", `${errorMessage(error)}
+      <p class="actions"><a href="${escapeHtml(returnTo)}">Return to calendar</a></p>`);
+    const asked = form.getAll(mealFormFields.overlay);
+    if (asked.length !== 1 || !isMealOverlayState(asked[0])) {
+      return wallHtml(page("Choose whether to show meals on the calendar or hide them. Nothing was changed."), 400);
+    }
+    const paused = refusedWhilePaused({ wall: true, page });
+    if (paused) return paused;
+    const shown = store.showWallMealOverlay(display, asked[0]);
+    return shown.status === "unpaired" ? displayAccessRequired() : redirect(returnTo);
+  }
+
+  /**
+   * The answer to a change refused because the list changed after it was read for the request: the list is read
+   * again, and `shown` as it is now. A wall display no longer paired, or a list that is gone by then, is answered as
+   * such: with a change reply when the wall display's script sent the change.
+   */
+  function listReadAgain(
+    display: string, listId: string, shown: (current: SharedList) => Response, sentByScript = false, carried?: CarriedCalendarView,
+  ) {
+    const current = store.readWallLists(display, listId);
+    if (!current) return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
+    if (current.list) return shown(current.list);
+    return sentByScript ? listGoneReply() : wallHtml(missingListPage(carried), 404);
+  }
+
+  /**
+   * The change reply to the rename or item form sent about a list that is gone. It says so, as the form, which says
+   * only what it changes, cannot tell a list that is gone from an item that is.
+   */
+  function listGoneReply() {
+    return changeReply({ outcome: "missing", message: listNoLongerAvailable });
+  }
+
+  /**
+   * The form that renames a list or edits one of its items, and the post that saves it. The answers come in the
+   * order: an item that is missing, a revision that is not the list's, writes paused, a draft that is refused, and
+   * the save. A save refused because the list changed shows the draft with the list or the item as it is now and
+   * the list's revision now, so that the same form posted again saves.
+   *
+   * The wall display's script sends the save asking for JSON, and is answered with a change reply in place of each
+   * page. A GET it sends asking for JSON asks for the list or the item as it is now, and is answered as a save
+   * refused because the list changed is, without the page.
+   */
+  function editListOrItem(
+    form: URLSearchParams | undefined, url: URL, display: string, list: SharedList, renaming: boolean, sentByScript: boolean,
+    carried: CarriedCalendarView,
+  ) {
+    const itemId = (form ? form.get(listFormFields.item) : url.searchParams.get(itemParameter)) ?? "";
+    const itemOf = (shown: SharedList) => [...shown.unchecked, ...shown.checked].find(({ id }) => id === itemId);
+    const item = renaming ? undefined : itemOf(list);
+    const missingItem = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingItemPage(list.id, carried), 404);
+    if (!renaming && !item) return missingItem();
+    const page = (shown: SharedList, draft: ListEditDraft, options: { error?: string; stale?: boolean }, status?: number) => {
+      if (renaming) return wallHtml(renameListPage(shown, { draft, ...options, view: carried }), status);
+      const shownItem = itemOf(shown);
+      return shownItem ? wallHtml(editItemPage(shown.id, shownItem, { draft, ...options, view: carried }), status)
+        : wallHtml(missingItemPage(shown.id, carried), 404);
+    };
+    const typed = form?.get(renaming ? listFormFields.name : listFormFields.text) ?? "";
+    const stale = (current: SharedList) => {
+      const message = renaming ? staleRenameMessage : staleItemMessage;
+      if (!sentByScript) return page(current, { revision: current.revision, typed }, { error: message, stale: true }, 409);
+      const currentItem = itemOf(current);
+      if (!renaming && !currentItem) return changeReply({ outcome: "missing" });
+      const panel = currentItem ? currentItemContent(currentItem) : currentNameContent(current);
+      return changeReply({ outcome: "stale", message, currentEventHtml: panel.trim(), revision: current.revision });
+    };
+    if (!form) return sentByScript ? stale(list) : page(list, { revision: list.revision, typed: item?.text ?? list.name }, {});
+
+    const revision = form.get(listFormFields.revision) ?? "";
+    if (revision !== list.revision) return stale(list);
+    const paused = refusedWhilePaused({
+      wall: true, sentByScript, page: (error) => renaming ? renameListPage(list, { draft: { revision, typed }, error, view: carried })
+        : item ? editItemPage(list.id, item, { draft: { revision, typed }, error, view: carried }) : missingItemPage(list.id, carried),
+    });
+    if (paused) return paused;
+    const result = store.forPairedDisplay(display, (lists) => renaming ? lists.rename(list.id, revision, typed)
+      : lists.editItem(list.id, itemId, revision, typed));
+    switch (result.status) {
+      case "unpaired": return sentByScript ? changeReply({ outcome: "not-permitted" }) : displayAccessRequired();
+      case "missing": return sentByScript ? listGoneReply() : wallHtml(missingListPage(carried), 404);
+      case "item-missing": return missingItem();
+      case "stale": return listReadAgain(display, list.id, stale, sentByScript, carried);
+      case "refused": {
+        const message = listRefusalMessage(result.refusal);
+        return sentByScript ? changeReply({ outcome: "invalid", message }) : page(list, { revision, typed }, { error: message }, 400);
+      }
+      case "unchanged": case "renamed": case "edited": {
+        const location = wallListUrl(list.id, carried);
+        return sentByScript ? changeReply({ outcome: "applied", location }) : redirect(location);
+      }
+    }
+  }
+
+  /**
+   * A move or a removal of an item, the confirmation that removes the checked items and its post. The answers come
+   * in the order: an item that is missing, a revision that is not the list's, writes paused, and the change. One
+   * refused because the list changed is answered with the list page as it is now, saying that nothing was moved or
+   * removed: there is no draft to keep.
+   */
+  function moveOrRemove(
+    form: URLSearchParams | undefined, path: string, display: string, list: SharedList, navigation: WallFrame["navigation"],
+    carried: CarriedCalendarView, bar: ListsBarState,
+  ) {
+    const removingChecked = path === wallListRemoveCheckedPath;
+    if (!form) return removingChecked && list.checked.length ? wallHtml(removeCheckedPage(list, carried)) : redirect(wallListUrl(list.id, carried));
+    const itemId = form.get(listFormFields.item) ?? "";
+    const revision = form.get(listFormFields.revision) ?? "";
+    const shown = (current: SharedList, options: { error?: string; changed?: boolean }) =>
+      listPage(current, navigation, { draft: { requestId: randomUUID(), typed: "" }, ...options, view: carried, bar });
+    if (!removingChecked && ![...list.unchecked, ...list.checked].some(({ id }) => id === itemId)) {
+      return wallHtml(missingItemPage(list.id, carried), 404);
+    }
+    if (revision !== list.revision) return wallHtml(shown(list, { changed: true }), 409);
+    const paused = refusedWhilePaused({ wall: true, page: (error) => shown(list, { error }) });
+    if (paused) return paused;
+    const result = store.forPairedDisplay(display, (lists) => removingChecked ? lists.removeChecked(list.id, revision)
+      : path === wallListItemRemovePath ? lists.remove(list.id, itemId, revision)
+      : lists.move(list.id, itemId, revision, path === wallListItemMoveUpPath ? "up" : "down"));
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "missing": return wallHtml(missingListPage(carried), 404);
+      case "item-missing": return wallHtml(missingItemPage(list.id, carried), 404);
+      case "stale": return listReadAgain(display, list.id, (current) => wallHtml(shown(current, { changed: true }), 409), false, carried);
+      case "moved": case "unmoved": case "removed": return redirect(wallListUrl(list.id, carried));
+    }
+  }
+
+  /**
+   * The archive confirmation of a chore definition and the post that confirms it. A chore the household does not have
+   * is answered with status 404, and one already archived with status 409, and neither changes anything.
+   */
+  async function archiveChore(request: Request, url: URL, today: string) {
+    const id = request.method === "GET"
+      ? url.searchParams.get(choreArchiveField) ?? ""
+      : new URLSearchParams(await request.text()).get(choreArchiveField) ?? "";
+    const definition = store.chores.definitions(today).find((stored) => stored.id === id);
+    if (!definition) return html(choreNotArchivablePage(), 404);
+    if (definition.archivedOn !== undefined) return html(choreNotArchivablePage({ error: alreadyArchivedMessage(definition.title) }), 409);
+    if (request.method === "GET") return html(choreArchivePage(definition));
+    const paused = refusedWhilePaused({ page: (error) => choreArchivePage(definition, { error }) });
+    if (paused) return paused;
+    const archived = store.chores.archive(id, today);
+    switch (archived.status) {
+      case "missing": return html(choreNotArchivablePage(), 404);
+      case "already-archived": return html(choreNotArchivablePage({ error: alreadyArchivedMessage(archived.title) }), 409);
+      case "archived": return redirect(choresPaths.page);
+    }
+  }
+
+  /**
+   * The overdue occurrences, and the posts that skip one, skip all of one chore's, and undo a skip. A post is answered
+   * in this order: writes are paused (503, with the page it came from), the occurrence or chore cannot be skipped or
+   * unskipped (404, with that page as it stands and a message); otherwise it redirects to the page it came from, which
+   * for an undo is history for the occurrence's month, narrowed as it was. A skip records the instant of the request.
+   */
+  async function skipChores(request: Request, url: URL, today: string, timezone: string) {
+    const overduePage = (status: number, error?: string) => html(overdueChoresPage(store.chores.overdue(today), { error }), status);
+    if (url.pathname === choresPaths.overdue) return request.method === "GET" ? overduePage(200) : html(adminPage("Not found", ""), 404);
+    if (request.method !== "POST") return redirect(choresPaths.overdue);
+    const form = new URLSearchParams(await request.text());
+    const chore = form.get(choreSkipFields.chore) ?? "";
+    const date = form.get(choreSkipFields.date) ?? "";
+    if (url.pathname === choresPaths.unskip) {
+      const narrowedTo = form.get(choreSkipFields.narrowedTo) || undefined;
+      const month = isCalendarDate(date) ? date.slice(0, 7) : today.slice(0, 7);
+      const historyPage = (error: string) => choreHistoryPage(
+        store.chores.history(month, { definition: narrowedTo }, today), store.chores.definitions(today), { month, narrowedTo, today, timezone, error },
+      );
+      const paused = refusedWhilePaused({ page: historyPage });
+      if (paused) return paused;
+      if (store.chores.unskip(chore, date, today).status === "not-skipped") return html(historyPage(notSkippedMessage), 404);
+      return redirect(choreHistoryAddress(month, narrowedTo));
+    }
+    const paused = refusedWhilePaused({ page: (error) => overdueChoresPage(store.chores.overdue(today), { error }) });
+    if (paused) return paused;
+    const instant = now();
+    if (url.pathname === choresPaths.skipAll) {
+      if (store.chores.skipAll(chore, today, instant).status === "missing") return html(choreNotArchivablePage(), 404);
+      return redirect(choresPaths.overdue);
+    }
+    if (store.chores.skip(chore, date, today, instant).status === "not-overdue") return overduePage(404, notOverdueMessage);
+    return redirect(choresPaths.overdue);
+  }
+
+  /**
+   * Chore history for the month asked for, or the current one when none or no month is asked for, narrowed to the
+   * chore asked for when one is.
+   */
+  function showChoreHistory(url: URL, today: string, timezone: string) {
+    const month = calendarMonth(url.searchParams.get(choreSkipFields.month), today);
+    const narrowedTo = url.searchParams.get(choreSkipFields.chore) || undefined;
+    const occurrences = store.chores.history(month, { definition: narrowedTo }, today);
+    return html(choreHistoryPage(occurrences, store.chores.definitions(today), { month, narrowedTo, today, timezone }));
+  }
+
+  /**
+   * The chores page of administration, the post that adds a chore definition, the form that edits one, the
+   * confirmation that archives one, the overdue occurrences with skipping, and chore history.
+   * Every request needs the administrator session and is refused without one as the profiles pages are.
+   */
+  async function manageChoreDefinitions(request: Request, url: URL) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const today = calendarDateFormat(household.timezone).format(now());
+    if (url.pathname === choresPaths.archive) return archiveChore(request, url, today);
+    if (url.pathname === choresPaths.edit) return editChore(request, url, today);
+    if (url.pathname === choresPaths.history) {
+      return request.method === "GET" ? showChoreHistory(url, today, household.timezone) : html(adminPage("Not found", ""), 404);
+    }
+    if (([choresPaths.overdue, choresPaths.skip, choresPaths.skipAll, choresPaths.unskip] as string[]).includes(url.pathname)) {
+      return skipChores(request, url, today, household.timezone);
+    }
+    if (request.method === "GET") return showChoreDefinitions(today);
+    const form = new URLSearchParams(await request.text());
+    const draft = choreDraftFrom(form);
+    const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), today, { draft, error }) });
+    if (paused) return paused;
+    const created = store.chores.create(draft, today);
+    if (created.status === "refused") return showChoreDefinitions(today, { draft, error: choreRefusalMessage(created.refusal), inError: created.refusal }, 400);
+    return redirect(choresPaths.page);
+  }
+
+  /**
+   * The confirmation that deletes an entire list, and its post. The answers come in the order: a revision that is not
+   * the list's, writes paused, the administrator password, and the deletion, so that a password is checked and
+   * counted only on a post that would delete. A refused post is answered with the confirmation, the password field
+   * empty; one refused because the list changed shows the list as it is now.
+   */
+  async function deleteList(form: URLSearchParams | undefined, display: string, list: SharedList, carried: CarriedCalendarView) {
+    if (!form) return wallHtml(deleteListPage(list, { view: carried }));
+    const revision = form.get(listFormFields.revision) ?? "";
+    const stale = (current: SharedList) => wallHtml(deleteListPage(current, { error: staleListDeletionMessage, view: carried }), 409);
+    if (revision !== list.revision) return stale(list);
+    // Nothing would be stored, so the password is neither checked nor counted.
+    const paused = refusedWhilePaused({ wall: true, page: (error) => deleteListPage(list, { error, view: carried }) });
+    if (paused) return paused;
+    const authorized = await authorizeAtWallDisplay(display, form.get(listFormFields.password) ?? "");
+    if (authorized !== "authorized") {
+      const { status, headers } = wallPasswordRefusal(authorized);
+      const refusal = authorized.reason === "refusal-period"
+        ? { reason: authorized.reason, minutes: Math.ceil(authorized.remaining / 60_000) }
+        : authorized;
+      return wallHtml(deleteListPage(list, { error: listDeletionRefusalMessage(refusal), passwordRefused: true, view: carried }), status, headers);
+    }
+    const result = store.forPairedDisplay(display, (lists) => lists.delete(list.id, revision));
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "missing": return wallHtml(missingListPage(carried), 404);
+      // The list changed while the password was checked.
+      case "stale": return listReadAgain(display, list.id, stale, false, carried);
+      case "deleted": return redirect(carryingCalendarView(wallListsPath, carried));
+    }
+  }
+
+  /**
+   * One change to a paired wall display's profile filter, posted by a button of the filter bar, answered with the
+   * calendar view it was pressed in, which the bar names as a form names its return view. A post that names no
+   * change, or a profile the household does not have, or any post while the household has no profiles, stores
+   * nothing and is answered the same way. Neither wall editing permission nor a password is asked for.
+   */
+  async function changeProfileFilter(request: Request, display: string, timezone: string) {
+    const form = new URLSearchParams(await request.text());
+    const today = calendarDateFormat(timezone).format(now());
+    const shownView = returnViewIn({ month: form.get(wallFormFields.month), view: form.get(wallFormFields.view), date: form.get(wallFormFields.viewDate) }, today);
+    const change = readProfileFilterChange(form);
+    if (change) {
+      const paused = refusedWhilePaused({ wall: true, page: (error) => adminPage("Profile filter unchanged", `${errorMessage(error)}
+    <p><a href="${escapeHtml(calendarViewUrl(shownView))}">Return to calendar</a></p>`) });
+      if (paused) return paused;
+      if (store.changeWallProfileFilter(display, change).status === "unpaired") return redirect(wallPairingPath);
+    }
+    return redirect(calendarViewUrl(shownView));
+  }
+
+  /**
+   * The answer to a paired wall display that asks for a calendar view, its snapshot, the add form, a saved event, a
+   * change to its profile filter, the calendar-only switch or the layout editor at the wall.
+   */
+  async function answerPairedWall(
+    request: Request, url: URL, display: string, timezone: string,
+    { creatingEvent, changingFilter, refreshingSnapshot, savedEventHandler, switchingCalendarOnly, editingLayout }: {
+      creatingEvent: boolean; changingFilter: boolean; refreshingSnapshot: boolean; switchingCalendarOnly: boolean; editingLayout: boolean;
+      savedEventHandler?: (opened: SavedEventRequest, access: StoredWallEvent) => Response | Promise<Response>;
+    },
+  ) {
+    if (creatingEvent) return createWallEvent(request, url, display, timezone);
+    if (changingFilter) return changeProfileFilter(request, display, timezone);
+    if (switchingCalendarOnly) {
+      // Anyone at a paired wall display may switch it, with no PIN and no session: it loses nothing, and one press
+      // reverses it. The answer returns to the calendar address the switch was pressed on.
+      const form = new URLSearchParams(await request.text());
+      const switched = switchCalendarOnly(form, true);
+      return switched ?? redirect(wallCalendarReturnAddress(form.get(wallFormFields.returnTo)));
+    }
+    if (savedEventHandler) return openSavedWallEvent(request, url, display, timezone, savedEventHandler);
+    if (editingLayout) return editLayoutAtWall(request, url, display, timezone);
+    // The clock is read once for the request: the view period it shows, the date it marks as today and the
+    // revision of what it shows must not come from either side of a household midnight.
+    const refreshedAt = now();
+    const today = calendarDateFormat(timezone).format(refreshedAt);
+    const calendarView = requestedCalendarView(url.search, today);
+    const period = calendarViewPeriod(calendarView, timezone);
+    const occurrenceDate = url.searchParams.get(occurrenceParameter);
+    const clockReading = { householdTimezone: timezone, now: refreshedAt };
+    const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate,
+      (layout) => widgetPeriods(layout, widgetTypes, clockReading));
+    const appearance = store.displays.appearance(display);
+    if (!view || !appearance) {
+      return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
+    }
+    const { calendar, layout, widgetCalendars } = view;
+    // The view this page's address names, which its navigation bar and widgets carry: at its date when the address
+    // names one, and otherwise only its kind, the calendar's default view of today, so that the wall follows today.
+    const addressed = carriedCalendarView(url.search);
+    // The regions are rendered for the snapshot reply as for the page, so that the two carry the same revision.
+    const widgetPage: WidgetPage = {
+      ...clockReading, canEdit: calendar.canEdit, returnTo: carriedCalendarUrl(addressed),
+      calendarOf: (asked) => widgetCalendars.find(({ period: read }) => periodKey(read) === periodKey(asked))?.calendar,
+    };
+    const regions = wallRegions(layout, widgetTypes, widgetPage, log);
+    // While a wall PIN is set, the navigation bar offers "Edit layout", and the page's revision says so.
+    const offersEditLayout = store.wallPin.read() !== undefined;
+    if (refreshingSnapshot) {
+      // A page about an entire series says so, and is told about the series: the occurrence it was reached from
+      // may be gone. Every other page about a series is told about its occurrence.
+      const heldRevision = url.searchParams.get("revision");
+      const asked = view.event;
+      const aboutSeries = asked?.status === "visible" && asked.event.recurrence !== undefined
+        && namedOnce(url.searchParams.getAll(scopeParameter)) === changeScopes.series;
+      const event = !aboutSeries ? asked && withOccurrence(asked, occurrenceDate)
+        : reachesSeries(occurrenceDate, heldRevision !== asked.event.revision) ? asked
+        : { status: "missing", canEdit: asked.canEdit } as const;
+      const eventState: SnapshotEventState | undefined = event?.status === "visible"
+        ? event.event.revision === heldRevision ? "current" : "changed"
+        : event?.status;
+      const { title, parameters, calendarHtml, calendarRevision } = calendarViewSnapshot(calendarView, period, today, calendar, view.meals);
+      const reply: SnapshotReply = {
+        version: 1, title, ...parameters, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
+        canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
+        revision: calendarPageRevision(calendarRevision, layout, regions, offersEditLayout), appearance, eventState,
+        perimeterHtml: disconnectedRegions(layout, widgetTypes, widgetPage, log),
+      };
+      return Response.json(reply, { headers });
+    }
+    const token = url.searchParams.get("saved") ?? "";
+    const receipt = eventReceipts.get(token);
+    const matches = receipt?.display === display;
+    if (matches) eventReceipts.delete(token);
+    const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? {
+      kind: receipt.kind,
+      savedIsHidden: receipt.profiles !== undefined && !profilesShown(receipt.profiles, calendar.filter ?? showsEveryone),
+    } : undefined;
+    // The calendar-only switch and the meal overlay's control return to this address, without the receipt of a change
+    // it may carry.
+    const here = new URL(url);
+    here.searchParams.delete("saved");
+    return wallHtml(calendarViewPage(calendarView, period, today, calendar, refreshedAt, shownReceipt, {
+      layout, regions, offersEditLayout, meals: view.meals, returnTo: here.pathname + here.search,
+      navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
+        calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,
+      // The other destinations carry the view this page's address names, as its widgets do: the wall returns to it.
+      }, { editLayout: offersEditLayout, view: addressed, canEdit: calendar.canEdit }),
+    }));
+  }
+
+  /**
+   * A page answered to a paired wall display, with its root element stating the display's appearance, which is read
+   * as the page is sent. Any other answer, and an answer to a display that is no longer paired, is sent as it is.
+   */
+  async function inDisplayAppearance(display: string, response: Response) {
+    const appearance = store.displays.appearance(display);
+    if (!appearance || !response.headers.get("content-type")?.startsWith("text/html")) return response;
+    return new Response(statingAppearance(await response.text(), appearance), { status: response.status, headers: response.headers });
+  }
 
   async function handleWall(request: Request, url: URL) {
     const path = url.pathname;
@@ -1272,58 +2134,38 @@ export function openAdministration({
       : undefined;
     const creatingEvent = (request.method === "GET" && path === newWallEventPath)
       || (request.method === "POST" && path === wallEventsPath);
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler) {
+    const changingFilter = request.method === "POST" && path === wallProfileFilterPath;
+    const switchingCalendarOnly = request.method === "POST" && path === wallCalendarOnlyPath;
+    const editingLayout = readingOrSubmitting && path === wallLayoutEditorPath;
+    const listRoute = listRouteOf(request, path);
+    const aboutLists = listRoute !== undefined;
+    const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath || path === wallMealPlanReplyPath))
+      || (request.method === "POST" && (path === wallMealSlotPath || path === wallMealOverlayPath));
+    const aboutChores = (request.method === "GET" && path === wallChoresPath) || (request.method === "POST" && path === wallChoreCompletionPath);
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || changingFilter || aboutLists || aboutMeals || aboutChores
+      || switchingCalendarOnly || editingLayout) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
         if (savedEventHandler && (asksForCurrentEvent(request, url)
           || (request.method === "POST" && sendsChangeFromScript(request, new URLSearchParams(await request.text()))))) {
           return changeReply({ outcome: "not-permitted" });
         }
-        if (household && display && !store.displays.pendingCode(display)
-          && request.method === "GET" && !refreshingSnapshot) return redirect(wallPairingPath);
-        return wallHtml(adminPage("Display access required",
-          `<p ${wallHooks.clearCalendarSnapshot}><a href="${wallPairingPath}">Connect a wall display</a></p>`, wallScriptPath), 403);
+        if (listSentByScript(request, listRoute) || (path === wallMealSlotPath && request.headers.get("accept") === "application/json")) {
+          return changeReply({ outcome: "not-permitted" });
+        }
+        // The snapshot reply, the lists reply and the meal plan reply are read by the wall display's script, which a
+        // redirect would not tell.
+        if (household && display && !store.displays.pendingCode(display) && request.method === "GET" && !refreshingSnapshot
+          && listRoute !== "reply" && path !== wallMealPlanReplyPath) return redirect(wallPairingPath);
+        return displayAccessRequired();
       }
-      if (creatingEvent) return createWallEvent(request, url, display, household.timezone);
-      if (savedEventHandler) return openSavedWallEvent(request, url, display, household.timezone, savedEventHandler);
-      // The clock is read once for the request: the month it shows, the date it marks as today and the revision
-      // of what it shows must not come from either side of a household midnight.
-      const refreshedAt = now();
-      const today = calendarDateFormat(household.timezone).format(refreshedAt);
-      const period = monthPeriod(calendarMonth(url.searchParams.get("month"), today), household.timezone);
-      const occurrenceDate = url.searchParams.get(occurrenceParameter);
-      const view = store.readWallCalendar(display, period, refreshingSnapshot ? url.searchParams.get("event") : null, occurrenceDate);
-      if (!view) {
-        return refreshingSnapshot ? new Response(null, { status: 403, headers }) : redirect(wallPairingPath);
-      }
-      const { calendar } = view;
-      if (refreshingSnapshot) {
-        // A page about an entire series says so, and is told about the series: the occurrence it was reached from
-        // may be gone. Every other page about a series is told about its occurrence.
-        const heldRevision = url.searchParams.get("revision");
-        const asked = view.event;
-        const aboutSeries = asked?.status === "visible" && asked.event.recurrence !== undefined
-          && namedOnce(url.searchParams.getAll(scopeParameter)) === changeScopes.series;
-        const event = !aboutSeries ? asked && withOccurrence(asked, occurrenceDate)
-          : reachesSeries(occurrenceDate, heldRevision !== asked.event.revision) ? asked
-          : { status: "missing", canEdit: asked.canEdit } as const;
-        const eventState: SnapshotEventState | undefined = event?.status === "visible"
-          ? event.event.revision === heldRevision ? "current" : "changed"
-          : event?.status;
-        const { title, shownMonth, calendarHtml, calendarRevision } = wallMonth(period, today, calendar);
-        const reply: SnapshotReply = {
-          version: 1, title, month: shownMonth, calendarHtml, refreshedAt, expiresAt: refreshedAt + snapshotLifetime,
-          canEdit: event?.status === "visible" || event?.status === "missing" ? event.canEdit : calendar.canEdit,
-          revision: calendarRevision, eventState,
-        };
-        return Response.json(reply, { headers });
-      }
-      const token = url.searchParams.get("saved") ?? "";
-      const receipt = eventReceipts.get(token);
-      const matches = receipt?.display === display;
-      if (matches) eventReceipts.delete(token);
-      const shownReceipt = calendar.canEdit && matches && now() < receipt.expires ? receipt.kind : undefined;
-      return wallHtml(monthPage(period, today, calendar, refreshedAt, shownReceipt));
+      if (aboutLists) return inDisplayAppearance(display, await manageLists(request, url, display));
+      // The meal plan reply is JSON, which is sent as it is.
+      if (aboutMeals) return inDisplayAppearance(display, await manageMeals(request, url, display, household.timezone));
+      if (aboutChores) return inDisplayAppearance(display, await manageChores(request, url, display, household.timezone));
+      return inDisplayAppearance(display, await answerPairedWall(request, url, display, household.timezone, {
+        creatingEvent, changingFilter, refreshingSnapshot, savedEventHandler, switchingCalendarOnly, editingLayout,
+      }));
     }
     if (!household) {
       return html(adminPage("Administrator setup required", "<p>Set up the household administrator before connecting a wall display.</p>"), 409);
@@ -1336,7 +2178,7 @@ export function openAdministration({
     if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
       if (!matchesServerAddress(form.get(wallFormFields.serverUrl) ?? "", origin)) {
-        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser."), 400);
+        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser.", true), 400);
       }
       if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
       const paused = refusedWhilePaused({ wall: true, page: connectDisplayPage });
@@ -1356,14 +2198,103 @@ export function openAdministration({
     if (paused) return paused;
     if (path === "/admin/displays") {
       if (!store.displays.approve(form.get("code") ?? "")) {
-        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used." }, 400);
+        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used.", inError: "code" }, 400);
       }
       return redirect("/admin?display=approved");
     }
     const id = Number(form.get("displayId"));
     if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
+    if (path === displayAppearancePath) {
+      const theme = form.get(appearanceFields.theme);
+      const effects = form.get(appearanceFields.effects);
+      if (!isAppearanceTheme(theme) || !isAppearanceEffects(effects)) {
+        return administrationPage(household, {
+          error: "Choose the light or dark theme and full or reduced effects.",
+          inError: { display: id, field: isAppearanceTheme(theme) ? "effects" : "theme" },
+        }, 400);
+      }
+      if (!store.displays.setAppearance(id, { theme, effects })) {
+        return administrationPage(household, { error: "That wall display is not paired. Nothing was saved." }, 404);
+      }
+      return redirect(`/admin?${appearanceSavedParameter}=${id}`);
+    }
     store.displays.revoke(id);
     return redirect("/admin");
+  }
+
+  /** The profiles page with the household's profiles as they are now, read once. */
+  function profilesPageNow(options: { draft?: ProfileDraft; error?: string } = {}) {
+    const profiles = store.profiles.list();
+    return profilesPage(profiles, { offered: firstUnusedPaletteKey(profiles), ...options });
+  }
+
+  function showProfiles(options: { draft?: ProfileDraft; error?: string } = {}, status = 200) {
+    return html(profilesPageNow(options), status);
+  }
+
+  /**
+   * The profiles page, the edit form of one profile, the deletion confirmation, and the posts that add, change, move
+   * and delete a profile. Every request needs the administrator session and is refused without one as calendar
+   * settings are. A request about a profile the household does not have is answered as missing.
+   */
+  async function manageProfiles(request: Request, url: URL) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const missing = () => html(missingProfilePage(), 404);
+    if (request.method === "GET") {
+      if (url.pathname === profilesPaths.page) return showProfiles();
+      const id = url.searchParams.get("profile") ?? "";
+      if (url.pathname === profilesPaths.edit) {
+        const profile = store.profiles.find(id);
+        return profile ? html(profileEditPage(profile)) : missing();
+      }
+      if (url.pathname === profilesPaths.delete) {
+        const deletion = store.readProfileDeletion(id);
+        return deletion ? html(profileDeletionPage(deletion)) : missing();
+      }
+      return html(adminPage("Page unavailable", ""), 404);
+    }
+    const form = new URLSearchParams(await request.text());
+    const draft = { name: form.get("name") ?? "", colour: form.get("colour") ?? "" };
+    if (url.pathname === profilesPaths.page) {
+      const paused = refusedWhilePaused({ page: (error) => profilesPageNow({ draft, error }) });
+      if (paused) return paused;
+      const added = store.profiles.add(draft.name, draft.colour);
+      if (added.status === "refused") return showProfiles({ draft, error: profileRefusalMessage(added.refusal) }, 400);
+      return redirect(profilesPaths.page);
+    }
+    const id = form.get("profile") ?? "";
+    if (url.pathname === profilesPaths.move) {
+      const direction = form.get("direction");
+      if (!isProfileMove(direction)) return html(adminPage("Invalid move", "<p>Move a profile earlier or later.</p>"), 400);
+      if (!store.profiles.find(id)) return missing();
+      const paused = refusedWhilePaused({ page: (error) => profilesPageNow({ error }) });
+      if (paused) return paused;
+      return store.profiles.move(id, direction).status === "missing" ? missing() : redirect(profilesPaths.page);
+    }
+    if (url.pathname === profilesPaths.delete) {
+      const shown = store.readProfileDeletion(id);
+      if (!shown) return missing();
+      const paused = refusedWhilePaused({ page: (error) => profileDeletionPage(shown, { error }) });
+      if (paused) return paused;
+      // The checks are asked again in the transaction that deletes: a reason that arose since the confirmation was
+      // shown refuses the deletion too.
+      const deleted = store.deleteProfile(id);
+      if (deleted.status === "missing") return missing();
+      if (deleted.status === "refused") {
+        const refused = store.readProfileDeletion(id) ?? shown;
+        return html(profileDeletionPage({ ...refused, refusals: deleted.refusals }, { error: `${deleted.profile.name} was not deleted.` }), 409);
+      }
+      return redirect(profilesPaths.page);
+    }
+    const profile = store.profiles.find(id);
+    if (!profile) return missing();
+    const paused = refusedWhilePaused({ page: (error) => profileEditPage(profile, { draft, error }) });
+    if (paused) return paused;
+    const changed = store.profiles.change(id, draft.name, draft.colour);
+    if (changed.status === "missing") return missing();
+    if (changed.status === "refused") return html(profileEditPage(profile, { draft, error: profileRefusalMessage(changed.refusal) }), 400);
+    return redirect(profilesPaths.page);
   }
 
   async function updateCalendarSettings(request: Request) {
@@ -1373,12 +2304,171 @@ export function openAdministration({
     const visibility = form.get("visibility");
     const wallEditing = form.get("wallEditing");
     if (!isCalendarVisibility(visibility) || (wallEditing !== null && wallEditing !== "on")) {
-      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting." }, 400);
+      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting.", inError: "visibility" }, 400);
     }
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
     store.nativeCalendar.saveSettings({ visibility, wallEditing: wallEditing === "on" });
     return redirect("/admin?calendar=saved");
+  }
+
+  /**
+   * Turns calendar-only mode on or off as the switch posted asks, at a wall display or in administration. A post that
+   * asks for neither is refused, and so is any while writes are paused; nothing is stored then, and the refusal is
+   * given. Otherwise nothing is given, and the caller answers.
+   */
+  function switchCalendarOnly(form: URLSearchParams, wall: boolean) {
+    const asked = form.getAll(wallFormFields.calendarOnly);
+    const page = (error: string) => adminPage("Calendar-only mode not changed", `${errorMessage(error)}
+      <p class="actions"><a href="${wall ? wallCalendarPath : "/admin"}">${wall ? "Return to calendar" : "Return to administration"}</a></p>`);
+    if (asked.length !== 1 || (asked[0] !== "on" && asked[0] !== "off")) {
+      return (wall ? wallHtml : html)(page("Choose whether to hide the widgets or show them. Nothing was changed."), 400);
+    }
+    const paused = refusedWhilePaused({ wall, page });
+    if (paused) return paused;
+    store.switchCalendarOnly(asked[0] === "on");
+    return undefined;
+  }
+
+  /** The calendar-only switch in administration, which needs the administrator session, and returns to administration. */
+  async function switchCalendarOnlyInAdministration(request: Request) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    return switchCalendarOnly(new URLSearchParams(await request.text()), false) ?? redirect("/admin");
+  }
+
+  /**
+   * The layout editor: opened with the stored layout, and answered with the new draft for every post but Save, which
+   * stores a draft that fits and was held at the stored revision. Every request needs the administrator session.
+   */
+  async function editLayout(request: Request, url: URL) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    // The editor's page runs its own script, from its address, which adds the drag handles.
+    const editorPolicy = headers["Content-Security-Policy"] + "; script-src 'self'";
+    const editorHtml = (body: string, status = 200) => html(body, status, { "Content-Security-Policy": editorPolicy });
+    if (request.method === "GET") {
+      const stored = store.wallLayout.read();
+      const shown = url.searchParams.get("layout");
+      const notice: EditorNotice | undefined = shown === "saved" || shown === "unchanged" ? shown : undefined;
+      return editorHtml(layoutEditorPage(stored, stored.revision, widgetTypes, { notice }));
+    }
+    const stored = store.wallLayout.read();
+    const posted = readPostedDraft(new URLSearchParams(await request.text()), widgetTypes, stored);
+    if (posted.status === "refused") return html(refusedDraftPage(posted.sentence), 400);
+    const { layout, revision, step, adding } = posted;
+    if (step.kind !== "save") {
+      const next = applyStep(layout, step, adding, widgetTypes);
+      return editorHtml(layoutEditorPage(next.layout, revision, widgetTypes, { error: next.error }), next.error ? 400 : 200);
+    }
+    const paused = refusedWhilePaused({ page: (error) => layoutEditorPage(layout, revision, widgetTypes, { error }) });
+    if (paused) {
+      paused.headers.set("Content-Security-Policy", editorPolicy);
+      return paused;
+    }
+    const saved = store.saveWallLayout(layout, revision, widgetTypes);
+    switch (saved.outcome) {
+      case "saved": case "unchanged": return redirect(`${wallLayoutPaths.editor}?layout=${saved.outcome}`);
+      case "stale": return editorHtml(layoutEditorPage(layout, saved.stored.revision, widgetTypes, { notice: "stale" }), 409);
+      case "refused": return editorHtml(layoutEditorPage(layout, revision, widgetTypes), 400);
+    }
+  }
+
+  /**
+   * The layout editor at a paired wall display, the caller having found it paired. While no wall PIN is set, every
+   * request is answered with the page that says the layout is changed in household administration, and nothing is
+   * stored. With one set, the editor works as it does in administration, and Save stores the draft only with the
+   * wall PIN, which authorizes that one save and creates no session: a correct PIN is answered with the calendar, and
+   * any refusal with the editor holding the draft and an empty PIN field. A Save that would store nothing (a draft
+   * that does not fit, one equal to the stored layout, one held at a revision no longer stored) is answered as in
+   * administration, before any PIN is checked or counted. The PIN is never written into a page.
+   */
+  async function editLayoutAtWall(request: Request, url: URL, display: string, timezone: string) {
+    const pin = store.wallPin.read();
+    if (!pin) return wallHtml(wallLayoutWithoutPinPage(), request.method === "GET" ? 200 : 403);
+    const month = calendarDateFormat(timezone).format(now()).slice(0, 7);
+    const stored = store.wallLayout.read();
+    const editor = (layout: LayoutArrangement, revision: string, options: { notice?: EditorNotice; error?: string; pinRefused?: boolean } = {}) =>
+      layoutEditorPage(layout, revision, widgetTypes, {
+        notice: options.notice, error: options.error,
+        wall: { month, draftChanged: !sameArrangement(stored, layout, widgetTypes), pinRefused: options.pinRefused },
+      });
+    if (request.method === "GET") {
+      const notice: EditorNotice | undefined = url.searchParams.get("layout") === "unchanged" ? "unchanged" : undefined;
+      return wallHtml(editor(stored, stored.revision, { notice }));
+    }
+    const form = new URLSearchParams(await request.text());
+    // The PIN is read once, and taken out of the draft, which has no such field.
+    const typed = form.getAll(wallPinField);
+    form.delete(wallPinField);
+    const posted = typed.length > 1
+      ? { status: "refused", sentence: `The draft holds the field “${wallPinField}” more than once.` } as const
+      : readPostedDraft(form, widgetTypes, stored);
+    if (posted.status === "refused") return wallHtml(refusedDraftPage(posted.sentence, wallLayoutEditorPath), 400);
+    const { layout, revision, step, adding } = posted;
+    if (step.kind !== "save") {
+      const next = applyStep(layout, step, adding, widgetTypes);
+      return wallHtml(editor(next.layout, revision, { error: next.error }), next.error ? 400 : 200);
+    }
+    const paused = refusedWhilePaused({ wall: true, page: (error) => editor(layout, revision, { error }) });
+    if (paused) return paused;
+    /** The answer to a Save that stores nothing whatever its PIN: the draft is unchanged, stale or does not fit. */
+    const answer = (saved: Exclude<LayoutSave, { outcome: "saved" }>) => {
+      if (saved.outcome === "unchanged") return redirect(`${wallLayoutEditorPath}?layout=unchanged`);
+      if (saved.outcome === "stale") {
+        return wallHtml(layoutEditorPage(layout, saved.stored.revision, widgetTypes, {
+          notice: "stale", wall: { month, draftChanged: !sameArrangement(saved.stored, layout, widgetTypes) },
+        }), 409);
+      }
+      return wallHtml(editor(layout, revision), 400);
+    };
+    const foreseen = store.wallLayout.saveOutcome(layout, revision, widgetTypes);
+    if (foreseen.outcome !== "saved") return answer(foreseen);
+    const authorized = await authorizeWallPin(display, typed[0] ?? "", pin);
+    if (authorized !== "authorized") {
+      return wallHtml(editor(layout, revision, { error: authorized.refusal, pinRefused: true }), authorized.status, authorized.headers);
+    }
+    const saved = store.saveWallLayoutAtWall(display, pin, layout, revision, widgetTypes);
+    switch (saved.outcome) {
+      case "saved": return redirect(wallCalendarPath);
+      case "unpaired": return redirect(wallPairingPath);
+      case "pin-changed": return store.wallPin.read()
+        ? wallHtml(editor(layout, revision, { error: wallPinRefusals.changed.message, pinRefused: true }), wallPinRefusals.changed.status)
+        : wallHtml(wallLayoutWithoutPinPage(), 403);
+      default: return answer(saved);
+    }
+  }
+
+  /**
+   * Sets or changes the wall PIN, or removes it, in household administration. Each needs the administrator session.
+   * A PIN that is not 4 to 8 digits is refused, and nothing changes. A PIN is stored only as its hash, made as the
+   * administrator password's is, and is never written into a page or an address.
+   */
+  async function manageWallPin(request: Request, path: string) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const form = new URLSearchParams(await request.text());
+    const paused = refusedWhilePaused({ administration: household });
+    if (paused) return paused;
+    if (path === wallPinPaths.remove) {
+      store.wallPin.remove();
+      return redirect("/admin?wallPin=removed");
+    }
+    const pins = form.getAll(wallPinField);
+    if (pins.length !== 1 || !isWallPinShape(pins[0])) {
+      return administrationPage(household, { error: wallPinRefusal, wallPinRefused: true }, 400);
+    }
+    if (!passwordTurn.takeIfFree()) {
+      return administrationPage(household, { error: "Another request is in progress. The wall PIN was not changed. Try again.", wallPinRefused: true }, 429);
+    }
+    try {
+      const salt = randomBytes(16);
+      const hash = await passwordHash(pins[0], salt, passwordCost);
+      store.wallPin.set({ hash: hash.toString("hex"), salt: salt.toString("hex") });
+    } finally {
+      passwordTurn.pass();
+    }
+    return redirect("/admin?wallPin=set");
   }
 
   /**
@@ -1413,7 +2503,19 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
-      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke")) {
+      if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);
+      if (request.method === "POST" && url.pathname === wallLayoutPaths.calendarOnly) return switchCalendarOnlyInAdministration(request);
+      if (request.method === "POST" && (url.pathname === wallPinPaths.set || url.pathname === wallPinPaths.remove)) return manageWallPin(request, url.pathname);
+      if (request.method === "GET" && url.pathname === wallLayoutPaths.editorScript) {
+        return new Response(layoutEditorScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
+      }
+      if ((request.method === "GET" || request.method === "POST") && (Object.values(choresPaths) as string[]).includes(url.pathname)) {
+        return manageChoreDefinitions(request, url);
+      }
+      if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
+        return manageProfiles(request, url);
+      }
+      if (request.method === "POST" && (url.pathname === "/admin/displays" || url.pathname === "/admin/displays/revoke" || url.pathname === displayAppearancePath)) {
         return manageDisplay(request, url.pathname);
       }
       if (request.method === "POST" && (Object.values(backupPaths) as string[]).includes(url.pathname)) {
@@ -1459,7 +2561,9 @@ export function openAdministration({
           ? administrationPage(household, {
             approved: url.searchParams.get("display") === "approved",
             calendarSaved: url.searchParams.get("calendar") === "saved",
+            appearanceSaved: Number(url.searchParams.get(appearanceSavedParameter)) || undefined,
             backupNotice,
+            wallPinNotice: wallPinNoticeOf(url.searchParams.get("wallPin")),
           })
           : redirect("/sign-in");
       }

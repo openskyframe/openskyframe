@@ -43,6 +43,20 @@ test("a disconnected calendar snapshot kept now is read back with the same title
   assert.equal(read?.calendarHtml, "<table>Dentist</table>");
 });
 
+// #129: the snapshot names the calendar view it shows.
+test("a snapshot of the agenda is read back with its view and date, and a month's is stored with its month and nothing else naming it", async () => {
+  const { store } = wallDisplay(noon);
+  const { month: _, ...unnamed } = snapshot("<ol>Dentist</ol>", noon);
+
+  assert.equal(await store.keep({ ...unnamed, title: "June 10 – July 7, 2027", view: "agenda", date: "2027-06-10" }, noon - 50), true);
+  assert.deepEqual([store.read()?.view, store.read()?.date, store.read()?.month], ["agenda", "2027-06-10", undefined]);
+
+  store.clear();
+  assert.equal(await store.keep(snapshot("<table>Dentist</table>", noon), noon - 40), true);
+  const read = store.read();
+  assert.deepEqual([read?.month, Object.hasOwn(read ?? {}, "view"), Object.hasOwn(read ?? {}, "date")], ["2027-06", false, false]);
+});
+
 for (const [direction, serverAhead] of [["behind", hour], ["ahead", -hour]] as const) {
   test(`a wall display whose clock is an hour ${direction} the server's still keeps and reads the snapshot`, async () => {
     const { clock, store } = wallDisplay(noon);

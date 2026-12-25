@@ -9,7 +9,7 @@ import {
 const trip = "c0ffee00-1111-4222-8333-444444444451";
 const market = "c0ffee00-1111-4222-8333-444444444452";
 const shift = "c0ffee00-1111-4222-8333-444444444453";
-const singleDayMessage = /<p class="error" role="alert" data-mutation-error>An all-day event that repeats is on a single day\. Set the last day to the first day, or choose Does not repeat\.<\/p>/;
+const singleDayMessage = /<p class="error" role="alert" id="page-error" data-mutation-error>An all-day event that repeats is on a single day\. Set the last day to the first day, or choose Does not repeat\.<\/p>/;
 // Intl writes the dash of a range of dates between thin spaces on some runtimes and plain spaces on others.
 const range = (from: string, to: string) => new RegExp(`<p>${from}\\s–\\s${to} · All day</p>`);
 
@@ -85,7 +85,7 @@ test("a last day before the first day on the edit form is refused with status 40
 
   assert.equal(refused.status, 400);
   const page = await refused.text();
-  assert.match(page, /<p class="error" role="alert" data-mutation-error>The last day cannot be before the first day\.<\/p>/);
+  assert.match(page, /<p class="error" role="alert" id="page-error" data-mutation-error>The last day cannot be before the first day\.<\/p>/);
   assert.match(page, /name="title" required maxlength="\d+" value="Fishing trip"/);
   assert.match(page, /<option value="all-day" selected>All day<\/option>/);
   assert.deepEqual(allDayFields(page), { date: "2027-06-25", lastDate: "2027-06-24" });

@@ -11,11 +11,11 @@ import { privateDataDirectory, withDatabase } from "./recorded-household.ts";
 import { lesson, minute, origin, password, seriesHousehold, storedEvents, withFields, wrongPassword } from "./series-fixture.ts";
 import { serverCertificates } from "./update-household.ts";
 
-const incorrect = '<p class="error" role="alert">The password is incorrect.</p>';
+const incorrect = '<p class="error" role="alert" id="page-error">The password is incorrect.</p>';
 /** What every browser that is not recognized is told in the refusal period of the count they share. */
-const refusedShared = /<p class="error" role="alert">Too many wrong passwords were entered\. Sign-in is refused for (\d+) (minutes?) in browsers the administrator has not signed in from before\. A browser the administrator has signed in from is not affected\.<\/p>/;
+const refusedShared = /<p class="error" role="alert" id="page-error">Too many wrong passwords were entered\. Sign-in is refused for (\d+) (minutes?) in browsers the administrator has not signed in from before\. A browser the administrator has signed in from is not affected\.<\/p>/;
 /** What a recognized browser is told in its own refusal period. */
-const refusedHere = /<p class="error" role="alert">Too many wrong passwords were entered in this browser\. Try again in (\d+) (minutes?)\.<\/p>/;
+const refusedHere = /<p class="error" role="alert" id="page-error">Too many wrong passwords were entered in this browser\. Try again in (\d+) (minutes?)\.<\/p>/;
 const browserCookie = "__Host-openskyframe-browser";
 const day = 24 * 60 * minute;
 
@@ -180,7 +180,7 @@ test("a sign-in posted while a wall display's password is being checked is told 
   assert.equal(atWall.status, 303);
   assert.equal(busy.status, 429);
   assert.equal(busy.headers.get("retry-after"), null);
-  assert.match(await busy.text(), /<p class="error" role="alert">Another request is in progress\. Try again\.<\/p>/);
+  assert.match(await busy.text(), /<p class="error" role="alert" id="page-error">Another request is in progress\. Try again\.<\/p>/);
   assert.equal(title(), "Cello lesson");
   await fail(1);
   await assertRefused(await signIn(password), "60", "1", "after the fifth wrong password");

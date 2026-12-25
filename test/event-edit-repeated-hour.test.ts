@@ -84,7 +84,7 @@ test("a start that the clocks skip is still refused on a single event's edit for
   const skipped = await post(path, withFields(fields, { startsAt: "2028-03-12T02:30" }), wall);
 
   assert.equal(skipped.status, 400);
-  assert.match(await skipped.text(), /<p class="error" role="alert" data-mutation-error>Choose a valid start and end in the selected timezone\.<\/p>/);
+  assert.match(await skipped.text(), /<p class="error" role="alert" id="page-error" data-mutation-error>Choose a valid start and end in the selected timezone\.<\/p>/);
   assert.deepEqual(stored(), before);
 
   // Posted with only its title changed, it keeps its start and end; with its start moved, the start is as typed.
