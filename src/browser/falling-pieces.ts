@@ -6,12 +6,16 @@
 // moment and the calendars it was given, on the canvas it is given, and knows no page, no clock and no timer.
 import { between, dealtFrom, eased, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, steady, stillFrom } from "./falling-motion.ts";
 import type { Fall, Pose, Spot } from "./falling-motion.ts";
+import { bin, cells, edgesByPatch, edgesOf, flashCount, flashesOf, momentIn, mostInOpening, paceWithin, secondIn } from "./falling-pace.ts";
+import type { Edges, GivesWay } from "./falling-pace.ts";
 import { brushOf, paintedMonth, pictureCanvas, writeLine } from "./month-painting.ts";
 import type { Piece } from "./month-painting.ts";
-import type { CalendarData, CalendarEntry, PaintedCanvas, RunningScreensaver, Screensaver, ScreensaverStart, ScreensaverTheme } from "./screensaver.ts";
+import type { Brush, CalendarData, CalendarEntry, CalendarPlace, PaintedCanvas, RunningScreensaver, Screensaver, ScreensaverNow, ScreensaverStart, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 
 /** The seconds before the first round: the calendar leaves its place on the page and settles in the middle of the screen. */
 export const openingLasts = 12;
+/** The seconds at its start in which nothing moves yet. */
+const openingStill = 1;
 /** The page gives way to the picture, which at first is the calendar where the page has it. */
 const arrivesIn = 0.9;
 
@@ -26,63 +30,42 @@ const arrivesIn = 0.9;
 const frontTakes = 48;
 const placeTakes = 6;
 export const changeLasts = frontTakes + placeTakes;
+/** How many seconds a change is worked out in, a little with each frame, before it begins. */
+export const changePrepares = 2;
+/** So many seconds with no frame are left out of the picture. */
+const longUnseen = 1800;
 /** The front is made of strips this high, in px, each with its own share of the two pictures. */
 const strip = 2;
 
-/**
- * How many seconds a second of the opening and of a round take. The more a month holds, the more of the screen changes as
- * it moves, and a picture must not flash more than twice in any second (WCAG 2.3.1): a full month moves slower. The
- * opening moves all that is written at once, so it goes by that: a card with more profiles, or with a time that takes two
- * lines, has more on it. In a round the pieces keep out of each other's way instead (`planRound`).
- */
-function pacesOf({ days, place }: CalendarData) {
-  const entries = days.flatMap(({ events }) => events);
-  // As wide as an entry's words may be on its card, and as a time is, at half a rem a letter.
-  const room = place.calendar.width / 7 - 41;
-  const written = entries.reduce((sum, { time, profiles }) => sum + 3.5 + 1.3 * profiles.length + (time.length * place.rem / 2 > room ? 1.6 : 0), 0);
-  return { opening: limited(written / 36, 1, 25), rounds: limited(1.2 + entries.length / 14, 1.2, 3.6) };
-}
+/** A part of the picture: the opening, which is the one before round 0, or a round. */
+type Part = {
+  round: number;
+  /** Where the month stands as it begins, and where as it ends. */
+  from: Spot;
+  to: Spot;
+  falls: Fall[];
+  /** What its pieces flash, and with that when each of its moments is (falling-pace.ts), in seconds from its start. */
+  counts: Float32Array;
+  seconds: Float64Array;
+};
 
-/** Which moment of the picture a second since the start shows, and the other way round. */
-export type Pace = { momentAt(second: number): number; secondAt(moment: number): number; slownessAt(moment: number): number };
-
-/**
- * The pace of a month from the start on, or from the second at which it took the place of another. It is slower at
- * once, and faster only from the next round on, since what moves now still does.
- */
-export function paceOf(data: CalendarData, before?: { pace: Pace; second: number }): Pace {
-  const paces = pacesOf(data);
-  const from = before?.pace.momentAt(before.second) ?? 0;
-  const least = before?.pace.slownessAt(from) ?? 1;
-  const inRounds = Math.max(from, openingLasts);
-  const nextRound = openingLasts + (Math.floor((inRounds - openingLasts) / roundLasts) + 1) * roundLasts;
-  const stretches: { from: number; at: number; slowness: number }[] = [];
-  // No function here may mention `before`: this pace would then keep the one before it, and that one its own.
-  const begins = before?.second ?? 0;
-  const add = (from: number, slowness: number) => {
-    const last = stretches.at(-1);
-    stretches.push({ from, at: last ? last.at + (from - last.from) * last.slowness : begins, slowness });
-  };
-  if (from < openingLasts) add(from, Math.max(least, paces.opening));
-  add(inRounds, Math.max(before?.pace.slownessAt(inRounds) ?? 1, paces.rounds));
-  if (before) add(nextRound, paces.rounds);
-  const last = <Stretch>(all: Stretch[], is: (stretch: Stretch) => boolean) => all.findLast(is) ?? all[0];
+/** Work that is done a little at a time, or all that is left of it at once. */
+function inSteps<Result>(work: Generator<void, Result>) {
+  let result: IteratorResult<void, Result> | undefined;
+  const go = (steps: number) => { for (let step = 0; step < steps && !result?.done; step++) result = work.next(); };
   return {
-    momentAt(second) {
-      const { from, at, slowness } = last(stretches, ({ at }) => at <= second);
-      return from + (second - at) / slowness;
+    go,
+    finish(): Result {
+      go(Infinity);
+      if (!result?.done) throw new Error("The work is not done");
+      return result.value;
     },
-    secondAt(moment) {
-      const { from, at, slowness } = last(stretches, (stretch) => stretch.from <= moment);
-      return at + (moment - from) * slowness;
-    },
-    slownessAt: (moment) => last(stretches, (stretch) => stretch.from <= moment).slowness,
   };
 }
 
-export const fallingPieces: Screensaver = { start: startFallingPieces };
+export const fallingPieces = { start: startFallingPieces } satisfies Screensaver;
 
-function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart): RunningScreensaver {
+function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart) {
   let brush = brushOf(canvas);
   /** The entries that are gone from the calendar and wait, as empty cards, for the change that takes them away. */
   let wordless: ReadonlySet<string> = new Set();
@@ -91,7 +74,13 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
   /** The moment of the picture that is on screen, and the second since the start at which it was drawn. */
   let shown = 0;
   let shownAt = 0;
-  let pace = paceOf(data);
+  /** At first the opening as it is when nothing has moved yet, while what it flashes is still counted. */
+  let part = stillOpening();
+  let opening: ReturnType<typeof inSteps<Part>> | undefined = inSteps(planFrom(-1));
+  /** The second at which each part so far began, the opening first. */
+  const began = [0];
+  /** The round after this one, which is worked out while this one goes on. */
+  let ahead: ReturnType<typeof inSteps<Part>> | undefined;
   /** The calendar and the theme that are to come next, always the last ones told, and whether anything is to change. */
   let latest = { data, theme };
   let waits = false;
@@ -99,7 +88,10 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
    * The picture that gives way to this one. Both are drawn, at the same moment, and what has not changed is the same in
    * both. So a change is a change of places from one picture to the other and of nothing else.
    */
-  let before: { data: CalendarData; theme: ScreensaverTheme; wordless: typeof wordless; scene: typeof scene; bigClock: typeof bigClock; veil: ReturnType<typeof pictureCanvas>; at: number } | undefined;
+  let before: Picture & { veil: ReturnType<typeof pictureCanvas>; at: number } | undefined;
+  /** The picture that takes the place of this one next, at a second that is already known, and what is still to be worked out of it. */
+  let coming: Picture & { at: number; planning: ReturnType<typeof inSteps<Part>> } | undefined;
+  type Picture = { data: CalendarData; theme: ScreensaverTheme; wordless: typeof wordless; scene: typeof scene; bigClock: typeof bigClock; part: Part };
 
   /** Everything painted once for a size, a calendar and a theme. The time is not among it. */
   function setScene() {
@@ -117,7 +109,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
       pieces: month.canvas(density, { grid: false, pieces: "coloured" }),
       title: paintTitle(month, density),
       loose: new Map<Piece, ReturnType<typeof month.loosePiece>>(),
-      rounds: new Map<number, { from: Spot; to: Spot; falls: Fall[] }>(),
+      edges: new Map<Piece, Edges>(),
       standing: piecesInPlace(month.width, month.height, density),
       dealt: piecesInPlace(month.width, month.height, density),
       heap: { ...pictureCanvas(width, height, pixelRatio), holds: [] as Fall[] },
@@ -180,32 +172,177 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     return { x: whole(home.x + aside * Math.max(0, home.x - 40)), y: whole(home.y + down * Math.max(0, home.y - 12)) };
   }
 
-  function roundOf(round: number) {
-    const planned = scene.rounds.get(round) ?? newRound(round);
-    if (!scene.rounds.has(round)) {
-      scene.rounds.clear();
-      scene.rounds.set(round, planned);
+  /** Where the calendar and the month's name are at a moment of the opening, and how large. */
+  function openingAt(seconds: number) {
+    const { month, scale } = scene;
+    const { calendar, title, rem } = data.place;
+    const home = placeOf(0);
+    // It shrinks by the same share of itself in every second. The smaller its words are, the more of them pass a place at
+    // one speed, and what they flash would else grow towards the end.
+    const goes = steady((seconds - 1.6) / (openingLasts - 1.6));
+    const zoom = scale ** goes;
+    const settled = Math.abs(scale - 1) < 0.01 ? goes : (zoom - 1) / (scale - 1);
+    return {
+      zoom, settled, x: between(calendar.x, home.x, settled), top: between(calendar.y, home.y + month.titleRow * scale, settled),
+      title: { x: between(title.x - 33, home.x, settled), y: between(title.y - 0.65 * rem, home.y, settled) },
+    };
+  }
+
+  /** Counts what the calendar flashes as it goes to the middle of the screen, a little at a time. */
+  function* flashesOfOpening(): Generator<void, Float32Array> {
+    const { month, onPage } = scene;
+    const { counts, add } = flashCount(size, openingLasts);
+    // It is drawn from its picture at the page's size, made smaller. As that moves, a place sees all that is in the picture
+    // go by, also what is too fine to be told apart in a single frame. So its edges are those of that picture, all the way,
+    // and they are counted in patches, since as it shrinks its sides move faster than its middle.
+    const picture = onPage.coloured ??= month.canvas(size.pixelRatio, { grid: true, pieces: "coloured" });
+    yield;
+    const reader = picture.getContext("2d");
+    if (!reader) throw new Error("This browser gives no canvas to read");
+    const above = Math.round(month.titleRow * size.pixelRatio);
+    const tall = picture.height - above;
+    const [across, down] = [14, 24];
+    const { patches, look } = edgesByPatch({ width: picture.width, height: tall, pixelRatio: size.pixelRatio }, across, down);
+    const rowsAtOnce = Math.ceil(tall / month.pieces.length / 2);
+    for (let top = 0; top < tall; top += rowsAtOnce) {
+      look(reader.getImageData(0, above + top, picture.width, Math.min(rowsAtOnce, tall - top)), top);
+      for (let step = 0; step < 4; step++) yield;
     }
-    return planned;
+    const [wide, high] = [month.width / across, (month.height - month.titleRow) / down];
+    const onIt = [
+      ...patches.map((edges, index) => ({ x: index % across * wide, y: Math.floor(index / across) * high, width: wide, height: high, edges, title: false })),
+      ...Array.from({ length: 7 }, (_, column) => {
+        const box = { x: column * month.width / 7, y: 0, width: month.width / 7, height: month.titleRow };
+        const drawn = month.pixels({ ...box, draw: (brush: Brush) => month.drawTitle(brush, now, 1) }, size.pixelRatio);
+        return { ...box, edges: edgesOf(drawn, grounds(), size.pixelRatio), title: true };
+      }),
+    ];
+    const places = Array.from({ length: Math.ceil(openingLasts / bin) + 1 }, (_, at) => openingAt(at * bin));
+    for (const { edges, title: ofTitle, ...box } of onIt) {
+      const at = ({ zoom, x, top, title }: (typeof places)[number]) => ({
+        x: (ofTitle ? title.x : x) + (box.x + box.width / 2) * zoom, y: (ofTitle ? title.y : top) + (box.y + box.height / 2) * zoom, angle: 0, width: box.width * zoom, height: box.height * zoom,
+      });
+      for (let index = 0; index < places.length - 1; index++) {
+        const { zoom } = places[index];
+        add(index, { along: edges.along * zoom, across: edges.across * zoom }, at(places[index]), at(places[index + 1]));
+      }
+      yield;
+    }
+    return counts;
   }
 
-  /** Which round a moment is in, and how far into it. The opening is the time before the first. */
-  function roundAt(seconds: number) {
-    const since = seconds - openingLasts;
-    const round = Math.max(0, Math.floor(since / roundLasts));
-    return { round, time: since - round * roundLasts };
+  /** What a piece can pass: the lightest and the darkest there is. */
+  function grounds() {
+    return [theme.colours.surface, theme.colours.text].map((colour) => {
+      const { canvas, brush } = pictureCanvas(1, 1, 1, { willReadFrequently: true });
+      brush.fillStyle = colour;
+      brush.fillRect(0, 0, 1, 1);
+      const [red = 0, green = 0, blue = 0] = brush.getImageData(0, 0, canvas.width, canvas.height).data;
+      return [red, green, blue] as const;
+    });
   }
 
-  /** Does the same for this picture and, as one gives way to it, for that one with all that is its own. */
+  /** The opening at its fastest. Nothing moves in its first moments, in which its pace is worked out. */
+  function stillOpening(): Part {
+    const bins = Math.ceil(openingLasts / bin);
+    return { round: -1, from: placeOf(0), to: placeOf(0), falls: [], counts: new Float32Array(bins * cells ** 2), seconds: Float64Array.from({ length: bins + 1 }, (_, at) => at * bin) };
+  }
+
+  /** Works out a part of the picture that follows on the one before it, a little at a time. */
+  function planFrom(round: number) {
+    return planPart(round, round < 0 ? { part: stillOpening(), from: openingStill / bin, atOnce: true } : undefined);
+  }
+
+  /**
+   * Works out a part of the picture a little at a time. With one under way it goes on from a bin of that, on the same paths
+   * and no faster, and takes its place as the front of a change goes, or at once.
+   */
+  function* planPart(round: number, underWay?: { part: Part; from: number; atOnce?: true }): Generator<void, Part> {
+    const { month, scale, density, edges } = scene;
+    const givesWay: GivesWay | undefined = underWay && {
+      ...underWay.part, from: underWay.from,
+      shares: (row, after) => underWay.atOnce ? [0, 1] : [1 - limited((after - placeTakes) * cells / frontTakes - row), limited(after * cells / frontTakes - row)],
+    };
+    const [from, to] = [placeOf(Math.max(0, round)), placeOf(round + 1)];
+    if (round < 0) {
+      const counts = yield* flashesOfOpening();
+      return { round, from, to, falls: [], counts, seconds: yield* paceWithin(counts, 1, givesWay, mostInOpening) };
+    }
+    const passed = grounds();
+    for (const piece of month.pieces) {
+      if (edges.has(piece)) continue;
+      edges.set(piece, edgesOf(month.pixels(piece, density), passed, size.pixelRatio));
+      // Looking at a painted piece takes as long as so many of the other steps.
+      for (let step = 0; step < 8; step++) yield;
+    }
+    const middle = (month: Spot, piece: Piece) => ({ x: month.x + (piece.x + piece.width / 2) * scale, y: month.y + (piece.y + piece.height / 2) * scale });
+    const falling = month.pieces.map((piece) => {
+      const lane = data.profiles.findIndex(({ id }) => id === piece.profile);
+      return {
+        id: piece.id, kind: piece.kind, dayIndex: piece.dayIndex, width: piece.width * scale, height: piece.height * scale,
+        from: middle(from, piece), to: middle(to, piece), lane: lane < 0 ? undefined : lane,
+      };
+    });
+    const falls = yield* planRound(falling, {
+      round, lanes: data.profiles.length, screen: size, underWay: underWay && { falls: underWay.part.falls, time: underWay.from * bin },
+    });
+    const counts = yield* flashesOf(falls, falling, month.pieces.map((piece) => edges.get(piece) ?? { along: 0, across: 0 }), size);
+    // The more a month holds, the longer it stands whole, and lies in its heap.
+    const least = limited(1.2 + data.days.reduce((sum, { events }) => sum + events.length, 0) / 14, 1.2, 2.4);
+    return { round, from, to, falls, counts, seconds: yield* paceWithin(counts, least, givesWay) };
+  }
+
+  const partBegan = () => began[part.round + 1];
+  const partEnds = () => partBegan() + part.seconds[part.seconds.length - 1];
+
+  /** Goes on to the part and to the change that a second is in. */
+  function goOn() {
+    if (opening && shownAt >= openingStill) {
+      part = opening.finish();
+      opening = undefined;
+    }
+    if (shownAt < partBegan()) part = inSteps(planFrom(began.findLastIndex((second) => second <= shownAt) - 1)).finish();
+    while (true) {
+      if (coming && coming.at <= shownAt) change(coming);
+      else if (shownAt >= partEnds()) {
+        // After a night with nothing drawn, nobody asks what went on in it.
+        const ends = partEnds() + Math.floor((shownAt - partEnds()) / longUnseen) * longUnseen;
+        part = (ahead ?? inSteps(planFrom(part.round + 1))).finish();
+        began[part.round + 1] = ends;
+        ahead = before = undefined;
+        // The pictures of the page's size are not needed again.
+        scene.onPage = {};
+      } else return;
+    }
+  }
+
+  /** Works on what comes next, with each frame a little. */
+  function workAhead(seconds: number) {
+    const all = 16 * scene.month.pieces.length + 200;
+    if (opening) opening.go(Math.ceil(all * seconds / openingStill / 0.8));
+    else if (coming) {
+      const { planning } = coming;
+      inPicture(coming, () => planning.go(Math.ceil(all * seconds / changePrepares / 0.8)));
+    } else if (!before) {
+      ahead ??= inSteps(planFrom(part.round + 1));
+      ahead.go(Math.ceil(all * seconds / 8));
+    }
+  }
+
+  /** Does something for another picture, with all that is its own. */
+  function inPicture(other: Picture & { veil?: ReturnType<typeof pictureCanvas> }, act: () => void) {
+    const own = { data, theme, wordless, scene, bigClock, part, brush };
+    ({ data, theme, wordless, scene, bigClock, part } = other);
+    brush = other.veil?.brush ?? brush;
+    act();
+    Object.assign(other, { data, theme, wordless, scene, bigClock, part });
+    ({ data, theme, wordless, scene, bigClock, part, brush } = own);
+  }
+
+  /** Does the same for this picture and, as one gives way to it, for that one. */
   function inEachPicture(act: () => void) {
     act();
-    if (!before) return;
-    const [other, own] = [before, { data, theme, wordless, scene, bigClock, brush }];
-    ({ data, theme, wordless, scene, bigClock } = other);
-    brush = other.veil.brush;
-    act();
-    Object.assign(other, { data, theme, wordless, scene, bigClock });
-    ({ data, theme, wordless, scene, bigClock, brush } = own);
+    if (before) inPicture(before, act);
   }
 
   /**
@@ -219,9 +356,8 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
       const gone = data.days.flatMap(({ events }) => events.filter((entry) => !stays.has(written(entry)) && !wordless.has(entry.id)));
       if (gone.length === 0) return;
       wordless = new Set([...wordless, ...gone.map(({ id }) => id)]);
-      const { rounds } = scene;
       scene = setScene();
-      scene.rounds = rounds;
+      ahead = undefined;
     });
   }
 
@@ -230,24 +366,34 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     return wordless.size > 0 || JSON.stringify([data, theme]) !== JSON.stringify([latest.data, latest.theme]);
   }
 
-  /** One change at a time, none in the opening, and each over before its round is: the next one is planned for one calendar. */
-  function canChange() {
-    const { round } = roundAt(shown);
-    return !before && shown >= openingLasts && pace.secondAt(openingLasts + (round + 1) * roundLasts) - shownAt > changeLasts;
+  /**
+   * Has the latest calendar and theme come soon. One change at a time, and each over before its part of the picture is:
+   * with less left of that than a change takes, it waits for the next.
+   */
+  function prepareChange() {
+    const from = Math.ceil(momentIn(part.seconds, shownAt + changePrepares - partBegan()) / bin);
+    const at = partBegan() + part.seconds[from];
+    if (!(at + changeLasts < partEnds())) return;
+    const { round } = part;
+    const underWay = { part, from };
+    const next = { ...latest, wordless: new Set<string>(), scene, bigClock, part };
+    inPicture(next, () => {
+      scene = setScene();
+      bigClock = paintBigClock();
+    });
+    let planning: ReturnType<typeof inSteps<Part>> | undefined;
+    inPicture(next, () => { planning = inSteps(planPart(round, underWay)); });
+    if (planning) coming = { ...next, at, planning };
   }
 
-  /** Has the latest calendar and theme come, with the round that is under way going on. */
-  function change() {
-    const { round, time } = roundAt(shown);
-    const { falls } = roundOf(round);
-    before = { data, theme, wordless, scene, bigClock, veil: pictureCanvas(size.width, size.height, size.pixelRatio), at: shownAt };
-    ({ data, theme } = latest);
-    wordless = new Set();
-    waits = false;
-    pace = paceOf(data, { pace, second: shownAt });
-    scene = setScene();
-    scene.rounds.set(round, newRound(round, { falls, time }));
-    bigClock = paintBigClock();
+  function change(next: NonNullable<typeof coming>) {
+    inPicture(next, () => { part = next.planning.finish(); });
+    before = { data, theme, wordless, scene, bigClock, part, veil: pictureCanvas(size.width, size.height, size.pixelRatio), at: next.at };
+    ({ data, theme, wordless, scene, bigClock, part } = next);
+    coming = ahead = undefined;
+    // What was told since the change was begun can have taken words away.
+    takeWordsOff(latest.data);
+    waits = toChange();
   }
 
   /** Draws the picture before over this one, in strips from the front of the change down. */
@@ -265,20 +411,6 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
       if (left === 1) break;
     }
     brush.globalAlpha = 1;
-  }
-
-  function newRound(round: number, underWay?: { falls: Fall[]; time: number }) {
-    const { month, scale } = scene;
-    const [from, to] = [placeOf(round), placeOf(round + 1)];
-    const middle = (month: Spot, piece: Piece) => ({ x: month.x + (piece.x + piece.width / 2) * scale, y: month.y + (piece.y + piece.height / 2) * scale });
-    const falling = month.pieces.map((piece) => {
-      const lane = data.profiles.findIndex(({ id }) => id === piece.profile);
-      return {
-        id: piece.id, kind: piece.kind, dayIndex: piece.dayIndex, width: piece.width * scale, height: piece.height * scale,
-        from: middle(from, piece), to: middle(to, piece), lane: lane < 0 ? undefined : lane,
-      };
-    });
-    return { from, to, falls: falling.length > 0 ? planRound(falling, { round, lanes: data.profiles.length, screen: size, slowness: pace.slownessAt(openingLasts + round * roundLasts + (underWay?.time ?? 0)), underWay }) : [] };
   }
 
   /** The ground, which sinks a little as the page's calendar becomes the picture. */
@@ -300,16 +432,8 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
   function drawOpening(seconds: number) {
     const { month, onPage } = scene;
     const { calendar, title } = data.place;
-    const { scale } = scene;
-    const home = placeOf(0);
-    // It shrinks by the same share of itself in every second. The smaller its words are, the more of them pass a place at
-    // one speed, and what they flash would else grow towards the end.
-    const goes = steady((seconds - 1.6) / (openingLasts - 1.6));
-    const zoom = scale ** goes;
-    const settled = Math.abs(scale - 1) < 0.01 ? goes : (zoom - 1) / (scale - 1);
+    const { zoom, settled, x, top, title: name } = openingAt(seconds);
     const coloured = eased((seconds - 4) / 7);
-    const x = between(calendar.x, home.x, settled);
-    const top = between(calendar.y, home.y + month.titleRow * scale, settled);
     const above = month.titleRow * size.pixelRatio;
     // A page that is scrolled has part of its calendar under its heading, and may have part below its end.
     const underHeading = title.y + 3.6 * data.place.rem;
@@ -330,7 +454,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     brush.restore();
     brush.save();
     // The month's name starts where the page has its heading.
-    brush.translate(between(title.x - 33, home.x, settled), between(title.y - 0.65 * data.place.rem, home.y, settled));
+    brush.translate(name.x, name.y);
     brush.scale(zoom, zoom);
     month.drawTitle(brush, now, eased((seconds - 3) / 4));
     brush.restore();
@@ -395,7 +519,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
 
   function drawRound(round: number, time: number) {
     const { month } = scene;
-    const { from, to, falls } = roundOf(round);
+    const { from, to, falls } = part;
     // The empty month fades, and is there again in its next place before the first date returns.
     if (time < dealtFrom - 6) drawGrid(round, 1 - eased((time - roundParts.whole - 12) / 17));
     else drawGrid(round + 1, eased((time - dealtFrom + 5) / 9));
@@ -425,22 +549,21 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
   }
 
   function drawMoment() {
-    drawGround(shown);
-    if (shown < openingLasts) drawOpening(shown);
-    else {
-      // The pictures of the page's size are not needed again.
-      scene.onPage = {};
-      const { round, time } = roundAt(shown);
-      drawRound(round, time);
-    }
+    const inOpening = part.round < 0;
+    drawGround(inOpening ? shown : openingLasts + part.round * roundLasts + shown);
+    if (inOpening) drawOpening(shown);
+    else drawRound(part.round, shown);
   }
 
   return {
-    frame(time) {
+    frame(time: number) {
+      const last = shownAt;
       shownAt = time / 1000;
-      shown = pace.momentAt(shownAt);
+      goOn();
       if (before && shownAt - before.at >= changeLasts) before = undefined;
-      if (waits && canChange()) change();
+      if (waits && !opening && !before && !coming) prepareChange();
+      workAhead(Math.max(0, shownAt - last));
+      shown = momentIn(part.seconds, shownAt - partBegan());
       inEachPicture(drawMoment);
       if (before) drawBefore(before);
       if (shownAt < arrivesIn) {
@@ -452,38 +575,50 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
         brush.globalAlpha = 1;
       }
     },
-    update(changed) {
+    update(changed: CalendarData) {
       latest = { ...latest, data: changed };
       takeWordsOff(changed);
       waits = toChange();
+      if (!waits) coming = undefined;
     },
-    clock(next) {
+    clock(next: ScreensaverNow) {
       now = next;
-      inEachPicture(() => {
+      const paintTime = () => {
         bigClock = paintBigClock();
         scene.title = paintTitle(scene.month, scene.density);
-      });
+      };
+      inEachPicture(paintTime);
+      if (coming) inPicture(coming, paintTime);
     },
-    resize(next, place) {
+    resize(next: ScreenSize, place: CalendarPlace) {
       size = next;
       canvas.width = Math.round(size.width * size.pixelRatio);
       canvas.height = Math.round(size.height * size.pixelRatio);
       // On a screen of another size all is new, so what waits comes with it.
       latest = { ...latest, data: { ...latest.data, place } };
       ({ data, theme } = latest);
-      [before, wordless, waits] = [undefined, new Set(), false];
-      pace = paceOf(data, { pace, second: shownAt });
+      [before, coming, ahead, wordless, waits] = [undefined, undefined, undefined, new Set(), false];
       scene = setScene();
       bigClock = paintBigClock();
+      // It goes on from the moment that it was at.
+      opening = undefined;
+      part = inSteps(planFrom(part.round)).finish();
+      began[part.round + 1] = shownAt - secondIn(part.seconds, shown);
     },
-    theme(next) {
+    theme(next: ScreensaverTheme) {
       latest = { ...latest, theme: next };
       waits = toChange();
+      if (!waits) coming = undefined;
     },
     stop() {
       scene.loose.clear();
-      scene.rounds.clear();
-      before = undefined;
+      before = coming = ahead = undefined;
     },
-  };
+    /** Where the picture is, for one who looks at a certain moment of it: its part, and when that is. */
+    now: () => ({
+      round: part.round, began: partBegan(), ends: partEnds(), changesAt: coming?.at,
+      secondAt: (moment: number) => partBegan() + secondIn(part.seconds, moment),
+      momentAt: (second: number) => momentIn(part.seconds, second - partBegan()),
+    }),
+  } satisfies RunningScreensaver & Record<string, unknown>;
 }
