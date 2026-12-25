@@ -521,6 +521,8 @@ export function tokenDeclarations() {
     `--touch: ${sizes.touch}px;`,
     `--control: ${sizes.control}px;`,
     `--motion: ${sizes.motion}ms;`,
+    // A dark wall display gives no light, whatever its theme: DESIGN.md §9.
+    "--idle-dark: black;",
     `--hour-height: ${rootRem(sizes.timedRegion.hour)};`,
     `--hour-axis: ${rootRem(sizes.timedRegion.hourAxis)};`,
     `--week-date-heading: ${rootRem(sizes.weekView.dateHeading)};`,

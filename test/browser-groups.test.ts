@@ -41,7 +41,7 @@ test("the navigation bar is a group of its own, and the regions and the layout e
   const layout = groupOf("test/browser/layout-editor.test.ts");
   assert.ok(navigationBar && layout);
   assert.deepEqual(filesOf(navigationBar), ["test/browser/navigation-bar.test.ts"]);
-  assert.deepEqual(filesOf(layout), ["test/browser/wall-regions.test.ts", "test/browser/layout-editor.test.ts", "test/browser/idle-month-view.test.ts"]);
+  assert.deepEqual(filesOf(layout), ["test/browser/wall-regions.test.ts", "test/browser/layout-editor.test.ts"]);
   assert.notEqual(groupOf("test/browser/touch-targets.test.ts"), layout);
 });
 
@@ -70,7 +70,7 @@ test("the install check, the certificate setup (spec #90) and the on-screen keyb
   }
 });
 
-test("today's day in the month view is in the group of the dark theme, pairing and the disconnected calendar, and the picture that covers a month view nobody touches in the group of the layout, so that the pages group and the first of these stay well under the limit (#355, #360)", () => {
+test("today's day in the month view is in the group of the dark theme, pairing and the disconnected calendar, and the picture and the dark that cover a wall display nobody touches are a group of their own, so that the pages group, the first of these and the layout group stay well under the limit (#355, #360, #364)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const monthView = groupOf("test/browser/month-view.test.ts");
   assert.ok(monthView);
@@ -78,8 +78,9 @@ test("today's day in the month view is in the group of the dark theme, pairing a
     "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/install-check.test.ts",
     "test/browser/certificate-setup.test.ts", "test/browser/month-view.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
-  assert.ok(groupOf("test/browser/idle-month-view.test.ts"));
-  assert.equal(groupOf("test/browser/idle-month-view.test.ts"), groupOf("test/browser/layout-editor.test.ts"));
+  const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
+  assert.ok(idleDisplay);
+  assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts"]);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {

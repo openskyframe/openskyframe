@@ -148,6 +148,15 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     }).catch(() => false);
   }
 
+  /** Clears the kept snapshot if it may not be shown any more, and records this look at it otherwise. */
+  function clearExpired() {
+    return withLock(() => {
+      const kept = read();
+      if (kept) checked(kept, now());
+      else clear();
+    }).catch(clear);
+  }
+
   /** Resolves to false when the snapshot was refused. `requestedAt` is the display's clock at the start of the request. */
   function keep(snapshot: unknown, requestedAt: number, authorizedRefresh = false) {
     return withLock(() => {
@@ -180,7 +189,7 @@ export function snapshotStore({ storage, lock, now }: SnapshotStoreDependencies)
     });
   }
 
-  return { keep, read, checked, lastKept, clear, clearDisconnected, markDisconnected, wasDisconnected, withLock };
+  return { keep, read, checked, lastKept, clear, clearExpired, clearDisconnected, markDisconnected, wasDisconnected, withLock };
 }
 
 /** The disconnected calendar snapshot as one wall display keeps it. */

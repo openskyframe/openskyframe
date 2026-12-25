@@ -1,5 +1,6 @@
 // The screensaver of a month view that nobody touches (idle-display-browser.ts), where only a browser can show it: real
 // input of each kind wakes it and reaches nothing on the page, and what the server says meanwhile reaches the picture.
+// Then the same display six hours after the last touch, when any page of it is dark.
 import assert from "node:assert/strict";
 import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
@@ -551,4 +552,200 @@ test("with reduced effects, or in a browser that asks for less motion, a month v
   await jump(reduced, 30 * minutes);
   await run(reduced, 1000);
   assert.equal(await reduced.locator("canvas").count(), 0);
+});
+
+/** How much of the window is anything but black, as Firefox draws it, its scroll bars among that. The page of `reader` reads the picture of it. */
+async function lit(wall: Page, reader: Page) {
+  const picture = (await wall.screenshot()).toString("base64");
+  return reader.evaluate(async (base64) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))]));
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    context?.drawImage(image, 0, 0);
+    const { data } = context?.getImageData(0, 0, image.width, image.height) ?? { data: [] };
+    let pixels = 0;
+    for (let index = 0; index < data.length; index += 4) if (data[index] + data[index + 1] + data[index + 2] > 0) pixels++;
+    return { of: image.width * image.height, pixels };
+  }, picture);
+}
+
+const dark = ".idle-dark";
+/** Lets time pass until six hours after the last touch, as the page itself keeps that. */
+async function untilDark(wall: Page, { shortBy = 0 } = {}) {
+  await jump(wall, 360 * minutes - shortBy - await wall.evaluate(() => Date.now() - Number(localStorage.getItem("openskyframe.lastTouch"))));
+}
+
+test("six hours after the last touch the picture ends and the whole window is black, with no scroll bar, focus outline, pointer or frame drawn; a touch over a link shows the calendar and does not follow it, and a second one does", { timeout: 90_000 }, async (t) => {
+  const { wall, admin, event, canvas, told, eventAt, settle } = await idleWall(t, { hasTouch: true });
+  // A window as low as this scrolls.
+  await wall.setViewportSize({ width: 1280, height: 420 });
+  await event.focus();
+  await wall.keyboard.press("Shift");
+  await wall.waitForFunction(() => (globalThis as unknown as { told: string[] }).told.includes("scroll"));
+  const state = () => wall.evaluate(() => ({
+    address: location.href, focused: document.activeElement?.textContent ?? "", outlined: getComputedStyle(document.activeElement as Element).outlineStyle,
+    scrolled: document.scrollingElement?.scrollTop, scrollBar: getComputedStyle(document.documentElement).scrollbarColor,
+  }));
+  const before = await state();
+  assert.ok(before.scrolled);
+  assert.notEqual(before.outlined, "none");
+  const at = await eventAt();
+
+  await untilDark(wall, { shortBy: 1000 });
+  await canvas.waitFor();
+  assert.equal(await wall.locator(dark).count(), 0);
+  await jump(wall, 1000);
+  await wall.locator(dark).waitFor();
+  assert.equal(await canvas.count(), 0);
+  assert.deepEqual(await lit(wall, admin), { of: 1280 * 420, pixels: 0 });
+  assert.deepEqual(await wall.locator(dark).evaluate((layer) => {
+    const { x, y, right, bottom } = layer.getBoundingClientRect();
+    return {
+      covers: x === 0 && y === 0 && right >= document.documentElement.clientWidth && bottom === innerHeight, onTop: document.elementFromPoint(640, 210) === layer,
+      pointer: getComputedStyle(layer).cursor, styled: layer.hasAttribute("style"), hidden: layer.getAttribute("aria-hidden"), children: layer.childElementCount,
+    };
+  }), { covers: true, onTop: true, pointer: "none", styled: false, hidden: "true", children: 0 });
+  // Playwright's Firefox draws no scroll bar. One that does would draw it beside the layer, in this colour.
+  assert.equal((await state()).scrollBar, "rgb(0, 0, 0) rgb(0, 0, 0)");
+  // Through a minute of the household's clock and the checks in it, no frame is asked for and nothing lights up.
+  await wall.evaluate(() => {
+    const frames = { asked: 0 };
+    const { requestAnimationFrame } = globalThis;
+    Object.assign(globalThis, { frames, requestAnimationFrame: (draw: FrameRequestCallback) => { frames.asked++; return requestAnimationFrame(draw); } });
+  });
+  await wall.mouse.move(300, 200, { steps: 3 });
+  await run(wall, 61_000);
+  assert.equal(await wall.evaluate(() => (globalThis as unknown as { frames: { asked: number } }).frames.asked), 0);
+  assert.deepEqual(await lit(wall, admin), { of: 1280 * 420, pixels: 0 });
+
+  await wall.evaluate(() => { (globalThis as unknown as { told: string[] }).told.length = 0; });
+  await wall.touchscreen.tap(...at);
+  assert.ok((await lit(wall, admin)).pixels > 1280 * 420 / 2, "Expected the calendar on screen at once");
+  assert.deepEqual(await told(), []);
+  await settle();
+  assert.equal(await wall.locator(dark).count(), 0);
+  assert.deepEqual(await told(), []);
+  assert.deepEqual(await state(), before);
+
+  await wall.touchscreen.tap(...at);
+  await wall.getByRole("heading", { name: "Dentist" }).waitFor();
+  assert.notEqual(wall.url(), before.address);
+});
+
+test("with reduced effects the display is dark at the same time, and one that was hidden meanwhile is awake when it is shown again, without a touch", { timeout: 60_000 }, async (t) => {
+  const { wall, admin, canvas } = await idleWall(t);
+  await wall.emulateMedia({ reducedMotion: "reduce" });
+  await untilDark(wall, { shortBy: 1000 });
+  assert.equal(await canvas.count() + await wall.locator(dark).count(), 0);
+  assert.ok((await lit(wall, admin)).pixels > 0);
+  await jump(wall, 1000);
+  await wall.locator(dark).waitFor();
+  assert.equal((await lit(wall, admin)).pixels, 0);
+  // A browser that draws every page in a person's own colours does not light it.
+  await wall.emulateMedia({ forcedColors: "active" });
+  assert.equal((await lit(wall, admin)).pixels, 0);
+  await wall.emulateMedia({ forcedColors: "none" });
+
+  // Playwright cannot hide a page: the page is told what it is told as its window is minimized and shown again.
+  const turn = (hidden: boolean) => wall.evaluate((now) => {
+    Object.defineProperty(document, "hidden", { value: now, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await turn(true);
+  await jump(wall, 60 * minutes);
+  await turn(false);
+  assert.equal(await wall.locator(dark).count(), 0);
+  assert.ok((await lit(wall, admin)).pixels > 0);
+  await untilDark(wall, { shortBy: 1000 });
+  assert.equal(await wall.locator(dark).count(), 0);
+  await jump(wall, 1000);
+  await wall.locator(dark).waitFor();
+});
+
+test("titles that are hidden and a server that is lost while the display is dark do not light it: a touch then shows the calendar as it is now, with no hidden title, and once more the disconnected calendar", { timeout: 120_000 }, async (t) => {
+  const { wall, admin, display, nextCheck, stopServer } = await runningPicture(t);
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  await admin.getByLabel("Calendar visibility").selectOption({ label: "Busy only" });
+  await admin.getByRole("button", { name: "Save calendar settings" }).click();
+  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  await setWallAppearance(admin, 1, { theme: "dark" });
+  await nextCheck();
+  await wall.locator("main").waitFor({ state: "hidden" });
+  assert.equal(await wall.locator("html").getAttribute("data-theme"), "dark");
+  assert.equal((await lit(wall, admin)).pixels, 0);
+  // Every page of the display is looked at from here on.
+  const watch = () => {
+    const seen = (globalThis as unknown as { sawTitle?: string[] }).sawTitle ??= [];
+    new MutationObserver(() => {
+      if (/Dentist|Choir practice|Bin day/.test(document.body?.innerText ?? "")) seen.push(document.body.innerText);
+    }).observe(document, { childList: true, subtree: true, attributes: true });
+  };
+  await display.addInitScript(watch);
+  await wall.evaluate(watch);
+  const sawTitle = () => wall.evaluate(() => (globalThis as unknown as { sawTitle: string[] }).sawTitle);
+  await wall.touchscreen.tap(960, 540);
+  assert.deepEqual(await sawTitle(), []);
+  await run(wall, 1000);
+  await wall.locator("td .event-title", { hasText: "Busy" }).first().waitFor();
+  assert.deepEqual(await sawTitle(), []);
+  assert.equal(await wall.locator(dark).count(), 0);
+
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  await nextCheck();
+  await stopServer();
+  // Several checks find nobody.
+  for (let check = 0; check < 3; check++) await jump(wall, 16_000);
+  await wall.locator("main").waitFor({ state: "hidden" });
+  assert.equal(await wall.locator(dark).count(), 1);
+  assert.equal((await lit(wall, admin)).pixels, 0);
+  await wall.touchscreen.tap(960, 540);
+  await wall.clock.runFor(400);
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+  assert.match(await readable(wall), /Busy/);
+});
+
+test("a pairing revoked while the display is dark leaves for the pairing page without a touch, and that page does not go dark", { timeout: 90_000 }, async (t) => {
+  const { wall, admin, origin, nextCheck } = await runningPicture(t);
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  await nextCheck();
+  await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
+  await admin.getByRole("button", { name: "Revoke wall display 1" }).waitFor({ state: "detached" });
+  await jump(wall, 16_000);
+  await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
+  assert.equal(wall.url(), origin + "/wall");
+  assert.equal(await wall.evaluate(() => localStorage.getItem("openskyframe.disconnectedCalendar")), null);
+  await wall.clock.fastForward(400 * minutes);
+  assert.equal(await wall.locator(dark).count(), 0);
+  assert.ok((await lit(wall, admin)).pixels > 0);
+});
+
+test("a half-written form goes dark too: it has no focus meanwhile, and a touch over its button leaves it as it was and sends nothing", { timeout: 60_000 }, async (t) => {
+  const { wall, admin, origin } = await idleWall(t, { hasTouch: true });
+  await wall.goto(origin + "/wall/calendar");
+  await wall.getByRole("link", { name: "Add event" }).click();
+  const title = wall.getByLabel("Title");
+  await title.fill("Swimming gala");
+  await wall.keyboard.press("ArrowLeft");
+  const written = () => title.evaluate((field: HTMLInputElement) => [field.value, field.selectionStart, document.activeElement === field]);
+  assert.deepEqual(await written(), ["Swimming gala", 12, true]);
+  const save = wall.getByRole("button", { name: "Save event" });
+  await save.scrollIntoViewIfNeeded();
+  const box = await save.boundingBox();
+  assert.ok(box);
+  const address = wall.url();
+  const sent: string[] = [];
+  wall.on("request", (request) => { if (request.method() !== "GET") sent.push(request.url()); });
+
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  assert.equal((await lit(wall, admin)).pixels, 0);
+  assert.deepEqual(await written(), ["Swimming gala", 12, false]);
+  await wall.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await run(wall, 1000);
+  assert.equal(await wall.locator(dark).count(), 0);
+  assert.deepEqual(await written(), ["Swimming gala", 12, true]);
+  assert.deepEqual([wall.url(), sent], [address, []]);
 });

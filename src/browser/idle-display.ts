@@ -1,10 +1,12 @@
 // The idle module: what a wall display does when nobody touches it. After ten minutes (idle-timing.ts) it draws a
-// screensaver over the page, and one touch ends it and does nothing else. It is told what happens through adapters
+// screensaver over the page, and six hours after the last touch it goes dark: the screensaver ends and the page is
+// covered in plain black. One touch ends either and does nothing else. It is told what happens through adapters
 // (clock, storage, input, page, and the layer it draws on) and touches nothing else, so that Node tests can say what
 // happens with the in-memory ones (idle-display-memory.ts) and read what the household would see.
 // Browser source (ADR-0013). The browser adapters are in idle-display-browser.ts.
 import { idleShows } from "./idle-timing.ts";
 import { keptLastTouch } from "./last-touch.ts";
+import type { IdleShows } from "./idle-timing.ts";
 import type { CalendarData, PaintedCanvas, RunningScreensaver, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { WallClock, WallIdleness, WallStorage } from "./wall-connection.ts";
@@ -35,6 +37,8 @@ export type IdleInputs = {
 /** Page adapter: the wall page under the picture, which the module never changes. */
 export type IdlePage = {
   hidden(): boolean;
+  /** Whether the page is one of a paired wall display. The pages that pair one are there to be read, and nothing covers them. */
+  paired(): boolean;
   /** The calendar on screen. Undefined on a page that shows none a screensaver can draw, and until it is shown. */
   calendar(): CalendarData | undefined;
   /** The calendar of a snapshot reply, without its place on the page. Undefined for one a screensaver cannot draw. */
@@ -51,10 +55,12 @@ export type IdlePage = {
   listen(listener: (happened: "hidden" | "shown" | "left" | "resized" | "appearance changed" | "calendar shown") => void): void;
 };
 
-/** Layer adapter: a canvas over the whole page. */
+/** Layer adapter: what lies over the whole page, a canvas or plain black. */
 export type IdleLayer = {
   /** Puts the canvas over the page. */
   cover(): { canvas: PaintedCanvas; size: ScreenSize };
+  /** Puts plain black over the page, in place of the canvas if that is there. Nothing of the page shows meanwhile. */
+  coverInBlack(): void;
   size(): ScreenSize;
   /** Calls `draw` as the screen is about to be drawn, with the time of that in milliseconds. Returns what stops it. */
   eachFrame(draw: (time: number) => void): () => void;
@@ -98,8 +104,14 @@ type Picture = { running: RunningScreensaver; data: CalendarData; theme: Screens
 export function startIdleDisplay({ clock, storage, inputs, page, layer, screensaver }: IdleDisplay): WallIdleness {
   const lastTouch = keptLastTouch({ clock, storage });
   let stopWaiting: (() => void) | undefined;
+  /** What the times said at the last look. The calendar can be on screen all the same, as with reduced effects. */
+  let due: IdleShows = "calendar";
   /** The picture over the page, while there is one. */
   let picture: Picture | undefined;
+  /** The page is covered in black. There is no picture then. */
+  let dark = false;
+  /** Gives a field the focus it lost as the page was covered. */
+  let giveFocusBack = () => {};
   /** A screensaver that failed is not started again before the next touch. */
   let failed = false;
   /** While the clear layer waits for the waking touch to be over: what is still down, since when, and the wait. */
@@ -110,15 +122,20 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   const wakingKeys = new Set<string>();
   /** The page is not replaced before a waking key is released, or this ends the wait for that. */
   let stopWaitingForKey: (() => void) | undefined;
-  /** The page is on its way to pairing: no picture starts on it, and a touch reaches it only if none was running. */
+  /** The page is on its way to pairing: nothing covers it any more, and a touch reaches it only if nothing did. */
   let over: { taken: boolean } | undefined;
   const releaseListeners: (() => void)[] = [];
 
-  function holdsPage() {
-    return picture !== undefined || waking !== undefined || stopWaitingForKey !== undefined;
+  /** Whether the page is covered, by a picture or in black. */
+  function covered() {
+    return picture !== undefined || dark;
   }
 
-  /** Lets the page go, once neither a picture nor the touch that ended it needs it. */
+  function holdsPage() {
+    return covered() || waking !== undefined || stopWaitingForKey !== undefined;
+  }
+
+  /** Lets the page go, once it is not covered and the touch that ended that is over. */
   function release() {
     if (!holdsPage()) for (const listener of releaseListeners) listener();
   }
@@ -126,27 +143,47 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   function touched() {
     failed = false;
     lastTouch.touched();
-    // Otherwise the look already waited for finds the later touch and waits again.
-    if (!stopWaiting) look();
+    // A look that waits for the ten minutes finds the later touch and waits again. One that waits for dark is too late.
+    if (!stopWaiting || due !== "calendar") look();
   }
 
   /** Decides what the display shows now, and waits until that can change. */
   function look() {
     stopWaiting?.();
     stopWaiting = undefined;
-    if (picture || over) return;
+    // Only a touch ends dark, or the page being hidden: whatever else happens needs no look.
+    if (dark || over || !page.paired()) return;
     const { shows, lookAgainIn } = idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: page.hidden() });
-    // The page says when any of this changes.
-    if (failed || page.hidden() || page.wantsLessMotion()) return;
-    const data = page.calendar();
-    if (!data) return;
-    if (shows === "screensaver") start(data);
-    else if (lookAgainIn !== undefined) stopWaiting = clock.wait(lookAgainIn, look);
+    due = shows;
+    if (lookAgainIn !== undefined) stopWaiting = clock.wait(lookAgainIn, look);
+    if (shows === "dark") goDark();
+    // The page says when any of this changes. A picture that runs goes on.
+    else if (shows === "screensaver" && !picture && !failed && !page.wantsLessMotion()) {
+      const data = page.calendar();
+      if (data) start(data);
+    }
+  }
+
+  function goDark() {
+    letGoOfTouch();
+    // A picture has taken the focus already.
+    if (picture) picture.end();
+    else giveFocusBack = page.releaseField();
+    dark = true;
+    layer.coverInBlack();
+  }
+
+  /** Ends what covers the page. The layer is for the caller to take away. */
+  function uncover() {
+    picture?.end();
+    dark = false;
+    giveFocusBack();
+    giveFocusBack = () => {};
   }
 
   function start(data: CalendarData) {
     letGoOfTouch();
-    const giveFocusBack = page.releaseField();
+    giveFocusBack = page.releaseField();
     const { canvas, size } = layer.cover();
     let running: RunningScreensaver | undefined;
     let stopFrames = () => {};
@@ -156,7 +193,6 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
       stopClock();
       picture = undefined;
       try { running?.stop(); } catch { /* It is over whatever it says. */ }
-      giveFocusBack();
     };
     // The household gets its calendar back whatever goes wrong with a picture of it.
     const attempt = (action: () => void) => {
@@ -165,6 +201,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
       } catch {
         failed = true;
         end();
+        uncover();
         layer.remove();
         release();
       }
@@ -209,11 +246,11 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
 
   /** Shows the calendar at once. The layer stays, clear, for a touch that is not over. */
   function wake() {
-    picture?.end();
+    uncover();
     touched();
   }
 
-  /** The waking touch is over, or a new picture takes the layer. */
+  /** The waking touch is over, or the page is covered again. */
   function letGoOfTouch() {
     if (!waking) return;
     waking.stopWaiting?.();
@@ -246,7 +283,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   inputs.listen((input) => {
     if (over) return over.taken ? "swallow" : undefined;
     if (input.kind === "key down" || input.kind === "key press" || input.kind === "key up") return takeKey(input);
-    if (picture) {
+    if (covered()) {
       if (input.kind === "press" || input.kind === "wheel" || input.kind === "click") {
         layer.turnClear();
         wake();
@@ -279,7 +316,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   }
 
   function takeKey(input: Extract<IdleInput, { kind: "key down" | "key press" | "key up" }>) {
-    if (picture) {
+    if (covered()) {
       if (input.kind === "key down") {
         wakingKeys.add(input.key);
         layer.remove();
@@ -312,9 +349,10 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
       wakingKeys.clear();
       letGoOfKey();
     }
-    if (happened === "hidden" || (happened === "appearance changed" && page.wantsLessMotion())) {
-      if (picture) {
-        picture.end();
+    // Shown again, the page is awake. In the kiosk that is how the screen's power comes back.
+    if (happened === "hidden" || (happened === "appearance changed" && !dark && page.wantsLessMotion())) {
+      if (covered()) {
+        uncover();
         layer.remove();
         release();
       }
@@ -340,6 +378,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
 
   return {
     holdsPage,
+    isDark: () => dark,
     onRelease(listener) { releaseListeners.push(listener); },
     showCalendar(snapshot) {
       const told = picture;
@@ -360,7 +399,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
       waking?.stopWaiting?.();
       stopWaitingForKey?.();
       waking = stopWaiting = stopWaitingForKey = undefined;
-      picture?.end();
+      uncover();
       // The layer stays until the page is gone, and takes a touch that comes meanwhile.
       layer.turnClear();
     },

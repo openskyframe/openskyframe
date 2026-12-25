@@ -3,7 +3,8 @@
 // details, the forms, the layout editor and the meal plan each say what a reply and a lost connection mean for them
 // (wall-connection-calendar.ts, wall-connection-event-details.ts, wall-connection-form.ts,
 // wall-connection-layout-editor.ts, wall-connection-meal-plan.ts). While a picture covers the page of an idle display,
-// a page that a reply would replace is hidden and stays under it until the display is touched.
+// or the display is dark, a page that a reply would replace is hidden and stays under it until the display is touched.
+// On a dark display so is a page that a lost server would replace.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readListsReply } from "./lists-reply.ts";
 import { readMealPlanReply } from "./meal-plan-reply.ts";
@@ -82,8 +83,9 @@ export function keepLivePageCurrent({ clock, network, page, idleness }: WallDisp
   let askAgainSoon = false;
   let stopWaiting = (): void => undefined;
   // What a reply made of the page while the display was idle, to be followed once it is not: the latest move's. While
-  // there is one the page is hidden, so it is never dropped: only the page's own replacement ends it.
-  let held: { outcome: PageOutcome; timesAboutToLeave: number } | undefined;
+  // there is one the page is hidden, so it is never dropped: only the page's own replacement ends it. `lost`: it is
+  // where a lost server leads.
+  let held: { outcome: PageOutcome; timesAboutToLeave: number; lost: boolean } | undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
   function startLeaving() {
@@ -106,15 +108,21 @@ export function keepLivePageCurrent({ clock, network, page, idleness }: WallDisp
 
   /**
    * Follows what a reply means for the page. While a picture covers it, the page would be replaced under a picture that
-   * then starts anew: it is hidden instead, so that nothing out of date is seen on wake, and replaced then.
+   * then starts anew, and one under a dark display would light it: it is hidden instead, so that nothing out of date is
+   * seen on wake, and replaced then.
    */
   function followReply(outcome: PageOutcome) {
+    // The server is back: the hidden page is loaded anew, and not left for the disconnected calendar.
+    hold(held?.lost && outcome === "stay" ? "reload" : outcome);
+  }
+
+  function hold(outcome: PageOutcome, lost = false) {
     if (outcome === "stay" || !idleness?.holdsPage()) {
       follow(outcome);
       return;
     }
     if (!held) page.hideEverything();
-    held = { outcome, timesAboutToLeave };
+    held = { outcome, timesAboutToLeave, lost };
   }
 
   /** Replaces a page that was hidden while the display was idle, unless it still is. */
@@ -131,7 +139,14 @@ export function keepLivePageCurrent({ clock, network, page, idleness }: WallDisp
 
   function loseConnection() {
     snapshots.markDisconnected();
-    follow(live.afterConnectionLoss());
+    const outcome = live.afterConnectionLoss();
+    if (!idleness?.isDark()) {
+      follow(outcome);
+      return;
+    }
+    // The disconnected calendar page, which would clear the kept snapshot as its 24 hours end, does not open.
+    void snapshots.clearExpired();
+    hold(outcome, true);
   }
 
   /** The page stays as it is for the page the browser is leaving for, and asks again soon in case it does not leave. */

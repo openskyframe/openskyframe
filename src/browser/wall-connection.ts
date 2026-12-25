@@ -385,17 +385,19 @@ export type WallPageEvent =
   | "retry";
 
 /**
- * Idleness adapter: the picture that an idle wall display draws over the page, and the touch that ends it. The idle
- * module (idle-display.ts) is the one that decides about both.
+ * Idleness adapter: the picture that an idle wall display draws over the page, the black it goes dark in, and the touch
+ * that ends either. The idle module (idle-display.ts) is the one that decides about them.
  */
 export type WallIdleness = {
-  /** Whether a picture covers the page, or the touch that ended it is not over: the page is not replaced meanwhile. */
+  /** Whether the page is covered, or the touch that ended that is not over: the page is not replaced meanwhile. */
   holdsPage(): boolean;
+  /** Whether the display is dark. A lost server does not have the page replaced then either. */
+  isDark(): boolean;
   /** Calls the listener when that is so no more. It can be called when nothing was held. */
   onRelease(listener: () => void): void;
   /** Gives the calendar as the server has it now, which the picture shows from now on. */
   showCalendar(snapshot: CalendarSnapshot): void;
-  /** Ends the picture for good, without a touch. */
+  /** Ends the picture or dark for good, without a touch. */
   end(): void;
 };
 

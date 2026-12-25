@@ -963,10 +963,13 @@ input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; marg
 .schematic-widget { flex: none; padding: 0 var(--space-4); border-color: var(--color-accent); color: var(--color-accent); }
 ${schematicRules()}
 
-/* The screensaver of an idle wall display (idle-display-browser.ts): a canvas over the whole page. Clear, it stays
-   until the touch that ended the picture is over. */
-.screensaver { position: fixed; inset: 0; z-index: 10; width: 100%; height: 100%; touch-action: none; cursor: none; }
-.screensaver-over { opacity: 0; }
+/* What lies over the whole page of an idle wall display (idle-display-browser.ts): the screensaver's canvas, or plain
+   black once the display is dark. Clear, it stays until the touch that ended either is over. The page's own scroll bar is
+   beside the layer and not under it: it is drawn in black too, which leaves the page's width and scroll position alone. */
+.idle-layer { position: fixed; inset: 0; z-index: 10; width: 100%; height: 100%; touch-action: none; cursor: none; }
+.idle-dark { background: var(--idle-dark); forced-color-adjust: none; }
+html:has(> body > .idle-dark) { scrollbar-color: var(--idle-dark) var(--idle-dark); forced-color-adjust: none; }
+.idle-over { opacity: 0; }
 
 /* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
    browser that asks for reduced motion or reduced transparency as for reduced-effects mode. */
