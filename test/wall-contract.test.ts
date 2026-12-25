@@ -211,6 +211,7 @@ test("a wall page's only scripts are the wall script, inline on a calendar view 
   const bothAtTheirAddresses = [...wallScriptAtItsAddress, ...layoutEditorScriptAtItsAddress];
 
   assert.deepEqual(scripts, {
+    "about": wallScriptAtItsAddress,
     "add-form": wallScriptAtItsAddress,
     "add-form-after-refused-series": wallScriptAtItsAddress,
     "add-form-with-profiles": wallScriptAtItsAddress,

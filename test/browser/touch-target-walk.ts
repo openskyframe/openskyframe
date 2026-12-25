@@ -581,6 +581,15 @@ const entries: Entry[] = [
     await admin.getByRole("heading", { name: "Diagnostics" }).waitFor();
     return admin;
   } },
+  // The About page, from administration's link to it, which is touch sized (#251).
+  { screen: "about page in administration", address: "/about", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Return to administration" }).click();
+    const about = admin.getByRole("link", { name: "About OpenSkyframe", exact: true });
+    assertTouchSized(await target(about));
+    await about.click();
+    await admin.getByRole("heading", { name: "About OpenSkyframe" }).waitFor();
+    return admin;
+  } },
 
   // Two household profiles, so that the event forms offer them and the month view shows their labels and the
   // profile filter. A profile is moved by keyboard, with no drag: Teen earlier with Enter, and back later with Space.
@@ -1153,6 +1162,18 @@ const entries: Entry[] = [
     return wall;
   } },
 
+  // The About page at the wall display, from the navigation bar of the month view, whose About link is touch sized (#251).
+  { screen: "about page at a wall display", address: "/about", async arrive({ wall, display, origin }) {
+    await display.setOffline(false);
+    await wall.goto(origin + "/wall/calendar?month=2027-06");
+    const about = wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "About", exact: true });
+    assertTouchSized(await target(about));
+    await about.click();
+    await wall.getByRole("heading", { name: "About OpenSkyframe" }).waitFor();
+    await wall.getByRole("link", { name: "Return to calendar" }).waitFor();
+    return wall;
+  } },
+
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
   { screen: "disconnected calendar page", address: "/wall/calendar", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
     async arrive({ wall, display, origin }) {
@@ -1304,6 +1325,7 @@ const administrationScreens = new Set([
   "household administration with a saved appearance", "save your recovery key", "confirm your recovery key with an error",
   "household administration with backups set up", "check your recovery key with an error", "diagnostics",
   "profiles page", "profile edit form", "profile deletion confirmation", "profile deletion confirmation refused by a check",
+  "about page in administration",
 ]);
 
 /**

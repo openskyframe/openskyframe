@@ -5,7 +5,7 @@ import type { Appearance } from "./appearance.ts";
 import type { ListsContent } from "./lists-reply.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormState, FormView, LayoutEditorState, LayoutEditorView,
-  ListsConfirmationView, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
+  AboutView, ListsConfirmationView, WallClock, WallNetwork, WallPage, WallPageEvent, WallReply, WallStorage, WallView, WithoutAccessView,
 } from "./wall-connection.ts";
 
 /** What a wall display keeps between pages. Pages opened on the same display share one of these. */
@@ -204,6 +204,7 @@ export type RenderedView =
   | RenderedForm
   | Pick<LayoutEditorView, "kind" | "month" | "draftChanged">
   | ListsConfirmationView
+  | AboutView
   | Pick<DisconnectedView, "kind" | "shows">
   | WithoutAccessView;
 

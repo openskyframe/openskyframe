@@ -556,6 +556,8 @@ section > :last-child { margin-bottom: 0; }
 .sheet dt { color: var(--color-text-secondary); font-weight: 600; }
 .sheet dd { margin: 0; overflow-wrap: anywhere; }
 .diagnostics-items { list-style: none; padding: 0; }
+/* The About page's notices, as the notices file writes them: its lines kept, and a long address wrapped. */
+.notices { white-space: pre-wrap; overflow-wrap: anywhere; }
 .diagnostics-items li + li { padding-top: var(--space-16); border-top: 1px solid var(--color-border); }
 /* An event's details open with the calendar it is in and, larger, when it is. */
 .sheet ${eventDetails} > p:first-child { margin-bottom: var(--space-8); color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }

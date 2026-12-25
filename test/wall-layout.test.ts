@@ -127,6 +127,8 @@ test("a household that has stored no layout gets the calendar page with one navi
     { href: "/wall/calendar", label: "Calendar", current: true },
     // Lists carries the view the calendar shows, which the lists pages lead back to.
     { href: "/wall/lists?month=2027-06", label: "Lists", current: false },
+    // About, which is no destination, follows them and carries the view too.
+    { href: "/about?month=2027-06", label: "About", current: false },
   ]);
   const calendarNavigation = page.match(/<nav aria-label="([^"]*)">/)?.[1];
   assert.equal(calendarNavigation, "Calendar navigation");
@@ -239,6 +241,7 @@ test("a destination registered as turned off is absent from the navigation bar, 
     { href: "/wall/calendar", label: "Calendar", current: true },
     { href: "/wall/chores?month=2027-06", label: "Chores", current: false },
     { href: "/wall/meals?month=2027-06", label: "Meals", current: false },
+    { href: "/about?month=2027-06", label: "About", current: false },
   ]);
 });
 

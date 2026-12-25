@@ -15,6 +15,7 @@ import { connectFormView } from "./wall-connection-form.ts";
 import { connectCalendarView } from "./wall-connection-calendar.ts";
 import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
+import { connectAboutView } from "./wall-connection-about.ts";
 import type { Appearance } from "./appearance.ts";
 import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
@@ -312,6 +313,17 @@ export type ListsConfirmationView = {
 };
 
 /**
+ * The About page, as a paired wall display is sent it: a wall page that is not the calendar and holds no draft, so it
+ * leaves for the disconnected calendar page when the server is lost, as ruled. The About page sent to a browser
+ * that holds no display pairing is no page this module has a part in, and stays.
+ */
+export type AboutView = {
+  kind: "about";
+  /** The calendar view the page's address carries, as a lists form's subject has it. */
+  returnView?: CarriedCalendarView;
+};
+
+/**
  * A page shown to a wall display without access: connect, pairing code, or "Display access required".
  * Nothing of the calendar may be kept once it opens.
  */
@@ -319,7 +331,7 @@ export type WithoutAccessView = { kind: "without access" };
 
 /** The pages the connection module has a part in. A view carries what only a page of its kind can do. */
 export type WallView =
-  CalendarView | EventDetailsView | FormView | LayoutEditorView | ListsConfirmationView | DisconnectedView | WithoutAccessView;
+  CalendarView | EventDetailsView | FormView | LayoutEditorView | ListsConfirmationView | AboutView | DisconnectedView | WithoutAccessView;
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
@@ -372,6 +384,7 @@ export function connectWallDisplay(adapters: WallDisplayAdapters) {
   else if (view.kind === "form") connectFormView(adapters, snapshots, view);
   else if (view.kind === "layout editor") connectLayoutEditorView(adapters, snapshots, view);
   else if (view.kind === "lists confirmation") connectListsConfirmationView(adapters, snapshots, view);
+  else if (view.kind === "about") connectAboutView(adapters, snapshots, view);
   else if (view.kind === "disconnected") connectDisconnectedView(adapters, snapshots, view);
   // A wall display without access keeps nothing of the calendar.
   else if (view.kind === "without access") snapshots.clearDisconnected(true);

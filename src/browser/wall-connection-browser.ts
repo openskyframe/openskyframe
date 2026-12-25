@@ -485,6 +485,8 @@ function browserPage(browser: BrowserWindow): WallPage {
   const layoutEditor = find(wallHooks.wallLayoutEditor);
   // The confirmations about a shared list, which hold no draft.
   const listsConfirmation = find(wallHooks.listsConfirmation);
+  // The About page, as a paired wall display is sent it.
+  const about = find(wallHooks.aboutPage);
   let view: WallView | undefined;
   if (calendar) view = calendarView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
@@ -494,12 +496,14 @@ function browserPage(browser: BrowserWindow): WallPage {
   else if (eventDetails) view = eventDetailsView(eventDetails);
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
   else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
+  else if (about) view = { kind: "about", returnView: carriedCalendarView(browser.location.search) };
   // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor and the confirmations about a shared list are served shown: each is hidden only as it leaves.
+  // The layout editor, the confirmations about a shared list and the About page are served shown: each is hidden only
+  // as it leaves.
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
-    ?? listsConfirmation?.closest("main");
+    ?? listsConfirmation?.closest("main") ?? about?.closest("main");
   const formPage = form?.closest("main");
   return {
     view,
