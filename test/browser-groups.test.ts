@@ -54,6 +54,15 @@ test("the lists pages when the server is lost, and their Edit layout link as a w
   assert.notEqual(groupOf("test/browser/navigation-bar.test.ts"), lists);
 });
 
+test("the month view, with the picture that covers it when nobody touches it, is in the group of the dark theme, pairing and the disconnected calendar, apart from the pages group, so the pages group stays well under the limit (#355)", () => {
+  const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
+  const monthView = groupOf("test/browser/month-view.test.ts");
+  assert.ok(monthView);
+  assert.deepEqual(filesOf(monthView), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
+    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts", "test/browser/month-view.test.ts"]);
+  assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
+});
+
 test("npm run test:browser runs every group, each under its own limit", () => {
   assert.equal(scripts["test:browser"], groups.map((group) => `npm run ${groupPrefix}${group}`).join(" && "));
 });
