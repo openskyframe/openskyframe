@@ -1,8 +1,11 @@
 // "Falling pieces" on a stand-in canvas: what a household sees of its month at each moment of a round.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
-import { fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
+import { fallingPieces, openingLasts, paceOf } from "../src/browser/falling-pieces.ts";
 import type { CalendarData, CalendarDay, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "../src/browser/screensaver.ts";
 import { colour, type Theme } from "../src/design-tokens.ts";
 import { onStandInScreen, type StandInCanvas, type Words } from "./stand-in-canvas.ts";
@@ -51,12 +54,26 @@ const wallScreen: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 / 8 };
 
 function start({ size = wallScreen, theme = "light", data = june }: { size?: ScreenSize; theme?: Theme; data?: CalendarData } = {}) {
   const screen = onStandInScreen(fallingPieces, { size, data, now: noon, theme: themeOf(theme) });
+  let pace = paceOf(data);
+  let second = 0;
   return {
     ...screen,
-    /** Draws a moment, in seconds since the start, and gives the picture's pixels. */
-    draw(seconds: number) {
-      screen.running.frame(seconds * 1000);
+    /** The second since the start at which a moment is shown: a full month goes slower than its moments say. */
+    secondAt: (moment: number) => pace.secondAt(moment),
+    /** Draws a second since the start. */
+    at(next: number) {
+      second = next;
+      screen.running.frame(second * 1000);
+    },
+    /** Draws a moment, in seconds of a month that is not slowed down, and gives the picture's pixels. */
+    draw(moment: number) {
+      this.at(pace.secondAt(moment));
       return screen.canvas.pixels.slice();
+    },
+    /** Changes the calendar after what was drawn last. */
+    update(changed: CalendarData) {
+      pace = paceOf(changed, { pace, second });
+      screen.running.update?.(changed);
     },
     placeOf(text: string): Words | undefined {
       return screen.words().find((words) => words.text === text) as Words | undefined;
@@ -64,6 +81,13 @@ function start({ size = wallScreen, theme = "light", data = june }: { size?: Scr
   };
 }
 type Screen = ReturnType<typeof start>;
+
+/** Two pictures are the same. `deepEqual` would make a list of all that differs, which takes gigabytes for two pictures. */
+function assertSamePicture(one: Float32Array, other: Float32Array, name: string) {
+  assert.equal(one.length, other.length, name);
+  const differs = one.findIndex((value, index) => Math.abs(value - other[index]) > 1e-6);
+  assert.ok(differs < 0, `${name}: the pictures differ from pixel ${Math.floor(differs / 4)} on`);
+}
 
 /** A moment of a round, counted from 0. */
 const inRound = (round: number, seconds: number) => openingLasts + round * roundLasts + seconds;
@@ -100,7 +124,11 @@ test("it begins as the page: each date and entry where the month view has it, an
 });
 
 test("it arrives over the page in less than a second, from nothing", () => {
-  const opacity = (seconds: number) => start().draw(seconds)[3];
+  const opacity = (seconds: number) => {
+    const screen = start();
+    screen.at(seconds);
+    return screen.canvas.pixels[3];
+  };
   assert.equal(opacity(0), 0);
   assert.ok(opacity(0.45) > 0.3 && opacity(0.45) < 0.7);
   assert.equal(opacity(0.9), 1);
@@ -112,8 +140,8 @@ test("the same time draws the same picture, whatever was drawn before it", () =>
   const forward = moments.map((moment) => screen.draw(moment));
   const back = moments.toReversed().map((moment) => screen.draw(moment)).toReversed();
   moments.forEach((moment, index) => {
-    assert.deepEqual(back[index], forward[index], `at ${moment} s, drawn after a later moment`);
-    assert.deepEqual(start().draw(moment), forward[index], `at ${moment} s, drawn first`);
+    assertSamePicture(back[index], forward[index], `at ${moment} s, drawn after a later moment`);
+    assertSamePicture(start().draw(moment), forward[index], `at ${moment} s, drawn first`);
   });
 });
 
@@ -153,7 +181,7 @@ test("a piece never jumps: from one frame to the next it moves no further than a
   const screen = start({ size: { ...wallScreen, pixelRatio: 1 / 60 } });
   let before: Map<string, Words> | undefined;
   for (let time = 1; time < inRound(2, 0); time += 1 / 15) {
-    screen.running.frame(time * 1000);
+    screen.draw(time);
     const now = new Map((screen.words(0) as Words[]).filter(({ text }) => pieces.includes(text)).map((words) => [words.text, words]));
     for (const piece of pieces) {
       const [from, to] = [before?.get(piece), now.get(piece)];
@@ -200,7 +228,7 @@ test("a new minute changes the time and nothing else", () => {
 test("with no time and no date to tell, it draws neither, and the month as ever", () => {
   const screen = onStandInScreen(fallingPieces, { size: wallScreen, data: june, now: { ...noon, time: "", date: "" }, theme: themeOf("light") });
   for (const moment of [inRound(0, 1), inRound(0, heapUp)]) {
-    screen.running.frame(moment * 1000);
+    screen.running.frame(paceOf(june).secondAt(moment) * 1000);
     assert.deepEqual(screen.words().filter(({ text }) => text === "" || /June \d|^\d+:\d\d [AP]M$/.test(text) && text !== "June 2027"), []);
     assert.ok(screen.words().some(({ text }) => text === "Clarinet"));
   }
@@ -220,29 +248,37 @@ const small60 = { ...wallScreen, pixelRatio: 1 / 60 };
 test("a changed calendar moves no piece that has not changed by more than its ordinary step, in any part of a round, nor in the seconds after", () => {
   for (const [name, moment] of Object.entries(phases)) {
     for (const [change, data] of Object.entries({ "one more": withOneMore, "one fewer": without("Swimming") })) {
-      // The next round is planned for the changed month, so there the ordinary step is that of a picture that began with it.
-      const nextRound = inRound(Math.floor((moment - openingLasts) / roundLasts) + 1, 0);
       const [changed, undisturbed, begunWithIt] = [start({ size: small60 }), start({ size: small60 }), start({ size: small60, data })];
       const stays = pieces.filter((piece) => change !== "one fewer" || piece !== "Swimming");
       const seen = (screen: Screen, time: number) => {
-        screen.running.frame(time * 1000);
-        return new Map(screen.words(0).map((words) => [words.text, words]));
+        screen.draw(time);
+        const places = new Map<string, { x: number; y: number }[]>();
+        for (const words of screen.words(0)) places.set(words.text, [...places.get(words.text) ?? [], words]);
+        return places;
       };
-      let [before, ordinary] = [seen(changed, moment), seen(undisturbed, moment)];
-      changed.running.update?.(data);
-      for (let time = moment + frame; time < moment + 6; time += frame) {
-        const [now, asEver] = [seen(changed, time), seen(time < nextRound || moment < openingLasts ? undisturbed : begunWithIt, time)];
-        if (time >= nextRound && time - frame < nextRound && moment > openingLasts) ordinary = seen(begunWithIt, time - frame);
+      // The next round is planned for the changed month, so there the ordinary step is that of a picture that began with it.
+      const nextRound = inRound(Math.floor((moment - openingLasts) / roundLasts) + 1, 0);
+      let before = seen(changed, moment);
+      // A piece that hangs elsewhere lands a frame or two sooner or later: its ordinary step is the longest of a few frames.
+      const recent = new Map<string, number[]>();
+      changed.update(data);
+      for (let time = moment + frame; time < moment + 12; time += frame) {
+        const as = time < nextRound || moment < openingLasts ? undisturbed : begunWithIt;
+        const [ordinary, asEver, now] = [seen(as, time - frame), seen(as, time), seen(changed, time)];
         for (const piece of stays) {
-          const step = (one: Map<string, { x: number; y: number }>, other: typeof one) => {
-            const [from, to] = [one.get(piece), other.get(piece)];
-            return from && to ? Math.hypot(to.x - from.x, to.y - from.y) : 0;
+          // On a canvas this coarse, the copy of a piece can hold words of its neighbour, which come and go with it. A piece
+          // that jumps has nothing near it, neither before nor after.
+          const step = (one: ReturnType<typeof seen>, other: typeof one) => {
+            const [from, to] = [one.get(piece) ?? [], other.get(piece) ?? []];
+            const furthest = (these: typeof from, those: typeof from) => Math.max(...these.map(({ x, y }) => Math.min(...those.map((that) => Math.hypot(x - that.x, y - that.y)))));
+            return from.length && to.length ? Math.min(furthest(from, to), furthest(to, from)) : 0;
           };
           if (time > openingLasts) assert.ok(now.get(piece), `${piece} is gone ${time - moment} s after ${change} in ${name}`);
-          const [taken, usual] = [step(before, now), step(ordinary, asEver)];
-          assert.ok(taken < usual + 12, `${piece} moved ${taken} px and not ${usual} px, ${JSON.stringify([before.get(piece), now.get(piece)])} ${time - moment} s after ${change} in ${name}`);
+          recent.set(piece, [...recent.get(piece) ?? [], step(ordinary, asEver)].slice(-5));
+          const [taken, usual] = [step(before, now), Math.max(...recent.get(piece) ?? [])];
+          assert.ok(taken < usual + 20, `${piece} moved ${taken} px and not ${usual} px, ${time - moment} s after ${change} in ${name}`);
         }
-        [before, ordinary] = [now, asEver];
+        before = now;
       }
     }
   }
@@ -253,7 +289,7 @@ test("a piece that has not changed keeps its path: it lies in the heap where it 
     const [changed, undisturbed] = [start(), start()];
     const round = moment < inRound(1, 0) ? 0 : 1;
     for (const screen of [changed, undisturbed]) screen.draw(moment);
-    changed.running.update?.(withOneMore);
+    changed.update(withOneMore);
     for (const screen of [changed, undisturbed]) screen.draw(inRound(round, dealtFrom - 0.1));
     for (const piece of pieces) {
       const [place, own] = [changed.placeOf(piece), undisturbed.placeOf(piece)];
@@ -262,54 +298,87 @@ test("a piece that has not changed keeps its path: it lies in the heap where it 
   }
 });
 
-test("an added entry comes from above into whatever the picture is doing, a removed one is gone at once, and at the end of the round the month is whole", () => {
+test("an added entry fades in where it belongs, a removed one is gone at once, and two rounds on nothing is left of the changes", () => {
   for (const [name, moment] of Object.entries(phases)) {
     const round = Math.max(0, Math.floor((moment - openingLasts) / roundLasts));
     const screen = start();
+    const there = (title: string) => Math.max(0, ...screen.words(0).filter(({ text }) => text === title).map(({ y }) => y > 0 && y < 1080 ? 1 : 0));
+    const share = (title: string) => Math.max(0, ...screen.canvas.words.filter(({ text }) => text === title).map(({ alpha }) => alpha));
     screen.draw(moment);
-    screen.running.update?.(withOneMore);
-    screen.draw(moment + 0.05);
-    assert.ok((screen.placeOf("New event")?.y ?? -1) < 0, `it is there at once in ${name}`);
-    screen.draw(moment + 4);
-    // The stand-in canvas keeps the words of an earlier frame that lie off the screen.
-    const places = screen.words().filter(({ text }) => text === "New event");
-    assert.ok(places.some(({ x, y }) => x > 0 && x < 1920 && y > 0 && y < 1080), `${name}: ${JSON.stringify(places)}`);
-    screen.running.update?.(without("Swimming"));
-    screen.draw(moment + 4.05);
-    assert.deepEqual(screen.words().filter(({ text, y }) => ["New event", "Swimming"].includes(text) && y > 0), [], name);
-    screen.running.update?.(withOneMore);
-    // A round on, nothing is left of the changes: it is the month of a picture that began with it.
+    screen.update(withOneMore);
+    screen.draw(moment + 1);
+    assert.equal(share("New event"), 0, `it is there at once in ${name}`);
+    screen.draw(moment + 3);
+    assert.ok(share("New event") > 0.1 && share("New event") < 0.9, `${share("New event")} of it after a while in ${name}`);
+    screen.draw(moment + 7);
+    assert.ok(there("New event") && share("New event") > 0.99, `it is not there in ${name}`);
+    screen.update(without("Swimming"));
+    screen.draw(moment + 7.05);
+    assert.deepEqual([share("New event"), share("Swimming")], [0, 0], name);
+    screen.update(withOneMore);
+    for (let time = 7.1; time < 40; time += 4) screen.draw(moment + time);
     const [later, fresh] = [inRound(round + 2, 1), start({ data: withOneMore })];
-    assert.deepEqual(screen.draw(later), fresh.draw(later), name);
+    assertSamePicture(screen.draw(later), fresh.draw(later), name);
   }
 });
 
-test("a new theme leaves every piece where a changed calendar put it", () => {
-  const screen = start();
-  screen.draw(inRound(0, 27));
-  screen.running.update?.(withOneMore);
-  screen.draw(inRound(0, heapUp));
-  const before = screen.words(0);
-  screen.running.theme?.(themeOf("dark"));
-  screen.draw(inRound(0, heapUp));
-  assert.deepEqual(screen.words(0), before);
+/** Has the engine let go of all that nothing holds any more. */
+async function collectGarbage() {
+  setFlagsFromString("--expose-gc");
+  await nextTurn();
+  runInNewContext("gc")();
+}
+
+test("a calendar that goes on changing leaves nothing behind of those before, however soon the next one comes", async () => {
+  // A pace holds nothing of the one before it, which would hold its own.
+  let pace = paceOf(june);
+  const first = new WeakRef(pace);
+  for (let check = 1; check < 5; check++) pace = paceOf(check % 2 ? withOneMore : june, { pace, second: check });
+  await collectGarbage();
+  assert.equal(first.deref(), undefined);
+  assert.ok(pace.momentAt(60) > 0);
+
+  const screen = start({ size: small60 });
+  const heap: number[] = [];
+  for (let check = 0; check < 600; check++) {
+    screen.update(check % 2 ? june : withOneMore);
+    // Pieces are still on the way to their places as the next change comes.
+    screen.at(check * 3);
+    if (check % 200 === 199) {
+      await collectGarbage();
+      heap.push(process.memoryUsage().heapUsed / 2 ** 20);
+    }
+  }
+  assert.ok(heap[2] - heap[1] < 1, `${heap.map((size) => size.toFixed(1)).join(", ")} MB`);
 });
 
-test("a new size and a new theme do not start it again", () => {
-  const moment = inRound(1, heapUp);
+test("another theme, and another size, start nothing again: every piece is where it was", () => {
   const { place } = june;
   const small: ScreenSize = { width: 1280, height: 800, pixelRatio: 1 / 8 };
-  for (const [name, change, same] of [
-    ["resize", (screen) => screen.running.resize?.(small, place), { size: small }],
-    ["theme", (screen) => screen.running.theme?.(themeOf("dark")), { theme: "dark" }],
-  ] as [string, (screen: Screen) => void, Parameters<typeof start>[0]][]) {
-    const screen = start();
-    screen.draw(moment);
-    change(screen);
-    // The heap of the second round is on screen as before, drawn as one that had it from the start.
-    assert.deepEqual(screen.draw(moment), start(same).draw(moment), name);
-    assert.ok(screen.placeOf("12:20 PM"), name);
-  }
+  const [before, after] = [inRound(1, heapFrom + 2.5), inRound(1, heapFrom + 11)];
+  const [resized, inDark] = [start(), start()];
+  for (const screen of [resized, inDark]) screen.draw(before);
+  resized.running.resize?.(small, place);
+  assertSamePicture(resized.draw(before), start({ size: small }).draw(before), "another size");
+  // One theme gives way to the other in eight seconds.
+  inDark.running.theme?.(themeOf("dark"));
+  const soon = inDark.draw(before);
+  assertSamePicture(soon, start().draw(before), "another theme, at once");
+  inDark.draw(before + 0.1);
+  assertSamePicture(inDark.draw(after), start({ theme: "dark" }).draw(after), "another theme");
+
+  const changed = start();
+  changed.draw(inRound(0, 27));
+  changed.update(withOneMore);
+  changed.draw(inRound(0, heapFrom + 2.5));
+  changed.running.theme?.(themeOf("dark"));
+  changed.draw(inRound(0, heapFrom + 2.5));
+  const unthemed = start();
+  unthemed.draw(inRound(0, 27));
+  unthemed.update(withOneMore);
+  const last = inRound(0, heapFrom + 11);
+  for (const screen of [changed, unthemed]) screen.draw(last);
+  assert.deepEqual(changed.words(), unthemed.words());
 });
 
 test("on any screen and with any month, the heap lies on the screen and the month comes back whole", () => {
@@ -354,10 +423,16 @@ function lightOf({ pixels }: StandInCanvas, into: Float32Array) {
  * quarter of the part getting lighter and a quarter getting darker within the second, wherever and whenever in it
  * those are, so there are no more flashes than quarters that did both.
  */
-function mostFlashes(screensaver: Screensaver, theme: Theme, lasts: number) {
+function mostFlashes(screensaver: Screensaver, theme: Theme, lasts: number, { data = june, from = 1, changes: happens = [] }: {
+  data?: CalendarData;
+  /** The second it starts at. */
+  from?: number;
+  /** What the screensaver is told meanwhile, each at a second of its time, in order. */
+  changes?: readonly (readonly [at: number, tell: (running: Screen["running"]) => void])[];
+} = {}) {
   const size = { width: 1920, height: 1080, pixelRatio: 1 / 20 };
   const samplesPerSecond = 15;
-  const { canvas, running } = onStandInScreen(screensaver, { size, data: june, now: noon, theme: themeOf(theme) });
+  const { canvas, running } = onStandInScreen(screensaver, { size, data, now: noon, theme: themeOf(theme) });
   const { width, height } = canvas;
   const light = new Float32Array(width * height);
   // Of each pixel: the last extreme of its light, and whether it was going up or down.
@@ -367,9 +442,12 @@ function mostFlashes(screensaver: Screensaver, theme: Theme, lasts: number) {
   const [across, down] = [Math.floor(width / 3), Math.floor(height / 3)];
   const recent: { lighter: number; darker: number }[][] = [];
   let most = 0;
+  let told = 0;
   for (let sample = 0; sample < lasts * samplesPerSecond; sample++) {
     // From when the picture is there alone, without the page under it.
-    running.frame((1 + sample / samplesPerSecond) * 1000);
+    const second = from + sample / samplesPerSecond;
+    for (; told < happens.length && happens[told][0] <= second; told++) happens[told][1](running);
+    running.frame(second * 1000);
     lightOf(canvas, light);
     const changes = new Int8Array(width * height);
     for (let index = 0; index < light.length; index++) {
@@ -426,5 +504,75 @@ for (const theme of ["light", "dark"] as const) {
     const most = mostFlashes(fallingPieces, theme, openingLasts + 2 * roundLasts);
     t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
     assert.ok(most <= 2, `${most}`);
+  });
+}
+
+const isFor = [["Maren"], ["Otis"], ["Juno"], ["Juno", "Otis"], []];
+/** A month with entries on every date, as a busy household has it, and as many of them as `perDay` says. */
+function fullMonth(perDay: number, name = "June"): CalendarData {
+  // July 1, 2027 is a Thursday.
+  const [first, last] = name === "June" ? [2, 30] : [4, 31];
+  return {
+    ...june, title: `${name} 2027`,
+    days: Array.from({ length: 35 }, (_, index): CalendarDay => {
+      const day = index - first + 1;
+      const weekend = index % 7 === 0 || index % 7 === 6;
+      if (day < 1 || day > last) return { date: null, day: null, heading: "", weekend, today: false, events: [], more: 0 };
+      const date = `2027-${name === "June" ? "06" : "07"}-${String(day).padStart(2, "0")}`;
+      const events = Array.from({ length: perDay }, (_, which) => {
+        const title = `${["Clarinet", "Dentist", "Swimming"][which]} ${day}`;
+        return { id: `${date} ${title}`, title, time: (day + which) % 3 ? "3:30 PM – 4:30 PM" : "All day", allDay: (day + which) % 3 === 0, from: null, to: null, profiles: isFor[(day + which) % 5] };
+      });
+      return { date, day, heading: String(day), weekend, today: day === 10, events, more: day % 9 === 0 ? 2 : 0 };
+    }),
+  };
+}
+const changing = (data: CalendarData, change: (day: CalendarDay) => CalendarDay["events"]): CalendarData => ({ ...data, days: data.days.map((day) => ({ ...day, events: change(day) })) });
+const added = (day: CalendarDay) => [{ id: `${day.date} new`, title: "New event", time: "All day", allDay: true, from: null, to: null, profiles: ["Otis"] }, ...day.events];
+const busy = (data: CalendarData) => changing(data, (day) => day.events.map((event, index) => ({ ...event, id: `${day.date} busy ${index}`, title: "Busy", profiles: [] })));
+const tellCalendar = (data: CalendarData) => (running: Screen["running"]) => running.update?.(data);
+const tellTheme = (theme: Theme) => (running: Screen["running"]) => running.theme?.(themeOf(theme));
+const other = (theme: Theme): Theme => theme === "light" ? "dark" : "light";
+/** What can happen to a calendar at a wall: each what the screensaver is told, and after how many seconds. */
+const happenings: Record<string, (month: CalendarData, theme: Theme) => [after: number, tell: (running: Screen["running"]) => void][]> = {
+  nothing: () => [],
+  "one added": (month) => [[0, tellCalendar(changing(month, (day) => day.day === 8 ? added(day) : day.events))]],
+  "seven added": (month) => [[0, tellCalendar(changing(month, (day) => (day.day ?? 0) % 4 === 1 ? added(day) : day.events))]],
+  "many removed": (month) => [[0, tellCalendar(changing(month, (day) => (day.day ?? 0) % 4 === 1 ? day.events : []))]],
+  "all removed, and back": (month) => [[0, tellCalendar(changing(month, () => []))], [1.2, tellCalendar(month)]],
+  "all busy": (month) => [[0, tellCalendar(busy(month))]],
+  "another month": () => [[0, tellCalendar(fullMonth(2, "July"))]],
+  "another theme": (_, theme) => [[0, tellTheme(other(theme))]],
+  "all at once": (_, theme) => [[0, tellTheme(other(theme))], [0, tellCalendar(busy(fullMonth(2, "July")))]],
+  "many in quick succession": (month, theme) => [
+    [0, tellCalendar(busy(month))], [0.3, tellTheme(other(theme))], [0.6, tellCalendar(month)], [0.9, tellTheme(theme)], [1.2, tellCalendar(fullMonth(2, "July"))],
+    [1.5, tellTheme(other(theme))], [1.8, tellCalendar(month)], [2.1, tellCalendar(busy(month))],
+  ],
+};
+
+// A selection of a longer sweep, of every one of these in three months, both themes and 24 moments: those that came
+// nearest to the limit, and every part of a round. A month that is slowed down takes longer over the same moments.
+const flashCases: [happening: string, entriesPerDay: number, theme: Theme, moment: number][] = [
+  ["one added", 3, "light", 1.5], ["one added", 2, "dark", inRound(2, 15)],
+  ["seven added", 3, "dark", 1.5], ["seven added", 2, "light", inRound(1, 7)],
+  ["many removed", 2, "light", 5], ["many removed", 3, "dark", inRound(0, dealtFrom + 15)],
+  ["all removed, and back", 2, "light", openingLasts - 1], ["all removed, and back", 3, "dark", inRound(1, heapUp)],
+  ["all busy", 2, "light", inRound(0, 1)], ["all busy", 3, "dark", inRound(1, dealtFrom + 5)],
+  ["another month", 3, "dark", inRound(0, 14)], ["another month", 2, "light", inRound(1, heapUp)],
+  ["another theme", 2, "dark", inRound(1, 7)], ["another theme", 3, "light", openingLasts - 1],
+  ["all at once", 2, "dark", inRound(0, 1)], ["all at once", 3, "light", inRound(0, dealtFrom + 5)],
+  ["many in quick succession", 3, "light", 5], ["many in quick succession", 2, "dark", inRound(1, heapUp)],
+];
+for (const happening of Object.keys(happenings).filter((name) => name !== "nothing")) {
+  test(`the calendar flashes at most twice in any second after a change, in any part of a round: ${happening}`, (t) => {
+    for (const [, entriesPerDay, theme, moment] of flashCases.filter(([name]) => name === happening)) {
+      const data = fullMonth(entriesPerDay);
+      const at = paceOf(data).secondAt(moment);
+      const changes = happenings[happening](data, theme).map(([after, tell]) => [at + after, tell] as const);
+      const most = mostFlashes(fallingPieces, theme, 20, { data, from: Math.max(1, at - 1), changes });
+      const which = `${entriesPerDay} a day, ${theme}, from ${moment}: ${most.toFixed(2)} flashes in the worst second`;
+      t.diagnostic(which);
+      assert.ok(most <= 2, which);
+    }
   });
 }

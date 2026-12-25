@@ -20,6 +20,8 @@ export type Piece = {
   /** The same for a piece that has not changed. */
   id: string;
   kind: "date" | "entry" | "more";
+  /** The same for pieces that differ in their words alone. */
+  look: string;
   /** The place of its date in the month, counted from 0. */
   dayIndex: number;
   x: number;
@@ -192,19 +194,19 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme) {
       const taken = Math.max(touch, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 16 + (day.today ? 4 : 0));
       let y = top + 8;
       pieces.push({
-        ...place, id: day.date, kind: "date", y, width: taken, height: touch, draw: (brush, _look, loose) => drawDate(brush, day, taken, loose),
+        ...place, id: day.date, kind: "date", look: String(day.today), y, width: taken, height: touch, draw: (brush, _look, loose) => drawDate(brush, day, taken, loose),
       });
       y += touch + 8;
       for (const entry of day.events) {
         const laid = layOutEntry(entry);
         pieces.push({
-          ...place, id: entry.id, kind: "entry", y, width: entryWidth, height: laid.height, profile: entry.profiles[0],
+          ...place, id: entry.id, kind: "entry", look: JSON.stringify([entry.allDay, entry.profiles]), y, width: entryWidth, height: laid.height, profile: entry.profiles[0],
           draw: (brush, look) => drawEntry(brush, entry, laid, look),
         });
         y += laid.height + 4;
       }
       if (day.more > 0) {
-        pieces.push({ ...place, id: `${day.date} +`, kind: "more", y, width: entryWidth, height: touch, draw: (brush) => drawMore(brush, day.more) });
+        pieces.push({ ...place, id: `${day.date} +`, kind: "more", look: "", y, width: entryWidth, height: touch, draw: (brush) => drawMore(brush, day.more) });
         y += touch + 4;
       }
       if (day.events.length > 0 || day.more > 0) height = Math.max(height, y - 4 + 8 - top);

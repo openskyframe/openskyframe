@@ -27,6 +27,7 @@ This was decided in #324 and spec #358, and first built in #359.
 - A page that was hidden so stays marked for replacement until it is replaced. If the household seemed to be leaving it as the display woke and the browser did not leave after all, the end of the next request replaces it, whatever the answer.
 - The idle time is counted by the display's own clock. A last touch later than that clock, which a clock set back leaves behind, counts as now.
 - With **Effects: Reduced**, or a browser that asks for less motion, no picture starts.
+- No change may make the picture flash more than twice in any second (WCAG 2.3.1), however much of the calendar changes and however often. In Falling pieces what is gone is gone at once, what is new fades in piece by piece, one theme gives way slowly to the other, and a full month moves slower than an empty one. A new screensaver is measured the same way, across changes too.
 - A picture that fails is taken away and not started again before the next touch, so the household is left with its calendar.
 - A dark screen in an ordinary browser can only be a black page, since a page cannot power a screen off. The kiosk session can.
 - A display that nobody touches goes on drawing up to 30 frames a second, so a screensaver draws from pictures painted once and not from text and shapes each time.
