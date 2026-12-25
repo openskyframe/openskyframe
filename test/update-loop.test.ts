@@ -160,5 +160,5 @@ test("neither update script holds a loop of its own: each sources the shared loo
 test("the server package installs the shared loop beside openskyframe-update, and the Compose file names it among the installation directory's files", () => {
   assert.match(readFileSync("packaging/server-package.ts", "utf8"), /\["update-loop\.sh", "usr\/sbin\/update-loop\.sh", 0o644\]/);
   assert.match(readFileSync("packaging/compose/compose.yaml", "utf8"), /^# The installation directory holds this file, its \.env \(from env\.example\), update\.sh, update-loop\.sh and\n# renew-certificate\.sh\./m);
-  assert.match(readFileSync("test/compose-path.sh", "utf8"), /\{compose\.yaml,backup-destination\.yaml,update\.sh,update-loop\.sh,renew-certificate\.sh\}/);
+  assert.match(readFileSync("test/compose-path.sh", "utf8"), /^  cp "\$checkout"\/packaging\/compose\/\{compose\.yaml,backup-destination\.yaml,update\.sh,renew-certificate\.sh\} "\$INSTALL\/"\n  cp "\$checkout"\/packaging\/update-loop\.sh "\$INSTALL\/"$/m);
 });
