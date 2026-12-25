@@ -31,10 +31,8 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     const home = { x: (width - month.width * scale) / 2, y: height * 0.012 };
     return {
       month, scale, density, home,
-      onPage: {
-        plain: month.canvas(pixelRatio, { grid: true, pieces: "plain" }) as PaintedCanvas | undefined,
-        coloured: month.canvas(pixelRatio, { grid: true, pieces: "coloured" }) as PaintedCanvas | undefined,
-      },
+      // The two pictures of the page's own size, which the opening alone needs and paints.
+      onPage: {} as { plain?: PaintedCanvas; coloured?: PaintedCanvas },
       grid: month.canvas(density, { grid: true }),
       pieces: month.canvas(density, { grid: false, pieces: "coloured" }),
       title: paintTitle(month, density),
@@ -264,7 +262,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
       if (seconds < openingLasts) drawOpening(seconds);
       else {
         // The two pictures of the page's size are not needed again.
-        scene.onPage = { plain: undefined, coloured: undefined };
+        scene.onPage = {};
         const since = seconds - openingLasts;
         const round = Math.floor(since / roundLasts);
         drawRound(round, since - round * roundLasts);

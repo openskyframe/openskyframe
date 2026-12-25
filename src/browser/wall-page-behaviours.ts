@@ -145,7 +145,7 @@ export function startWallPage(browser: WallPageWindow) {
 
   // The screensaver of a wall display that nobody touches. Every live page counts touches, and one with the
   // month view starts it. The disconnected calendar page, which this does not run on, counts its own (last-touch.ts).
-  startBrowserIdleDisplay(browser as unknown as IdleWindow, {
+  const idleness = startBrowserIdleDisplay(browser as unknown as IdleWindow, {
     clock: {
       now: () => browser.Date.now(),
       wait(delay, action) {
@@ -162,5 +162,5 @@ export function startWallPage(browser: WallPageWindow) {
     whenResized: (elements) => whenResized(elements as PageElement[]),
   }, fallingPieces);
 
-  connectBrowserWallDisplay(browser);
+  connectBrowserWallDisplay(browser, idleness);
 }
