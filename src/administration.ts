@@ -1409,8 +1409,9 @@ export function openAdministration({
     if (editing && list) return editListOrItem(form, url, display, list, renaming, sentByScript, carried);
     if (movingOrRemoving && list) return moveOrRemove(form, path, display, list, navigation, carried, bar);
     if (deleting && list) return deleteList(form, display, list, carried);
-    const page = (draft: ListDraft, error?: string) =>
-      list ? listPage(list, navigation, { draft, error, view: carried, bar }) : listsIndexPage(lists, navigation, { draft, error, view: carried, bar });
+    const page = (draft: ListDraft, error?: string, draftRefused = false) => list
+      ? listPage(list, navigation, { draft, error, draftRefused, view: carried, bar })
+      : listsIndexPage(lists, navigation, { draft, error, draftRefused, view: carried, bar });
     if (!form) return wallHtml(page({ requestId: randomUUID(), typed: "" }));
     if (marking && list) {
       // Checking and unchecking say what is wanted and carry no revision: they apply to the list as it is now. An
@@ -1434,10 +1435,10 @@ export function openAdministration({
 
     const typed = form.get(list ? listFormFields.text : listFormFields.name) ?? "";
     const requestId = form.get(listFormFields.requestId) ?? "";
-    // A refused draft is shown again as typed. Its request identifier is kept, as nothing was stored under it,
-    // unless it is not one or something else was stored under it.
+    // A refused draft is shown again as typed, with its field in error. Its request identifier is kept, as nothing was
+    // stored under it, unless it is not one or something else was stored under it.
     const refused = (error: string, status: number, sameRequest = true) =>
-      wallHtml(page({ requestId: sameRequest && isRequestId(requestId) ? requestId : randomUUID(), typed }, error), status);
+      wallHtml(page({ requestId: sameRequest && isRequestId(requestId) ? requestId : randomUUID(), typed }, error, true), status);
     if (!isRequestId(requestId)) return refused(invalidListRequestMessage, 400);
     const paused = refusedWhilePaused({ wall: true, page: (error) => page({ requestId, typed }, error) });
     if (paused) return paused;
@@ -1811,7 +1812,8 @@ export function openAdministration({
       return redirect("/admin?display=approved");
     }
     const id = Number(form.get("displayId"));
-    if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", ""), 400);
+    if (!Number.isSafeInteger(id) || id < 1) return html(adminPage("Invalid wall display", `
+      <p class="actions"><a href="/admin">Return to administration</a></p>`), 400);
     if (path === displayAppearancePath) {
       const theme = form.get(appearanceFields.theme);
       const effects = form.get(appearanceFields.effects);
@@ -1874,7 +1876,8 @@ export function openAdministration({
     const id = form.get("profile") ?? "";
     if (url.pathname === profilesPaths.move) {
       const direction = form.get("direction");
-      if (!isProfileMove(direction)) return html(adminPage("Invalid move", "<p>Move a profile earlier or later.</p>"), 400);
+      if (!isProfileMove(direction)) return html(adminPage("Invalid move", `<p>Move a profile earlier or later.</p>
+        <p class="actions"><a href="${profilesPaths.page}">Return to household profiles</a></p>`), 400);
       if (!store.profiles.find(id)) return missing();
       const paused = refusedWhilePaused({ page: (error) => profilesPageNow({ error }) });
       if (paused) return paused;

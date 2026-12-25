@@ -239,6 +239,29 @@ test("an item that is empty after trimming or longer than 200 characters is refu
   assert.equal((await home.addItem(address, longest)).status, 303);
 });
 
+/** The attributes of the field with a name on a page. */
+function fieldTag(page: string, name: string) {
+  return page.match(new RegExp(`<input name="${name}"[^>]*>`))?.[0] ?? "";
+}
+
+test("a refused item, and a refused list name, marks its field in error, described by the error and focused, so that the error is announced with it; a page without an error marks no field", async (t) => {
+  const home = await listsHousehold(t);
+  const address = await home.listAddress("Groceries");
+
+  for (const [refused, name, help] of [
+    [await home.addItem(address, "m".repeat(201)), "text", "item-text-help"],
+    [await home.createList("   "), "name", "list-name-help"],
+  ] as const) {
+    const page = await refused.text();
+    assert.equal(refused.status, 400, name);
+    assert.match(fieldTag(page, name), new RegExp(` aria-describedby="page-error ${help}" aria-invalid="true" autofocus`), name);
+    assert.equal(page.match(/aria-invalid/g)?.length, 1, name);
+  }
+  for (const [page, name] of [[await (await home.send(address, home.wall)).text(), "text"], [await home.index(), "name"]] as const) {
+    assert.doesNotMatch(fieldTag(page, name), /aria-invalid|autofocus|page-error/, name);
+  }
+});
+
 test("the add form posted twice with one request identifier and text adds one item, and with another text is refused with status 409 and the text kept", async (t) => {
   const home = await listsHousehold(t);
   const address = await home.listAddress("Groceries");
@@ -1177,6 +1200,10 @@ test("a move, a removal or a removal of the checked items posted with a revision
     assert.equal(errorOf(page), listChanged, path);
     assert.deepEqual({ unchecked: itemsShown(page), checked: checkedShown(page) }, { unchecked: ["Milk", "Bread", "Tea"], checked: ["Eggs"] }, path);
     assert.match(page, /<h1 data-stored-content="heading">Groceries<\/h1>/);
+    // The message comes under the list's name and before every control of the page, so that it is met first.
+    const main = page.slice(page.indexOf("<main"), page.indexOf("</main>"));
+    assert.ok(main.indexOf(listChanged) > main.indexOf("</h1>"), path);
+    assert.ok(main.indexOf(listChanged) < main.search(/<(?:a|button)\b/), path);
   }
 
   assert.deepEqual(stored(home.directory), before);
