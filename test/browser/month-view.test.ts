@@ -404,6 +404,8 @@ test("a key ends the picture and does nothing else: the address, the scroll posi
   // A window as low as this scrolls.
   await wall.setViewportSize({ width: 1280, height: 420 });
   await event.focus();
+  // The page is told of that scroll only after the focus: until it has been, it would be taken for the first key's.
+  await wall.waitForFunction(() => (globalThis as unknown as { told: string[] }).told.includes("scroll"));
   const state = () => wall.evaluate(() => ({
     address: location.href, length: history.length, focused: document.activeElement?.textContent ?? "",
     scrolled: [document.scrollingElement, ...document.querySelectorAll("main, body, .calendar")].map((element) => element?.scrollTop),
