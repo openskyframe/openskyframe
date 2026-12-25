@@ -72,6 +72,7 @@ import {
   missingProfilePage, profileDeletionPage, profileEditPage, profileRefusalMessage, profilesPage, type ProfileDraft,
 } from "./profiles-view.ts";
 import { systemClock } from "./system-clock.ts";
+import { deleteSetupCode, keepSetupCode } from "./setup-code.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
   calendarPageRevision, disconnectedRegions, periodKey, sameArrangement, wallLayoutPaths, wallRegions, widgetPeriods,
@@ -426,11 +427,17 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
+  let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   try {
     // A backup still recorded as running was cut short when an earlier server stopped, and may have left its
     // temporary copy, which can still hold live credentials.
     store.backups.recordInterruptedRuns();
     removeTemporaryCopies(directory);
+    // The setup code is kept in its owner-only file in the data directory, where the setup-code command shows it, and
+    // nowhere the server prints, for as long as this server runs. A claimed household has none, and a file left by a
+    // server that ended without stopping is deleted.
+    if (setupCode) keepSetupCode(directory, setupCode);
+    else deleteSetupCode(directory);
     log({ step: "start", outcome: "started", version, schemaVersion: store.checkedSchemaVersion() });
   } catch (error) {
     store.close();
@@ -442,7 +449,6 @@ export function openAdministration({
   // here, beside the registered types.
   const widgetTypes = givenWidgetTypes ?? [...registeredWidgetTypes, listsWidget(store.sharedLists), mealsWidget(store.plannedMeals)];
   const startedAt = now();
-  let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display, under the hash of its token. Those at sign-in
   // are counted for the recognized browser whose valid token the request presents, under the lineage that token
@@ -691,7 +697,7 @@ export function openAdministration({
     const paused = refusedWhilePaused({ page: setupPage });
     if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
-      return html(setupPage("Enter the one-time setup code shown on the server console.", "setupCode"), 400);
+      return html(setupPage("Enter the one-time setup code that the setup-code command shows on the server.", "setupCode"), 400);
     }
     if (!validAdministratorPasswordLength(password) || !householdTimezones.includes(timezone)) {
       const { min, max } = administratorPasswordLength;
@@ -707,6 +713,7 @@ export function openAdministration({
         return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
       }
       setupCode = undefined;
+      deleteSetupCode(directory);
       return redirect("/sign-in");
     } finally {
       passwordTurn.pass();
@@ -2580,6 +2587,8 @@ export function openAdministration({
     close() {
       closed = true;
       scheduler?.stop();
+      // The setup code is used by this server or by none: the next start issues another.
+      if (setupCode) deleteSetupCode(directory);
       store.close();
       releaseDataDirectory();
       log({ step: "stop", outcome: "stopped" });
