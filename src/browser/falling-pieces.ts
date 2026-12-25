@@ -4,7 +4,7 @@
 // When the calendar or the theme changes, the picture goes on, and what is new comes over it from the top down.
 // Browser source (ADR-0013). Written to the contract of screensaver.ts: it draws what a moment looks like from the
 // moment and the calendars it was given, on the canvas it is given, and knows no page, no clock and no timer.
-import { between, dealtFrom, eased, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, stillFrom } from "./falling-motion.ts";
+import { between, dealtFrom, eased, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, steady, stillFrom } from "./falling-motion.ts";
 import type { Fall, Pose, Spot } from "./falling-motion.ts";
 import { brushOf, paintedMonth, pictureCanvas, writeLine } from "./month-painting.ts";
 import type { Piece } from "./month-painting.ts";
@@ -35,11 +35,11 @@ const strip = 2;
  */
 function pacesOf({ days }: CalendarData) {
   const entries = days.reduce((sum, { events }) => sum + events.length, 0);
-  return { opening: limited(entries / 9, 1, 10), rounds: limited(1.2 + entries / 14, 1.2, 3.6) };
+  return { entries, opening: limited(0.4 + entries / 7.4, 1, 25), rounds: limited(1.2 + entries / 14, 1.2, 3.6) };
 }
 
 /** Which moment of the picture a second since the start shows, and the other way round. */
-export type Pace = { momentAt(second: number): number; secondAt(moment: number): number; slownessAt(moment: number): number };
+export type Pace = { momentAt(second: number): number; secondAt(moment: number): number; slownessAt(moment: number): number; entries: number };
 
 /**
  * The pace of a month from the start on, or from the second at which it took the place of another. It is slower at
@@ -50,6 +50,8 @@ export function paceOf(data: CalendarData, before?: { pace: Pace; second: number
   const from = before?.pace.momentAt(before.second) ?? 0;
   const least = before?.pace.slownessAt(from) ?? 1;
   const inRounds = Math.max(from, openingLasts);
+  // With fewer entries the cards are larger, and until the round is over they fall at times that were chosen for smaller ones.
+  const grown = 1 + 0.4 * limited(1 - paces.entries / (before?.pace.entries || 1));
   const nextRound = openingLasts + (Math.floor((inRounds - openingLasts) / roundLasts) + 1) * roundLasts;
   const stretches: { from: number; at: number; slowness: number }[] = [];
   // No function here may mention `before`: this pace would then keep the one before it, and that one its own.
@@ -59,10 +61,11 @@ export function paceOf(data: CalendarData, before?: { pace: Pace; second: number
     stretches.push({ from, at: last ? last.at + (from - last.from) * last.slowness : begins, slowness });
   };
   if (from < openingLasts) add(from, Math.max(least, paces.opening));
-  add(inRounds, Math.max(before?.pace.slownessAt(inRounds) ?? 1, paces.rounds));
+  add(inRounds, Math.min(Math.max(before?.pace.slownessAt(inRounds) ?? 1, paces.rounds) * grown, 5));
   if (before) add(nextRound, paces.rounds);
   const last = <Stretch>(all: Stretch[], is: (stretch: Stretch) => boolean) => all.findLast(is) ?? all[0];
   return {
+    entries: paces.entries,
     momentAt(second) {
       const { from, at, slowness } = last(stretches, ({ at }) => at <= second);
       return from + (second - at) / slowness;
@@ -297,9 +300,12 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     const { calendar, title } = data.place;
     const { scale } = scene;
     const home = placeOf(0);
-    const settled = eased((seconds - 1.6) / (openingLasts - 1.6));
+    // It shrinks by the same share of itself in every second. The smaller its words are, the more of them pass a place at
+    // one speed, and what they flash would else grow towards the end.
+    const goes = steady((seconds - 1.6) / (openingLasts - 1.6));
+    const zoom = scale ** goes;
+    const settled = Math.abs(scale - 1) < 0.01 ? goes : (zoom - 1) / (scale - 1);
     const coloured = eased((seconds - 4) / 7);
-    const zoom = between(1, scale, settled);
     const x = between(calendar.x, home.x, settled);
     const top = between(calendar.y, home.y + month.titleRow * scale, settled);
     const above = month.titleRow * size.pixelRatio;

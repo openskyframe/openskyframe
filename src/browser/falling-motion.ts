@@ -55,6 +55,15 @@ export function eased(share: number) {
   return at ** 3 * (at * (at * 6 - 15) + 10);
 }
 
+/** From 0 to 1 at one speed but for a soft start and a soft end, so that it is never much faster than on the whole. */
+export function steady(share: number) {
+  const soft = 0.15;
+  const at = limited(share);
+  if (at < soft) return at ** 2 / (2 * soft * (1 - soft));
+  if (at > 1 - soft) return 1 - (1 - at) ** 2 / (2 * soft * (1 - soft));
+  return (at - soft / 2) / (1 - soft);
+}
+
 /** Numbers from 0 to 1 that are the same for the same seed. */
 export function seeded(seed: number) {
   let state = Math.imul(seed, 0x9e3779b1) >>> 0;
@@ -136,6 +145,96 @@ function fallTime(letGo: ReturnType<typeof swingAt>, rest: Spot, leaf: boolean) 
   return { drifts, fallsFor: drifts ? Math.min(14, 2.6 + Math.abs(drop) / 190) : (Math.sqrt(letGo.speed.y ** 2 + 2 * gravity * drop) - letGo.speed.y) / gravity };
 }
 
+/** How far from its turn a piece may come loose or be dealt back, in seconds. */
+const reach = 4;
+
+/** What a piece moves, and where: a place in the count of `traffic` if it began at 0, and how much. */
+type Way = { places: number[]; moved: number[] };
+/** Something that can begin earlier or later than in its turn, within bounds that depend on where the others are. */
+type Begins = { way: Way; at(): number; begin(at: number): void; bounds(): readonly [least: number, most: number] };
+
+/**
+ * Counts how much moves in each part of the screen at each moment of a round. Pieces that pass one place together flash
+ * there (WCAG 2.3.1, whose parts are a third of the screen each way), so each comes loose, and is dealt back, somewhat
+ * before or after its turn: when the parts that it passes have the least in them.
+ */
+function traffic(screen: { width: number; height: number }) {
+  const step = 0.25;
+  const steps = Math.ceil((roundLasts + 20) / step);
+  // Parts overlap by half, so that there are five across and five down.
+  const inARow = 5;
+  const moves = new Float64Array(inARow ** 2 * steps);
+  /** How much of a length is in one of the parts along a side of the screen. */
+  const shareOf = (middle: number, length: number, side: number, part: number) =>
+    limited((Math.min(middle + length / 2, (part + 2) * side / 6) - Math.max(middle - length / 2, part * side / 6)) / length);
+
+  /** A piece on its way from a moment on: its area, or as much of it as is in a part, by how far it goes. */
+  function wayOf({ width, height }: { width: number; height: number }, from: number, lasts: number, poseOf: (time: number) => Pose): Way {
+    const way: Way = { places: [], moved: [] };
+    let last = poseOf(from);
+    for (let after = 1; after * step <= lasts; after++) {
+      const pose = poseOf(from + after * step);
+      const goes = (Math.hypot(pose.x - last.x, pose.y - last.y) + Math.abs(pose.angle - last.angle) * width / 4) * width * height / 1e6;
+      last = pose;
+      if (goes === 0) continue;
+      for (let row = 0; row < inARow; row++) {
+        const down = shareOf(pose.y, height, screen.height, row);
+        for (let column = 0; down > 0 && column < inARow; column++) {
+          const moved = goes * shareOf(pose.x, width, screen.width, column) * down;
+          if (moved === 0) continue;
+          // A second of a round that is slowed down is two steps at most.
+          const place = (row * inARow + column) * steps + after;
+          way.places.push(place, place + 1);
+          way.moved.push(moved, moved);
+        }
+      }
+    }
+    return way;
+  }
+
+  function add({ places, moved }: Way, at: number, times = 1) {
+    const begins = Math.floor(at / step);
+    for (let index = 0; index < places.length; index++) moves[places[index] + begins] += times * moved[index];
+  }
+
+  /** What a way adds to the crowd if it begins then. One part that is full counts for more than many with something in them. */
+  function crowd({ places, moved }: Way, at: number) {
+    const begins = Math.floor(at / step);
+    let sum = 0;
+    for (let index = 0; index < places.length; index++) {
+      const there = moves[places[index] + begins] ** 2;
+      const then = (moves[places[index] + begins] + moved[index]) ** 2;
+      sum += then * then - there * there;
+    }
+    return sum;
+  }
+
+  return {
+    wayOf, add,
+    /** Gives each of these, which all begin in their turn, a better moment, one after another, and that four times over. */
+    spread(all: readonly Begins[]) {
+      const turns = all.map(({ at }) => at());
+      for (const { way, at } of all) add(way, at());
+      for (let time = 0; time < 4; time++) {
+        all.forEach(({ way, at, begin, bounds }, index) => {
+          add(way, at(), -1);
+          const [least, most] = bounds();
+          let [best, fewest] = [at(), crowd(way, at())];
+          // The nearest to its turn first.
+          for (let aside = 0; aside <= 2 * reach / step; aside++) {
+            const other = turns[index] + (aside % 2 ? -1 : 1) * Math.ceil(aside / 2) * step;
+            if (other < least || other > most) continue;
+            const there = crowd(way, other);
+            if (there < fewest * 0.999) [best, fewest] = [other, there];
+          }
+          begin(best);
+          add(way, best);
+        });
+      }
+    },
+  };
+}
+
 /** What a piece does in one round. */
 export type Fall = {
   id: string; kind: FallingPiece["kind"]; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
@@ -195,19 +294,9 @@ export function planRound(pieces: readonly FallingPiece[], { round, lanes, scree
   order.sort((one, other) => one.turn - other.turn);
 
   const releases = order.map(({ piece, index }, turn) =>
-    ({ piece, index, at: roundParts.whole + (turn / order.length) ** 0.86 * (roundParts.loosening - 9) + next() * 0.3 }));
+    ({ piece, index, at: roundParts.whole + (turn / order.length) ** 0.86 * (roundParts.loosening - 6) + next() * 0.3 }));
   const going = new Map((underWay ? goOn(pieces, underWay) : []).map((fall) => [fall.id, fall]));
   for (const release of releases) release.at = going.get(release.piece.id)?.releasedAt ?? release.at;
-  if (underWay) {
-    // What is new comes loose at some distance from everything else, as in a round that begins with it.
-    const apart = 0.6 * (roundParts.loosening - 9) / releases.length;
-    const taken = releases.filter(({ piece }) => going.has(piece.id)).map(({ at }) => at).sort((one, other) => one - other);
-    for (const release of releases.filter(({ piece }) => !going.has(piece.id)).sort((one, other) => one.at - other.at)) {
-      for (const at of taken) if (Math.abs(at - release.at) < apart) release.at = at + apart;
-      taken.push(release.at);
-      taken.sort((one, other) => one - other);
-    }
-  }
   releases.sort((one, other) => one.at - other.at);
   const news: Fall[] = [];
   const falls = releases.map(({ piece, index, at }): Fall => {
@@ -263,10 +352,53 @@ export function planRound(pieces: readonly FallingPiece[], { round, lanes, scree
     return fall;
   });
   // Dealt back in date order, each date before what is on it.
-  [...falls].sort((one, other) => one.dayIndex - other.dayIndex || one.to.y - other.to.y).forEach((fall, turn) => {
+  const dealing = [...falls].sort((one, other) => one.dayIndex - other.dayIndex || one.to.y - other.to.y);
+  dealing.forEach((fall, turn) => {
     if (news.includes(fall)) fall.dealtAt = dealtFrom + turn / falls.length * (roundParts.dealing - 7.5) + fall.late * 0.3;
   });
+  spreadOut(falls, news, dealing, pieces, screen);
   return falls;
+}
+
+/** Moves the turns of the new pieces of a round so that no part of the screen has more in it at a time than it must. */
+function spreadOut(falls: readonly Fall[], news: readonly Fall[], dealing: readonly Fall[], pieces: readonly FallingPiece[], screen: { width: number; height: number }) {
+  const { wayOf, add, spread } = traffic(screen);
+  const isNew = new Set(news);
+  const down = (fall: Fall) => wayOf(pieces[fall.index], fall.releasedAt, stillFrom(fall) - fall.releasedAt, (time) => poseAt({ ...fall, dealtAt: Infinity }, time));
+  const back = (fall: Fall) => wayOf(pieces[fall.index], fall.dealtAt, fall.fliesFor, (time) => poseAt(fall, time));
+  for (const fall of falls) {
+    if (isNew.has(fall)) continue;
+    add(down(fall), fall.releasedAt);
+    add(back(fall), fall.dealtAt);
+  }
+  const lasts = (fall: Fall) => fall.hangsFor + fall.fallsFor;
+  spread(falls.flatMap((fall, place) => {
+    if (!isNew.has(fall)) return [];
+    // It lands after those that it lies on, and before those that lie on it.
+    const touching = falls.map((other, at) => ({ other, below: at < place }))
+      .filter(({ other }) => other !== fall && Math.abs(other.rest.x - fall.rest.x) < (pieces[other.index].width + pieces[fall.index].width) / 2);
+    return [{
+      way: down(fall), at: () => fall.releasedAt, begin: (at: number) => { fall.releasedAt = at; },
+      bounds: () => {
+        const landed = (is: boolean) => touching.filter(({ below }) => below === is).map(({ other }) => other.releasedAt + lasts(other) - lasts(fall));
+        return [Math.max(roundParts.whole, ...landed(true)), Math.min(heapFrom - 5.7, ...landed(false))] as const;
+      },
+    }];
+  }));
+  // The last ones are home before the round is over.
+  const lastDealt = dealtFrom + roundParts.dealing - 7.2;
+  const dates = dealing.filter(({ kind }) => kind === "date");
+  spread(dealing.flatMap((fall) => {
+    if (!isNew.has(fall)) return [];
+    const date = dates.findIndex(({ dayIndex }) => dayIndex === fall.dayIndex);
+    const own = dealing.filter(({ dayIndex, kind }) => dayIndex === fall.dayIndex && kind !== "date");
+    return [{
+      way: back(fall), at: () => fall.dealtAt, begin: (at: number) => { fall.dealtAt = at; },
+      bounds: () => fall.kind === "date"
+        ? [Math.max(dealtFrom, dates[date - 1]?.dealtAt ?? 0), Math.min(lastDealt, dates[date + 1]?.dealtAt ?? Infinity, ...own.map(({ dealtAt }) => dealtAt))] as const
+        : [dates[date]?.dealtAt ?? dealtFrom, lastDealt] as const,
+    }];
+  }));
 }
 
 /** When a piece lies still in the heap, until it is dealt back. */

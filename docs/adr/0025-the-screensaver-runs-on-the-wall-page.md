@@ -27,13 +27,45 @@ This was decided in #324 and spec #358, and first built in #359.
 - A page that was hidden so stays marked for replacement until it is replaced. If the household seemed to be leaving it as the display woke and the browser did not leave after all, the end of the next request replaces it, whatever the answer.
 - The idle time is counted by the display's own clock. A last touch later than that clock, which a clock set back leaves behind, counts as now.
 - With **Effects: Reduced**, or a browser that asks for less motion, no picture starts.
-- No change may make the picture flash more than twice in any second (WCAG 2.3.1), however much of the calendar changes and however often. In Falling pieces this follows from how a change is drawn, and not from what changes:
+- The picture may not flash more than twice in any second (WCAG 2.3.1), whatever month it shows, however much of the calendar changes and however often. In Falling pieces:
   - A changed calendar, another theme or both come as one change from the picture as it was to the picture as it is to be. Both are drawn, at the same moment and with every piece that stays on the same path, so what has not changed is the same in both.
-  - The change crosses the screen from its top to its bottom in 48 seconds, and a place that its front has reached takes 6 seconds. So a place that lies still changes once, in one direction, whatever the change is.
-  - A flash takes a quarter of a part of the screen getting lighter and a quarter getting darker in one second, a part being a third of the screen's height. The front covers 3/48 of a part in a second, a quarter of one of those quarters, and so adds about a quarter of a flash to what the falling pieces make, which is measured at 1.6 at most. A full month falls slower for the same reason.
-  - One change at a time. None begins in the opening, during another change, or with less of the round left than it takes, and only the latest calendar and theme wait. An added entry is on screen at the latest 3 times 54 seconds after the display has it, or in the opening 54 seconds after its end, and so within 3 minutes, even under a calendar that never stops changing.
+  - The change crosses the screen from its top to its bottom in 48 seconds, and a place that its front has reached takes 6 seconds. So a place that lies still changes once, in one direction, whatever the change is. A flash takes a quarter of a part of the screen getting lighter and a quarter getting darker in one second, a part being a third of the screen's height. The front covers 3/48 of a part in a second, a quarter of one of those quarters, and so adds about a quarter of a flash to what the pieces make as they move.
+  - The pieces of a round do not come loose, and are not dealt back, exactly in their turn. Each goes up to 4 seconds of the round sooner or later, when the parts of the screen that it passes have the least moving in them. That takes no more time.
+  - The opening shrinks the calendar by the same share of itself each second, at an even pace. It takes 12 seconds for an empty month and up to two and a half minutes for one with three entries on every date, the most that the month view draws. A round takes from 106 to 317 seconds. When a calendar changes to one with fewer entries, whose cards are larger, the round that is under way goes up to 1.4 times slower.
+  - One change at a time. None begins in the opening, during another change, or with less of the round left than it takes, and only the latest calendar and theme wait. An added entry is on screen at the latest 3 times 54 seconds after the display has it, or in the opening 54 seconds after its end. That is within 3 minutes, and within three and a half as a full month opens, even under a calendar that never stops changing.
   - What is removed or made private does not wait: its words are gone from both pictures with the next frame. Its empty card stays until the change takes it, so that nothing gets lighter or darker in its place.
-- What moves across the front, and words that go at once, are not covered by that sum. They are measured, by a search through changes drawn by lot of which `test/falling-pieces.test.ts` keeps a few.
+- How much the picture flashes is measured on a screen of 1920 by 1080 px and not reckoned, since pieces also cross the front and each other. The measure follows WCAG: a pixel that gets lighter or darker by a tenth or more in relative luminance, the darker below 0.8, counts for its share of a part, a third of the screen by a third (341 by 256 of 1024 by 768 px), and a flash is a quarter of the part doing both within a second.
+  - The measure is stricter than WCAG on fine detail. WCAG counts concurrent flashes that are together a quarter of any 10 degrees of the visual field, and exempts a fine, balanced pattern with squares below 0.1 degree. Here every pixel counts, however small and scattered, and wherever in the second it changes, so the edge of each letter that passes is counted. Nothing is left out as too fine.
+  - So the figure depends on the detail of the picture: the first measurements, at 1/20 of its size, came to about half of what a wall display shows. It settles at full size; twice as much detail adds less than a twentieth. In Firefox, with the most flashes in any second:
+
+    | Scale | Opening, three entries a date | Front, both theme and calendar changing | A whole round |
+    | --- | --- | --- | --- |
+    | 1/20 | 0.58 | 0.79 | 0.92 |
+    | 1/10 | 0.98 | 0.79 | 1.22 |
+    | 1/6 | 1.09 | 1.14 | 1.29 |
+    | 1/4 | 1.22 | 1.22 | 1.39 |
+    | 1/3 | 1.30 | 1.30 | 1.39 |
+    | 1/2 | 1.42 | 1.40 | 1.43 |
+    | 1/1 | 1.54 | 1.51 | 1.36 |
+
+    These are light pictures with three entries on every date, and for the round an ordinary June as it falls into a heap for each profile. The most at full size in any month tried, from none to three entries a date, light and dark, was 1.54 for an opening, 1.59 for a front and 1.68 for a round, the last two with one entry a date.
+
+  - Before the pieces kept out of each other's way and the opening was slowed, the same measure at full size gave up to 9.1 for the opening as #359 had it (light, three entries a date; 3.2 for an ordinary June) and up to 2.5 for the opening and 2.1 for a round as this ticket first had them.
+  - `test/falling-pieces.test.ts` measures at full size as well, on a canvas for Node that has strokes for letters, looking at one pixel in 11 across and down. Its figures were within a quarter of a flash of Firefox's for the same stretches, above and below, except in the opening of an empty month, where it gives 1.7 for Firefox's 1.3. So it allows 1.8. It looks at the seconds that were worst, now or before.
+  - What was found by trying is changes drawn by lot: `byLot` in that file makes a month, up to five changes of it or of the theme, and when they come. The long search is not in the repository's checks, as it takes 40 minutes. To run it, put this at the end of the file for a while, and run it by its name, a hundred seeds at a time:
+
+    ```ts
+    test("a long search", async () => {
+      for (let seed = Number(process.env.SEED); seed < Number(process.env.SEED) + 100; seed++) {
+        const { name, most } = byLot(seed);
+        console.log((await most()).toFixed(2), name);
+      }
+    });
+    ```
+
+    `SEED=1000 node --max-old-space-size=2048 --test --test-name-pattern="a long search" test/falling-pieces.test.ts`
+
+    Seeds 1000 to 1599 came to 1.76 at most, but for one of 1.82 in the opening of an empty month, where Firefox has 1.3. An earlier search found 1.97 (seed 1050), which is why a round goes slower when most of its entries go.
 - A picture that fails is taken away and not started again before the next touch, so the household is left with its calendar.
 - A dark screen in an ordinary browser can only be a black page, since a page cannot power a screen off. The kiosk session can.
 - A display that nobody touches goes on drawing up to 30 frames a second, so a screensaver draws from pictures painted once and not from text and shapes each time.

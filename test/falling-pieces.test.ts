@@ -51,9 +51,14 @@ const pieces = [...dates, ...titles, "+3 more"];
 
 const noon: ScreensaverNow = { instant: Date.UTC(2027, 5, 10, 17, 20), time: "12:20 PM", date: "Thursday, June 10" };
 const wallScreen: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 / 8 };
+/**
+ * For where words are, with no pixels. A pixel of this screen is smaller than the space between two pieces. On a coarser
+ * one the copy of a piece, which is of whole pixels, takes in words of its neighbour or wipes them out.
+ */
+const wordsAlone = { size: { ...wallScreen, pixelRatio: 1 / 4 }, every: Infinity };
 
-function start({ size = wallScreen, theme = "light", data = june }: { size?: ScreenSize; theme?: Theme; data?: CalendarData } = {}) {
-  const screen = onStandInScreen(fallingPieces, { size, data, now: noon, theme: themeOf(theme) });
+function start({ size = wallScreen, every, theme = "light", data = june }: { size?: ScreenSize; every?: number; theme?: Theme; data?: CalendarData } = {}) {
+  const screen = onStandInScreen(fallingPieces, { size, every, data, now: noon, theme: themeOf(theme) });
   let pace = paceOf(data);
   let second = 0;
   /** The change that was told last, which can have to wait for the end of the opening or for the next round. */
@@ -109,9 +114,9 @@ type Screen = ReturnType<typeof start>;
 const letOthersRun = () => wait(1);
 
 /** Two pictures are the same. `deepEqual` would make a list of all that differs, which takes gigabytes for two pictures. */
-function assertSamePicture(one: Float32Array, other: Float32Array, name: string) {
+function assertSamePicture(one: Uint8ClampedArray, other: Uint8ClampedArray, name: string) {
   assert.equal(one.length, other.length, name);
-  const differs = one.findIndex((value, index) => Math.abs(value - other[index]) > 1e-6);
+  const differs = one.findIndex((value, index) => value !== other[index]);
   assert.ok(differs < 0, `${name}: the pictures differ from pixel ${Math.floor(differs / 4)} on`);
 }
 
@@ -153,7 +158,7 @@ test("it arrives over the page in less than a second, from nothing", () => {
   const opacity = (seconds: number) => {
     const screen = start();
     screen.at(seconds);
-    return screen.canvas.pixels[3];
+    return screen.canvas.pixels[3] / 255;
   };
   assert.equal(opacity(0), 0);
   assert.ok(opacity(0.45) > 0.3 && opacity(0.45) < 0.7);
@@ -204,7 +209,7 @@ test("a piece dangles from its corner before it falls: its own date is still abo
 });
 
 test("a piece never jumps: from one frame to the next it moves no further than a fall can take it", () => {
-  const screen = start({ size: { ...wallScreen, pixelRatio: 1 / 60 } });
+  const screen = start({ ...wordsAlone });
   let before: Map<string, Words> | undefined;
   for (let time = 1; time < inRound(2, 0); time += 1 / 15) {
     screen.draw(time);
@@ -269,12 +274,10 @@ const phases: Record<string, number> = {
   "the opening": 6, "the end of the opening": openingLasts - 0.5, "the whole month": inRound(0, 1), "coming loose": inRound(0, 14.3), "later, coming loose": inRound(1, 27),
   "the heap": inRound(0, heapUp), "a heap of people": inRound(3, heapUp), "dealing": inRound(0, dealtFrom + 12), "the end of dealing": inRound(1, roundLasts - 6), "the end of a round": inRound(0, roundLasts - 0.5),
 };
-const small60 = { ...wallScreen, pixelRatio: 1 / 60 };
 
 /** As the picture is drawn: the furthest that a piece is from where the frame before had it. */
 function stepOf(piece: string, one: ReturnType<typeof placesOn>, other: typeof one) {
-  // On a canvas this coarse, the copy of a piece can hold words of its neighbour, which come and go with it, and as a
-  // change passes over it a piece is in two places. A piece that jumps has nothing near it, neither before nor after.
+  // As a change passes over it a piece is in two places. One that jumps has nothing near it, neither before nor after.
   const [from, to] = [one.get(piece) ?? [], other.get(piece) ?? []];
   const furthest = (these: typeof from, those: typeof from) => Math.max(...these.map(({ x, y }) => Math.min(...those.map((that) => Math.hypot(x - that.x, y - that.y)))));
   return from.length && to.length ? Math.min(furthest(from, to), furthest(to, from)) : 0;
@@ -287,29 +290,27 @@ function placesOn(screen: Screen) {
 }
 
 test("a changed calendar moves no piece that has not changed by more than its ordinary step, in any part of a round, until the change is over", async () => {
-  for (const [turn, [name, moment]] of Object.entries(phases).entries()) {
-    await letOthersRun();
-    for (const [change, data] of [Object.entries({ "one more": withOneMore, "one fewer": without("Swimming") })[turn % 2]]) {
-      const [changed, undisturbed] = [start({ size: small60 }), start({ size: small60 })];
+  // Every step is compared with the one before it, so a jump between two frames is a jump here too.
+  const step = 2 * frame;
+  for (const [name, moment] of Object.entries(phases)) {
+    for (const [change, data] of Object.entries({ "one more": withOneMore, "one fewer": without("Swimming") })) {
+      await letOthersRun();
+      const [changed, undisturbed] = [start({ ...wordsAlone }), start({ ...wordsAlone })];
       const stays = pieces.filter((piece) => change !== "one fewer" || piece !== "Swimming");
       changed.draw(moment);
       const begins = changed.update(data);
-      changed.at(begins - frame);
+      changed.at(begins - step);
       let before = placesOn(changed);
-      undisturbed.draw(changed.momentAt(begins - frame));
+      undisturbed.draw(changed.momentAt(begins - step));
       let ordinary = placesOn(undisturbed);
       // A piece that hangs elsewhere lands a frame or two sooner or later: its ordinary step is the longest of a few frames.
       const recent = new Map<string, number[]>();
-      const missed = new Map<string, number>();
-      for (let time = begins; time < begins + changeLasts + 1; time += frame) {
+      for (let time = begins; time < begins + changeLasts + 1; time += step) {
         changed.at(time);
         undisturbed.draw(changed.momentAt(time));
         const [now, asEver] = [placesOn(changed), placesOn(undisturbed)];
         for (const piece of stays) {
-          // As it lands on its date, a canvas this coarse can miss its words for one frame.
-          missed.set(piece, now.has(piece) ? 0 : (missed.get(piece) ?? 0) + 1);
-          assert.ok((missed.get(piece) ?? 0) < 2, `${piece} is gone ${time - begins} s into ${change} in ${name}`);
-          if (!now.has(piece)) now.set(piece, before.get(piece) ?? []);
+          assert.ok(now.has(piece), `${piece} is gone ${time - begins} s into ${change} in ${name}`);
           recent.set(piece, [...recent.get(piece) ?? [], stepOf(piece, ordinary, asEver)].slice(-5));
           const [taken, usual] = [stepOf(piece, before, now), Math.max(...recent.get(piece) ?? [])];
           assert.ok(taken < usual + 12, `${piece} moved ${taken} px and not ${usual} px, ${time - begins} s into ${change} in ${name}`);
@@ -336,27 +337,31 @@ test("a piece that has not changed keeps its path: it lies in the heap where it 
 
 const alphasOf = (screen: Screen, title: string) => screen.canvas.words.filter(({ text }) => text === title).map(({ alpha }) => alpha);
 /** How much of the screen got lighter or darker by as much as a flash takes, between two pictures. */
-function changedShare(one: Float32Array, other: Float32Array) {
-  const light = (pixels: Float32Array, index: number) => 0.2126 * pixels[index] ** 2.2 + 0.7152 * pixels[index + 1] ** 2.2 + 0.0722 * pixels[index + 2] ** 2.2;
+function changedShare(one: Uint8ClampedArray, other: Uint8ClampedArray) {
+  const light = (pixels: Uint8ClampedArray, index: number) => 0.2126 * linear[pixels[index]] + 0.7152 * linear[pixels[index + 1]] + 0.0722 * linear[pixels[index + 2]];
   let changed = 0;
   for (let index = 0; index < one.length; index += 4) if (Math.abs(light(one, index) - light(other, index)) >= 0.1) changed++;
   return changed / (one.length / 4);
 }
 
+/** Whether the front of a change is over a place, or soon will be: only then does what is there come or go. */
+const passes = (place: { y: number } | undefined, after: number) => !place || Math.abs(after - 3 - place.y / wallScreen.height * (changeLasts - 6)) < 7;
+
 test("an added entry comes slowly in its turn; a removed one has no words from the next frame on, its card goes in its turn, and two rounds on nothing is left of the changes", async () => {
   for (const [name, moment] of Object.entries(phases)) {
     await letOthersRun();
-    const screen = start();
-    const share = (title: string) => Math.max(0, ...alphasOf(screen, title));
-    screen.draw(moment);
-    const begins = screen.update(withOneMore);
-    screen.at(begins);
-    let [last, came, at] = [share("New event"), 0, screen.placeOf("New event")];
+    const share = (title: string, on: Screen) => Math.max(0, ...alphasOf(on, title));
+    // Every word is followed as the change passes over, and the picture is looked at when it has.
+    const coming = start(wordsAlone);
+    coming.draw(moment);
+    const begins = coming.update(withOneMore);
+    coming.at(begins);
+    let [last, came, at] = [share("New event", coming), 0, coming.placeOf("New event")];
     assert.equal(last, 0, `it is there at once in ${name}`);
-    for (let after = 0.5; after < changeLasts + 0.5; after += 0.5) {
-      screen.at(begins + after);
-      const now = share("New event");
-      const place = screen.placeOf("New event");
+    for (let after = 0.5; after < changeLasts + 0.5; after += passes(at, after) ? 0.5 : 2) {
+      coming.at(begins + after);
+      const now = share("New event", coming);
+      const place = coming.placeOf("New event");
       // One that is on its way to its date can fly into the part of the screen that has changed.
       const flies = !place || !at || Math.hypot(place.x - at.x, place.y - at.y) > 1;
       assert.ok(flies || now - last < 0.25, `it comes from ${last} to ${now} in ${name}`);
@@ -364,19 +369,22 @@ test("an added entry comes slowly in its turn; a removed one has no words from t
     }
     assert.ok(last > 0.99 && (came > 3 || name === "the heap" || name === "a heap of people"), `${last} of it is there after the change in ${name}`);
 
+    const screen = start();
+    screen.draw(moment);
+    screen.at(screen.update(withOneMore));
     const second = begins + changeLasts + 1;
     screen.at(second);
     const before = screen.canvas.pixels.slice();
     screen.update(without("Swimming"));
     screen.at(second + 0.001);
-    for (const title of ["New event", "Swimming"]) assert.equal(share(title), 0, `${title} in ${name}`);
+    for (const title of ["New event", "Swimming"]) assert.equal(share(title, screen), 0, `${title} in ${name}`);
     assert.ok(changedShare(before, screen.canvas.pixels) < 0.003, `${changedShare(before, screen.canvas.pixels)} of the screen changes with the words in ${name}`);
     screen.update(withOneMore);
     screen.at(second + 0.002);
-    assert.equal(share("Swimming"), 0, `it is written again at once in ${name}`);
+    assert.equal(share("Swimming", screen), 0, `it is written again at once in ${name}`);
 
     const later = inRound(Math.floor((screen.momentAt(second) - openingLasts) / roundLasts) + 3, 1);
-    for (let time = second + 1; time < screen.secondAt(later); time += 20) screen.at(time);
+    for (let time = second + 1; time < screen.secondAt(later); time += 60) screen.at(time);
     const fresh = start({ data: withOneMore });
     assertSamePicture(screen.draw(later), fresh.draw(later), name);
   }
@@ -413,7 +421,7 @@ test("under a calendar that changes every second, an added entry is there within
   const month = fullMonth(2);
   const wanted = (data: CalendarData) => changing(data, (day) => day.day === 28 ? [{ ...added(day)[0], id: "wanted", title: "Wanted" }, ...day.events] : day.events);
   const waits = [1, openingLasts - 1, inRound(0, 1), inRound(0, 40), inRound(0, roundLasts - 40), inRound(0, roundLasts - 1)].map((moment) => {
-    const screen = start({ size: small60, data: month });
+    const screen = start({ ...wordsAlone, data: month });
     const from = screen.secondAt(moment);
     const longest = Math.max(screen.secondAt(openingLasts) - from + changeLasts, 3 * changeLasts);
     // A first change is under way as it is added.
@@ -446,7 +454,7 @@ test("a calendar that goes on changing leaves nothing behind of those before, ho
   assert.equal(first.deref(), undefined);
   assert.ok(pace.momentAt(60) > 0);
 
-  const screen = start({ size: small60 });
+  const screen = start({ ...wordsAlone });
   const heap: number[] = [];
   for (let check = 0; check < 600; check++) {
     screen.update(check % 2 ? june : withOneMore);
@@ -481,10 +489,10 @@ test("on any screen and with any month, the heap lies on the screen and the mont
   const crowded = { ...june, days: june.days.map((day, index) => day.date === null ? day : { ...day, more: 4, events: ["One", "Two", "Three", "Four"].map((title) =>
     ({ id: `${title} ${index}`, title: `${title} ${index}`, time: "9:00 AM – 11:30 PM", allDay: false, from: null, to: null, profiles: ["Maren", "Juno"] })) }) };
   const nothing = { ...june, days: june.days.map((day) => ({ ...day, date: null, events: [], more: 0 })) };
-  for (const [size, width] of [[wallScreen, 1576], [{ width: 1080, height: 1920, pixelRatio: 1 / 8 }, 1032], [{ width: 800, height: 480, pixelRatio: 1 / 8 }, 752], [{ width: 360, height: 640, pixelRatio: 1 / 8 }, 330]] as const) {
+  for (const [size, width] of [[wordsAlone.size, 1576], [{ width: 1080, height: 1920, pixelRatio: 1 / 4 }, 1032], [{ width: 800, height: 480, pixelRatio: 1 / 4 }, 752], [{ width: 360, height: 640, pixelRatio: 1 / 4 }, 330]] as const) {
     for (const [name, data] of Object.entries({ june, empty, crowded, nothing })) {
       const label = `${name} on ${size.width} × ${size.height}`;
-      const screen = start({ size, data: { ...data, place: { ...june.place, calendar: { ...june.place.calendar, width } } } });
+      const screen = start({ size, every: Infinity, data: { ...data, place: { ...june.place, calendar: { ...june.place.calendar, width } } } });
       for (const round of [0, 1, 3]) {
         screen.draw(inRound(round, heapUp));
         const heap = screen.words().filter(({ text }) => dates.includes(text));
@@ -499,17 +507,11 @@ test("on any screen and with any month, the heap lies on the screen and the mont
   }
 });
 
-const linear = Array.from({ length: 1025 }, (_, step) => {
-  const value = step / 1024;
+/** The light of a colour channel of a pixel, by its number from 0 to 255. */
+const linear = Float32Array.from({ length: 256 }, (_, number) => {
+  const value = number / 255;
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 });
-/** The relative luminance of each pixel, as `luminance` in design-tokens.ts has that of a colour. */
-function lightOf({ pixels }: StandInCanvas, into: Float32Array) {
-  for (let index = 0; index < into.length; index++) {
-    const channel = (at: number) => linear[Math.round(Math.min(1, pixels[index * 4 + at]) * 1024)];
-    into[index] = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
-  }
-}
 
 /**
  * As many flashes as there can have been in any second in any part of the screen, as WCAG 2.3.1 has them. A flash is
@@ -517,59 +519,69 @@ function lightOf({ pixels }: StandInCanvas, into: Float32Array) {
  * screen, a part being a third of its width by a third of its height (341 by 256 of 1024 by 768). Each flash takes a
  * quarter of the part getting lighter and a quarter getting darker within the second, wherever and whenever in it
  * those are, so there are no more flashes than quarters that did both.
+ *
+ * The picture is that of a wall display, 1920 by 1080 px in full detail, as a smaller one has less to flash. One pixel
+ * in 11 across and down is looked at, about 700 in each part. The ADR has what Firefox makes of the same moments: the
+ * two are within a quarter of a flash of each other, so what is asked here is 1.8 and not 2.
  */
 async function mostFlashes(screensaver: Screensaver, theme: Theme, lasts: number, { data = june, from = 1, changes: happens = [] }: {
   data?: CalendarData;
   /** The second it starts at. */
   from?: number;
-  /** What the screensaver is told meanwhile, each at a second of its time, in order. */
+  /** What the screensaver is told before and meanwhile, each at a second of its time, in order. */
   changes?: readonly (readonly [at: number, tell: (running: Screen["running"]) => void])[];
 } = {}) {
-  const size = { width: 1920, height: 1080, pixelRatio: 1 / 20 };
   const samplesPerSecond = 15;
-  const { canvas, running } = onStandInScreen(screensaver, { size, data, now: noon, theme: themeOf(theme) });
-  const { width, height } = canvas;
-  const light = new Float32Array(width * height);
+  const { canvas, running } = onStandInScreen(screensaver, { size: { width: 1920, height: 1080, pixelRatio: 1 }, every: 11, data, now: noon, theme: themeOf(theme) });
+  const { across, down } = canvas;
   // Of each pixel: the last extreme of its light, and whether it was going up or down.
-  const extreme = new Float32Array(width * height);
-  const going = new Int8Array(width * height);
-  const parts = [0, 1, 2, 3, 4].flatMap((row) => [0, 1, 2, 3, 4].map((column) => ({ left: Math.floor(column * width / 6), top: Math.floor(row * height / 6) })));
-  const [across, down] = [Math.floor(width / 3), Math.floor(height / 3)];
-  const recent: { lighter: number; darker: number }[][] = [];
+  const extreme = new Float32Array(across * down);
+  const going = new Int8Array(across * down);
+  // Four sixths of the screen, two across and two down, are a part of it.
+  const cellOf = Uint8Array.from({ length: across * down }, (_, index) => Math.floor(Math.floor(index / across) * 6 / down) * 6 + Math.floor(index % across * 6 / across));
+  const pixelsIn = new Float64Array(36);
+  for (const cell of cellOf) pixelsIn[cell]++;
+  const inPart = (counts: Float64Array, cell: number) => counts[cell] + counts[cell + 1] + counts[cell + 6] + counts[cell + 7];
+  const parts = Array.from({ length: 36 }, (_, cell) => cell).filter((cell) => cell % 6 < 5 && cell < 30);
+  /** For each sample of the last second, and for the whole of it: how many pixels of each sixth got lighter, and darker. */
+  const recent: [lighter: Float64Array, darker: Float64Array][] = [];
+  const second = [new Float64Array(36), new Float64Array(36)];
   let most = 0;
   let told = 0;
+  // What is told before the first look is told in its time, and the picture goes on from there.
+  for (; told < happens.length && happens[told][0] < from; told++) {
+    running.frame(happens[told][0] * 1000);
+    happens[told][1](running);
+  }
+  if (told > 0) for (let time = happens[told - 1][0]; time < from; time += 3) running.frame(time * 1000);
   for (let sample = 0; sample < lasts * samplesPerSecond; sample++) {
-    if (sample % 200 === 0) await letOthersRun();
+    if (sample % 100 === 0) await letOthersRun();
     // From when the picture is there alone, without the page under it.
-    const second = from + sample / samplesPerSecond;
-    for (; told < happens.length && happens[told][0] <= second; told++) happens[told][1](running);
-    running.frame(second * 1000);
-    lightOf(canvas, light);
-    const changes = new Int8Array(width * height);
-    for (let index = 0; index < light.length; index++) {
-      if (sample === 0) extreme[index] = light[index];
-      const change = light[index] - extreme[index];
-      if (Math.sign(change) === going[index]) extreme[index] = light[index];
-      else if (Math.abs(change) >= 0.1 && Math.min(light[index], extreme[index]) < 0.8) {
-        changes[index] = going[index] = Math.sign(change);
-        extreme[index] = light[index];
+    const time = from + sample / samplesPerSecond;
+    for (; told < happens.length && happens[told][0] <= time; told++) happens[told][1](running);
+    running.frame(time * 1000);
+    const { pixels } = canvas;
+    const [lighter, darker] = [new Float64Array(36), new Float64Array(36)];
+    for (let index = 0; index < extreme.length; index++) {
+      // Its relative luminance, as `luminance` in design-tokens.ts has that of a colour.
+      const light = 0.2126 * linear[pixels[index * 4]] + 0.7152 * linear[pixels[index * 4 + 1]] + 0.0722 * linear[pixels[index * 4 + 2]];
+      if (sample === 0) extreme[index] = light;
+      const change = light - extreme[index];
+      if (change === 0) continue;
+      if (Math.sign(change) === going[index]) extreme[index] = light;
+      else if (Math.abs(change) >= 0.1 && Math.min(light, extreme[index]) < 0.8) {
+        (change > 0 ? lighter : darker)[cellOf[index]]++;
+        going[index] = Math.sign(change);
+        extreme[index] = light;
       }
     }
-    recent.push(parts.map(({ left, top }) => {
-      const share = { lighter: 0, darker: 0 };
-      for (let y = top; y < top + down; y++) {
-        for (let x = left; x < left + across; x++) {
-          const change = changes[y * width + x];
-          if (change !== 0) share[change > 0 ? "lighter" : "darker"] += 1 / (across * down);
-        }
-      }
-      return share;
-    }));
-    if (recent.length > samplesPerSecond) recent.shift();
-    parts.forEach((_, part) => {
-      const inASecond = (way: "lighter" | "darker") => recent.reduce((sum, shares) => sum + shares[part][way], 0);
-      most = Math.max(most, Math.min(inASecond("lighter"), inASecond("darker")) / 0.25);
-    });
+    recent.push([lighter, darker]);
+    const over = recent.length > samplesPerSecond ? recent.shift() : undefined;
+    second.forEach((counts, way) => counts.forEach((_, cell) => { counts[cell] += recent.at(-1)![way][cell] - (over?.[way][cell] ?? 0); }));
+    for (const part of parts) {
+      const flashes = Math.min(inPart(second[0], part), inPart(second[1], part)) / inPart(pixelsIn, part) / 0.25;
+      if (flashes > most) most = flashes;
+    }
   }
   return most;
 }
@@ -595,15 +607,6 @@ test("the measure of flashes finds a strobe, on the whole screen and on a part o
   assert.ok(await mostFlashes(strobe(0.2, 1), "light", 20) < 1);
 });
 
-for (const theme of ["light", "dark"] as const) {
-  test(`two rounds in the ${theme} theme flash at most twice in any second in any part of the screen`, async (t) => {
-    // The picture goes slower than its moments say: the seconds are those of its pace.
-    const most = await mostFlashes(fallingPieces, theme, paceOf(june).secondAt(inRound(2, 0)));
-    t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
-    assert.ok(most <= 2, `${most}`);
-  });
-}
-
 const isFor = [["Maren"], ["Otis"], ["Juno"], ["Juno", "Otis"], []];
 /** A month with entries on every date, as a busy household has it, and as many of them as `perDay` says. */
 function fullMonth(perDay: number, name = "June"): CalendarData {
@@ -617,7 +620,7 @@ function fullMonth(perDay: number, name = "June"): CalendarData {
       if (day < 1 || day > last) return { date: null, day: null, heading: "", weekend, today: false, events: [], more: 0 };
       const date = `2027-${name === "June" ? "06" : "07"}-${String(day).padStart(2, "0")}`;
       const events = Array.from({ length: perDay }, (_, which) => {
-        const title = `${["Clarinet", "Dentist", "Swimming"][which]} ${day}`;
+        const title = `${["Clarinet", "Dentist", "Swimming"][which % 3]} ${day}`;
         return { id: `${date} ${title}`, title, time: (day + which) % 3 ? "3:30 PM – 4:30 PM" : "All day", allDay: (day + which) % 3 === 0, from: null, to: null, profiles: isFor[(day + which) % 5] };
       });
       return { date, day, heading: String(day), weekend, today: day === 10, events, more: day % 9 === 0 ? 2 : 0 };
@@ -680,13 +683,36 @@ function byLot(seed: number) {
   const entries = data.days.reduce((sum, { events }) => sum + events.length, 0);
   return {
     name: `seed ${seed}: ${entries} entries, ${theme}, from ${moment.toFixed(1)}: ${told.join(", ")}`,
-    most: (seconds = lasts) => mostFlashes(fallingPieces, theme, seconds, { data, from: Math.max(1, start - 1), changes: happens.map(([at, tell]) => [start + at, tell] as const) }),
+    /** In so many seconds from so long after the first change. */
+    most: (seconds = lasts, after = -1) => mostFlashes(fallingPieces, theme, seconds, { data, from: Math.max(1, start + after), changes: happens.map(([at, tell]) => [start + at, tell] as const) }),
   };
 }
 
 const onEveryDate = (data: CalendarData, each: number) => changing(data, (day) => [...Array.from({ length: each }, (_, which) => added(day).map((event) => ({ ...event, id: `${event.id} ${which}` }))).flat(), ...day.events]);
 
-// What once flashed up to three times in a second, all of it near the end of a full month's opening.
+/** The most that a stretch of a round may flash here, for it to flash at most twice in any second on a wall. */
+const mostAllowed = 1.8;
+async function assertFlashesLittle(t: { diagnostic(message: string): void }, ...what: Parameters<typeof mostFlashes>) {
+  const most = await mostFlashes(...what);
+  t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
+  assert.ok(most <= mostAllowed, `${most}`);
+}
+
+// The worst moments of the opening and of the rounds, as they are now and as they once were: 1.9 to 2.5 flashes.
+for (const [name, data, theme, from, to] of [
+  ["June opens", june, "light", 8.5, 10.5], ["a full month opens", fullMonth(3), "light", 9, 9.8], ["a full month opens", fullMonth(3), "dark", 9, 9.6],
+  ["the pieces of a month fall into a heap for each profile", fullMonth(1), "light", inRound(3, 10), inRound(3, 12.5)],
+  ["the pieces of a month fall into a heap for each profile", fullMonth(1), "dark", inRound(3, 18), inRound(3, 20)],
+  ["the pieces of a full month fall into a heap for each profile", fullMonth(3), "light", inRound(3, 29), inRound(3, 31)],
+  ["a full month is dealt", fullMonth(2), "light", inRound(0, 62), inRound(0, 64)],
+] as const) {
+  test(`no part of the screen flashes more than twice in any second as ${name}, ${theme}, from ${from} to ${to}`, async (t) => {
+    const { secondAt } = paceOf(data);
+    await assertFlashesLittle(t, fallingPieces, theme, secondAt(to) - secondAt(from), { data, from: secondAt(from) });
+  });
+}
+
+// What once flashed up to five times in a second, all of it near the end of a full month's opening.
 for (const [name, happens] of Object.entries<[after: number, tell: (running: Screen["running"]) => void][]>({
   "two entries are added on every date": [[0, tellCalendar(onEveryDate(fullMonth(3), 2))]],
   "three entries are added on every date as one theme gives way to the other": [[0, tellTheme("dark")], [2.5, tellCalendar(onEveryDate(fullMonth(3), 3))]],
@@ -695,19 +721,23 @@ for (const [name, happens] of Object.entries<[after: number, tell: (running: Scr
   test(`no part of the screen flashes more than twice in any second when ${name}`, async (t) => {
     const data = fullMonth(3);
     const { secondAt } = paceOf(data);
-    const most = await mostFlashes(fallingPieces, "light", secondAt(openingLasts) - secondAt(9) + 15, { data, from: secondAt(9), changes: happens.map(([after, tell]) => [secondAt(9) + after, tell] as const) });
-    t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
-    assert.ok(most <= 2, `${most}`);
+    await assertFlashesLittle(t, fallingPieces, "light", 8, { data, from: secondAt(9), changes: happens.map(([after, tell]) => [secondAt(9) + after, tell] as const) });
   });
 }
 
-// Drawn by lot, and kept because the first four once came to 1.97 flashes and more. More of them: any other number. None
-// of more than a thousand came over 1.8, so that is what is asked of these.
-for (const [seed, seconds] of [[73, 40], [43, 40], [100, 40], [1571, 105], [31, 40], [18, 40], [56, 40]]) {
+test("no part of the screen flashes more than twice in any second when two entries are added on every date and one theme gives way to the other, while pieces fall into a heap for each profile", async (t) => {
+  const data = fullMonth(1);
+  const at = paceOf(data).secondAt(inRound(3, 8));
+  await assertFlashesLittle(t, fallingPieces, "light", 8, { data, from: at + 9, changes: [[at, tellTheme("dark")], [at, tellCalendar(onEveryDate(data, 2))]] });
+});
+
+// Drawn by lot, and kept because each came to 1.9 flashes or more in one of the earlier ways to draw a change, in the
+// seconds that are looked at here. ADR-0025 has how many more were tried, how, and what came of it.
+for (const [seed, from, lasts] of [[73, 24, 7], [100, 4, 5], [100, 17, 4], [1571, 94, 3], [1050, 135, 4]]) {
   const { name, most } = byLot(seed);
-  test(`no part of the screen flashes more than twice in any second, whatever changes and however soon: ${name}`, async (t) => {
-    const worst = await most(seconds);
+  test(`no part of the screen flashes more than twice in any second, whatever changes and however soon: ${name}, from ${from} s on`, async (t) => {
+    const worst = await most(lasts, from);
     t.diagnostic(`${worst.toFixed(2)} flashes in the worst second`);
-    assert.ok(worst <= 1.8, `${worst}`);
+    assert.ok(worst <= mostAllowed, `${worst}`);
   });
 }
