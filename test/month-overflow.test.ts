@@ -1,5 +1,7 @@
 // Request-level tests of a crowded day in the month view (#135): a day cell draws at most three entries, and a date
 // with more draws its first two in the order the agenda lists a date and a "+N more" control that opens its day view.
+// The server writes the rest hidden, with a hidden "+N more" on a date that draws all it has, so that the wall page's
+// script can draw as many as the date's week holds (#134, test/browser/month-fit.test.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { wallHooks } from "../src/browser/wall-markup.ts";
@@ -27,14 +29,25 @@ function calendarOf(page: string) {
 
 type More = { text: string; href: string | undefined; name: string | undefined; markup: string };
 
-/** What a date's cell lists: the title of each card, in order, and its "+N more" control, if it has one. */
-function cellOf(page: string, date: string): { cards: string[]; more: More | undefined } {
+/** Each entry a date's cell writes, drawn or hidden. */
+function itemsOf(page: string, date: string) {
   const cell = calendarOf(page).match(new RegExp(`<td>(?:(?!</td>)[\\s\\S])*?datetime="${date}"[\\s\\S]*?</td>`))?.[0] ?? "";
   const list = cell.match(/<ul class="events">([\s\S]*?)<\/ul>/)?.[1] ?? "";
-  const items = Array.from(list.matchAll(/<li(?: [^>]*)?>[\s\S]*?<\/li>/g), ([item]) => item);
-  const more = items.find((item) => item.startsWith(`<li ${wallHooks.moreOnDate}`));
+  return Array.from(list.matchAll(/<li(?: [^>]*)?>[\s\S]*?<\/li>/g), ([item]) => item);
+}
+
+const titleOf = (item: string) => item.match(/<span class="event-title">([^<]+)<\/span>/)?.[1] ?? "";
+const isMore = (item: string) => item.startsWith(`<li ${wallHooks.moreOnDate}`);
+
+/** The title of every card a date's cell writes, in order, those it draws and those it hides. */
+const writtenCards = (page: string, date: string) => itemsOf(page, date).filter((item) => !isMore(item)).map(titleOf);
+
+/** What a date's cell draws: the title of each card, in order, and its "+N more" control, if it has one. */
+function cellOf(page: string, date: string): { cards: string[]; more: More | undefined } {
+  const items = itemsOf(page, date).filter((item) => !/^<li\b[^>]* hidden="">/.test(item));
+  const more = items.find(isMore);
   return {
-    cards: items.filter((item) => item !== more).map((item) => item.match(/<span class="event-title">([^<]+)<\/span>/)?.[1] ?? ""),
+    cards: items.filter((item) => item !== more).map(titleOf),
     more: more === undefined ? undefined : {
       text: more.replace(/<[^>]+>/g, "").trim(),
       href: more.match(/href="([^"]+)"/)?.[1].replaceAll("&amp;", "&"),
@@ -59,6 +72,10 @@ test("a date with three occurrences shows three cards and no control; one with f
   const friday = cellOf(june, "2027-06-18");
   assert.deepEqual(friday.cards, ["Friday 8", "Friday 9"]);
   assert.equal(friday.more?.text, "+5 more");
+  // Every card is written, the ones not drawn hidden, and each date with a card ends with "+N more", hidden on one
+  // that draws all it has.
+  assert.deepEqual(writtenCards(june, "2027-06-18"), [8, 9, 10, 11, 12, 13, 14].map((hour) => `Friday ${hour}`));
+  assert.match(itemsOf(june, "2027-06-15").at(-1) ?? "", new RegExp(`^<li ${wallHooks.moreOnDate} hidden=""><a [^>]*aria-label="0 more events, Tuesday, June 15"><span>\\+0 more</span></a></li>$`));
   // A date with one occurrence is as it was.
   assert.deepEqual(cellOf(june, "2027-06-21"), { cards: ["Piano lesson"], more: undefined });
 });

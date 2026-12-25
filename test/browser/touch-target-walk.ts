@@ -878,8 +878,9 @@ const entries: Entry[] = [
   } },
 
   // A crowded date: seven timed events on Wednesday June 30, stored straight into the household, and the month
-  // opened again in a new page, so that the live page does not replace itself under the walk. The cell draws two and
-  // "+5 more", a touch target of its own below the date's number and the two event links.
+  // opened again in a new page, so that the live page does not replace itself under the walk. The cell draws as many
+  // as its week holds, one at 1920 by 1080 (#134), and "+N more" for the rest, a touch target of its own apart from
+  // the date's number and the event links.
   { screen: "month view with a crowded date", sizes: monthSizes, async arrive(walk) {
     const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
     try {
@@ -895,11 +896,15 @@ const entries: Entry[] = [
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
     const wall = walk.wall;
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
-    const more = wall.getByRole("link", { name: "5 more events, Wednesday, June 30", exact: true });
-    assert.equal(await more.innerText(), "+5 more");
+    const more = wall.getByRole("link", { name: /^\d more events?, Wednesday, June 30$/ });
+    const hidden = Number((await more.getAttribute("aria-label"))?.match(/^\d/)?.[0]);
+    assert.ok(hidden >= 1 && hidden <= 7, `Expected "+N more" to count what June 30 hides, got ${hidden}`);
+    assert.equal(await more.innerText(), `+${hidden} more`);
     const moreBox = await target(more);
     assertTouchSized(moreBox);
-    const others = [wall.getByRole("link", { name: "Wednesday, June 30, 2027", exact: true }), wall.getByRole("link", { name: /^Errand [12],/ })];
+    const errands = wall.getByRole("link", { name: /^Errand \d,/ });
+    assert.equal(await errands.count(), 7 - hidden);
+    const others = [wall.getByRole("link", { name: "Wednesday, June 30, 2027", exact: true }), errands];
     for (const other of await Promise.all([others[0], ...await others[1].all()].map(target))) {
       const apart = Math.max(other.x - (moreBox.x + moreBox.width), moreBox.x - (other.x + other.width),
         other.y - (moreBox.y + moreBox.height), moreBox.y - (other.y + other.height));

@@ -2,7 +2,7 @@
 import { escapeHtml } from "./admin-view.ts";
 import { dateOf, dayOf } from "./browser/calendar-date.ts";
 import { calendarViewUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
-import { monthCell, wallHooks } from "./browser/wall-markup.ts";
+import { moreEventsName, wallHooks, writtenEntries } from "./browser/wall-markup.ts";
 import { dateWithWeekday, shortMonthText } from "./calendar-date.ts";
 import { calendarRevisionOf } from "./calendar-revision.ts";
 import type { CalendarViewKind } from "./calendar-view.ts";
@@ -23,12 +23,17 @@ const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "l
  * the name differs from the date's own link's. It says nothing about the occurrences it counts.
  */
 function moreOnDate(date: string, count: number, linksBackTo?: CalendarViewAddress) {
-  // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes.
+  // The words are in a span inside the link, so that unwrapping the link leaves what the snapshot writes. Counting
+  // none, it is hidden, and `hidden` is its last attribute, where the script puts it back.
   const words = `<span>+${count} more</span>`;
+  const hidden = count ? "" : ' hidden=""';
   return linksBackTo
-    ? `<li ${wallHooks.moreOnDate}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${count} more events, ${dateWithWeekday(date)}">${words}</a></li>`
-    : `<li ${wallHooks.moreOnDate}>${words}</li>`;
+    ? `<li ${wallHooks.moreOnDate}${hidden}><a href="${escapeHtml(calendarViewUrl({ kind: "day", date }))}" aria-label="${moreEventsName(count)}, ${dateWithWeekday(date)}">${words}</a></li>`
+    : `<li ${wallHooks.moreOnDate}${hidden}>${words}</li>`;
 }
+
+/** An entry the server writes and does not draw, for the script to draw where its date's week has room for it. */
+const undrawn = (card: string) => card.replace(/^<li\b([^>]*)>/, '<li$1 hidden="">');
 
 /**
  * The first date of the week that contains a date: its Sunday. The one place a calendar view says which day a week
@@ -51,8 +56,10 @@ export function monthPeriod(month: string, householdTimezone: string) {
  * household date the request read when it chose the month, so that the month, the date marked as today and the
  * revision all come from one reading of the clock. With `linksBackTo` each date's number and "+N more" link to its
  * day view, and the full-detail occurrences to their details. A date's cell lists its occurrences as the agenda
- * lists a date and draws at most `monthCell.mostEntries` entries: a date with more occurrences than that draws as
- * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest. It draws the
+ * lists a date. It writes every one, and draws at most `monthCell.mostEntries` entries: a date with more occurrences
+ * than that draws as many of its first ones as leave room for one more entry, and that entry is "+N more" for the
+ * rest. A date with any occurrence ends with its "+N more", hidden while it counts none, so that the wall page's script
+ * can draw as many entries as the date's week has room for, and count the rest (text-size-fit.ts). It draws the
  * occurrences the wall display's profile filter shows, each with the profiles it is for, and says what the filter hides.
  *
  * With `meals`, the meal overlay is shown: each date shows its filled meal slots after its events, in a list of their
@@ -81,9 +88,12 @@ export function wallMonth(
       const isoDate = date.toISOString().slice(0, 10);
       const current = isoDate === today ? ' aria-current="date"' : "";
       const listed = inDayOrder(occurrences.filter(({ dates }) => dates.includes(isoDate)));
-      const drawn = listed.length > monthCell.mostEntries ? listed.slice(0, monthCell.mostEntries - 1) : listed;
-      const cards = drawn.map((occurrence) => eventCard(occurrence, { date: isoDate, returnView: linksBackTo, profiles }));
-      if (drawn.length < listed.length) cards.push(moreOnDate(isoDate, listed.length - drawn.length, linksBackTo));
+      const drawn = writtenEntries(listed.length);
+      const cards = listed.map((occurrence, at) => {
+        const card = eventCard(occurrence, { date: isoDate, returnView: linksBackTo, profiles });
+        return at < drawn ? card : undrawn(card);
+      });
+      if (listed.length) cards.push(moreOnDate(isoDate, listed.length - drawn, linksBackTo));
       const dayNumber = `<time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>`;
       const mealLines = meals ? mealOverlayLines(meals, isoDate, linksBackTo) : "";
       return `<td>${linksBackTo ? dayViewLink(isoDate, dayNumber) : dayNumber}

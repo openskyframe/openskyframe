@@ -174,11 +174,12 @@ test("with the server stopped, the disconnected calendar page shows the right re
 // The skip link takes a place of its own at the top of the frame while it has focus, so the centre, which scrolls
 // what it holds when the frame holds regions, is shorter then by the skip link's height. A calendar that is taller
 // than the centre only while the skip link shows lets the centre scroll only until Tab has left the skip link (#306).
+// The calendar is the agenda's, whose height is its own: the month's weeks share whatever height the centre has (#134).
 test("Tab from the skip link reaches the centre's first control and focus stays there, when the centre scrolls only while the skip link shows", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin } = await pairedEditingWall(t);
   const wall = await replaceWithNewPage(paired);
   await wall.setViewportSize({ width: 1920, height: 1080 });
-  await wall.goto(origin + "/wall/calendar?month=2027-06");
+  await wall.goto(origin + "/wall/calendar?view=agenda&date=2027-06-01");
   await wall.locator("[data-paired-calendar]").waitFor();
 
   // The calendar's own height depends on the fonts, and with some it is taller than the centre at 1080 high, so the

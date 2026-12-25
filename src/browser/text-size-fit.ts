@@ -1,13 +1,16 @@
 // What the wall page does when its text, its font or the space around it changes sizes that the stylesheet alone
 // cannot follow: it keeps what is scrolled to clear of the toolbar and the navigation bar that float over it, it
-// shows a clock's time alone when its widget cannot hold the time and the date together, and it gives the week view's
-// row of date headings the height its tallest heading needs.
+// shows a clock's time alone when its widget cannot hold the time and the date together, it gives the week view's
+// row of date headings the height its tallest heading needs, and it fits the month view's weeks into the calendar.
 // Browser source (ADR-0013). The page behaviours (wall-page-behaviours.ts) hand each of these its part of the page.
+import { writtenEntries } from "./wall-markup.ts";
 
 type Measured = { getBoundingClientRect(): { height: number } };
 type Styled = { style: { setProperty(name: string, value: string): void } };
 type Overflowing = { scrollHeight: number; clientHeight: number };
 type Marked = { setAttribute(name: string, value: string): void };
+type Placed = { getBoundingClientRect(): { top: number; bottom: number } };
+type Hideable = Placed & { hidden: boolean };
 
 /**
  * Gives the page the height of a bar that floats over what it scrolls, the calendar's toolbar or the navigation bar, in
@@ -65,4 +68,89 @@ export function fitClock({ clock, widget, attribute, whenResized }: {
   }
   fit();
   whenResized(fit);
+}
+
+/** A date of the month view, as its week is fitted to the calendar. */
+export type MonthDate = {
+  /** The date's cell, and its number, the first thing in it, as far below its top as its foot needs room under it. */
+  cell: Placed;
+  number: Placed;
+  /** The lists in its cell: its entries', and its meals' when the meal overlay is shown. */
+  lists: Hideable[];
+  /** Its entries in order, each with whether its details are open. */
+  entries: (Hideable & { open: boolean })[];
+  /** Its "+N more", which a date with an entry has. */
+  more: Hideable | null;
+  /** Writes how many entries its "+N more" counts, in its words and its name. */
+  count(entries: number): void;
+};
+
+/**
+ * Fits the month view's weeks to the calendar, now and each time it changes size: each week is an equal share of the
+ * room under the weekday headings, which `room` measures while every date shows its number alone, and each date
+ * draws as many of its first entries as its share holds, then "+N more" for the rest, wherever the stylesheet puts it.
+ * A date's entries are drawn in full or not at all, at the size they have, and an entry whose details are open, with
+ * those before it, stays drawn, so that its week grows to hold it until it is closed. Where a share cannot hold even a
+ * date's number and its "+N more", as in a window much lower than the wall display's screen, or a date's meals, the
+ * month is drawn as the server wrote it, with the weeks' least height, and scrolls.
+ */
+export function fitMonthWeeks({ calendar, weeks, dates, room, property, whenResized }: {
+  calendar: Styled;
+  weeks: number;
+  dates: MonthDate[];
+  room: () => number;
+  property: string;
+  whenResized: (action: () => void) => void;
+}) {
+  function draw({ entries, more, count }: MonthDate, drawn: number) {
+    entries.forEach((entry, index) => { entry.hidden = index >= drawn; });
+    if (!more) return;
+    more.hidden = drawn === entries.length;
+    count(entries.length - drawn);
+  }
+  /** How far below its cell's top a date's content needs, with room under it as above its number. */
+  function needs({ cell, number, lists, more }: MonthDate) {
+    const top = cell.getBoundingClientRect().top;
+    const shown = [number, ...lists, ...more && !more.hidden ? [more] : []];
+    return Math.max(...shown.map((part) => part.getBoundingClientRect().bottom)) + number.getBoundingClientRect().top - 2 * top;
+  }
+  function fit() {
+    calendar.style.setProperty(property, "0px");
+    for (const { lists } of dates) for (const list of lists) list.hidden = true;
+    const share = Math.floor(room() / weeks * 100) / 100;
+    for (const { lists } of dates) for (const list of lists) list.hidden = false;
+    const drawn = dates.map((date) => {
+      draw(date, date.entries.length);
+      return date.entries.length;
+    });
+    // Each round measures every date that draws too much at once, so that the page is laid out once a round, and
+    // takes one more entry from each of them.
+    const kept = dates.map(({ entries }) => entries.findLastIndex(({ open }) => open) + 1);
+    for (let crowded = dates.map((_, at) => at); crowded.length;) {
+      crowded = crowded.filter((at) => drawn[at] > kept[at] && needs(dates[at]) > share);
+      for (const at of crowded) draw(dates[at], drawn[at] -= 1);
+    }
+    if (dates.some((date, at) => kept[at] === 0 && needs(date) > share)) {
+      drawMonthAsWritten(dates);
+      calendar.style.setProperty(property, "");
+      return;
+    }
+    calendar.style.setProperty(property, `${share}px`);
+  }
+  fit();
+  whenResized(fit);
+}
+
+/**
+ * Draws each date of a month as the server wrote it, as the kept snapshot of a fitted month is: at most three entries,
+ * and "+N more" for the rest, hidden while it counts none.
+ */
+export function drawMonthAsWritten(dates: Pick<MonthDate, "entries" | "more" | "count">[]) {
+  for (const { entries, more, count } of dates) {
+    if (!more) continue;
+    const drawn = writtenEntries(entries.length);
+    entries.forEach((entry, index) => { entry.hidden = index >= drawn; });
+    more.hidden = drawn === entries.length;
+    count(entries.length - drawn);
+  }
 }

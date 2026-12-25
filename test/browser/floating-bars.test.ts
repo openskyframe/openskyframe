@@ -33,7 +33,8 @@ function storeEvents(dataDirectory: string) {
 }
 
 const views = [
-  { name: "month", query: "month=2027-06", least: 9 },
+  // The month draws an entry or "+N more" on each of the seven dates with an event, and more as its weeks hold (#134).
+  { name: "month", query: "month=2027-06", least: 7 },
   { name: "week", query: "view=week&date=2027-06-23", least: 4 },
   { name: "day", query: "view=day&date=2027-06-23", least: 3 },
   // Its hours begin at 7:00 AM, as a day's do that has nothing earlier, and end at midnight.
@@ -49,9 +50,10 @@ async function eventsKeptUnder(page: Page) {
   return page.evaluate(() => {
     const toolbar = document.querySelector("[data-toolbar]")!;
     const bar = document.querySelector("nav.navigation-bar")!;
-    // An entry of a date, and not the date itself, which is an item too in the week view and holds its entries.
+    // An entry of a date, and not the date itself, which is an item too in the week view and holds its entries, nor
+    // one a date of the month has no room to draw (#134).
     const events = Array.from(document.querySelectorAll<HTMLElement>("[data-paired-calendar] li"))
-      .filter((event) => event.querySelector("a") && !event.querySelector("li, h2"));
+      .filter((event) => event.querySelector("a") && !event.querySelector("li, h2") && event.checkVisibility());
     const findings: string[] = [];
     for (const event of events) {
       const says = (event.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -230,9 +232,10 @@ test("with text at 200% and regions in the layout, in windows of 1168 by 732 and
   assert.deepEqual(failures, [], "Expected every hour-long event to show whole once scrolled to, and no page to scroll sideways");
 });
 
-// A long title wraps to more lines in a wider font: the first of these is taller than the room between the bars with
-// DejaVu Sans, as on the CI runners, and fits it with Liberation Sans; the second is taller with either.
-test("with text at 200%, an event in the month view taller than the room between the toolbar and the navigation bar shows its start when Tab or Shift+Tab gives it focus, and can be scrolled to show its foot, with the default fonts and DejaVu Sans", { timeout: 120_000 }, async (t) => {
+// A long title wraps to more lines in a wider font: at 200% text each of these is taller than a week's share of the
+// room, with Liberation Sans and with DejaVu Sans, as on the CI runners. The month draws neither, and counts each in
+// its date's "+1 more", so that no entry of the month is ever taller than the room between the bars (#134).
+test("with text at 200%, an event in the month view taller than its week's share of the room between the toolbar and the navigation bar is not drawn, and its date's \"+1 more\" is, clear of both when Tab or Shift+Tab gives it focus, with the default fonts and DejaVu Sans", { timeout: 120_000 }, async (t) => {
   const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 }, textSize: 200 });
   const titles = ["Parent and teacher conference about the spring term", "Parent and teacher conference about the spring term and the summer reading"];
   withDatabase(dataDirectory, (database) => {
@@ -247,13 +250,16 @@ test("with text at 200%, an event in the month view taller than the room between
     wall = await replaceWithNewPage(wall, `${origin}/wall/calendar?month=2027-06`);
     await wall.locator("[data-paired-calendar]").waitFor();
     await wall.evaluate((family) => { if (family) document.documentElement.style.fontFamily = `"${family}"`; }, font);
+    const name = font || "the default fonts";
+    for (const [index, date] of ["Tuesday, June 8", "Wednesday, June 9"].entries()) {
+      await wall.getByRole("link", { name: `1 more event, ${date}`, exact: true }).waitFor();
+      assert.equal(await wall.getByRole("link", { name: new RegExp(`^${titles[index]},`) }).count(), 0, `${name}: ${date}`);
+    }
     const { events, findings } = await eventsKeptUnder(wall);
-    assert.ok(events >= 2, `${events} events`);
+    assert.ok(events >= 2, `${events} entries`);
     const forward = await focusUnderBars(wall, "Tab");
     const back = await focusUnderBars(wall, "Shift+Tab");
-    const name = font || "the default fonts";
-    t.diagnostic(`${name}: taller than the room, ${[...new Set(forward.tall)].join("; ")}`);
-    assert.ok(forward.tall.length > 0 && back.tall.length > 0, `${name}: expected an event taller than the room between the bars`);
-    assert.deepEqual([...findings, ...forward.findings, ...back.findings], [], `${name}: expected each event's start in sight`);
+    t.diagnostic(`${name}: taller than the room, ${[...new Set(forward.tall)].join("; ") || "nothing"}`);
+    assert.deepEqual([...findings, ...forward.findings, ...back.findings], [], `${name}: expected each entry clear of the bars`);
   }
 });

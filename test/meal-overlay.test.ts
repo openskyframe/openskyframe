@@ -498,7 +498,9 @@ test("a crowded date's meals sit outside its capped entries: they count neither 
   const page = await home.page();
   const cell = page.match(/datetime="2027-06-23">23<\/time><\/a>((?:(?!<\/td>)[\s\S])*)<\/td>/)?.[1] ?? "";
   const entries = cell.match(/<ul class="events">(.*?)<\/ul>/s)?.[1] ?? "";
-  assert.equal(entries.match(/<li\b/g)?.length, 3);
+  // It writes all seven errands, of which it draws two, and "+5 more" (#134).
+  assert.equal(entries.match(/<li\b/g)?.length, 8);
+  assert.equal(entries.match(/<li\b(?![^>]* hidden="")/g)?.length, 3);
   assert.match(entries, /\+5 more/);
   assert.doesNotMatch(entries, /entry/);
   assert.deepEqual(daysShown(page)["2027-06-23"].meals.map(({ slot }) => slot), ["Breakfast", "Lunch", "Dinner", "Snack"]);

@@ -822,7 +822,9 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 /** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its link. */
 function cardsByDate(page: string) {
   const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul>/gs);
-  return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
+  // A date's "+N more" is not a card, and a card the server writes for the script to draw is one.
+  const more = new RegExp(`<li ${wallHooks.moreOnDate}[^>]*>.*?</li>`, "s");
+  return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.replace(more, "").split(/<li(?: hidden="")?>/).slice(1).map((card) => ({
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
     link: card.match(/<a [^>]*href="([^"]+)"/)?.[1].replaceAll("&amp;", "&"),

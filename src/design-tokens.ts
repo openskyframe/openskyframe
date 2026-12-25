@@ -4,7 +4,7 @@
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
 // a page for a paired wall display in the theme of the display's appearance.
 
-import { navigationBarHeightProperty, toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
+import { monthWeekProperty, navigationBarHeightProperty, toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -432,6 +432,10 @@ export const sizes = {
   // the longest whole heading, "September 2027", measured with DejaVu Sans, the widest of the common fonts. The centre's
   // width and the text size alone decide them, so the toolbar has one height in every view.
   toolbar: { padding: 8, rowGap: 8, headingLine: 55, oneRow: 86, oneLine: 60 },
+  // In rem, the least width of the centre at which a month's "+N more" stands beside its date's number (#134): a
+  // seventh of it holds the cell's padding, the number, a gap and "+99 more", about 200 px with DejaVu Sans, the widest
+  // of the common fonts. The wall's 1920 x 1080 frame with its default right region is 87.5 rem.
+  monthMoreBesideNumber: 80,
   frame: {
     width: 1920, height: 1080, margin: 24, gap: 16, navigationBar: 72,
     // In rem of the browser's text size, as a media query measures it: the least height of a window in which the calendar
@@ -541,6 +545,9 @@ export function tokenDeclarations() {
     // The height the week view's tallest date heading needs: nothing until the wall page's script measures it, so the
     // row of headings is its least height, --week-date-heading, until then.
     `${weekHeadingProperty}: 0px;`,
+    // The height of each week of the month view: a day's least height until the wall page's script shares the room
+    // among the weeks (#134), and less under the profile filter bar (stylesheet.ts).
+    `${monthWeekProperty}: 132px;`,
   ];
   const scheme = (theme: Theme) => [`color-scheme: ${theme};`, ...themeDeclarations(theme)];
   // A page for a paired wall display states its appearance's theme on its root element, which wins over the

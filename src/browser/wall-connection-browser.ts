@@ -7,10 +7,10 @@ import {
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
-  focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks,
-  weekHeadingProperty,
+  focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName, monthWeekProperty, wallFormFields,
+  wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
-import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
+import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, WallClock,
   WallNetwork, WallPage,
@@ -176,6 +176,8 @@ function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarVi
   // The sizes the page's script sets through the CSSOM (ADR-0020) are this page's measurements: the snapshot keeps the
   // markup as the server wrote it, without a style attribute, and is measured again where it is drawn.
   for (const sized of withoutLinks.querySelectorAll("[style]")) sized.removeAttribute("style");
+  // So are the entries a month draws in each date: the snapshot draws them as the server wrote them.
+  drawMonthAsWritten(monthDates(withoutLinks));
   return {
     kind: "calendar",
     shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
@@ -430,6 +432,62 @@ export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, 
   });
 }
 
+/** What stops the watch on the month each holder last drew, as for the week headings. */
+const monthWatches = new WeakMap<PageElement, () => void>();
+
+type Placed = PageElement & { getBoundingClientRect(): { top: number; bottom: number } };
+
+/** The dates of a month view, each with its entries and its "+N more", as fitMonthWeeks and drawMonthAsWritten take them. */
+function monthDates(within: PageElement): MonthDate[] {
+  return Array.from(within.querySelectorAll("tbody td:not(.outside)"), (cell) => {
+    const more = cell.querySelector(hookSelector(wallHooks.moreOnDate)) as Placed | null;
+    const entries = Array.from(cell.querySelectorAll(".events > li"), (entry) => entry as Placed)
+      .filter((entry) => entry !== more)
+      .map((entry) => ({
+        get hidden() { return entry.hidden; },
+        set hidden(hidden: boolean) { entry.hidden = hidden; },
+        getBoundingClientRect: () => entry.getBoundingClientRect(),
+        get open() { return entry.querySelector("details[open]") !== null; },
+      }));
+    // On a live page "+N more" is a link named by its count; in a snapshot its words alone.
+    const words = more?.querySelector("span") ?? null;
+    const link = more?.querySelector("a") ?? null;
+    return {
+      cell: cell as Placed,
+      number: (cell.firstElementChild ?? cell) as Placed,
+      lists: Array.from(cell.querySelectorAll(":scope > ul"), (list) => list as Placed),
+      entries,
+      more,
+      count(hidden: number) {
+        if (words) words.textContent = `+${hidden} more`;
+        const name = link?.getAttribute("aria-label");
+        if (link && name) link.setAttribute("aria-label", name.replace(/^\d+ more events?/, moreEventsName(hidden)));
+      },
+    };
+  });
+}
+
+/**
+ * Fits the weeks of a month view to its calendar (fitMonthWeeks), when what is given holds one: the live page, or the
+ * disconnected page's kept snapshot each time it is drawn.
+ */
+export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
+  monthWatches.get(within)?.();
+  monthWatches.delete(within);
+  const table = within.querySelector(".calendar > table");
+  const calendar = table?.closest(".calendar") as (Placed & Pick<Sized, "style"> & { clientTop: number; clientHeight: number }) | null;
+  const head = table?.querySelector("thead") as Placed | null | undefined;
+  if (!table || !calendar || !head) return;
+  const weeks = Array.from(table.querySelectorAll("tbody > tr")).length;
+  // The room under the headings, inside the calendar's border, and its headings, the box it measures.
+  const watch = resizeWatcher(browser)([calendar, head]);
+  fitMonthWeeks({
+    calendar, weeks, dates: monthDates(table), property: monthWeekProperty,
+    room: () => calendar.getBoundingClientRect().top + calendar.clientTop + calendar.clientHeight - head.getBoundingClientRect().bottom,
+    whenResized: (action) => { monthWatches.set(within, watch(action)); },
+  });
+}
+
 type Focused = { target: unknown };
 type Focusable = {
   matches(selector: string): boolean;
@@ -480,6 +538,7 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
     unwrapLinks(snapshotCalendar);
     refresh.hidden = snapshotCalendar.hidden = false;
     fitWeekHeadings(browser, snapshotCalendar);
+    fitMonth(browser, snapshotCalendar);
   } else {
     refresh.hidden = snapshotCalendar.hidden = true;
     refreshTime.removeAttribute("datetime");

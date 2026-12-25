@@ -3,8 +3,8 @@
 // It opens with the design tokens (design-tokens.ts) and names no colour of its own.
 import { createHash } from "node:crypto";
 import {
-  headingFormClasses, navigationBarHeightProperty, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty, wallHooks,
-  weekHeadingProperty, weekLimits, weekViewHookValues,
+  headingFormClasses, monthWeekProperty, navigationBarHeightProperty, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty,
+  wallHooks, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
@@ -492,15 +492,19 @@ nav .add-event:active, .retry:active { background: var(--accent-pressed); }
 .retry[aria-disabled="true"] { background: var(--fill-disabled); color: var(--color-text-secondary); }
 
 /* The calendar cuts off what lies outside its rounded corners. It clips without becoming a scroll container, so it is
-   never shorter than what it holds: in a frame with regions, whose centre has a fixed height, a month or an agenda
-   taller than the centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as
-   before, so that a month fits the centre's width. The day view scrolls its own timed region (below). */
+   never shorter than what it holds: in a frame with regions, whose centre has a fixed height, an agenda taller than
+   the centre scrolls the centre rather than being cut off; it may still be narrower than what it holds, as before, so
+   that a month fits the centre's width. A month fits the centre's height too: the script shares the room under its
+   weekday headings among its weeks, and draws in each date as many entries as its week holds (text-size-fit.ts).
+   Only an entry's open details make a week taller, and then the centre scrolls. Where a week's share cannot hold a
+   date's number and its "+N more", as in a window much lower than the wall display's, the month is drawn as the
+   server wrote it, with the weeks' least height, and scrolls. The day view scrolls its own timed region (below). */
 .calendar { display: flex; flex-direction: column; overflow: clip; min-width: 0;
   border: 1px solid var(--color-border); border-radius: var(--radius-calendar); background: var(--color-surface-calendar); }
 table { flex: 1; width: 100%; table-layout: fixed; border-collapse: collapse; }
 th { height: var(--touch); padding: 0 var(--space-16); color: var(--color-text-secondary);
   font-size: var(--type-label); font-weight: 600; text-align: left; }
-td { height: 132px; padding: var(--space-8); vertical-align: top; border-top: 1px solid var(--color-border); }
+td { height: var(${monthWeekProperty}); padding: var(--space-8); vertical-align: top; border-top: 1px solid var(--color-border); }
 th + th, td + td { border-left: 1px solid var(--color-border); }
 /* A weekend is told by its place, its tint and its lighter figures; a date outside the month has no figure at all. */
 th:first-child, th:last-child, td:first-child, td:last-child { background: var(--fill-weekend); }
@@ -567,6 +571,15 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .events > li${moreOnDate} > a:hover { background: var(--fill-accent); text-decoration: underline; }
 .events > li${moreOnDate} > a:active { background: var(--fill-accent-pressed); }
 .events > li${moreOnDate} > a:focus-visible { outline-color: var(--color-accent); outline-offset: 2px; }
+/* What a date's week has no room for, and "+N more" while it counts none, are not drawn. Where a date's cell is wide
+   enough at its text size, "+N more" stands at the end of the row of its number, so that every entry its week holds
+   has the room under the number; in a narrower one, it comes after them. */
+td > ul[hidden], .events > li[hidden] { display: none; }
+td > .events { margin-top: var(--space-4); }
+@container centre (width >= ${sizes.monthMoreBesideNumber}rem) {
+  td:has(> .events) { position: relative; }
+  .events > li${moreOnDate} { position: absolute; top: var(--space-8); right: var(--space-8); max-width: calc(100% - var(--touch) - 3 * var(--space-8)); }
+}
 /* The meal overlay in a day (meals-view.ts): after the day's events, a list of its own under a dashed rule, each meal
    its slot name above its meal entry on the calendar's surface, with neither the fill nor the bar of an event, so a
    meal is told from an event by its words and its place and never taken for one. */
@@ -580,6 +593,11 @@ td > a:hover .day-number, .week h2 a:hover, .agenda h2 a:hover { text-decoration
 .meals a:active { background: var(--fill-accent-pressed); }
 .meals a:focus-visible { outline-offset: 2px; }
 .empty { padding: var(--space-16) var(--space-24); border-top: 1px solid var(--color-border); color: var(--color-text-secondary); }
+/* A month with nothing in it says so inside its grid, at the foot of its last week, where no date draws anything, so
+   that it takes no height from the weeks. */
+.calendar:has(> table) { position: relative; }
+.calendar > table ~ .empty { position: absolute; bottom: var(--space-8); left: 50%; transform: translateX(-50%); max-width: calc(100% - 2 * var(--space-16));
+  padding: var(--space-8) var(--space-24); border: 0; border-radius: var(--radius-pill); background: var(--color-surface-calendar); pointer-events: none; }
 
 /* The agenda view: a list of dates, each heading its entries. Today is told by a filled date, heavier type and a bar
    down its side, and says so in words when nothing is on it. */
@@ -872,10 +890,9 @@ ${paletteKeys.map((key) => `.profile-${key} { color: var(--profile-${key}); }`).
    events are shown and dashed on the page's own background while they are hidden, where its text also says hidden;
    Show everyone is filled, as the one way out of the filter. The words that say what is hidden open the calendar. */
 .wall-calendar main:has(> .profile-filter) { grid-template-rows: auto auto 1fr; }
-/* The bar takes a row of the frame, so a day's least height gives way to it, and the table still stretches its weeks
-   to fill what is left. Six weeks no longer fit whole at 1920 by 1080, with or without the bar, nor five with a
-   profile hidden: see ticket 134. */
-.wall-calendar main:has(> .profile-filter) td { height: 120px; }
+/* The bar takes a row of the frame, so the month's weeks share what is left under it (text-size-fit.ts). Until the
+   script has measured them, a day's least height gives way to the bar. */
+.wall-calendar main:has(> .profile-filter) { ${monthWeekProperty}: 120px; }
 form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
 .profile-filter > button { margin-top: 0; padding: 0 var(--space-24); }
 .profile-filter > button[aria-pressed] { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-text-primary); }
