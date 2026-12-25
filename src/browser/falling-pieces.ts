@@ -4,7 +4,7 @@
 // When the calendar changes, what has not changed goes on as it was, and what is new fades in.
 // Browser source (ADR-0013). Written to the contract of screensaver.ts: it draws what a moment looks like from the
 // moment and the calendars it was given, on the canvas it is given, and knows no page, no clock and no timer.
-import { between, carryOver, dealtFrom, eased, glided, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, stillFrom } from "./falling-motion.ts";
+import { between, carryOver, dealtFrom, eased, glideLasts, heapFrom, limited, planRound, poseAt, roundLasts, roundParts, seeded, stillFrom } from "./falling-motion.ts";
 import type { Fall, Pose, Spot } from "./falling-motion.ts";
 import { brushOf, paintedMonth, pictureCanvas, writeLine } from "./month-painting.ts";
 import type { Piece } from "./month-painting.ts";
@@ -15,9 +15,15 @@ export const openingLasts = 12;
 /** The page gives way to the picture, which at first is the calendar where the page has it. */
 const arrivesIn = 0.9;
 
-/** How long one theme takes to give way to the other, and the grid of one calendar to that of the next. */
+/** How long one theme takes to give way to the other. The grid of one calendar gives way to the next as the pieces glide. */
 const themeLasts = 16;
-const gridLasts = 6;
+/**
+ * What a changed calendar has no more is gone at once, on much of the screen it may be. A theme that went on giving way
+ * as before would make a flash of that, so it goes this much slower for a while: slower and not still, so that it gets
+ * there however often the calendar changes.
+ */
+const themeSlowsFor = 2;
+const themeSlowness = 5;
 
 /** The month without its pieces, as one calendar has it. */
 type Grid = { data: CalendarData; month: ReturnType<typeof paintedMonth>; scale: number; home: Spot; canvas: PaintedCanvas; onPage?: PaintedCanvas };
@@ -78,14 +84,17 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
   let shown = 0;
   let shownAt = 0;
   let pace = paceOf(data);
-  /** The theme before, as it gives way to this one, and the theme that is to come after. */
-  let fading: { from: ScreensaverTheme; at: number } | undefined;
+  /** The theme that is to come after this one. */
   let wanted = theme;
-  let veil: ReturnType<typeof pictureCanvas> | undefined;
   /** The grid on screen, and the one before as it gives way to it. The scene's own can still be to come. */
   let grids: { now: Grid; before?: Grid; at: number } = { now: scene.grid, at: 0 };
   /** How the month stood in the middle of the screen until the calendar changed, which can make it taller. */
-  let stood = { until: -Infinity, scale: scene.scale, home: scene.home };
+  let stood = { until: -Infinity, lasts: glideLasts, scale: scene.scale, home: scene.home };
+  /**
+   * The theme before, as it gives way to this one: the same moment is drawn with what it has painted, and that picture
+   * laid over this one, ever less of it. So whatever changes meanwhile changes in both, and what is gone is in neither.
+   */
+  let fading: { theme: ScreensaverTheme; scene: typeof scene; grids: typeof grids; bigClock: typeof bigClock; veil: ReturnType<typeof pictureCanvas>; at: number; done: number; slowsFor: number } | undefined;
 
   /** Everything painted once for a size, a calendar and a theme. The time is not among it. */
   function setScene() {
@@ -185,7 +194,7 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
 
   /** How the month stands in the middle of the screen, or as good as does on its way there from the calendar before. */
   function standsAt(seconds: number) {
-    const share = glided(seconds - stood.until);
+    const share = eased((seconds - stood.until) / stood.lasts);
     const home = placeOf(0);
     return {
       scale: between(stood.scale, scene.scale, share),
@@ -193,17 +202,19 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     };
   }
 
-  /** Paints the scene anew, for another calendar or theme, with the round that is under way going on. */
+  /** Paints the scene anew for a changed calendar, with the round that is under way going on. */
   function changeScene() {
     const { round, time } = roundAt(shown);
     const { falls } = roundOf(round);
     scene = setScene();
-    scene.rounds.set(round, newRound(round, { falls, time }));
+    scene.rounds.set(round, newRound(round, { falls, time, slowness: pace.slownessAt(shown) }));
   }
 
-  /** Paints the calendar and the grids anew in the colours of the theme. */
+  /** Paints the calendar and the grids anew in the colours of the theme. The pieces go on as they are. */
   function repaint() {
-    changeScene();
+    const { rounds } = scene;
+    scene = setScene();
+    scene.rounds = rounds;
     const calendar = data;
     const inTheme = (grid: Grid) => {
       if (grid.data === calendar) return scene.grid;
@@ -216,9 +227,21 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     bigClock = paintBigClock();
   }
 
+  /** Does the same for the theme on screen and, as one gives way to it, for that one with all that it has painted. */
+  function inEachTheme(act: () => void) {
+    act();
+    if (!fading) return;
+    const [before, now] = [fading, { theme, scene, grids, bigClock, brush }];
+    ({ theme, scene, grids, bigClock } = before);
+    brush = before.veil.brush;
+    act();
+    Object.assign(before, { theme, scene, grids, bigClock });
+    ({ theme, scene, grids, bigClock, brush } = now);
+  }
+
   /** Has the grid of a changed calendar come, slowly and after any that still does: rows that grow and shrink would flash. */
   function followGrid() {
-    if (grids.before && shownAt - grids.at >= gridLasts) grids = { now: grids.now, at: 0 };
+    if (grids.before && shownAt - grids.at >= glideLasts) grids = { now: grids.now, at: 0 };
     if (grids.before || grids.now === scene.grid) return;
     const shape = ({ data: { days }, month }: Grid) => JSON.stringify([month.weeks, month.width, days.map(({ date, today }) => [date === null, today])]);
     grids = shape(grids.now) === shape(scene.grid) ? { now: scene.grid, at: 0 } : { now: scene.grid, before: grids.now, at: shownAt };
@@ -227,11 +250,11 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
   /** The grids on screen, each with how much of it there is. */
   function gridsNow(): [Grid, number][] {
     const { now, before, at } = grids;
-    const share = eased((shownAt - at) / gridLasts);
+    const share = eased((shownAt - at) / glideLasts);
     return before ? [[before, 1 - share ** 3], [now, share]] : [[now, 1]];
   }
 
-  function newRound(round: number, underWay?: { falls: Fall[]; time: number }) {
+  function newRound(round: number, underWay?: { falls: Fall[]; time: number; slowness: number }) {
     const { month, scale } = scene;
     const [from, to] = [placeOf(round), placeOf(round + 1)];
     const middle = (month: Spot, piece: Piece) => ({ x: month.x + (piece.x + piece.width / 2) * scale, y: month.y + (piece.y + piece.height / 2) * scale });
@@ -432,21 +455,16 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     }
   }
 
-  /** Goes over to a theme, with this moment as the theme before draws it over the picture, ever less of it. */
-  function turnTo(next: ScreensaverTheme) {
-    if (next.name !== theme.name) fading = { from: theme, at: shownAt };
-    theme = next;
-    repaint();
+  /** For how many of its seconds a theme has been giving way to the next. */
+  function givenWay({ at, done, slowsFor }: NonNullable<typeof fading>) {
+    const since = shownAt - at;
+    return done + Math.max(0, since - slowsFor) + Math.min(since, slowsFor) / themeSlowness;
   }
 
-  /** Paints this moment as the theme before draws it. */
-  function paintVeil(from: ScreensaverTheme) {
-    veil = pictureCanvas(size.width, size.height, size.pixelRatio);
-    const [next, onScreen] = [theme, brush];
-    [theme, brush] = [from, veil.brush];
-    repaint();
-    drawMoment();
-    [theme, brush] = [next, onScreen];
+  /** Goes over to a theme, slowly if it is another. */
+  function turnTo(next: ScreensaverTheme) {
+    if (next.name !== theme.name) fading = { theme, scene, grids, bigClock, veil: pictureCanvas(size.width, size.height, size.pixelRatio), at: shownAt, done: 0, slowsFor: 0 };
+    theme = next;
     repaint();
   }
 
@@ -454,16 +472,18 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     frame(time) {
       shownAt = time / 1000;
       shown = pace.momentAt(shownAt);
-      if (fading && shownAt - fading.at >= themeLasts) fading = veil = undefined;
-      followGrid();
+      if (fading && givenWay(fading) >= themeLasts) fading = undefined;
       // One theme after the other: two that change places in quick succession would flash.
       if (!fading && wanted !== theme) turnTo(wanted);
-      if (fading && !veil) paintVeil(fading.from);
-      drawMoment();
-      if (fading && veil) {
+      inEachTheme(() => {
+        followGrid();
+        drawMoment();
+      });
+      if (fading) {
         brush.setTransform(1, 0, 0, 1, 0, 0);
-        brush.globalAlpha = 1 - eased((shownAt - fading.at) / themeLasts);
-        brush.drawImage(veil.canvas, 0, 0, veil.canvas.width, veil.canvas.height);
+        brush.globalAlpha = 1 - eased(givenWay(fading) / themeLasts);
+        const { canvas: veil } = fading.veil;
+        brush.drawImage(veil, 0, 0, veil.width, veil.height);
         brush.globalAlpha = 1;
       }
       if (shownAt < arrivesIn) {
@@ -477,31 +497,34 @@ function startFallingPieces({ canvas, size, data, now, theme }: ScreensaverStart
     },
     update(changed) {
       // The round as it was planned for the calendar until now.
-      roundOf(roundAt(shown).round);
+      inEachTheme(() => roundOf(roundAt(shown).round));
       data = changed;
       // The colours of whoever is new in it. Another theme waits for the next frame.
       theme = wanted.name === theme.name ? wanted : theme;
       pace = paceOf(data, { pace, second: shownAt });
-      stood = { until: shown, ...standsAt(shown) };
-      changeScene();
-      // Nothing that is gone may stay on the picture of the theme before.
-      veil = undefined;
+      stood = { until: shown, lasts: glideLasts / pace.slownessAt(shown), ...standsAt(shown) };
+      inEachTheme(changeScene);
+      if (fading) Object.assign(fading, { at: shownAt, done: givenWay(fading), slowsFor: themeSlowsFor });
     },
     clock(next) {
       now = next;
-      bigClock = paintBigClock();
-      scene.title = paintTitle(scene.month, scene.density);
+      inEachTheme(() => {
+        bigClock = paintBigClock();
+        scene.title = paintTitle(scene.month, scene.density);
+      });
     },
     resize(next, place) {
       size = next;
       data = { ...data, place };
       canvas.width = Math.round(size.width * size.pixelRatio);
       canvas.height = Math.round(size.height * size.pixelRatio);
-      scene = setScene();
-      veil = undefined;
-      grids = { now: scene.grid, at: 0 };
-      stood = { until: -Infinity, scale: scene.scale, home: scene.home };
-      bigClock = paintBigClock();
+      if (fading) fading.veil = pictureCanvas(size.width, size.height, size.pixelRatio);
+      inEachTheme(() => {
+        scene = setScene();
+        grids = { now: scene.grid, at: 0 };
+        bigClock = paintBigClock();
+      });
+      stood = { until: -Infinity, lasts: glideLasts, scale: scene.scale, home: scene.home };
     },
     theme(next) {
       wanted = next;

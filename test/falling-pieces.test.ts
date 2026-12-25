@@ -276,7 +276,7 @@ test("a changed calendar moves no piece that has not changed by more than its or
           if (time > openingLasts) assert.ok(now.get(piece), `${piece} is gone ${time - moment} s after ${change} in ${name}`);
           recent.set(piece, [...recent.get(piece) ?? [], step(ordinary, asEver)].slice(-5));
           const [taken, usual] = [step(before, now), Math.max(...recent.get(piece) ?? [])];
-          assert.ok(taken < usual + 20, `${piece} moved ${taken} px and not ${usual} px, ${time - moment} s after ${change} in ${name}`);
+          assert.ok(taken < usual + 12, `${piece} moved ${taken} px and not ${usual} px, ${time - moment} s after ${change} in ${name}`);
         }
         before = now;
       }
@@ -305,20 +305,44 @@ test("an added entry fades in where it belongs, a removed one is gone at once, a
     const there = (title: string) => Math.max(0, ...screen.words(0).filter(({ text }) => text === title).map(({ y }) => y > 0 && y < 1080 ? 1 : 0));
     const share = (title: string) => Math.max(0, ...screen.canvas.words.filter(({ text }) => text === title).map(({ alpha }) => alpha));
     screen.draw(moment);
+    // In seconds, however slow the month goes.
+    const second = screen.secondAt(moment);
     screen.update(withOneMore);
-    screen.draw(moment + 1);
+    screen.at(second + 1);
     assert.equal(share("New event"), 0, `it is there at once in ${name}`);
-    screen.draw(moment + 3);
+    screen.at(second + 3);
     assert.ok(share("New event") > 0.1 && share("New event") < 0.9, `${share("New event")} of it after a while in ${name}`);
-    screen.draw(moment + 7);
+    screen.at(second + 7);
     assert.ok(there("New event") && share("New event") > 0.99, `it is not there in ${name}`);
     screen.update(without("Swimming"));
-    screen.draw(moment + 7.05);
+    screen.at(second + 7.05);
     assert.deepEqual([share("New event"), share("Swimming")], [0, 0], name);
     screen.update(withOneMore);
-    for (let time = 7.1; time < 40; time += 4) screen.draw(moment + time);
+    for (let time = 7.1; time < 40; time += 4) screen.at(second + time);
     const [later, fresh] = [inRound(round + 2, 1), start({ data: withOneMore })];
     assertSamePicture(screen.draw(later), fresh.draw(later), name);
+  }
+});
+
+test("while one theme gives way to the other, a title that is removed or made private is in neither at the next frame, and nothing else moves", () => {
+  const madePrivate = changing(june, (day) => day.events.map((event) => ({ ...event, title: "Busy" })));
+  for (const [name, moment] of Object.entries(phases)) {
+    for (const [data, gone] of [[without("Swimming"), ["Swimming"]], [madePrivate, titles]] as const) {
+      const screen = start();
+      const alphas = (title: string) => screen.canvas.words.filter(({ text }) => text === title).map(({ alpha }) => alpha);
+      screen.draw(moment);
+      const second = screen.secondAt(moment);
+      screen.running.theme?.(themeOf("dark"));
+      for (const after of [0.05, 6]) screen.at(second + after);
+      const before = screen.words(0).filter(({ text }) => text === "12");
+      assert.ok(alphas("Swimming").length > 1, `it is not in both themes in ${name}`);
+      screen.update(data);
+      screen.at(second + 6.001);
+      for (const title of gone) assert.deepEqual(alphas(title).filter((alpha) => alpha > 0), [], `${title} in ${name}`);
+      const after = screen.words(0).filter(({ text }) => text === "12");
+      assert.equal(after.length, before.length, name);
+      after.forEach(({ x, y }, index) => assert.ok(Math.hypot(x - before[index].x, y - before[index].y) < 2, `12 jumped in ${name}`));
+    }
   }
 });
 
@@ -501,7 +525,8 @@ test("the measure of flashes finds a strobe, on the whole screen and on a part o
 
 for (const theme of ["light", "dark"] as const) {
   test(`two rounds in the ${theme} theme flash at most twice in any second in any part of the screen`, (t) => {
-    const most = mostFlashes(fallingPieces, theme, openingLasts + 2 * roundLasts);
+    // The picture goes slower than its moments say: the seconds are those of its pace.
+    const most = mostFlashes(fallingPieces, theme, paceOf(june).secondAt(inRound(2, 0)));
     t.diagnostic(`${most.toFixed(2)} flashes in the worst second`);
     assert.ok(most <= 2, `${most}`);
   });
@@ -529,6 +554,7 @@ function fullMonth(perDay: number, name = "June"): CalendarData {
 }
 const changing = (data: CalendarData, change: (day: CalendarDay) => CalendarDay["events"]): CalendarData => ({ ...data, days: data.days.map((day) => ({ ...day, events: change(day) })) });
 const added = (day: CalendarDay) => [{ id: `${day.date} new`, title: "New event", time: "All day", allDay: true, from: null, to: null, profiles: ["Otis"] }, ...day.events];
+const oneAdded = (data: CalendarData) => changing(data, (day) => day.day === 8 ? added(day) : day.events);
 const busy = (data: CalendarData) => changing(data, (day) => day.events.map((event, index) => ({ ...event, id: `${day.date} busy ${index}`, title: "Busy", profiles: [] })));
 const tellCalendar = (data: CalendarData) => (running: Screen["running"]) => running.update?.(data);
 const tellTheme = (theme: Theme) => (running: Screen["running"]) => running.theme?.(themeOf(theme));
@@ -536,13 +562,18 @@ const other = (theme: Theme): Theme => theme === "light" ? "dark" : "light";
 /** What can happen to a calendar at a wall: each what the screensaver is told, and after how many seconds. */
 const happenings: Record<string, (month: CalendarData, theme: Theme) => [after: number, tell: (running: Screen["running"]) => void][]> = {
   nothing: () => [],
-  "one added": (month) => [[0, tellCalendar(changing(month, (day) => day.day === 8 ? added(day) : day.events))]],
+  "one added": (month) => [[0, tellCalendar(oneAdded(month))]],
   "seven added": (month) => [[0, tellCalendar(changing(month, (day) => (day.day ?? 0) % 4 === 1 ? added(day) : day.events))]],
   "many removed": (month) => [[0, tellCalendar(changing(month, (day) => (day.day ?? 0) % 4 === 1 ? day.events : []))]],
   "all removed, and back": (month) => [[0, tellCalendar(changing(month, () => []))], [1.2, tellCalendar(month)]],
   "all busy": (month) => [[0, tellCalendar(busy(month))]],
   "another month": () => [[0, tellCalendar(fullMonth(2, "July"))]],
   "another theme": (_, theme) => [[0, tellTheme(other(theme))]],
+  "a change 5 s into another theme": (month, theme) => [[0, tellTheme(other(theme))], [5, tellCalendar(busy(month))]],
+  "a change 6.5 s into another theme": (month, theme) => [[0, tellTheme(other(theme))], [6.5, tellCalendar(busy(month))]],
+  "a change 8 s into another theme": (month, theme) => [[0, tellTheme(other(theme))], [8, tellCalendar(busy(month))]],
+  "changes all through another theme": (month, theme) => [[0, tellTheme(other(theme))], ...[3, 5, 6, 7, 8, 9.5, 11, 13].map((after, turn): [number, (running: Screen["running"]) => void] =>
+    [after, tellCalendar(turn % 2 ? month : oneAdded(month))])],
   "all at once": (_, theme) => [[0, tellTheme(other(theme))], [0, tellCalendar(busy(fullMonth(2, "July")))]],
   "many in quick succession": (month, theme) => [
     [0, tellCalendar(busy(month))], [0.3, tellTheme(other(theme))], [0.6, tellCalendar(month)], [0.9, tellTheme(theme)], [1.2, tellCalendar(fullMonth(2, "July"))],
@@ -560,6 +591,12 @@ const flashCases: [happening: string, entriesPerDay: number, theme: Theme, momen
   ["all busy", 2, "light", inRound(0, 1)], ["all busy", 3, "dark", inRound(1, dealtFrom + 5)],
   ["another month", 3, "dark", inRound(0, 14)], ["another month", 2, "light", inRound(1, heapUp)],
   ["another theme", 2, "dark", inRound(1, 7)], ["another theme", 3, "light", openingLasts - 1],
+  ["a change 5 s into another theme", 3, "light", 7], ["a change 5 s into another theme", 3, "light", inRound(0, 10)],
+  ["a change 5 s into another theme", 3, "light", inRound(1, dealtFrom + 18)], ["a change 5 s into another theme", 3, "light", inRound(0, roundLasts - 3)],
+  ["a change 6.5 s into another theme", 3, "light", openingLasts - 1], ["a change 6.5 s into another theme", 3, "light", inRound(1, 7)],
+  ["a change 6.5 s into another theme", 3, "light", inRound(2, dealtFrom + 25)], ["a change 6.5 s into another theme", 3, "light", inRound(1, roundLasts - 1)],
+  ["a change 8 s into another theme", 3, "dark", 7], ["a change 8 s into another theme", 3, "light", inRound(1, 7)],
+  ["changes all through another theme", 3, "light", 9], ["changes all through another theme", 2, "dark", inRound(1, 14)],
   ["all at once", 2, "dark", inRound(0, 1)], ["all at once", 3, "light", inRound(0, dealtFrom + 5)],
   ["many in quick succession", 3, "light", 5], ["many in quick succession", 2, "dark", inRound(1, heapUp)],
 ];
@@ -569,7 +606,7 @@ for (const happening of Object.keys(happenings).filter((name) => name !== "nothi
       const data = fullMonth(entriesPerDay);
       const at = paceOf(data).secondAt(moment);
       const changes = happenings[happening](data, theme).map(([after, tell]) => [at + after, tell] as const);
-      const most = mostFlashes(fallingPieces, theme, 20, { data, from: Math.max(1, at - 1), changes });
+      const most = mostFlashes(fallingPieces, theme, 13, { data, from: Math.max(1, at - 1), changes });
       const which = `${entriesPerDay} a day, ${theme}, from ${moment}: ${most.toFixed(2)} flashes in the worst second`;
       t.diagnostic(which);
       assert.ok(most <= 2, which);

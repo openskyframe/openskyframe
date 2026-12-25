@@ -49,23 +49,19 @@ export type Pose = Spot & {
 
 // A changed calendar must not flash (WCAG 2.3.1), however much of it changes: what is gone is gone at once, nothing takes
 // its place within a second, and what is new comes slowly, one piece after another.
+// It takes these seconds however slow the picture goes, so that a full month too soon stands as it is now.
 /** How long a piece takes to where a changed calendar has it. */
-const glideLasts = 9;
+export const glideLasts = 9;
 /** How long a new piece takes to be there, and how long at most the first waits for the last. */
 const fadeLasts = 4;
 const fadesFrom = 1.2;
 const fadesWithin = 8;
 
-/** How far a piece that began to glide `after` seconds ago has come. */
-export function glided(after: number) {
-  return eased(after / glideLasts);
-}
-
 /**
  * How far from its path a piece was at `at`, which it loses on the way. Of the calendars before, however many there
  * were, nothing else is kept.
  */
-type Glide = Spot & { at: number; angle: number };
+type Glide = Spot & { at: number; lasts: number; angle: number };
 
 export function limited(value: number, least = 0, most = 1) {
   return Math.min(most, Math.max(least, value));
@@ -166,11 +162,14 @@ function fallTime(letGo: ReturnType<typeof swingAt>, rest: Spot, leaf: boolean) 
 export type Fall = {
   id: string; kind: FallingPiece["kind"]; look: string; width: number; height: number; index: number; dayIndex: number; from: Spot; to: Spot; swing: Swing; rest: Spot & { angle: number }; letGo: ReturnType<typeof swingAt>;
   leaf: boolean; drifts: boolean; fallsFor: number; hangsFor: number; spin: number; late: number; releasedAt: number; rocksFrom: number; bow: number;
-  dealtAt: number; fliesFor: number; glide?: Glide; fade?: { at: number };
+  dealtAt: number; fliesFor: number; glide?: Glide; fade?: { at: number; lasts: number };
 };
 
+/** A round that is under way: at which moment of it, and how many seconds a moment takes. */
+type UnderWay = { falls: readonly Fall[]; time: number; slowness: number };
+
 /** Another place in the month for a piece that otherwise goes on as it was planned. */
-function goesOn(old: Fall, { id, look, width, height, from, to }: FallingPiece, index: number, time: number): Fall {
+function goesOn(old: Fall, { id, look, width, height, from, to }: FallingPiece, index: number, { time, slowness }: UnderWay): Fall {
   const kept: Fall = { ...old, id, look, width, height, index, to };
   if (time < old.releasedAt) {
     kept.from = from;
@@ -181,14 +180,15 @@ function goesOn(old: Fall, { id, look, width, height, from, to }: FallingPiece, 
   const [before, now] = [poseAt(old, time), poseAt(kept, time)];
   if (Math.hypot(before.x - now.x, before.y - now.y) < 0.01) return kept;
   const planned = plannedPose(kept, time);
-  return { ...kept, glide: { at: time, x: before.x - planned.x, y: before.y - planned.y, angle: before.angle - planned.angle } };
+  return { ...kept, glide: { at: time, lasts: glideLasts / slowness, x: before.x - planned.x, y: before.y - planned.y, angle: before.angle - planned.angle } };
 }
 
 /**
  * What goes on in a round that is under way when the calendar changes: every piece that is still there, and in the
  * place of each that is gone the one that its date has instead, if any.
  */
-function goOn(pieces: readonly FallingPiece[], { falls, time }: { falls: readonly Fall[]; time: number }) {
+function goOn(pieces: readonly FallingPiece[], underWay: UnderWay) {
+  const { falls, time, slowness } = underWay;
   const planned = new Map(falls.map((fall) => [fall.id, fall]));
   const stays = new Set(pieces.map(({ id }) => id));
   const freed = new Map<string, Fall[]>();
@@ -197,13 +197,13 @@ function goOn(pieces: readonly FallingPiece[], { falls, time }: { falls: readonl
   }
   return pieces.flatMap((piece, index) => {
     const same = planned.get(piece.id);
-    if (same) return [goesOn(same, piece, index, time)];
+    if (same) return [goesOn(same, piece, index, underWay)];
     const instead = freed.get(`${piece.kind} ${piece.dayIndex}`)?.shift();
     if (!instead) return [];
-    const fall = goesOn(instead, piece, index, time);
+    const fall = goesOn(instead, piece, index, underWay);
     // Other words on what looks the same are there at once. Anything else comes as a new piece does.
     const looksTheSame = instead.look === piece.look && Math.abs(instead.height - piece.height) < 0.1 * piece.height;
-    return [looksTheSame ? fall : { ...fall, fade: { at: time } }];
+    return [looksTheSame ? fall : { ...fall, fade: { at: time, lasts: fadeLasts / slowness } }];
   });
 }
 
@@ -215,8 +215,8 @@ export function carryOver(falls: readonly Fall[], ended: readonly Fall[]) {
     if (!old) return fall;
     return {
       ...fall,
-      ...(old.glide && old.glide.at + glideLasts > roundLasts ? { glide: { ...old.glide, at: old.glide.at - roundLasts } } : {}),
-      ...(old.fade && old.fade.at + fadeLasts > roundLasts ? { fade: { at: old.fade.at - roundLasts } } : {}),
+      ...(old.glide && old.glide.at + old.glide.lasts > roundLasts ? { glide: { ...old.glide, at: old.glide.at - roundLasts } } : {}),
+      ...(old.fade && old.fade.at + old.fade.lasts > roundLasts ? { fade: { ...old.fade, at: old.fade.at - roundLasts } } : {}),
     };
   });
 }
@@ -231,7 +231,7 @@ export function planRound(pieces: readonly FallingPiece[], { round, lanes, scree
   /** How many profiles there are, each with a heap of its own when the round sorts them. */
   lanes: number;
   screen: { width: number; height: number };
-  underWay?: { falls: readonly Fall[]; time: number };
+  underWay?: UnderWay;
 }): Fall[] {
   const next = seeded(round * 101 + 17);
   const manner = manners[round % manners.length];
@@ -296,7 +296,7 @@ export function planRound(pieces: readonly FallingPiece[], { round, lanes, scree
     const fall: Fall = {
       id: piece.id, kind: piece.kind, look: piece.look, width, height, index, dayIndex: piece.dayIndex, from, to, swing, rest, letGo, leaf, drifts, fallsFor, hangsFor, spin, late,
       releasedAt: at, rocksFrom: next() * Math.PI * 2, bow: next() * 2 - 1, dealtAt: 0, fliesFor: 4.4 + late * 1.6,
-      fade: underWay && { at: underWay.time },
+      fade: underWay && { at: underWay.time, lasts: fadeLasts / underWay.slowness },
     };
     news.push(fall);
     return fall;
@@ -309,7 +309,7 @@ export function planRound(pieces: readonly FallingPiece[], { round, lanes, scree
   const faded = new Set(underWay?.falls.map(({ fade }) => fade));
   const fading = falls.filter(({ fade }) => fade && !faded.has(fade)).sort((one, other) => one.dayIndex - other.dayIndex);
   fading.forEach((fall, turn) => {
-    if (fall.fade) fall.fade.at += fadesFrom + turn / fading.length * Math.min(fadesWithin, fading.length * 0.4);
+    if (fall.fade && underWay) fall.fade.at += (fadesFrom + turn / fading.length * Math.min(fadesWithin, fading.length * 0.4)) / underWay.slowness;
   });
   return falls;
 }
@@ -322,10 +322,10 @@ export function stillFrom({ releasedAt, hangsFor, fallsFor }: Fall) {
 /** Where a piece is at a time of its round. Before the round, which the opening is, it stands. */
 export function poseAt(fall: Fall, time: number): Pose {
   const { glide, fade } = fall;
-  const shows = fade ? eased((time - fade.at) / fadeLasts) : 1;
+  const shows = fade ? eased((time - fade.at) / fade.lasts) : 1;
   const planned = plannedPose(fall, time);
-  if (!glide || time >= glide.at + glideLasts) return { ...planned, shows, changes: shows < 1 };
-  const left = 1 - glided(time - glide.at);
+  if (!glide || time >= glide.at + glide.lasts) return { ...planned, shows, changes: shows < 1 };
+  const left = 1 - eased((time - glide.at) / glide.lasts);
   return { ...planned, x: planned.x + glide.x * left, y: planned.y + glide.y * left, angle: planned.angle + glide.angle * left, shows, changes: true };
 }
 
