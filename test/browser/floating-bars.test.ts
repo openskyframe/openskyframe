@@ -192,7 +192,7 @@ function eventsNeverWhole() {
   };
 }
 
-test("with text at 200% and regions in the layout, in windows of 1168 by 732 and 1366 by 768 every hour-long event of the week and day views can be scrolled to show whole", { timeout: 60_000 }, async (t) => {
+test("with text at 200% and regions in the layout, in windows of 1168 by 732 and 1366 by 768 every hour-long event of the week and day views can be scrolled to show whole, and in those and narrower windows the page does not scroll sideways", { timeout: 60_000 }, async (t) => {
   const { wall: paired, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1366, height: 768 }, textSize: 200 });
   storeEvents(dataDirectory);
   const failures: string[] = [];
@@ -213,5 +213,11 @@ test("with text at 200% and regions in the layout, in windows of 1168 by 732 and
       }
     }
   }
-  assert.deepEqual(failures, [], "Expected every hour-long event to show whole once scrolled to");
+  // The calendar is wider than a window as narrow as this, and scrolls in the centre rather than the page.
+  for (const viewport of [{ width: 1168, height: 732 }, { width: 640, height: 360 }, { width: 320, height: 256 }]) {
+    await wall.setViewportSize(viewport);
+    const width = await wall.evaluate(() => document.documentElement.scrollWidth);
+    if (width > viewport.width) failures.push(`${viewport.width} by ${viewport.height}: the page is ${width} px wide`);
+  }
+  assert.deepEqual(failures, [], "Expected every hour-long event to show whole once scrolled to, and no page to scroll sideways");
 });

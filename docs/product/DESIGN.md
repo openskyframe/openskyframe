@@ -46,7 +46,7 @@ Only show enabled modules in normal navigation. Keep administrative settings acc
 +--------------------------------------------------------------------------+
 ```
 
-The diagram is conceptual, not to scale. Regions can be independently enabled. The top and bottom region span the available frame width in this candidate layout; left and right span the center height. The floating navigation may cover part of the calendar, and every event can be scrolled clear of it. It must not overlap widget controls. What takes keyboard focus is scrolled clear of it and of the toolbar, or of the header of the lists, the meal plan and the chores. In a window low for its text size, under 528 px at the default size and 1,056 px at 200%, no region shows, the whole page scrolls, and the navigation bar keeps its place in the page rather than floating.
+The diagram is conceptual, not to scale. Regions can be independently enabled. The top and bottom region span the available frame width in this candidate layout; left and right span the center height. The floating navigation may cover part of the calendar, and every event can be scrolled clear of it. It must not overlap widget controls. What takes keyboard focus is scrolled clear of it and of the toolbar, or of the header of the lists, the meal plan and the chores. In a window as wide as the calendar's least width but low for its text size, under 528 px at the default size and 1,056 px at 200%, no region shows, the whole page scrolls, and the navigation bar keeps its place in the page rather than floating.
 
 ### Layout rules (confirmed constrained grid; dimensions proposed)
 
