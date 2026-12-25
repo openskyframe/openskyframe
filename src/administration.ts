@@ -2084,7 +2084,7 @@ export function openAdministration({
     // it may carry.
     const here = new URL(url);
     here.searchParams.delete("saved");
-    return wallHtml(calendarViewPage(calendarView, period, today, calendar, refreshedAt, shownReceipt, {
+    return wallHtml(calendarViewPage(calendarView, period, today, calendar, clockReading, shownReceipt, {
       layout, regions, offersEditLayout, meals: view.meals, returnTo: here.pathname + here.search,
       navigation: navigationBar(navigationDestinations, calendarDestination.name, layout.navigation, {
         calendarOnly: layout.calendarOnly, returnTo: here.pathname + here.search,

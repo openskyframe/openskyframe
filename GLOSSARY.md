@@ -43,6 +43,13 @@ _Avoid_: Low-power mode, performance mode, accessibility mode
 A **Wall display**'s **Theme** together with its **Effects: Full/Reduced**, set by the **Administrator** for that display alone.
 _Avoid_: Display settings, look (for an appearance), style (for an appearance)
 
+**Screensaver**
+The picture a **Wall display** draws over its page once nobody has touched it for a while. It never changes the page, and a touch ends it and does nothing else.
+_Avoid_: Ambient mode, idle animation
+
+**Falling pieces**
+The **Screensaver** that comes with OpenSkyframe: the month's dates and events come loose, fall into a heap under a large clock, and are dealt back in date order.
+
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.
 

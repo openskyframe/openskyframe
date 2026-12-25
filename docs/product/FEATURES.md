@@ -79,7 +79,7 @@ Benchmark column: `Basic`, `Plus`, `Skylight` (documented but tier not asserted)
 | UI-05 | Widget registry, settings and layout editor | OSF | MVP | Three selectable layout presets, first-party widgets, constrained grid, configurable sizes, and independent rails. |
 | UI-06 | Clock, upcoming events and agenda widgets | OSF | MVP | Confirmed catalog also includes chores, meals, lists and Home Assistant (see module rows). |
 | UI-07 | Weather widget | Skylight | Next | Provider, location and cost decision pending. |
-| UI-08 | Sleep/wake schedule and idle display behavior | Skylight | MVP / Next | Appliance-level blanking first; hardware verification required. |
+| UI-08 | Sleep/wake schedule and idle display behavior | Skylight | MVP / Next | Appliance-level blanking first; hardware verification required. What an idle display shows, and when, is spec #358. |
 | UI-09 | Photo/video screensaver and albums | Plus | Later | Local media first proposed; Immich optional. |
 | UI-10 | Wallpapers, custom themes and contrast settings | OSF | MVP / Later | Basic themes and accessibility first; advanced theming later. |
 | UI-11 | Mobile-responsive client / PWA | Skylight | Later | Explicitly deferred by F13. |
@@ -87,6 +87,7 @@ Benchmark column: `Basic`, `Plus`, `Skylight` (documented but tier not asserted)
 | UI-13 | Different saved layouts per display | OSF | Later | Multi-display capability. |
 | UI-14 | Community add-on registry / SDK | OSF | Later | Trust, permissions and license policy required. |
 | UI-15 | Configurable navigation location | OSF | MVP | Top or bottom; one primary navigation surface at a time. |
+| UI-16 | Screensaver: a moving picture of the calendar on an idle wall display | OSF | Next | Spec #358. Falling pieces starts on the month view after 10 minutes without a touch (#359); the other views, its settings and community screensavers follow. |
 
 ## 6. Home Assistant and contextual add-ons
 

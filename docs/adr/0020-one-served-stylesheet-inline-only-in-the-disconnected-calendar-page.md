@@ -6,11 +6,13 @@ Every page links that stylesheet from the one page shell (`src/page-shell.ts`) a
 
 A page's script may set a custom property that carries a size on an element through the CSSOM (`style.setProperty`), which the policy does not govern, and it sets nothing else: no other property, no place and no colour. There are two such properties, both set by `src/browser/text-size-fit.ts`. The toolbar's height, `--toolbar-height`, is set on the wall page's scrolling centre as the toolbar changes size, so that what Tab scrolls to stops below the toolbar; the stylesheet declares its fallback. The height the week view's tallest date heading needs, `--week-date-heading-needed`, is set on the week view as its headings change size; the stylesheet makes the row of headings the larger of it and the row's least height, so that a date that takes three lines, as with wider fonts, stays whole with its focus outline, and the lanes and timed regions follow the row. A place in the calendar views is still carried by markup hooks, each value of which has its rule in the stylesheet. Markup still carries no style attribute, and no page's policy allows inline styles.
 
+A script may also paint on a canvas, as a **Screensaver** does ([ADR-0025](0025-the-screensaver-runs-on-the-wall-page.md)). What it paints is a picture and not a style: the canvas's own size, place and visibility come from the stylesheet by a class, and the colours painted are read from the design tokens the stylesheet declares, so the picture follows the display's theme.
+
 The disconnected calendar page is the one exception. It exists only as text inside the service worker, it is shown when the server cannot be reached, and the service worker keeps no cache (ADR-0013), so it cannot fetch the stylesheet. The stylesheet text is placed whole inside that page when the service worker's text is built, exactly as its script is, and its policy allows that one style block by its hash. The service worker still intercepts navigations only, so a live page's request for the stylesheet goes to the server.
 
 The comparison of recorded wall pages and snapshot replies (`test/recorded/`) reads neither inline script text nor inline style text. A styling change therefore touches the stylesheet and no recorded page, including the recorded disconnected calendar page; a markup change is recorded again with one command, `npm run record`.
 
-This was built in pull request #75 and is recorded here by spec #80 (#119). The paragraph on custom properties set by a script was added by spec #81's review, for the toolbar clearance of #303.
+This was built in pull request #75 and is recorded here by spec #80 (#119). The paragraph on custom properties set by a script was added by spec #81's review, for the toolbar clearance of #303, and the one on a canvas by spec #358 (#359).
 
 ## Context
 

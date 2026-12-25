@@ -1,0 +1,142 @@
+// What a screensaver is given and what it answers to. A screensaver is a module that exports `start`; it sees a canvas
+// and data, never the page, so what it can show is what is written here. "Falling pieces" (falling-pieces.ts), the one
+// that comes with OpenSkyframe, is written to it, and the idle module (idle-display.ts) runs it.
+// Browser source (ADR-0013). Types alone.
+
+/** The width and height in CSS px, and how many of the screen's own pixels one of them is. */
+export type ScreenSize = { width: number; height: number; pixelRatio: number };
+
+/** The time in the household timezone, as the clock widget writes it: "12:20 PM", "Thursday, June 10". Both are empty when it is not known. */
+export type ScreensaverNow = { instant: number; time: string; date: string };
+
+/** The theme the display is drawn in, and its colours, each as CSS writes one. */
+export type ScreensaverTheme = {
+  name: "light" | "dark";
+  /** `background`, `surface`, `text`, `secondary`, `border`, `accent`, `weekend`, `fill`, and one for each `colour` of a profile. */
+  colours: Record<string, string>;
+};
+
+export type CalendarEntry = {
+  /** Made from what the entry shows: the same for an entry that has not changed, and never the event's identifier. */
+  id: string;
+  /** "Busy" on a busy-only calendar. */
+  title: string;
+  /** As the view writes it: "9:00 AM – 9:30 AM", "All day". */
+  time: string;
+  allDay: boolean;
+  /** Minutes of the day in the week and day views; null in the others. */
+  from: number | null;
+  to: number | null;
+  /** The `id` of each profile it is for. */
+  profiles: string[];
+};
+
+export type CalendarDay = {
+  /** "2027-06-10"; null for a month's cell outside the month. */
+  date: string | null;
+  day: number | null;
+  heading: string;
+  weekend: boolean;
+  today: boolean;
+  events: CalendarEntry[];
+  /** The count of the date's "+N more", or 0. */
+  more: number;
+};
+
+/** The calendar view on screen: what it shows of its events, and nothing that it does not show. */
+export type CalendarData = {
+  view: "month" | "week" | "day" | "agenda";
+  /** "June 2027" */
+  title: string;
+  /** The month view's column headings; empty in the others. */
+  weekdays: string[];
+  days: CalendarDay[];
+  /** Whoever the entries are for. `colour` names a key of the theme's colours. */
+  profiles: { id: string; name: string; colour: string }[];
+  place: CalendarPlace;
+};
+
+/** Where the page has the calendar and its heading, in CSS px from the window's corner, and the size of its text. */
+export type CalendarPlace = {
+  rem: number;
+  calendar: { x: number; y: number; width: number; bottom: number };
+  title: { x: number; y: number };
+};
+
+export type ScreensaverStart = {
+  /** Already as large as `size` says. The screensaver alone draws on it. */
+  canvas: PaintedCanvas;
+  size: ScreenSize;
+  data: CalendarData;
+  now: ScreensaverNow;
+  theme: ScreensaverTheme;
+  /** Whether the display says so when a screensaver shows the calendar out of its real order. */
+  notice: { shown: boolean };
+  /** Says that the first item has just been put out of its real order. */
+  moved(): void;
+};
+
+export type RunningScreensaver = {
+  /** Draws the picture for `time`, in milliseconds since the start. Up to 30 times a second, never before the last one returned. */
+  frame(time: number): void;
+  /** The calendar changed: takes the new data without starting again. */
+  update?(data: CalendarData): void;
+  /** A minute began: changes the time and nothing more. */
+  clock?(now: ScreensaverNow): void;
+  /** The window changed: fits the new size. */
+  resize?(size: ScreenSize, place: CalendarPlace): void;
+  /** The display's theme changed: takes the new colours without starting again. */
+  theme?(theme: ScreensaverTheme): void;
+  /** The run is over: lets go of what it holds. */
+  stop(): void;
+};
+
+export type Screensaver = { start(options: ScreensaverStart): RunningScreensaver };
+
+/** What a screensaver uses of a canvas, on the page or off screen. */
+export type PaintedCanvas = {
+  width: number;
+  height: number;
+  getContext(kind: "2d"): Brush | null;
+};
+
+type Gradient = { addColorStop(offset: number, colour: string): void };
+
+/** What a screensaver uses of a canvas's drawing context. */
+export type Brush = {
+  fillStyle: unknown;
+  strokeStyle: unknown;
+  lineWidth: number;
+  globalAlpha: number;
+  globalCompositeOperation: string;
+  font: string;
+  letterSpacing: string;
+  textAlign: string;
+  textBaseline: string;
+  shadowColor: string;
+  shadowBlur: number;
+  shadowOffsetY: number;
+  save(): void;
+  restore(): void;
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  translate(x: number, y: number): void;
+  rotate(angle: number): void;
+  scale(x: number, y: number): void;
+  beginPath(): void;
+  rect(x: number, y: number, width: number, height: number): void;
+  roundRect(x: number, y: number, width: number, height: number, radius: number): void;
+  arc(x: number, y: number, radius: number, from: number, to: number): void;
+  clip(): void;
+  fill(): void;
+  stroke(): void;
+  fillRect(x: number, y: number, width: number, height: number): void;
+  clearRect(x: number, y: number, width: number, height: number): void;
+  fillText(text: string, x: number, y: number): void;
+  measureText(text: string): { width: number };
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): Gradient;
+  drawImage(image: PaintedCanvas, x: number, y: number, width: number, height: number): void;
+  drawImage(
+    image: PaintedCanvas, fromX: number, fromY: number, fromWidth: number, fromHeight: number,
+    x: number, y: number, width: number, height: number,
+  ): void;
+};
