@@ -4,7 +4,7 @@
 // it; and hands over to the server's own wall page. It never offers
 // to continue past a certificate that cannot be verified.
 import { X509Certificate } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { adminPage, errorMessage, escapeHtml } from "../admin-view.ts";
@@ -202,6 +202,26 @@ export async function startSetupScreen({ configuration, profile, port = 0, certi
     // Only this screen, opened at its own address, may use it: not a page of another site, and not another name for
     // the loopback address.
     if (request.headers.host !== new URL(origin).host) return send(response, 403, adminPage("Request denied", ""));
+    // SPIKE #374, throwaway: the wall page of the saved server tells the session its idle settings.
+    if (url.pathname === "/spike-374/idle") {
+      const savedOrigin = readClientConfiguration(configuration, damagedReportedByLauncher)?.serverAddress;
+      const allowed = savedOrigin ? new URL(savedOrigin).origin : undefined;
+      console.error(`spike-374: ${request.method} /spike-374/idle from origin ${request.headers.origin ?? "(none)"}, saved ${allowed ?? "(none)"}`);
+      if (!allowed || request.headers.origin !== allowed) return send(response, 403, "refused", "text/plain; charset=utf-8");
+      const cors = { "Access-Control-Allow-Origin": allowed, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "content-type", Vary: "Origin" };
+      if (request.method === "OPTIONS") { response.writeHead(204, cors); response.end(); return; }
+      if (request.method !== "POST") { response.writeHead(405, cors); response.end(); return; }
+      const parts: Buffer[] = [];
+      request.on("data", (part: Buffer) => parts.push(part));
+      request.on("end", () => {
+        const body = Buffer.concat(parts).toString("utf8").slice(0, 4096);
+        writeFileSync(`${configuration}/spike-374-idle.json`, body);
+        console.error(`spike-374: saved ${body}`);
+        response.writeHead(200, { ...cors, "Content-Type": "text/plain; charset=utf-8" });
+        response.end("saved");
+      });
+      return;
+    }
     if (request.method === "GET" && url.pathname === stylesheetPath) return send(response, 200, stylesheet, "text/css; charset=utf-8");
     const saved = readClientConfiguration(configuration, damagedReportedByLauncher)?.serverAddress;
     if (request.method === "GET" && url.pathname === clientPages.start && saved) {

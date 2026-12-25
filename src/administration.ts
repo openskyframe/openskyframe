@@ -168,7 +168,7 @@ const wallScriptHash = createHash("sha256").update(wallScript).digest("base64");
 
 function wallHtml(body: string, status = 200, pageHeaders: Record<string, string> = {}) {
   return html(body, status, {
-    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' 'sha256-${wallScriptHash}'; connect-src 'self'; worker-src 'self'`,
+    "Content-Security-Policy": headers["Content-Security-Policy"] + `; script-src 'self' 'sha256-${wallScriptHash}'; connect-src 'self' http://127.0.0.1:47380; worker-src 'self'`,
     ...pageHeaders,
   });
 }
