@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, errorMessage, escapeHtml, householdPage, setupPage, signInPage,
-  wallPasswordRefusalPeriodMessage, type FieldInError,
+  wallPasswordRefusalPeriodMessage, type FieldInError, type PageError,
 } from "./admin-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
 import { applicationVersion } from "./application-version.ts";
@@ -548,7 +548,7 @@ export function openAdministration({
   function administrationPage(
     household: { timezone: string },
     { backupNotice, wallPinNotice, wallPinRefused, ...options }: {
-      error?: string; inError?: FieldInError; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number;
+      error?: PageError<FieldInError>; approved?: boolean; calendarSaved?: boolean; appearanceSaved?: number;
       backupNotice?: BackupNotice; wallPinNotice?: WallPinNotice; wallPinRefused?: boolean;
     } = {},
     status = 200,
@@ -576,7 +576,7 @@ export function openAdministration({
     refusal: { administration: { timezone: string } } | { page: (error: string) => string; wall?: boolean; sentByScript?: boolean },
   ) {
     if (!store.writesPaused()) return undefined;
-    if ("administration" in refusal) return administrationPage(refusal.administration, { error: writePauseMessage }, writePauseStatus);
+    if ("administration" in refusal) return administrationPage(refusal.administration, { error: { message: writePauseMessage } }, writePauseStatus);
     if (refusal.sentByScript) return changeReply({ outcome: "paused", message: writePauseMessage });
     return (refusal.wall ? wallHtml : html)(refusal.page(writePauseMessage), writePauseStatus, writePauseHeaders);
   }
@@ -607,7 +607,7 @@ export function openAdministration({
     const typed = new URLSearchParams(await request.text()).get("recoveryKey") ?? "";
     const shown = shownRecoveryKeys.get(session);
     if (!shown) {
-      return html(recoveryKeyNotConfirmedPage("No recovery key is waiting to be confirmed. Nothing was stored. Return to administration and set up backups."), 409);
+      return html(recoveryKeyNotConfirmedPage({ message: "No recovery key is waiting to be confirmed. Nothing was stored. Return to administration and set up backups." }), 409);
     }
     let publicKey: string | undefined;
     try {
@@ -616,7 +616,7 @@ export function openAdministration({
       publicKey = undefined;
     }
     if (publicKey !== shown) {
-      return html(recoveryKeyNotConfirmedPage("That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it.", true), 400);
+      return html(recoveryKeyNotConfirmedPage({ message: "That is not the recovery key that was shown. Nothing was stored. Type it again from where you saved it.", field: "recoveryKey" }), 400);
     }
     store.backups.savePublicKey(publicKey, now());
     shownRecoveryKeys.delete(session);
@@ -626,7 +626,7 @@ export function openAdministration({
   /** Writes a backup archive now, on the administrator's request, and shows the Backups section with the outcome. */
   async function backUpNow(household: { timezone: string }) {
     const run = await runBackup("on-demand");
-    if (!run) return administrationPage(household, { error: "A backup is being written now. Try again when it has finished." }, 409);
+    if (!run) return administrationPage(household, { error: { message: "A backup is being written now. Try again when it has finished." } }, 409);
     if (run.outcome === "succeeded") return redirect(backupNoticePath("made"));
     return administrationPage(household, {}, run.reason === "not-set-up" ? 409 : 500);
   }
@@ -646,7 +646,7 @@ export function openAdministration({
       if (!(error instanceof MalformedKey)) throw error;
       log({ step: "recovery-key-check", outcome: "not-a-recovery-key" });
       return html(recoveryKeyCheckPage(household.timezone, {
-        error: "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1. Nothing was checked.",
+        error: { message: "That is not a recovery key. A recovery key begins with AGE-SECRET-KEY-1. Nothing was checked.", field: "recoveryKey" },
       }), 400);
     }
     store.recoveryKeyChecks.record(now(), check.outcome);
@@ -673,7 +673,7 @@ export function openAdministration({
       missing: "The backup destination does not exist. Mount the drive or share, then use this destination again. Nothing was written.",
       "not-writable": "The backup destination cannot be written to. Nothing was confirmed.",
     }[confirmed];
-    return administrationPage(household, { error }, 409);
+    return administrationPage(household, { error: { message: error } }, 409);
   }
 
   async function manageBackups(request: Request, path: string) {
@@ -694,16 +694,16 @@ export function openAdministration({
       return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
     }
     const { setupCode: submittedCode = "", password = "", timezone = "" } = Object.fromEntries(new URLSearchParams(await request.text()));
-    const paused = refusedWhilePaused({ page: setupPage });
+    const paused = refusedWhilePaused({ page: (message) => setupPage({ message }) });
     if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
-      return html(setupPage("Enter the one-time setup code that the setup-code command shows on the server.", "setupCode"), 400);
+      return html(setupPage({ message: "Enter the one-time setup code that the setup-code command shows on the server.", field: "setupCode" }), 400);
     }
     if (!validAdministratorPasswordLength(password) || !householdTimezones.includes(timezone)) {
       const { min, max } = administratorPasswordLength;
-      return html(setupPage(`Use a password of ${min} to ${max} characters and choose a household timezone.`, "password"), 400);
+      return html(setupPage({ message: `Use a password of ${min} to ${max} characters and choose a household timezone.`, field: "password" }), 400);
     }
-    if (!passwordTurn.takeIfFree()) return html(setupPage("Another setup request is in progress. Try again."), 429);
+    if (!passwordTurn.takeIfFree()) return html(setupPage({ message: "Another setup request is in progress. Try again." }), 429);
 
     try {
       const salt = randomBytes(16);
@@ -769,7 +769,7 @@ export function openAdministration({
       const refusal = recognized === undefined
         ? `Too many wrong passwords were entered. Sign-in is refused for ${wait} in browsers the administrator has not signed in from before. A browser the administrator has signed in from is not affected.`
         : `Too many wrong passwords were entered in this browser. Try again in ${wait}.`;
-      return html(signInPage(refusal), 429, waitHeaders);
+      return html(signInPage({ message: refusal }), 429, waitHeaders);
     }
     // A wrong password found by the check is counted when the check ends. Wrong passwords of a length no
     // administrator password has are counted without waiting for the turn, so during the check some may have been
@@ -777,11 +777,11 @@ export function openAdministration({
     // as at a wall display: it was checked before the period began, so the period did not refuse it.
     const wrongPassword = () => {
       wrongPasswords.countWrongPassword(count);
-      return html(signInPage("The password is incorrect.", true), 401);
+      return html(signInPage({ message: "The password is incorrect.", field: "password" }), 401);
     };
     const administrator = checkableAgainst(password);
     if (!administrator) return wrongPassword();
-    if (!passwordTurn.takeIfFree()) return html(signInPage("Another request is in progress. Try again."), 429);
+    if (!passwordTurn.takeIfFree()) return html(signInPage({ message: "Another request is in progress. Try again." }), 429);
     let correct;
     try {
       correct = await isAdministratorPassword(password, administrator);
@@ -1010,7 +1010,7 @@ export function openAdministration({
       return wallHtml(newEventPage(fields, returnView, profiles, validated), 400);
     }
 
-    const paused = refusedWhilePaused({ wall: true, page: (error) => newEventPage(fields, returnView, profiles, { error }) });
+    const paused = refusedWhilePaused({ wall: true, page: (message) => newEventPage(fields, returnView, profiles, { error: { message } }) });
     if (paused) return paused;
     const { event, calendarDate } = validated;
     const result = store.createWallEvent(display, event);
@@ -1018,7 +1018,7 @@ export function openAdministration({
     if (result === "conflict") {
       fields.requestId = randomUUID();
       return wallHtml(newEventPage(fields, returnView, profiles,
-        { error: "This form already saved a different event. Review the details before saving again." }), 409);
+        { error: { message: "This form already saved a different event. Review the details before saving again." } }), 409);
     }
     return redirect(issueEventReceipt(display, landingView(returnView, calendarDate.slice(0, 7)), "saved", event));
   }
@@ -1317,12 +1317,12 @@ export function openAdministration({
     const fields = { ...readEventFields(form, timezone), kind: event.kind, timezone: event.timezone ?? timezone };
     const revision = form.get(wallFormFields.revision) ?? "";
     const staleRevision = (changed: OccurrenceView) => staleChange(opened, occurrenceShown(changed),
-      editOccurrencePage(fields, changed, { error: message, showCurrent: true }));
+      editOccurrencePage(fields, changed, { error: { message }, showCurrent: true }));
     if (revision !== event.revision) return staleRevision(current);
     // The form was filled from the occurrence as it is now, at the revision just checked, and is read with it.
     const validated = validateEvent(fields, timezone, { form: "occurrence", saved: event, filledFrom: occurrence }, current.profiles);
     if ("error" in validated) {
-      return opened.sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
+      return opened.sentByScript ? changeReply({ outcome: "invalid", message: validated.error.message })
         : wallHtml(editOccurrencePage(fields, current, validated), 400);
     }
     const { startsAt, endsAt, title, notes, location, profiles } = validated.event;
@@ -1333,7 +1333,7 @@ export function openAdministration({
     const unchanged = startsAt === occurrence.startsAt && endsAt === occurrence.endsAt
       && title === shown.title && notes === shown.notes && location === shown.location && sameProfiles(profiles, shown.profiles);
     if (unchanged) return respondWithReceipt("occurrence saved", receiptMonth, { profiles });
-    const paused = refusedChangeWhilePaused(opened, (error) => editOccurrencePage(fields, current, { error }));
+    const paused = refusedChangeWhilePaused(opened, (message) => editOccurrencePage(fields, current, { error: { message } }));
     if (paused) return paused;
     const result = store.changeWallOccurrence(display, id, revision, {
       occurrenceDate: occurrence.date, replacement: { startsAt, endsAt, title, notes, location, ...(profiles ? { profiles } : {}) },
@@ -1351,15 +1351,15 @@ export function openAdministration({
     const revision = form.get(wallFormFields.revision) ?? "";
     // The series changed, and the occurrence this confirmation was reached from may have changed with it.
     const staleRevision = (changed: SeriesView) => wallHtml(seriesDeletionPage(withOccurrenceNow(changed), {
-      error: "Another wall display changed this series. Review the current series before confirming deletion.",
+      error: { message: "Another wall display changed this series. Review the current series before confirming deletion." },
     }), 409);
     if (revision !== current.event.revision) return staleRevision(current);
     // Nothing would be stored, so the password is neither checked nor counted.
-    const paused = refusedChangeWhilePaused(opened, (error) => seriesDeletionPage(current, { error }));
+    const paused = refusedChangeWhilePaused(opened, (message) => seriesDeletionPage(current, { error: { message } }));
     if (paused) return paused;
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
-      return wallHtml(seriesDeletionPage(current, { error: authorized.refusal, passwordRefused: true }), authorized.status, authorized.headers);
+      return wallHtml(seriesDeletionPage(current, { error: { message: authorized.refusal, field: seriesFormFields.password } }), authorized.status, authorized.headers);
     }
     const result = store.deleteWallEvent(display, id, revision);
     return refusedChange(result, current, staleRevision, false) ?? respondWithReceipt("series deleted");
@@ -1389,7 +1389,7 @@ export function openAdministration({
       const reached = changed.event.recurrence && !changed.occurrence
         ? { ...changed, occurrence: reachedFrom(changed.event, firstOccurrenceDate(changed.event, timezone)) } : withOccurrenceNow(changed);
       return wallHtml(editSeriesPage(fields, reached, {
-        error: `Another wall display changed this ${subject}. Review the current ${subject} before saving your changes.`,
+        error: { message: `Another wall display changed this ${subject}. Review the current ${subject} before saving your changes.` },
         showCurrent: true,
       }), 409);
     };
@@ -1413,18 +1413,16 @@ export function openAdministration({
     // review page says which it listed when it is posted.
     const unmatched = unmatchedExceptions(event, validated.event, store.nativeCalendar.findExceptions(event.id));
     const unmatchedDates = unmatched.map(({ occurrenceDate }) => occurrenceDate);
-    const review = (error?: string, passwordRefused = false) => seriesReviewPage(fields, current, unmatched, { error, passwordRefused });
+    const review = (error?: PageError<typeof seriesFormFields.password>) => seriesReviewPage(fields, current, unmatched, { error });
     if (unmatched.length > 0 && form.get(seriesFormFields.reviewed) !== unmatchedDates.join(",")) return wallHtml(review(), 428);
     // Nothing would be stored, so the password is neither checked nor counted.
-    const paused = refusedChangeWhilePaused(opened, (error) => unmatched.length > 0 ? review(error) : editSeriesPage(fields, current, { error }));
+    const paused = refusedChangeWhilePaused(opened, (message) => unmatched.length > 0 ? review({ message }) : editSeriesPage(fields, current, { error: { message } }));
     if (paused) return paused;
 
     const authorized = await authorizeSeriesChange(display, form.get(seriesFormFields.password) ?? "");
     if (authorized !== "authorized") {
-      const { refusal, status } = authorized;
-      return wallHtml(
-        unmatched.length > 0 ? review(refusal, true) : editSeriesPage(fields, current, { error: refusal, passwordRefused: true }), status, authorized.headers,
-      );
+      const error = { message: authorized.refusal, field: seriesFormFields.password };
+      return wallHtml(unmatched.length > 0 ? review(error) : editSeriesPage(fields, current, { error }), authorized.status, authorized.headers);
     }
     const result = store.editWallSeries(display, validated.event, revision, unmatchedDates);
     // A profile the edit assigns was deleted while the password was checked: the form is refused as one posted with
@@ -1453,17 +1451,17 @@ export function openAdministration({
     const fields = readEventFields(form, timezone);
     const revision = form.get(wallFormFields.revision) ?? "";
     const staleRevision = (changed: EventView) => staleChange(opened, eventShown(changed),
-      editEventPage(fields, changed, { error: message, showCurrent: true }));
+      editEventPage(fields, changed, { error: { message }, showCurrent: true }));
     if (revision !== current.event.revision) return staleRevision(current);
     // The form was filled from the event as it is now, at the revision just checked, and is read with its start and
     // end. Those of an all-day event are dates, and say nothing about a clock time.
     const { event } = current;
     const validated = validateEvent(fields, timezone, { form: "edit", saved: event, filledFrom: event.kind === "timed" ? event : undefined }, current.profiles);
     if ("error" in validated) {
-      return sentByScript ? changeReply({ outcome: "invalid", message: validated.error })
+      return sentByScript ? changeReply({ outcome: "invalid", message: validated.error.message })
         : wallHtml(editEventPage(fields, current, validated), 400);
     }
-    const paused = refusedChangeWhilePaused(opened, (error) => editEventPage(fields, current, { error }));
+    const paused = refusedChangeWhilePaused(opened, (message) => editEventPage(fields, current, { error: { message } }));
     if (paused) return paused;
     const result = store.updateWallEvent(display, validated.event, revision);
     return refusedChange(result, current, staleRevision, sentByScript) ?? respondWithReceipt("saved", validated.calendarDate.slice(0, 7), validated.event);
@@ -2191,10 +2189,10 @@ export function openAdministration({
     if (request.method === "POST" && path === wallConnectPath) {
       const form = new URLSearchParams(await request.text());
       if (!matchesServerAddress(form.get(wallFormFields.serverUrl) ?? "", origin)) {
-        return wallHtml(connectDisplayPage("Enter the HTTPS address of the OpenSkyframe server you opened in this browser.", true), 400);
+        return wallHtml(connectDisplayPage({ message: "Enter the HTTPS address of the OpenSkyframe server you opened in this browser.", field: wallFormFields.serverUrl }), 400);
       }
       if (paired || (display && store.displays.pendingCode(display))) return redirect(wallPairingPath);
-      const paused = refusedWhilePaused({ wall: true, page: connectDisplayPage });
+      const paused = refusedWhilePaused({ wall: true, page: (message) => connectDisplayPage({ message }) });
       if (paused) return paused;
       const token = randomBytes(32).toString("base64url");
       store.displays.request(digest(token).toString("hex"));
@@ -2211,7 +2209,7 @@ export function openAdministration({
     if (paused) return paused;
     if (path === "/admin/displays") {
       if (!store.displays.approve(form.get("code") ?? "")) {
-        return administrationPage(household, { error: "That pairing code is invalid, expired, or already used.", inError: "code" }, 400);
+        return administrationPage(household, { error: { message: "That pairing code is invalid, expired, or already used.", field: "code" } }, 400);
       }
       return redirect("/admin?display=approved");
     }
@@ -2222,12 +2220,14 @@ export function openAdministration({
       const effects = form.get(appearanceFields.effects);
       if (!isAppearanceTheme(theme) || !isAppearanceEffects(effects)) {
         return administrationPage(household, {
-          error: "Choose the light or dark theme and full or reduced effects.",
-          inError: { display: id, field: isAppearanceTheme(theme) ? "effects" : "theme" },
+          error: {
+            message: "Choose the light or dark theme and full or reduced effects.",
+            field: { display: id, field: isAppearanceTheme(theme) ? "effects" : "theme" },
+          },
         }, 400);
       }
       if (!store.displays.setAppearance(id, { theme, effects })) {
-        return administrationPage(household, { error: "That wall display is not paired. Nothing was saved." }, 404);
+        return administrationPage(household, { error: { message: "That wall display is not paired. Nothing was saved." } }, 404);
       }
       return redirect(`/admin?${appearanceSavedParameter}=${id}`);
     }
@@ -2317,7 +2317,7 @@ export function openAdministration({
     const visibility = form.get("visibility");
     const wallEditing = form.get("wallEditing");
     if (!isCalendarVisibility(visibility) || (wallEditing !== null && wallEditing !== "on")) {
-      return administrationPage(household, { error: "Choose a valid calendar visibility and wall editing setting.", inError: "visibility" }, 400);
+      return administrationPage(household, { error: { message: "Choose a valid calendar visibility and wall editing setting.", field: "visibility" } }, 400);
     }
     const paused = refusedWhilePaused({ administration: household });
     if (paused) return paused;
@@ -2469,10 +2469,10 @@ export function openAdministration({
     }
     const pins = form.getAll(wallPinField);
     if (pins.length !== 1 || !isWallPinShape(pins[0])) {
-      return administrationPage(household, { error: wallPinRefusal, wallPinRefused: true }, 400);
+      return administrationPage(household, { error: { message: wallPinRefusal }, wallPinRefused: true }, 400);
     }
     if (!passwordTurn.takeIfFree()) {
-      return administrationPage(household, { error: "Another request is in progress. The wall PIN was not changed. Try again.", wallPinRefused: true }, 429);
+      return administrationPage(household, { error: { message: "Another request is in progress. The wall PIN was not changed. Try again." }, wallPinRefused: true }, 429);
     }
     try {
       const salt = randomBytes(16);

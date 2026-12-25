@@ -1,15 +1,15 @@
-import { adminPage, errorMessage, fieldErrorAttributes } from "./admin-view.ts";
+import { adminPage, errorMessage, fieldErrorAttributes, type PageError } from "./admin-view.ts";
 import { linkBrowserScript } from "./browser-script.ts";
 import { wallConnectPath, wallPairingPath, wallScriptPath } from "./browser/wall-addresses.ts";
 import { wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { pairingDurationMinutes } from "./display-pairing.ts";
 
-export function connectDisplayPage(error?: string, addressRefused = false) {
+export function connectDisplayPage(error?: PageError<typeof wallFormFields.serverUrl>) {
   return adminPage("Connect this wall display", `
     <p ${wallHooks.clearCalendarSnapshot}>Enter the HTTPS server address for this installation.</p>
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     <form method="post" action="${wallConnectPath}">
-      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"${fieldErrorAttributes(addressRefused)}></label>
+      <label>Server URL<input name="${wallFormFields.serverUrl}" type="url" required autocomplete="url" spellcheck="false" inputmode="url"${fieldErrorAttributes(error?.field === wallFormFields.serverUrl)}></label>
       <button type="submit">Connect display</button>
     </form>`, wallScriptPath);
 }
