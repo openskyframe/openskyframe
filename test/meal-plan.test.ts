@@ -448,9 +448,9 @@ test("the month view links to Meals in its navigation bar, and the plan is a mai
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
   assert.match(bar(await home.page("/wall/calendar")),
-    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><form [^>]*action="\/wall\/calendar-only"/);
+    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/chores">Chores<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><form [^>]*action="\/wall\/calendar-only"/);
   assert.equal(bar(await home.page()),
-    '<a href="/wall/calendar">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
+    '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
       + '<p class="access">Calendar read-only</p>');
 });
 
@@ -460,7 +460,7 @@ test("while a wall PIN is set, the meal plan offers Edit layout in its navigatio
   assert.equal((await home.post("/admin/wall-pin", { pin: "2468" }, home.admin)).status, 303);
 
   assert.equal(bar(await home.page()),
-    '<a href="/wall/calendar">Calendar</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
+    '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists">Lists</a><a href="/wall/meals" aria-current="page">Meals</a>'
       + '<a href="/wall/layout">Edit layout</a><p class="access">Calendar read-only</p>');
 });
 
@@ -772,7 +772,7 @@ test("the navigation bar of a week view leads to Meals with that week, and every
 
   for (const address of ["/wall/meals?" + weekQuery, "/wall/meals?week=2027-07-01&" + weekQuery]) {
     const plan = await home.page(address);
-    assert.deepEqual(navigationLinks(plan), { Calendar: weekAddress, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery }, address);
+    assert.deepEqual(navigationLinks(plan), { Calendar: weekAddress, Chores: "/wall/chores?" + weekQuery, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery }, address);
     const mealsAddresses = addressesOf(plan).filter((each) => each.startsWith("/wall/meals"));
     // Previous week, This week, Next week, the navigation bar's Meals and the 28 slots.
     assert.equal(mealsAddresses.length, 32, address);

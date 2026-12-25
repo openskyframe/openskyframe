@@ -344,6 +344,34 @@ ${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@contain
 .meal-entry { font-size: var(--type-event); font-weight: 600; }
 .meal-entry.empty { color: var(--color-text-secondary); font-weight: 400; }
 
+/* Chores (chores-view.ts): under the toolbar, one panel with today's chore occurrences, and one with the overdue ones
+   when there are any, each a row with its title, its assignee, its due date when overdue and its state in words beside
+   the one control that changes it. A completed occurrence is told by its words, a tick before them, its title struck
+   through and an outlined Undo in place of the filled Complete, an overdue one by its words and a mark before them, and
+   a skipped one by its words, a dash before them and no control, not by colour. Administration lists the overdue
+   occurrences by chore and chore history by month, each entry with its state in words. */
+.wall-calendar main > .chores { align-self: start; display: grid; gap: var(--space-16); }
+.wall-calendar main:has(> .chores + .chores) { grid-template-rows: none; align-content: start; }
+.chores h2 { font-size: var(--type-heading); font-weight: 700; line-height: 1.2; }
+.chore-occurrences { margin: 0; padding: 0; list-style: none; }
+.chore-occurrences li + li { border-top: 1px solid var(--color-border); }
+.chore-occurrence { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-16);
+  padding: var(--space-12) var(--space-16); }
+.chore-text { display: grid; gap: var(--space-4); min-width: 0; overflow-wrap: anywhere; }
+.chore-text p { margin: 0; }
+.chore-title { font-size: var(--type-event); font-weight: 600; }
+.chore-assignee, .chore-due, .chore-state { color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
+.chore-occurrence.completed .chore-title { text-decoration: line-through; }
+.chore-occurrence.completed .chore-state::before { content: "\\2713\\00a0"; }
+.chore-occurrence.overdue:not(.completed, .skipped) .chore-state::before { content: "!\\00a0"; }
+.chore-occurrence.skipped .chore-state::before { content: "\\2013\\00a0"; }
+.chore-occurrence form { display: block; }
+.chore-occurrence form > button { margin-top: 0; }
+.chore-definitions, .chore-overdue-occurrences, .chore-history { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
+.chore-assignment, .chore-schedule, .chore-archived { color: var(--color-text-secondary); }
+.chore-status { font-weight: 600; }
+.chore-finished { font-weight: 600; }
+
 nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with
    regions beside it at a larger text size. */
@@ -690,8 +718,8 @@ input[type="checkbox"]:disabled, input[type="checkbox"]:disabled:hover { backgro
 input[type="checkbox"]:checked:disabled::before { border-color: var(--color-text-secondary); }
 label.checkbox:has(> input:disabled) { color: var(--color-text-secondary); cursor: default; }
 /* The weekdays of a weekly series, laid out as the week is in the calendar. */
-fieldset${weekdays} { grid-template-columns: repeat(auto-fit, minmax(5em, 1fr)); gap: var(--space-16) var(--space-4); }
-${weekdays} label.checkbox { flex-direction: column; gap: var(--space-4); font-size: var(--type-secondary); }
+fieldset${weekdays}, fieldset.chore-weekdays { grid-template-columns: repeat(auto-fit, minmax(5em, 1fr)); gap: var(--space-16) var(--space-4); }
+${weekdays} label.checkbox, .chore-weekdays label.checkbox { flex-direction: column; gap: var(--space-4); font-size: var(--type-secondary); }
 ${weekdays} .help { grid-column: 1 / -1; margin-top: 0; }
 
 /* Controls: a filled pill for what a page is for, an outlined pill for the ways out of it. */
@@ -706,11 +734,11 @@ button.delete-event, button.delete-profile { background: var(--color-error); }
 button.delete-event:hover, button.delete-profile:hover { background: var(--error-hover); }
 button.delete-event:active, button.delete-profile:active { background: var(--error-pressed); }
 button.cancel, a.cancel, .event-actions a, section > a, .actions a, .actions button, .displays button, .list-items a,
-  .layout-editor fieldset button { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
+  .layout-editor fieldset button, button.undo { border-color: var(--color-text-secondary); background: var(--color-surface-calendar); color: var(--color-accent); }
 button.cancel:hover, a.cancel:hover, .event-actions a:hover, section > a:hover, .actions a:hover, .actions button:hover, .displays button:hover,
-  .list-items a:hover, .layout-editor fieldset button:hover { background: var(--fill-accent); }
+  .list-items a:hover, .layout-editor fieldset button:hover, button.undo:hover { background: var(--fill-accent); }
 button.cancel:active, a.cancel:active, .event-actions a:active, section > a:active, .actions a:active, .actions button:active, .displays button:active,
-  .list-items a:active, .layout-editor fieldset button:active { background: var(--fill-accent-pressed); }
+  .list-items a:active, .layout-editor fieldset button:active, button.undo:active { background: var(--fill-accent-pressed); }
 .event-actions a.delete-event { color: var(--color-error); }
 .event-actions a.delete-event:hover { background: var(--fill-error); }
 .event-actions a.delete-event:active { background: var(--fill-error-pressed); }
@@ -791,7 +819,7 @@ form.profile-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 
   color: var(--color-text-secondary); font-size: var(--type-label); font-weight: 600; }
 fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .profiles { margin: 0 0 var(--space-24); padding: 0; list-style: none; }
-.profiles li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
+.profiles li, .chore-definitions li, .chore-overdue-occurrences li, .chore-history li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16);
   padding: var(--space-12) 0; border-top: 1px solid var(--color-border); }
 /* A profile's controls sit at the end of its line, outlined, with Delete in the error colour. */
 .profile-actions, .profile-actions form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
@@ -804,6 +832,15 @@ fieldset.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px
 .profile-actions a.delete-profile { color: var(--color-error); }
 .profile-actions a.delete-profile:hover, .profile-actions a.delete-profile:active { background: var(--fill-error); }
 .refusals { margin: 0 0 var(--space-24); padding-left: var(--space-24); }
+/* A chore's actions, its Edit and Archive, are outlined controls at its end. The Skip of an overdue chore occurrence
+   and the Undo skip of a skipped one are at its end too. */
+.chore-overdue-occurrences li > form, .chore-history li > form { margin-left: auto; }
+.chore-definitions li > a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  padding: 0 var(--space-24); border: 1.5px solid var(--color-text-secondary); border-radius: var(--radius-pill);
+  background: var(--color-surface-calendar); font-weight: 600; text-decoration: none; }
+.chore-definitions li > a:first-of-type { margin-left: auto; }
+.chore-definitions li > a:hover { background: var(--fill-accent); }
+.chore-definitions li > a:active { background: var(--fill-accent-pressed); }
 fieldset.palette { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 label.palette-option { display: flex; align-items: center; gap: var(--space-12); min-height: var(--touch); font-size: var(--type-body); font-weight: 400; cursor: pointer; }
 input[type="radio"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent); cursor: pointer; }

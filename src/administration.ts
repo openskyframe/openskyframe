@@ -19,12 +19,12 @@ import {
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
   mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
-  wallMealsPath, weekParameter,
+  wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath,
   carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
 import type { MealPlanReply } from "./browser/meal-plan-reply.ts";
-import { listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
+import { choreFormFields, listFormFields, mealFormFields, seriesFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import {
   currentEventPanel, currentOccurrencePanel, deletionPanel, editEventPage, editOccurrencePage, editSeriesPage, isRequestId, newEventPage,
   occurrenceFields, readEventFields, readRepeatingEventFields, removedProfileRefusal, savedEventFields, seriesDeletionPage, seriesReviewPage,
@@ -95,6 +95,13 @@ import {
   changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealPlanPageRevision, mealSlotPage, mealsDestination,
   mealSlotReturnUrl, missingMealSlotPage,
 } from "./meals-view.ts";
+import { choresPaths, draftOf, isCompletionState, type ChoreDraft } from "./chores.ts";
+import {
+  alreadyArchivedMessage, archivedChoreMessage, changedChoreMessage, choreArchiveField, choreArchivePage, choreDefinitionFields,
+  choreDefinitionsPage, choreEditPage, choreHistoryAddress, choreHistoryPage, choreNotArchivablePage, choreRefusalMessage, choreRevisionField,
+  choreSkipFields, choresDestination, choresPage, missingOccurrenceMessage, notOverdueMessage, notSkippedMessage, overdueChoresPage,
+  skippedOccurrenceMessage,
+} from "./chores-view.ts";
 import type { SharedList } from "./shared-lists.ts";
 import type { WallFrame } from "./wall-frame.ts";
 
@@ -137,11 +144,12 @@ const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath, wallLayoutEditorPath,
   // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
   ...listAddresses("GET", ["index", "list", "edit", "move or remove", "delete"]),
-  wallMealsPath, wallMealSlotPath,
+  wallMealsPath, wallMealSlotPath, wallChoresPath,
 ], [
-  // The one-press controls of a list's page and the confirmation that removes the checked items: pressed as the
-  // server is lost, each lands on the disconnected calendar, and nothing is queued or sent again.
-  ...listAddresses("POST", ["mark", "move or remove"]),
+  // The one-press controls of a list's page and the confirmation that removes the checked items, the chores page's
+  // Complete and Undo, the month view's meal overlay switch and the calendar-only switch: pressed as the server is
+  // lost, each lands on the disconnected calendar, and nothing is queued or sent again.
+  ...listAddresses("POST", ["mark", "move or remove"]), wallChoreCompletionPath, wallMealOverlayPath, wallCalendarOnlyPath,
 ]);
 
 const headers = {
@@ -384,7 +392,7 @@ function wallPinNoticeOf(asked: string | null): WallPinNotice | undefined {
 export function openAdministration({
   directory, origin, now = systemClock, passwordCost = administratorPasswordCost, passwordWaitTimer = systemWaitTimer, migrations,
   version = applicationVersion, buildIdentity, credentials = [], backupScheduleTimer, backupDestination: configuredDestination,
-  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination], widgetTypes: givenWidgetTypes,
+  log = noOperationalLog, diagnosticsSections = [], navigationDestinations = [listsDestination, mealsDestination, choresDestination], widgetTypes: givenWidgetTypes,
   profileDeletionChecks,
 }: AdministrationOptions) {
   // The server holds its data directory from start to stop: a second one is refused before it touches the database.
@@ -1545,6 +1553,93 @@ export function openAdministration({
   }
 
   /**
+   * The chores page and the completion and undo of a chore occurrence, for a household that is claimed and a wall
+   * display that was paired when the request arrived. The clock is read once, for the household date and the
+   * completion time. A post is answered in this order: writes are paused (503), the display is not paired, the
+   * occurrence is not one the page shows (404, with the page as it stands), it is skipped (409, with the page as it
+   * stands); otherwise it redirects to the page.
+   */
+  async function manageChores(request: Request, url: URL, display: string, timezone: string) {
+    // The calendar view the address carries, as a lists address does: the navigation bar and every completion carry
+    // it on, and lead back to it.
+    const view = carriedCalendarView(url.search);
+    const instant = now();
+    const householdDate = calendarDateFormat(timezone);
+    const household = { today: householdDate.format(instant), dateAt: (at: number) => householdDate.format(at) };
+    const { today } = household;
+    const page = (status: number, error?: string) => {
+      const shown = store.readWallChores(display, household);
+      if (!shown) return status === 200 ? redirect(wallPairingPath) : displayAccessRequired();
+      // The chores' main screen offers "Edit layout" while a wall PIN is set, and says whether the display may edit
+      // the calendar, as every main screen's bar does. The calendar-only switch stays on the calendar page alone.
+      const navigation = navigationBar(navigationDestinations, choresDestination.name, shown.layout.navigation, undefined, {
+        editLayout: store.wallPin.read() !== undefined, view, canEdit: store.nativeCalendar.wallCanEdit(),
+      });
+      return wallHtml(choresPage(shown.occurrences, today, timezone, navigation, { error, view }), status,
+        status === writePauseStatus ? writePauseHeaders : {});
+    };
+    if (url.pathname === wallChoresPath) return page(200);
+    const form = new URLSearchParams(await request.text());
+    if (store.writesPaused()) return page(writePauseStatus, writePauseMessage);
+    const state = form.get(choreFormFields.state);
+    const result = isCompletionState(state)
+      ? store.setWallChoreCompletion(display, form.get(choreFormFields.definition) ?? "", form.get(choreFormFields.date) ?? "", state, household, instant)
+      : { status: "not-shown" } as const;
+    switch (result.status) {
+      case "unpaired": return displayAccessRequired();
+      case "not-shown": return page(404, missingOccurrenceMessage);
+      case "skipped": return page(409, skippedOccurrenceMessage);
+      case "changed":
+      case "unchanged": return redirect(carryingCalendarView(wallChoresPath, view));
+    }
+  }
+
+  function showChoreDefinitions(today: string, options: Parameters<typeof choreDefinitionsPage>[2] = {}, status = 200) {
+    return html(choreDefinitionsPage(store.chores.definitions(today), today, options), status);
+  }
+
+  /** The chore definition typed into a form that adds or edits one. */
+  function choreDraftFrom(form: URLSearchParams): ChoreDraft {
+    return {
+      title: form.get(choreDefinitionFields.title) ?? "", notes: form.get(choreDefinitionFields.notes) ?? "",
+      schedule: form.get(choreDefinitionFields.schedule) ?? "", date: form.get(choreDefinitionFields.date) ?? "",
+      weekdays: form.getAll(choreDefinitionFields.weekdays),
+    };
+  }
+
+  /**
+   * The edit form of a chore definition and the post that saves it. A chore the household does not have is answered
+   * with status 404 and an archived one with status 409, and neither changes anything. A post is answered in this
+   * order: writes are paused (503), the chore is missing (404) or archived (409), the form is out of date (409, with
+   * the draft posted and the revision stored now), the draft is refused (400, with the draft); otherwise it redirects
+   * to the chores page of administration.
+   */
+  async function editChore(request: Request, url: URL, today: string) {
+    const form = request.method === "GET" ? url.searchParams : new URLSearchParams(await request.text());
+    const id = form.get(choreArchiveField) ?? "";
+    const archived = (title: string) => html(choreNotArchivablePage({ heading: "Chore archived", error: archivedChoreMessage(title) }), 409);
+    const definition = store.chores.definitions(today).find((stored) => stored.id === id);
+    if (!definition) return html(choreNotArchivablePage(), 404);
+    if (definition.archivedOn !== undefined) return archived(definition.title);
+    if (request.method === "GET") return html(choreEditPage(definition, { draft: draftOf(definition), revision: definition.revision }));
+    const draft = choreDraftFrom(form);
+    const revision = form.get(choreRevisionField) ?? "";
+    const paused = refusedWhilePaused({ page: (error) => choreEditPage(definition, { draft, revision, error }) });
+    if (paused) return paused;
+    const edited = store.chores.edit(id, revision, draft, today);
+    switch (edited.status) {
+      case "missing": return html(choreNotArchivablePage(), 404);
+      case "archived": return archived(edited.title);
+      case "stale": return html(choreEditPage(edited.current, { draft, revision: edited.current.revision, error: changedChoreMessage }), 409);
+      case "refused": return html(choreEditPage(definition, {
+        draft, revision, error: choreRefusalMessage(edited.refusal, true), inError: edited.refusal,
+      }), 400);
+      case "saved":
+      case "unchanged": return redirect(choresPaths.page);
+    }
+  }
+
+  /**
    * Shows or hides the meal overlay for the household as the calendar's control posted asks, and returns to the
    * calendar address it was pressed on. Anyone at a paired wall display may, with no permission: it changes what the
    * calendar shows and stores no meal. A post that asks for neither state is refused, and so is any while writes are
@@ -1679,6 +1774,101 @@ export function openAdministration({
       case "stale": return listReadAgain(display, list.id, (current) => wallHtml(shown(current, { changed: true }), 409), false, carried);
       case "moved": case "unmoved": case "removed": return redirect(wallListUrl(list.id, carried));
     }
+  }
+
+  /**
+   * The archive confirmation of a chore definition and the post that confirms it. A chore the household does not have
+   * is answered with status 404, and one already archived with status 409, and neither changes anything.
+   */
+  async function archiveChore(request: Request, url: URL, today: string) {
+    const id = request.method === "GET"
+      ? url.searchParams.get(choreArchiveField) ?? ""
+      : new URLSearchParams(await request.text()).get(choreArchiveField) ?? "";
+    const definition = store.chores.definitions(today).find((stored) => stored.id === id);
+    if (!definition) return html(choreNotArchivablePage(), 404);
+    if (definition.archivedOn !== undefined) return html(choreNotArchivablePage({ error: alreadyArchivedMessage(definition.title) }), 409);
+    if (request.method === "GET") return html(choreArchivePage(definition));
+    const paused = refusedWhilePaused({ page: (error) => choreArchivePage(definition, { error }) });
+    if (paused) return paused;
+    const archived = store.chores.archive(id, today);
+    switch (archived.status) {
+      case "missing": return html(choreNotArchivablePage(), 404);
+      case "already-archived": return html(choreNotArchivablePage({ error: alreadyArchivedMessage(archived.title) }), 409);
+      case "archived": return redirect(choresPaths.page);
+    }
+  }
+
+  /**
+   * The overdue occurrences, and the posts that skip one, skip all of one chore's, and undo a skip. A post is answered
+   * in this order: writes are paused (503, with the page it came from), the occurrence or chore cannot be skipped or
+   * unskipped (404, with that page as it stands and a message); otherwise it redirects to the page it came from, which
+   * for an undo is history for the occurrence's month, narrowed as it was. A skip records the instant of the request.
+   */
+  async function skipChores(request: Request, url: URL, today: string, timezone: string) {
+    const overduePage = (status: number, error?: string) => html(overdueChoresPage(store.chores.overdue(today), { error }), status);
+    if (url.pathname === choresPaths.overdue) return request.method === "GET" ? overduePage(200) : html(adminPage("Not found", ""), 404);
+    if (request.method !== "POST") return redirect(choresPaths.overdue);
+    const form = new URLSearchParams(await request.text());
+    const chore = form.get(choreSkipFields.chore) ?? "";
+    const date = form.get(choreSkipFields.date) ?? "";
+    if (url.pathname === choresPaths.unskip) {
+      const narrowedTo = form.get(choreSkipFields.narrowedTo) || undefined;
+      const month = isCalendarDate(date) ? date.slice(0, 7) : today.slice(0, 7);
+      const historyPage = (error: string) => choreHistoryPage(
+        store.chores.history(month, { definition: narrowedTo }, today), store.chores.definitions(today), { month, narrowedTo, today, timezone, error },
+      );
+      const paused = refusedWhilePaused({ page: historyPage });
+      if (paused) return paused;
+      if (store.chores.unskip(chore, date, today).status === "not-skipped") return html(historyPage(notSkippedMessage), 404);
+      return redirect(choreHistoryAddress(month, narrowedTo));
+    }
+    const paused = refusedWhilePaused({ page: (error) => overdueChoresPage(store.chores.overdue(today), { error }) });
+    if (paused) return paused;
+    const instant = now();
+    if (url.pathname === choresPaths.skipAll) {
+      if (store.chores.skipAll(chore, today, instant).status === "missing") return html(choreNotArchivablePage(), 404);
+      return redirect(choresPaths.overdue);
+    }
+    if (store.chores.skip(chore, date, today, instant).status === "not-overdue") return overduePage(404, notOverdueMessage);
+    return redirect(choresPaths.overdue);
+  }
+
+  /**
+   * Chore history for the month asked for, or the current one when none or no month is asked for, narrowed to the
+   * chore asked for when one is.
+   */
+  function showChoreHistory(url: URL, today: string, timezone: string) {
+    const month = calendarMonth(url.searchParams.get(choreSkipFields.month), today);
+    const narrowedTo = url.searchParams.get(choreSkipFields.chore) || undefined;
+    const occurrences = store.chores.history(month, { definition: narrowedTo }, today);
+    return html(choreHistoryPage(occurrences, store.chores.definitions(today), { month, narrowedTo, today, timezone }));
+  }
+
+  /**
+   * The chores page of administration, the post that adds a chore definition, the form that edits one, the
+   * confirmation that archives one, the overdue occurrences with skipping, and chore history.
+   * Every request needs the administrator session and is refused without one as the profiles pages are.
+   */
+  async function manageChoreDefinitions(request: Request, url: URL) {
+    const household = store.household();
+    if (!household || !activeSession(request)) return html(adminPage("Administrator access required", ""), 403);
+    const today = calendarDateFormat(household.timezone).format(now());
+    if (url.pathname === choresPaths.archive) return archiveChore(request, url, today);
+    if (url.pathname === choresPaths.edit) return editChore(request, url, today);
+    if (url.pathname === choresPaths.history) {
+      return request.method === "GET" ? showChoreHistory(url, today, household.timezone) : html(adminPage("Not found", ""), 404);
+    }
+    if (([choresPaths.overdue, choresPaths.skip, choresPaths.skipAll, choresPaths.unskip] as string[]).includes(url.pathname)) {
+      return skipChores(request, url, today, household.timezone);
+    }
+    if (request.method === "GET") return showChoreDefinitions(today);
+    const form = new URLSearchParams(await request.text());
+    const draft = choreDraftFrom(form);
+    const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), today, { draft, error }) });
+    if (paused) return paused;
+    const created = store.chores.create(draft, today);
+    if (created.status === "refused") return showChoreDefinitions(today, { draft, error: choreRefusalMessage(created.refusal), inError: created.refusal }, 400);
+    return redirect(choresPaths.page);
   }
 
   /**
@@ -1872,7 +2062,8 @@ export function openAdministration({
     const aboutLists = listRoute !== undefined;
     const aboutMeals = (request.method === "GET" && (path === wallMealsPath || path === wallMealSlotPath || path === wallMealPlanReplyPath))
       || (request.method === "POST" && (path === wallMealSlotPath || path === wallMealOverlayPath));
-    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || changingFilter || aboutLists || aboutMeals
+    const aboutChores = (request.method === "GET" && path === wallChoresPath) || (request.method === "POST" && path === wallChoreCompletionPath);
+    if (openingCalendar || refreshingSnapshot || creatingEvent || savedEventHandler || changingFilter || aboutLists || aboutMeals || aboutChores
       || switchingCalendarOnly || editingLayout) {
       if (!household || !paired) {
         // A change the wall display's script sent, or its request for the current event, is told so in the reply it reads.
@@ -1892,6 +2083,7 @@ export function openAdministration({
       if (aboutLists) return inDisplayAppearance(display, await manageLists(request, url, display));
       // The meal plan reply is JSON, which is sent as it is.
       if (aboutMeals) return inDisplayAppearance(display, await manageMeals(request, url, display, household.timezone));
+      if (aboutChores) return inDisplayAppearance(display, await manageChores(request, url, display, household.timezone));
       return inDisplayAppearance(display, await answerPairedWall(request, url, display, household.timezone, {
         creatingEvent, changingFilter, refreshingSnapshot, savedEventHandler, switchingCalendarOnly, editingLayout,
       }));
@@ -2237,6 +2429,9 @@ export function openAdministration({
       if (request.method === "POST" && (url.pathname === wallPinPaths.set || url.pathname === wallPinPaths.remove)) return manageWallPin(request, url.pathname);
       if (request.method === "GET" && url.pathname === wallLayoutPaths.editorScript) {
         return new Response(layoutEditorScript, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
+      }
+      if ((request.method === "GET" || request.method === "POST") && (Object.values(choresPaths) as string[]).includes(url.pathname)) {
+        return manageChoreDefinitions(request, url);
       }
       if ((request.method === "GET" || request.method === "POST") && (Object.values(profilesPaths) as string[]).includes(url.pathname)) {
         return manageProfiles(request, url);
