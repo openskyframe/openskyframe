@@ -1,6 +1,6 @@
 // The administrator's pages about backups: the Backups section of the administration page and the two pages of
 // setting up the recovery key.
-import { adminPage, errorMessage, escapeHtml, fieldErrorAttributes, time } from "./admin-view.ts";
+import { adminPage, errorMessage, escapeHtml, fieldErrorAttributes, type PageError, time } from "./admin-view.ts";
 import type { BackupDestination, DestinationAvailability } from "./backup-destination.ts";
 import { backupFailureReasons, type BackupArchiveRecord, type BackupRunRecord } from "./backups.ts";
 import { recoveryKeyCheckOutcomes, type RecoveryKeyCheck, type RecoveryKeyCheckRecord } from "./recovery-key-check.ts";
@@ -138,12 +138,15 @@ export function backupsSection(state: BackupsState, timezone: string, notice?: B
     ${setUp("Replace recovery key")}`;
 }
 
-// The form the recovery key shown is typed back into. `keyInError` marks the field when the error is about what was typed.
-function confirmationForm(error?: string, keyInError = false) {
+/** The field a recovery key is typed into, which an error about what was typed is about. */
+type RecoveryKeyField = "recoveryKey";
+
+// The form the recovery key shown is typed back into. The error marks the field when it is about what was typed.
+function confirmationForm(error?: PageError<RecoveryKeyField>) {
   return `
-    ${errorMessage(error)}
+    ${errorMessage(error?.message)}
     <form method="post" action="${backupPaths.confirmRecoveryKey}">
-      <label>Type the recovery key<input name="recoveryKey" required autocomplete="off" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(keyInError, "recovery-key-help")}></label>
+      <label>Type the recovery key<input name="recoveryKey" required autocomplete="off" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(error?.field === "recoveryKey", "recovery-key-help")}></label>
       <div id="recovery-key-help" class="help">Type it from where you saved it, to show that it was saved correctly.</div>
       <button type="submit">Confirm recovery key</button>
     </form>
@@ -166,14 +169,17 @@ export function recoveryKeyPage(recoveryKey: string, fingerprint: string) {
  * The confirmation of a recovery key typed back that is not the one shown, with the field in error when what was
  * typed is what is wrong. The key shown is not shown again.
  */
-export function recoveryKeyNotConfirmedPage(error: string, keyInError = false) {
-  return adminPage("Confirm your recovery key", confirmationForm(error, keyInError));
+export function recoveryKeyNotConfirmedPage(error: PageError<RecoveryKeyField>) {
+  return adminPage("Confirm your recovery key", confirmationForm(error));
 }
 
-/** The form that checks a recovery key typed in against the backup archives held. */
-function checkForm(keyInError = false) {
+/**
+ * The form that checks a recovery key typed in against the backup archives held. The page shows the error above the
+ * form, in the place of a check's outcome; the form marks the field it is about.
+ */
+function checkForm(error?: PageError<RecoveryKeyField>) {
   return `<form method="post" action="${backupPaths.checkRecoveryKey}">
-      <label>Check your recovery key<input name="recoveryKey" required autocomplete="off" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(keyInError, "check-recovery-key-help")}></label>
+      <label>Check your recovery key<input name="recoveryKey" required autocomplete="off" autocapitalize="none" spellcheck="false"${fieldErrorAttributes(error?.field === "recoveryKey", "check-recovery-key-help")}></label>
       <div id="check-recovery-key-help" class="help">Type it from where you saved it. It is checked against the newest backup archive and is not kept.</div>
       <button type="submit">Check recovery key</button>
     </form>`;
@@ -204,9 +210,9 @@ function checkResult(check: RecoveryKeyCheck, timezone: string) {
 }
 
 /** The outcome of a check of the recovery key, or the reason a key typed in could not be checked. Never the key. */
-export function recoveryKeyCheckPage(timezone: string, result: { check: RecoveryKeyCheck } | { error: string }) {
+export function recoveryKeyCheckPage(timezone: string, result: { check: RecoveryKeyCheck } | { error: PageError<RecoveryKeyField> }) {
   return adminPage("Check your recovery key", `
-    ${"check" in result ? checkResult(result.check, timezone) : errorMessage(result.error)}
-    ${checkForm("error" in result)}
+    ${"check" in result ? checkResult(result.check, timezone) : errorMessage(result.error.message)}
+    ${checkForm("error" in result ? result.error : undefined)}
     <p class="actions"><a href="/admin">Return to administration</a></p>`);
 }

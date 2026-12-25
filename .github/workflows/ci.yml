@@ -60,12 +60,13 @@ jobs:
         node: ["22", "pinned"]
         # The groups of package.json, each run by its script test:browser:<group>; test/browser-groups.test.ts holds
         # this list to them.
-        group: ["pages", "connection-and-dark", "appearance-and-view-sizes", "events", "light-walk", "light-walk-continued", "dark-walk", "dark-walk-continued", "navigation-bar", "layout", "floating-bars", "lists-disconnected"]
+        group: ["pages", "connection-and-dark", "month-view-and-install", "appearance-and-view-sizes", "events", "light-walk", "light-walk-continued", "dark-walk", "dark-walk-continued", "navigation-bar", "layout", "floating-bars", "lists-disconnected"]
         runner: [ubuntu-24.04]
         # The pinned Node also runs each group on a native ARM64 runner (spec #90).
         include:
           - { node: pinned, group: pages, runner: ubuntu-24.04-arm }
           - { node: pinned, group: connection-and-dark, runner: ubuntu-24.04-arm }
+          - { node: pinned, group: month-view-and-install, runner: ubuntu-24.04-arm }
           - { node: pinned, group: appearance-and-view-sizes, runner: ubuntu-24.04-arm }
           - { node: pinned, group: events, runner: ubuntu-24.04-arm }
           - { node: pinned, group: light-walk, runner: ubuntu-24.04-arm }
