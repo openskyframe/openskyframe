@@ -44,7 +44,7 @@ A **Wall display**'s **Theme** together with its **Effects: Full/Reduced**, set 
 _Avoid_: Display settings, look (for an appearance), style (for an appearance)
 
 **Screensaver**
-The picture a **Wall display** draws over its page once nobody has touched it for a while. It never changes the page, and a touch ends it and does nothing else.
+The picture a **Wall display** draws over its page once nobody has touched it for a while. It shows the calendar as it is now, and a touch ends it and does nothing else.
 _Avoid_: Ambient mode, idle animation
 
 **Falling pieces**

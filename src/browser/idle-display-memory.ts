@@ -2,7 +2,9 @@
 // wall-connection-memory.ts, a test builds them, hands them to startIdleDisplay, says what happens, and reads what the
 // household would see. Nothing here is served to a browser.
 import type { IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
-import type { CalendarData, CalendarPlace, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
+import { screensaverNow } from "./screensaver-now.ts";
+import type { CalendarData, CalendarPlace, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
+import type { WallClock } from "./wall-connection.ts";
 
 /** What is done at the display. A thing done is answered with whether the page is told of it. */
 export function inMemoryInputs() {
@@ -44,15 +46,18 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
   let lessMotion = false;
   let shown = calendar === "none" ? undefined : calendar;
   let focus: "field" | "nothing" = "nothing";
-  let now: ScreensaverNow = { instant: 0, time: "12:20 PM", date: "Thursday, June 10" };
+  let time = (): ReturnType<IdlePage["time"]> => ({ now: { instant: 0, time: "12:20 PM", date: "Thursday, June 10" }, untilNextMinute: 60_000 });
   let theme: ScreensaverTheme = { name: "light", colours: {} };
   const listeners: Parameters<IdlePage["listen"]>[0][] = [];
   const tell = (happened: Parameters<Parameters<IdlePage["listen"]>[0]>[0]) => { for (const listener of listeners) listener(happened); };
   const page: IdlePage = {
     hidden: () => hidden,
     calendar: () => shown,
-    time: () => ({ now, untilNextMinute: 60_000 }),
-    theme: () => theme,
+    // A snapshot whose calendar is written as the dates themselves, in JSON.
+    calendarOf: ({ title, month, calendarHtml }) => month === undefined ? undefined
+      : { view: "month", title, weekdays: [], days: JSON.parse(calendarHtml), profiles: [] },
+    time: () => time(),
+    theme: ({ profiles }) => ({ ...theme, colours: { ...theme.colours, ...Object.fromEntries(profiles.map(({ colour }) => [colour, `the display's ${colour}`])) } }),
     wantsLessMotion: () => lessMotion,
     releaseField() {
       const held = focus;
@@ -68,11 +73,19 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     leave() { tell("left"); },
     /** The calendar is shown, on a page that opened without it. */
     showCalendar(data: CalendarData) { shown = data; tell("calendar shown"); },
+    /** The page is hidden by its script: it shows no calendar any more. */
+    hideCalendar() { shown = undefined; },
     /** The display is set to reduced effects, or to full ones again. */
     setLessMotion(less: boolean) { lessMotion = less; tell("appearance changed"); },
     setTheme(next: ScreensaverTheme) { theme = next; tell("appearance changed"); },
+    /** A reply states the appearance the display has already: the browser tells of that too. */
+    stateAppearanceAgain() { tell("appearance changed"); },
     resize() { tell("resized"); },
-    setTime(time: string) { now = { ...now, time }; },
+    /** The page tells the time in Chicago by this clock, which is right as the page opens. */
+    follow(clock: Pick<WallClock, "now">) {
+      const openedAt = clock.now();
+      time = () => screensaverNow({ householdTimezone: "America/Chicago", serverTime: openedAt, displayTimeAtRefresh: openedAt, displayTime: clock.now() });
+    },
     focusField() { focus = "field"; },
     focus: () => focus,
   };
@@ -109,7 +122,7 @@ export function inMemoryLayer() {
 }
 
 /** A screensaver that draws nothing and notes what it is told. */
-export function inMemoryScreensaver({ fails }: { fails?: "start" | "frame" | "stop" } = {}) {
+export function inMemoryScreensaver({ fails }: { fails?: "start" | "frame" | "update" | "stop" } = {}) {
   const told: string[] = [];
   const failing = (call: string) => { if (call === fails) throw new Error("This screensaver fails"); };
   const screensaver: Screensaver = {
@@ -118,6 +131,10 @@ export function inMemoryScreensaver({ fails }: { fails?: "start" | "frame" | "st
       failing("start");
       return {
         frame(time) { told.push(`frame ${Math.round(time)}`); failing(time === 0 ? "" : "frame"); },
+        update({ title, days }) {
+          told.push(`update ${title}: ${days.flatMap(({ events }) => events.map((entry) => entry.title)).join(", ")}`);
+          failing("update");
+        },
         clock({ time }) { told.push(`clock ${time}`); },
         resize({ width, height }) { told.push(`resize ${width}x${height}`); },
         theme({ name }) { told.push(`theme ${name}`); },

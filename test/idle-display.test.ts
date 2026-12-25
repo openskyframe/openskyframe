@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import * as inMemoryAdapters from "../src/browser/idle-display-memory.ts";
+import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
+import type { CalendarData, CalendarDay, Screensaver } from "../src/browser/screensaver.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import { wallScript } from "../src/wall-view.ts";
 
@@ -20,8 +22,11 @@ const newDisplay = (): Display => ({ clock: inMemoryClock(noon), storage: inMemo
 function open({ display = newDisplay(), page = inMemoryPage(), screensaver = inMemoryScreensaver() } = {}) {
   const inputs = inMemoryInputs();
   const layer = inMemoryLayer();
-  startIdleDisplay({ ...display, inputs, page, layer, screensaver });
-  return { ...display, display, inputs, page, layer, told: screensaver.told, sees: () => layer.over() === "picture" ? "screensaver" : "calendar" };
+  page.follow(display.clock);
+  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver });
+  let released = 0;
+  idleness.onRelease(() => { if (!idleness.holdsPage()) released++; });
+  return { ...display, display, inputs, page, layer, idleness, released: () => released, told: screensaver.told, sees: () => layer.over() === "picture" ? "screensaver" : "calendar" };
 }
 
 /** A page whose screensaver is running. */
@@ -38,7 +43,7 @@ test("a wall display nobody has touched for ten minutes shows its screensaver, a
   assert.equal(wall.sees(), "calendar");
   wall.clock.advance(1);
   assert.equal(wall.sees(), "screensaver");
-  assert.deepEqual(wall.told, ["start June 2027 12:20 PM", "frame 0"]);
+  assert.deepEqual(wall.told, ["start June 2027 12:10 PM", "frame 0"]);
 });
 
 for (const [name, input] of [
@@ -354,12 +359,10 @@ test("a screensaver is told of each frame at most thirty times a second, of each
   wall.layer.draws(11_000);
   assert.equal(wall.told.at(-1), "frame 1100");
 
-  wall.page.setTime("12:21 PM");
   wall.clock.advance(minute);
-  assert.equal(wall.told.at(-1), "clock 12:21 PM");
-  wall.page.setTime("12:22 PM");
+  assert.equal(wall.told.at(-1), "clock 12:11 PM");
   wall.clock.advance(minute);
-  assert.equal(wall.told.at(-1), "clock 12:22 PM");
+  assert.equal(wall.told.at(-1), "clock 12:12 PM");
   wall.layer.resizeTo({ width: 1280, height: 720, pixelRatio: 1 });
   wall.page.resize();
   assert.equal(wall.told.at(-1), "resize 1280x720");
@@ -392,6 +395,202 @@ for (const fails of ["start", "frame", "stop"] as const) {
     assert.equal(starts(), 2);
   });
 }
+
+/** A date of June with an entry for each title. */
+const dayWith = (...titles: string[]): CalendarDay => ({
+  date: "2027-06-10", day: 10, heading: "10", weekend: false, today: true, more: 0,
+  events: titles.map((title) => ({ id: title, title, time: "All day", allDay: true, from: null, to: null, profiles: [] })),
+});
+/** A snapshot reply's calendar, as the in-memory page reads it. */
+const replyWith = (days: CalendarDay[], title = "June 2027", month = "2027-06"): CalendarSnapshot =>
+  ({ version: 1, title, month, calendarHtml: JSON.stringify(days), refreshedAt: noon, expiresAt: noon + 24 * 60 * minute });
+const starts = (told: string[]) => told.filter((each) => each.startsWith("start")).length;
+
+test("a running screensaver is given a changed calendar, once for each change, and is not started again", () => {
+  const wall = idle();
+  const before = wall.told.length;
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  assert.deepEqual(wall.told.slice(before), ["update June 2027: Dentist"]);
+  for (let check = 0; check < 5; check++) wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  assert.equal(wall.told.length, before + 1);
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist", "Swimming")]));
+  // The month ends while nobody is there.
+  wall.idleness.showCalendar(replyWith([dayWith()], "July 2027", "2027-07"));
+  assert.deepEqual(wall.told.slice(before + 1), ["update June 2027: Dentist, Swimming", "update July 2027: "]);
+  assert.equal(starts(wall.told), 1);
+  assert.equal(wall.sees(), "screensaver");
+});
+
+test("a calendar that arrives with no screensaver running starts none and is told to none", () => {
+  const wall = open();
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  assert.deepEqual(wall.told, []);
+  wall.clock.advance(10 * minute);
+  assert.equal(starts(wall.told), 1);
+  wall.inputs.press().lift();
+  const before = wall.told.length;
+  wall.idleness.showCalendar(replyWith([dayWith("Swimming")]));
+  assert.equal(wall.told.length, before);
+});
+
+test("a screensaver is told of each household minute as it begins and not before, and once", () => {
+  const wall = open();
+  // The display was last touched 20.5 seconds into a minute, so the picture starts within one.
+  wall.clock.advance(20_500);
+  wall.inputs.press().lift();
+  wall.clock.advance(10 * minute);
+  assert.equal(wall.told[0], "start June 2027 12:10 PM");
+  const minutes = () => wall.told.filter((each) => each.startsWith("clock"));
+  wall.clock.advance(39_499);
+  assert.deepEqual(minutes(), []);
+  wall.clock.advance(1);
+  assert.deepEqual(minutes(), ["clock 12:11 PM"]);
+  wall.clock.advance(minute - 1);
+  assert.deepEqual(minutes(), ["clock 12:11 PM"]);
+  // The display's clock is set back a little as the minute would have begun, so that the wait ends before it does.
+  wall.clock.setBack(5);
+  wall.clock.advance(5);
+  assert.deepEqual(minutes(), ["clock 12:11 PM"]);
+  wall.clock.advance(1);
+  assert.deepEqual(minutes(), ["clock 12:11 PM", "clock 12:12 PM"]);
+  assert.equal(starts(wall.told), 1);
+});
+
+test("a screensaver is told of another theme once, not of a reply that states the same appearance again", () => {
+  const wall = idle();
+  const before = wall.told.length;
+  wall.page.stateAppearanceAgain();
+  assert.equal(wall.told.length, before);
+  wall.page.setTheme({ name: "dark", colours: {} });
+  wall.page.stateAppearanceAgain();
+  assert.deepEqual(wall.told.slice(before), ["theme dark"]);
+});
+
+test("a calendar with someone new in it brings their colour before it is drawn", () => {
+  const months: CalendarData[] = [];
+  const colours: Record<string, string>[] = [];
+  const screensaver: Screensaver = {
+    start: ({ theme }) => {
+      colours.push(theme.colours);
+      return { frame() {}, stop() {}, theme: (theme) => { colours.push(theme.colours); }, update: (data) => { months.push(data); } };
+    },
+  };
+  const page = inMemoryPage();
+  const wall = idle({ page: { ...page, calendarOf: (snapshot) => {
+    const read = page.calendarOf(snapshot);
+    return read && { ...read, profiles: read.days[0].events.length ? [{ id: "Juno", name: "Juno", colour: "violet" }] : [] };
+  } }, screensaver: { ...screensaver, told: [] } });
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  assert.deepEqual(colours.map((each) => each.violet), [undefined, "the display's violet"]);
+  // Someone who is gone again, and a calendar that uses fewer colours, is no other theme.
+  wall.idleness.showCalendar(replyWith([dayWith()]));
+  assert.equal(colours.length, 2);
+  assert.deepEqual(months.map(({ profiles }) => profiles.length), [1, 0]);
+});
+
+test("a new size reaches a screensaver whose page is hidden under it", () => {
+  const wall = idle();
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  wall.page.hideCalendar();
+  wall.layer.resizeTo({ width: 1080, height: 1920, pixelRatio: 1 });
+  wall.page.resize();
+  assert.equal(wall.told.at(-1), "resize 1080x1920");
+});
+
+test("the page is held from the start of the picture until the waking touch is over, and let go then", () => {
+  const wall = open();
+  assert.equal(wall.idleness.holdsPage(), false);
+  wall.clock.advance(10 * minute);
+  assert.equal(wall.idleness.holdsPage(), true);
+  const touch = wall.inputs.press();
+  wall.clock.advance(2 * second);
+  assert.equal(wall.sees(), "calendar");
+  assert.deepEqual([wall.idleness.holdsPage(), wall.released()], [true, 0]);
+  touch.lift();
+  assert.deepEqual([wall.idleness.holdsPage(), wall.released()], [true, 0]);
+  wall.clock.advance(second);
+  assert.deepEqual([wall.idleness.holdsPage(), wall.released(), wall.layer.over()], [false, 1, "nothing"]);
+});
+
+test("the page is held until a waking key is released, for half a minute at the most", () => {
+  const released = idle();
+  released.inputs.does({ kind: "key down", key: "Space", repeats: false });
+  released.clock.advance(second);
+  released.inputs.does({ kind: "key down", key: "Space", repeats: true });
+  assert.deepEqual([released.sees(), released.idleness.holdsPage(), released.released()], ["calendar", true, 0]);
+  assert.equal(released.inputs.does({ kind: "key up", key: "Space" }), false);
+  assert.deepEqual([released.idleness.holdsPage(), released.released()], [false, 1]);
+
+  const stuck = idle();
+  stuck.inputs.does({ kind: "key down", key: "Space", repeats: false });
+  stuck.clock.advance(30 * second - 1);
+  assert.equal(stuck.idleness.holdsPage(), true);
+  stuck.clock.advance(1);
+  assert.deepEqual([stuck.idleness.holdsPage(), stuck.released()], [false, 1]);
+
+  const left = idle();
+  left.inputs.does({ kind: "key down", key: "AltLeft", repeats: false });
+  left.page.leave();
+  assert.deepEqual([left.idleness.holdsPage(), left.released()], [false, 1]);
+});
+
+for (const [name, end] of [
+  ["a page that is hidden", (wall) => wall.page.hide()],
+  ["reduced effects", (wall) => wall.page.setLessMotion(true)],
+  ["an input into a field", (wall) => wall.inputs.does({ kind: "input" })],
+  ["a screensaver that fails to take a changed calendar", (wall) => wall.idleness.showCalendar(replyWith([dayWith("Dentist")]))],
+] as [string, (wall: ReturnType<typeof idle>) => void][]) {
+  test(`${name} ends the picture without a touch to wait for, and the page is let go at once`, () => {
+    const wall = idle({ screensaver: inMemoryScreensaver({ fails: "update" }) });
+    end(wall);
+    assert.deepEqual([wall.layer.over(), wall.idleness.holdsPage(), wall.released()], ["nothing", false, 1]);
+  });
+}
+
+test("a display whose access is gone ends its picture for good, and what is touched then reaches nothing", () => {
+  const running = idle();
+  running.idleness.end();
+  assert.equal(running.told.at(-1), "stop");
+  assert.equal(running.layer.isDrawing(), false);
+  assert.notEqual(running.sees(), "screensaver");
+  const touch = running.inputs.press();
+  touch.lift();
+  assert.equal(touch.reachedPage(), false);
+  running.clock.advance(20 * minute);
+  running.page.resize();
+  running.page.stateAppearanceAgain();
+  assert.equal(starts(running.told), 1);
+  assert.equal(running.clock.waiting(), 0);
+
+  // The answer comes while the waking touch is still down.
+  const waking = idle();
+  const down = waking.inputs.press();
+  waking.idleness.end();
+  waking.clock.advance(second);
+  down.lift();
+  assert.equal(down.reachedPage(), false);
+
+  // A display that somebody is using has no picture to end, and starts none.
+  const used = open();
+  used.idleness.end();
+  assert.equal(used.inputs.key("KeyA"), true);
+  used.clock.advance(20 * minute);
+  assert.deepEqual(used.told, []);
+});
+
+test("nights of picture, wake and changed calendars leave no timer behind", () => {
+  const wall = open();
+  const waiting = wall.clock.waiting();
+  for (let night = 0; night < 50; night++) {
+    wall.clock.advance(10 * minute);
+    for (let check = 0; check < 20; check++) wall.idleness.showCalendar(replyWith([dayWith(`Event ${night} ${check}`)]));
+    wall.clock.advance(5 * minute);
+    if (night % 2) wall.inputs.press().lift();
+    else wall.inputs.key("Space");
+    wall.clock.advance(second);
+    assert.equal(wall.clock.waiting(), waiting);
+  }
+});
 
 test("the wall script holds the idle module and not its in-memory adapters", () => {
   assert.match(wallScript, /^function startIdleDisplay\(/m);

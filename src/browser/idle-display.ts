@@ -6,7 +6,8 @@
 import { idleShows } from "./idle-timing.ts";
 import { keptLastTouch } from "./last-touch.ts";
 import type { CalendarData, PaintedCanvas, RunningScreensaver, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
-import type { WallClock, WallStorage } from "./wall-connection.ts";
+import type { CalendarSnapshot } from "./calendar-snapshot.ts";
+import type { WallClock, WallIdleness, WallStorage } from "./wall-connection.ts";
 
 /** Something a person did at the wall display, as the input adapter tells it. */
 export type IdleInput =
@@ -36,9 +37,12 @@ export type IdlePage = {
   hidden(): boolean;
   /** The calendar on screen. Undefined on a page that shows none a screensaver can draw, and until it is shown. */
   calendar(): CalendarData | undefined;
+  /** The calendar of a snapshot reply, without its place on the page. Undefined for one a screensaver cannot draw. */
+  calendarOf(snapshot: CalendarSnapshot): Omit<CalendarData, "place"> | undefined;
   /** The household's time by the server's clock, and how long until the next minute begins. */
   time(): { now: ScreensaverNow; untilNextMinute: number };
-  theme(): ScreensaverTheme;
+  /** The display's theme, with a colour for each profile of the calendar given. */
+  theme(calendar: Pick<CalendarData, "profiles">): ScreensaverTheme;
   /** Whether the display is set to reduced effects, or its browser asks for less motion. */
   wantsLessMotion(): boolean;
   /** Takes focus off a field, so that an on-screen keyboard goes away. Returns what gives it back, with its caret. */
@@ -87,11 +91,15 @@ const leastFrameTime = 1000 / 30 - 4;
 /** The most a screensaver's time moves on in one frame, so that a pause does not make it jump. */
 const mostFrameTime = 100;
 
-export function startIdleDisplay({ clock, storage, inputs, page, layer, screensaver }: IdleDisplay) {
+/** The picture while it runs, and what it was last told, so that a check that brings nothing new repaints nothing. */
+type Picture = { running: RunningScreensaver; data: CalendarData; theme: ScreensaverTheme; attempt(action: () => void): void; end(): void };
+
+/** Starts the idle module on a page. What it returns is the connection module's side of it. */
+export function startIdleDisplay({ clock, storage, inputs, page, layer, screensaver }: IdleDisplay): WallIdleness {
   const lastTouch = keptLastTouch({ clock, storage });
   let stopWaiting: (() => void) | undefined;
   /** The picture over the page, while there is one. */
-  let picture: { tell(what: (running: RunningScreensaver) => void): void; end(): void } | undefined;
+  let picture: Picture | undefined;
   /** A screensaver that failed is not started again before the next touch. */
   let failed = false;
   /** While the clear layer waits for the waking touch to be over: what is still down, since when, and the wait. */
@@ -100,6 +108,20 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   const outlasting = { down: new Set<number>(), liftedAt: -Infinity };
   /** The waking key, and what is pressed while it is down, each until it is released. */
   const wakingKeys = new Set<string>();
+  /** The page is not replaced before a waking key is released, or this ends the wait for that. */
+  let stopWaitingForKey: (() => void) | undefined;
+  /** The page is on its way to pairing: no picture starts on it, and a touch reaches it only if none was running. */
+  let over: { taken: boolean } | undefined;
+  const releaseListeners: (() => void)[] = [];
+
+  function holdsPage() {
+    return picture !== undefined || waking !== undefined || stopWaitingForKey !== undefined;
+  }
+
+  /** Lets the page go, once neither a picture nor the touch that ended it needs it. */
+  function release() {
+    if (!holdsPage()) for (const listener of releaseListeners) listener();
+  }
 
   function touched() {
     failed = false;
@@ -112,7 +134,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   function look() {
     stopWaiting?.();
     stopWaiting = undefined;
-    if (picture) return;
+    if (picture || over) return;
     const { shows, lookAgainIn } = idleShows({ now: clock.now(), lastTouch: lastTouch.read(), hidden: page.hidden() });
     // The page says when any of this changes.
     if (failed || page.hidden() || page.wantsLessMotion()) return;
@@ -144,14 +166,15 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
         failed = true;
         end();
         layer.remove();
+        release();
       }
     };
     attempt(() => {
-      const started = screensaver.start({
-        canvas, size, data, now: page.time().now, theme: page.theme(), notice: { shown: false }, moved() {},
-      });
+      const { now } = page.time();
+      const theme = page.theme(data);
+      const started = screensaver.start({ canvas, size, data, now, theme, notice: { shown: false }, moved() {} });
       running = started;
-      picture = { tell: (what) => attempt(() => what(started)), end };
+      picture = { running: started, data, theme, attempt, end };
       started.frame(0);
       let shownFor = 0;
       let last: number | undefined;
@@ -162,14 +185,26 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
         last = time;
         attempt(() => started.frame(shownFor));
       });
+      let told = minuteOf(now.instant);
       const tellEachMinute = () => {
         stopClock = clock.wait(page.time().untilNextMinute, () => attempt(() => {
-          started.clock?.(page.time().now);
+          const { now } = page.time();
+          // A wait can end a moment before the minute does.
+          if (minuteOf(now.instant) !== told) started.clock?.(now);
+          told = minuteOf(now.instant);
           tellEachMinute();
         }));
       };
       tellEachMinute();
     });
+  }
+
+  /** Tells a running picture of the display's theme, unless the picture has all of it that this calendar needs. */
+  function tellTheme(told: Picture, data: CalendarData) {
+    const theme = page.theme(data);
+    if (theme.name === told.theme.name && Object.entries(theme.colours).every(([name, colour]) => told.theme.colours[name] === colour)) return;
+    told.theme = theme;
+    told.running.theme?.(theme);
   }
 
   /** Shows the calendar at once. The layer stays, clear, for a touch that is not over. */
@@ -185,6 +220,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
     for (const pointer of waking.down) outlasting.down.add(pointer);
     waking = undefined;
     layer.remove();
+    release();
   }
 
   /** Follows the waking touch while the clear layer takes all of it: it is over a moment after its last lift. */
@@ -208,6 +244,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   }
 
   inputs.listen((input) => {
+    if (over) return over.taken ? "swallow" : undefined;
     if (input.kind === "key down" || input.kind === "key press" || input.kind === "key up") return takeKey(input);
     if (picture) {
       if (input.kind === "press" || input.kind === "wheel" || input.kind === "click") {
@@ -217,6 +254,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
       } else if (input.kind === "input") {
         layer.remove();
         wake();
+        release();
       }
       return "swallow";
     }
@@ -246,35 +284,89 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
         wakingKeys.add(input.key);
         layer.remove();
         wake();
+        stopWaitingForKey = clock.wait(longestTouch, letGoOfKey);
       }
       return "swallow";
     }
     touched();
     // Pressed anew: the browser never told of its release.
     if (input.kind === "key down" && !input.repeats && wakingKeys.has(input.key)) wakingKeys.clear();
-    if (wakingKeys.size === 0) return undefined;
-    if (input.kind === "key down") wakingKeys.add(input.key);
+    const taken = wakingKeys.size > 0;
+    if (taken && input.kind === "key down") wakingKeys.add(input.key);
     else if (input.kind === "key up") wakingKeys.delete(input.key);
-    return "swallow";
+    if (wakingKeys.size === 0) letGoOfKey();
+    return taken ? "swallow" : undefined;
+  }
+
+  /** The waking key is released, or is not waited for any longer. */
+  function letGoOfKey() {
+    if (!stopWaitingForKey) return;
+    stopWaitingForKey();
+    stopWaitingForKey = undefined;
+    release();
   }
 
   page.listen((happened) => {
-    if (happened === "left" || happened === "hidden") wakingKeys.clear();
+    if (over) return;
+    if (happened === "left" || happened === "hidden") {
+      wakingKeys.clear();
+      letGoOfKey();
+    }
     if (happened === "hidden" || (happened === "appearance changed" && page.wantsLessMotion())) {
       if (picture) {
         picture.end();
         layer.remove();
+        release();
       }
       letGoOfTouch();
       look();
     } else if (happened === "shown") touched();
     else if (!picture) {
       if (happened !== "left") look();
-    } else if (happened === "appearance changed") picture.tell((running) => running.theme?.(page.theme()));
-    else if (happened === "resized") {
-      const place = page.calendar()?.place;
-      if (place) picture.tell((running) => running.resize?.(layer.size(), place));
+    } else {
+      const told = picture;
+      told.attempt(() => {
+        if (happened === "appearance changed") tellTheme(told, told.data);
+        else if (happened === "resized") {
+          // A page that is held has no calendar on it to measure: it keeps the place it had.
+          const { place } = page.calendar() ?? told.data;
+          told.data = { ...told.data, place };
+          told.running.resize?.(layer.size(), place);
+        }
+      });
     }
   });
   look();
+
+  return {
+    holdsPage,
+    onRelease(listener) { releaseListeners.push(listener); },
+    showCalendar(snapshot) {
+      const told = picture;
+      told?.attempt(() => {
+        const calendar = page.calendarOf(snapshot);
+        if (!calendar) return;
+        const data = { ...calendar, place: told.data.place };
+        if (JSON.stringify(data) === JSON.stringify(told.data)) return;
+        told.data = data;
+        // Whoever is new in it has a colour before it is drawn.
+        tellTheme(told, data);
+        told.running.update?.(data);
+      });
+    },
+    end() {
+      over = { taken: holdsPage() };
+      stopWaiting?.();
+      waking?.stopWaiting?.();
+      stopWaitingForKey?.();
+      waking = stopWaiting = stopWaitingForKey = undefined;
+      picture?.end();
+      // The layer stays until the page is gone, and takes a touch that comes meanwhile.
+      layer.turnClear();
+    },
+  };
+}
+
+function minuteOf(instant: number) {
+  return Math.floor(instant / 60_000);
 }
