@@ -1,5 +1,5 @@
 PRAGMA application_id = 1330858822;
-PRAGMA user_version = 23;
+PRAGMA user_version = 24;
 
 CREATE TABLE household (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -256,6 +256,11 @@ CREATE TABLE chore_occurrences (
       due_date TEXT NOT NULL,
       completed_at INTEGER, skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL),
       PRIMARY KEY (definition_id, due_date)
+    ) STRICT;
+
+CREATE TABLE recognized_browser (
+      token_hash TEXT PRIMARY KEY CHECK (length(token_hash) = 64),
+      issued_at INTEGER NOT NULL
     ) STRICT;
 
 INSERT INTO native_calendar (singleton, visibility, wall_editing) VALUES (1, 'public', 0);

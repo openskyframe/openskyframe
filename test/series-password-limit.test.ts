@@ -301,7 +301,8 @@ test("while one wall display is in a refusal period, a second wall display's ser
   const again = await display.openSeriesForm();
   const retry = (wall: string) => post(again.path, withFields(again.fields, { title: "Piano lesson", password }), wall);
   assert.equal((await retry(display.wall)).status, 429);
-  for (let count = 1; count <= 6; count++) assert.equal((await post("/sign-in", { password: wrongPassword })).status, 401);
+  // Four of them, which start no refusal period at sign-in (#110).
+  for (let count = 1; count <= 4; count++) assert.equal((await post("/sign-in", { password: wrongPassword })).status, 401);
   assert.equal((await post("/sign-in", { password })).status, 303);
   assert.equal((await retry(otherWall)).status, 303);
 });
