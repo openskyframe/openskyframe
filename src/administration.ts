@@ -62,6 +62,7 @@ import { stylesheet, stylesheetHash, stylesheetPath } from "./stylesheet.ts";
 import { connectDisplayPage, waitingForDisplayApprovalPage, wallScript } from "./wall-view.ts";
 import { wallSnapshotWorker } from "./wall-snapshot-worker.ts";
 import { wrongPasswordLimit } from "./wrong-password-limit.ts";
+import { newRecognizedBrowserToken, readRecognizedBrowserToken, recognitionDays } from "./recognized-browsers.ts";
 import { checkRecoveryKey } from "./recovery-key-check.ts";
 import { readUpdateHold, writePauseMessage } from "./updates.ts";
 import { updatesSection } from "./update-view.ts";
@@ -71,6 +72,7 @@ import {
   missingProfilePage, profileDeletionPage, profileEditPage, profileRefusalMessage, profilesPage, type ProfileDraft,
 } from "./profiles-view.ts";
 import { systemClock } from "./system-clock.ts";
+import { deleteSetupCode, keepSetupCode } from "./setup-code.ts";
 import { calendarDestination, navigationBar, type NavigationDestination } from "./navigation-bar.ts";
 import {
   calendarPageRevision, disconnectedRegions, periodKey, sameArrangement, wallLayoutPaths, wallRegions, widgetPeriods,
@@ -198,13 +200,22 @@ function retryAfter(seconds: number) {
   return { "Retry-After": String(seconds) };
 }
 
+/**
+ * How a reply refused in a refusal period tells the time left: in whole minutes, worded for the page, and in whole
+ * seconds in the Retry-After header.
+ */
+function refusalWait(remaining: number) {
+  const minutes = Math.ceil(remaining / 60_000);
+  return { wait: `${minutes} ${minutes === 1 ? "minute" : "minutes"}`, headers: retryAfter(Math.ceil(remaining / 1000)) };
+}
+
 /** The status a change refused during a write pause is answered with, and the wait it is told, in seconds. */
 const writePauseStatus = 503;
 const writePauseHeaders = retryAfter(60);
 
-function redirect(path: string, cookie?: string) {
+function redirect(path: string, ...cookies: string[]) {
   const responseHeaders = new Headers({ ...headers, Location: path });
-  if (cookie) responseHeaders.set("Set-Cookie", cookie);
+  for (const each of cookies) responseHeaders.append("Set-Cookie", each);
   return new Response(null, { status: 303, headers: responseHeaders });
 }
 
@@ -212,10 +223,14 @@ function digest(value: string) {
   return createHash("sha256").update(value).digest();
 }
 
+/** The value of a cookie a request carries under a name. */
+function cookieValue(request: Request, name: string) {
+  return request.headers.get("cookie")?.split(";")
+    .map((part) => part.trim()).find((part) => part.startsWith(name + "="))?.slice(name.length + 1);
+}
+
 function credentialHash(request: Request, name: string) {
-  const value = request.headers.get("cookie")?.split(";")
-    .map((part) => part.trim()).find((part) => part.startsWith(name + "="));
-  const token = value?.slice(name.length + 1);
+  const token = cookieValue(request, name);
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? digest(token).toString("hex") : undefined;
 }
 
@@ -317,10 +332,11 @@ interface AdministrationOptions {
   directory: string;
   origin: string;
   /**
-   * The clock, in milliseconds, that the limit on wrong passwords at a wall display and the backup scheduler run on,
-   * and that backup runs, the backup public key, recovery key checks, backup destination confirmations and the
-   * dismissal of the restored notice are recorded by, and that sessions, receipts, pairing codes and the calendar's
-   * today are decided by. A test drives it.
+   * The clock, in milliseconds, that the limit on wrong passwords at sign-in and at a wall display and the backup
+   * scheduler run on, and that backup runs, the backup public key, recovery key checks, backup destination
+   * confirmations, the dismissal of the restored notice and the issue of each recognized browser's token are recorded
+   * by, and that sessions, receipts, pairing codes, the expiry of recognized browsers' tokens and the calendar's today
+   * are decided by. A test drives it.
    */
   now?: () => number;
   /**
@@ -411,11 +427,17 @@ export function openAdministration({
     log({ step: "start", outcome: "failed", reason: "household-database-not-opened" });
     throw error;
   }
+  let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   try {
     // A backup still recorded as running was cut short when an earlier server stopped, and may have left its
     // temporary copy, which can still hold live credentials.
     store.backups.recordInterruptedRuns();
     removeTemporaryCopies(directory);
+    // The setup code is kept in its owner-only file in the data directory, where the setup-code command shows it, and
+    // nowhere the server prints, for as long as this server runs. A claimed household has none, and a file left by a
+    // server that ended without stopping is deleted.
+    if (setupCode) keepSetupCode(directory, setupCode);
+    else deleteSetupCode(directory);
     log({ step: "start", outcome: "started", version, schemaVersion: store.checkedSchemaVersion() });
   } catch (error) {
     store.close();
@@ -427,19 +449,25 @@ export function openAdministration({
   // here, beside the registered types.
   const widgetTypes = givenWidgetTypes ?? [...registeredWidgetTypes, listsWidget(store.sharedLists), mealsWidget(store.plannedMeals)];
   const startedAt = now();
-  let setupCode = store.household() ? undefined : randomBytes(18).toString("base64url");
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
-  // Wrong passwords at each wall display are counted for the display. Held in memory, as sessions are: a restart
+  // Wrong passwords at each wall display are counted for the display, under the hash of its token. Those at sign-in
+  // are counted for the recognized browser whose valid token the request presents, under the lineage that token
+  // shares with every token issued to that browser before and after it, and otherwise in the one count all other
+  // browsers share: both under names no wall display's hash can have. Held in memory, as sessions are: a restart
   // clears the counts.
   const wrongPasswords = wrongPasswordLimit(now);
+  const sharedSignInCount = "sign-in:shared";
+  const recognizedSignInCount = (lineage: string) => `sign-in:${lineage}`;
   const sessions = new Map<string, number>();
   // A receipt of a save also holds the profiles of what was saved, so that the month view can say when the wall
   // display's profile filter hides it.
   const eventReceipts = new Map<string, { display: string; expires: number; kind: EventReceiptKind; profiles?: readonly string[] }>();
   const sessionCookie = "__Host-openskyframe-admin";
   const displayCookie = "__Host-openskyframe-wall";
+  const recognizedBrowserCookie = "__Host-openskyframe-browser";
   const sessionDuration = 8 * 60 * 60;
   const displayCookieDuration = 365 * 24 * 60 * 60;
+  const recognizedBrowserCookieDuration = recognitionDays * 24 * 60 * 60;
 
   /** The administrator session a request carries, when it is one that has not expired. */
   function sessionOf(request: Request) {
@@ -449,6 +477,24 @@ export function openAdministration({
 
   function activeSession(request: Request) {
     return sessionOf(request) !== undefined;
+  }
+
+  /**
+   * The valid token of a recognized browser that a request presents, if it presents one. A token issued in place of
+   * another proves, once presented, that the browser holds it, so the token it replaced is withdrawn then, unless
+   * nothing may be written.
+   */
+  function presentedRecognizedBrowser(request: Request) {
+    const token = readRecognizedBrowserToken(cookieValue(request, recognizedBrowserCookie));
+    if (token === undefined || !store.recognizesBrowser(token.hash)) return undefined;
+    if (token.replaces !== undefined && !store.writesPaused()) {
+      try {
+        store.withdrawReplacedBrowserToken(token.replaces);
+      } catch {
+        log({ step: "recognized-browser", outcome: "replaced-token-not-withdrawn" });
+      }
+    }
+    return token;
   }
 
   // Backups, retention, the archive listing and the recovery key check all use this one backup destination.
@@ -651,7 +697,7 @@ export function openAdministration({
     const paused = refusedWhilePaused({ page: setupPage });
     if (paused) return paused;
     if (!setupCode || !timingSafeEqual(digest(setupCode), digest(submittedCode))) {
-      return html(setupPage("Enter the one-time setup code shown on the server console.", "setupCode"), 400);
+      return html(setupPage("Enter the one-time setup code that the setup-code command shows on the server.", "setupCode"), 400);
     }
     if (!validAdministratorPasswordLength(password) || !householdTimezones.includes(timezone)) {
       const { min, max } = administratorPasswordLength;
@@ -667,6 +713,7 @@ export function openAdministration({
         return html(adminPage("Installation already claimed", '<p><a href="/sign-in">Sign in</a></p>'), 409);
       }
       setupCode = undefined;
+      deleteSetupCode(directory);
       return redirect("/sign-in");
     } finally {
       passwordTurn.pass();
@@ -694,13 +741,46 @@ export function openAdministration({
 
   /**
    * Signs the administrator in. Its password is checked only when no other is being checked and none waits to be:
-   * otherwise the sign-in is told at once to try again, and nothing was checked.
+   * otherwise the sign-in is told at once to try again, and nothing was checked, so nothing is counted.
+   *
+   * Wrong passwords at sign-in are counted apart from every wall display's: for a recognized browser, one that
+   * presents the valid token an earlier sign-in gave it, in a count of its own, and for all other browsers in one
+   * count they share. A token that is made up, withdrawn or expired is treated as none. The fifth consecutive one
+   * starts a refusal period, and each one after it the next, longer period. During a period a sign-in is refused
+   * before its password or the turn is looked at, and neither counts nor extends the period: it is told how long is
+   * left. An empty password and one of a length no administrator password has count as wrong without a check. A
+   * correct one clears the count. Nothing about the connection is read, the client's address and any
+   * forwarded-address header included.
+   *
+   * A successful sign-in makes the browser recognized, with a new token in the lineage of the one it presented, which
+   * stays valid until the new one is first presented. That is stored, so during a write pause, or when the write
+   * fails, the sign-in succeeds without it, and a recognized browser keeps the token it has.
    */
   async function signIn(request: Request) {
     if (!store.household()) return redirect("/setup");
     const password = new URLSearchParams(await request.text()).get("password") ?? "";
+    // Asked after the form is read and with nothing awaited before the turn is taken, so that a period that began
+    // while the form was read refuses this sign-in.
+    const recognized = presentedRecognizedBrowser(request);
+    const count = recognized === undefined ? sharedSignInCount : recognizedSignInCount(recognized.lineage);
+    const remaining = wrongPasswords.refusalPeriodLeft(count);
+    if (remaining > 0) {
+      const { wait, headers: waitHeaders } = refusalWait(remaining);
+      const refusal = recognized === undefined
+        ? `Too many wrong passwords were entered. Sign-in is refused for ${wait} in browsers the administrator has not signed in from before. A browser the administrator has signed in from is not affected.`
+        : `Too many wrong passwords were entered in this browser. Try again in ${wait}.`;
+      return html(signInPage(refusal), 429, waitHeaders);
+    }
+    // A wrong password found by the check is counted when the check ends. Wrong passwords of a length no
+    // administrator password has are counted without waiting for the turn, so during the check some may have been
+    // counted for the same count and started a refusal period. This one still counts, and lengthens the next period,
+    // as at a wall display: it was checked before the period began, so the period did not refuse it.
+    const wrongPassword = () => {
+      wrongPasswords.countWrongPassword(count);
+      return html(signInPage("The password is incorrect.", true), 401);
+    };
     const administrator = checkableAgainst(password);
-    if (!administrator) return html(signInPage("The password is incorrect.", true), 401);
+    if (!administrator) return wrongPassword();
     if (!passwordTurn.takeIfFree()) return html(signInPage("Another request is in progress. Try again."), 429);
     let correct;
     try {
@@ -708,7 +788,20 @@ export function openAdministration({
     } finally {
       passwordTurn.pass();
     }
-    if (!correct) return html(signInPage("The password is incorrect.", true), 401);
+    if (!correct) return wrongPassword();
+    wrongPasswords.clear(count);
+    const cookies: string[] = [];
+    if (!store.writesPaused()) {
+      const recognizedBrowserToken = newRecognizedBrowserToken(recognized);
+      // Recognition is never worth refusing a correct password for: when the token cannot be stored, the browser is
+      // sent none and keeps the one it has.
+      try {
+        store.recognizeBrowser(recognizedBrowserToken.hash);
+        cookies.push(cookie(recognizedBrowserCookie, recognizedBrowserToken.value, recognizedBrowserCookieDuration));
+      } catch {
+        log({ step: "recognized-browser", outcome: "not-recognized" });
+      }
+    }
     const signedInAt = now();
     for (const [id, expiry] of sessions) {
       if (expiry <= signedInAt) sessions.delete(id);
@@ -717,7 +810,7 @@ export function openAdministration({
     if (previousSession) sessions.delete(previousSession);
     const token = randomBytes(32).toString("base64url");
     sessions.set(digest(token).toString("hex"), signedInAt + sessionDuration * 1000);
-    return redirect("/admin", cookie(sessionCookie, token, sessionDuration));
+    return redirect("/admin", cookie(sessionCookie, token, sessionDuration), ...cookies);
   }
 
   /**
@@ -772,7 +865,7 @@ export function openAdministration({
   function wallPasswordRefusal(refused: Exclude<Awaited<ReturnType<typeof authorizeAtWallDisplay>>, "authorized">) {
     switch (refused.reason) {
       case "wrong": return { status: 401, headers: {} } as const;
-      case "refusal-period": return { status: 429, headers: retryAfter(Math.ceil(refused.remaining / 1000)) } as const;
+      case "refusal-period": return { status: 429, headers: refusalWait(refused.remaining).headers } as const;
       case "busy": return { status: 503, headers: retryAfter(busyRetrySeconds) } as const;
     }
   }
@@ -2468,6 +2561,8 @@ export function openAdministration({
       if (request.method === "GET" && url.pathname === "/admin") {
         const household = store.household();
         if (!household) return redirect("/setup");
+        // Every successful sign-in leads here, so this is where a browser first presents the token it was given.
+        presentedRecognizedBrowser(request);
         const backupNotice = readBackupNotice(url.searchParams);
         return activeSession(request)
           ? administrationPage(household, {
@@ -2492,6 +2587,8 @@ export function openAdministration({
     close() {
       closed = true;
       scheduler?.stop();
+      // The setup code is used by this server or by none: the next start issues another.
+      if (setupCode) deleteSetupCode(directory);
       store.close();
       releaseDataDirectory();
       log({ step: "stop", outcome: "stopped" });

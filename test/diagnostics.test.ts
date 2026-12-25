@@ -4,10 +4,11 @@
 // household, or a household seeded with marker strings in every place that holds household content or a secret.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openAdministration } from "../src/administration.ts";
+import { applicationVersion } from "../src/application-version.ts";
 import { runCommand } from "../src/command.ts";
 import type { TableDeclaration } from "../src/credential-registry.ts";
 import type { DiagnosticsSectionSource } from "../src/diagnostics.ts";
@@ -16,8 +17,6 @@ import { operationalLog } from "../src/operational-log.ts";
 import { recordedDatabase } from "./database-recording.ts";
 import { privateDataDirectory, recordedPasswordCost, withDatabase, writeDatabase } from "./recorded-household.ts";
 import { origin, password } from "./series-fixture.ts";
-
-const manifest: { version: string } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 type Options = Partial<Parameters<typeof openAdministration>[0]>;
 
@@ -94,7 +93,7 @@ test("the Diagnostics page shows a signed-in administrator the version, the sche
   assert.equal(refused.headers.get("location"), "/sign-in");
   assert.doesNotMatch(await refused.text(), /0\.1\.0/);
   const sections = pageSections(page);
-  assert.deepEqual(field(sections, "Installation", "Application version"), [manifest.version]);
+  assert.deepEqual(field(sections, "Installation", "Application version"), [applicationVersion]);
   assert.deepEqual(field(sections, "Installation", "Build identity"), ["0123abcd"]);
   assert.deepEqual(field(sections, "Installation", "Schema version"), [String(householdMigrations.length)]);
   assert.deepEqual(field(sections, "Installation", "Runtime version"), [`Node.js ${process.version}`]);
