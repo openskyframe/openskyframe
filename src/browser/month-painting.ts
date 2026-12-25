@@ -20,8 +20,6 @@ export type Piece = {
   /** The same for a piece that has not changed. */
   id: string;
   kind: "date" | "entry" | "more";
-  /** The same for pieces that differ in their words alone. */
-  look: string;
   /** The place of its date in the month, counted from 0. */
   dayIndex: number;
   x: number;
@@ -66,8 +64,11 @@ function fillRounded(brush: Brush, x: number, y: number, width: number, height: 
   brush.fill();
 }
 
-/** Lays the month out at the size it has on the page and gives what paints it. */
-export function paintedMonth(data: CalendarData, theme: ScreensaverTheme) {
+/**
+ * Lays the month out at the size it has on the page and gives what paints it. The entries in `wordless`, by their `id`,
+ * are cards of the same size and colour with nothing written on them.
+ */
+export function paintedMonth(data: CalendarData, theme: ScreensaverTheme, wordless: ReadonlySet<string>) {
   const { colours } = theme;
   const { rem, calendar } = data.place;
   // The page's sizes: its type in rem, its spacing in px (design-tokens.ts).
@@ -150,6 +151,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme) {
       brush.fillRect(0, 0, 4, laid.height);
       brush.restore();
     }
+    if (wordless.has(entry.id)) return;
     laid.times.forEach((line, index) =>
       writeLine(brush, line, 16, 7 + index * timeLine + 0.98 * type.secondary, { size: type.secondary, weight: 600, colour: filled ? colours.surface : colours.secondary }));
     writeLine(brush, laid.title, 16, laid.titleTop + 0.98 * type.event, { size: type.event, weight: 600, colour: filled ? colours.surface : colours.text });
@@ -194,19 +196,19 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme) {
       const taken = Math.max(touch, widthOf(day.heading, type.numeral, day.today ? 700 : 600) + 16 + (day.today ? 4 : 0));
       let y = top + 8;
       pieces.push({
-        ...place, id: day.date, kind: "date", look: String(day.today), y, width: taken, height: touch, draw: (brush, _look, loose) => drawDate(brush, day, taken, loose),
+        ...place, id: day.date, kind: "date", y, width: taken, height: touch, draw: (brush, _look, loose) => drawDate(brush, day, taken, loose),
       });
       y += touch + 8;
       for (const entry of day.events) {
         const laid = layOutEntry(entry);
         pieces.push({
-          ...place, id: entry.id, kind: "entry", look: JSON.stringify([entry.allDay, entry.profiles]), y, width: entryWidth, height: laid.height, profile: entry.profiles[0],
+          ...place, id: entry.id, kind: "entry", y, width: entryWidth, height: laid.height, profile: entry.profiles[0],
           draw: (brush, look) => drawEntry(brush, entry, laid, look),
         });
         y += laid.height + 4;
       }
       if (day.more > 0) {
-        pieces.push({ ...place, id: `${day.date} +`, kind: "more", look: "", y, width: entryWidth, height: touch, draw: (brush) => drawMore(brush, day.more) });
+        pieces.push({ ...place, id: `${day.date} +`, kind: "more", y, width: entryWidth, height: touch, draw: (brush) => drawMore(brush, day.more) });
         y += touch + 4;
       }
       if (day.events.length > 0 || day.more > 0) height = Math.max(height, y - 4 + 8 - top);

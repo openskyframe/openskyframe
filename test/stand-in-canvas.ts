@@ -47,6 +47,8 @@ export class StandInCanvas implements PaintedCanvas {
   /** Four numbers for each pixel, from 0 to 1, the colour already multiplied by its opacity. */
   pixels = new Float32Array(0);
   words: Words[] = [];
+  /** Filled from edge to edge, so that a picture of it hides what is under it. */
+  opaque = false;
   #width = 0;
   #height = 0;
   #brush: Brush | undefined;
@@ -154,7 +156,10 @@ export class StandInCanvas implements PaintedCanvas {
         const box = [x, y, x + width, y + height];
         const colourAt = colourer(state.fillStyle);
         if (state.globalCompositeOperation === "destination-in") canvas.words = canvas.words.map((words) => ({ ...words, alpha: words.alpha * state.globalAlpha }));
-        else if (state.globalAlpha === 1) canvas.words = canvas.words.filter((words) => !covers(state.matrix, box, words));
+        else if (state.globalAlpha === 1) {
+          canvas.words = canvas.words.filter((words) => !covers(state.matrix, box, words));
+          canvas.opaque ||= [[0, 0], [canvas.width, canvas.height]].every(([px, py]) => covers(state.matrix, box, { text: "", x: px, y: py, alpha: 1 }));
+        }
         paint(state.matrix, box, everywhere, colourAt);
       },
       clearRect(x: number, y: number, width: number, height: number) {
@@ -188,6 +193,10 @@ export class StandInCanvas implements PaintedCanvas {
           const index = (row * across + column) * 4;
           return [pixels[index], pixels[index + 1], pixels[index + 2], pixels[index + 3]];
         });
+        if (image.opaque) {
+          const box = [x, y, x + width, y + height];
+          canvas.words = canvas.words.map((words) => covers(state.matrix, box, words) ? { ...words, alpha: words.alpha * (1 - state.globalAlpha) } : words).filter(({ alpha }) => alpha > 0);
+        }
         for (const words of image.words) {
           if (words.x < fromX || words.x > fromX + fromWidth || words.y < fromY || words.y > fromY + fromHeight) continue;
           const [px, py] = at(state.matrix, x + (words.x - fromX) / zoomX, y + (words.y - fromY) / zoomY);

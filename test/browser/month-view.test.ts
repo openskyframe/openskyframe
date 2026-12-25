@@ -302,6 +302,8 @@ async function runningPicture(t: Parameters<typeof pairedEditingWall>[0]) {
       while (!asked) await wall.clock.fastForward(1000);
       await (await answered).finished();
     },
+    /** Lets the opening pass, frame by frame: a clock that jumps ahead takes the picture no further than one frame. What was told in it begins to come after it. */
+    afterOpening: () => wall.clock.runFor(13_000),
     written: () => wall.evaluate(() => (globalThis as unknown as { written: string[] }).written),
     told: () => wall.evaluate(() => (globalThis as unknown as { told: string[] }).told),
     /** The same canvas on the same page: a picture that starts has a canvas of its own. */
@@ -311,7 +313,7 @@ async function runningPicture(t: Parameters<typeof pairedEditingWall>[0]) {
 }
 
 test("an event added on another wall display while the picture runs is drawn in it after one check, without a new start, and is in the calendar after a touch, which reaches nothing", { timeout: 120_000 }, async (t) => {
-  const { wall, nextCheck, written, told, assertSamePicture, pairAnotherWall } = await runningPicture(t);
+  const { wall, nextCheck, afterOpening, written, told, assertSamePicture, pairAnotherWall } = await runningPicture(t);
   const address = wall.url();
   const other = await pairAnotherWall();
   await other.getByRole("link", { name: "Add event" }).click();
@@ -328,12 +330,11 @@ test("an event added on another wall display while the picture runs is drawn in 
 
   assert.equal((await written()).includes("Swimming gala"), false);
   await nextCheck();
+  await afterOpening();
   await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Swimming gala"));
   await assertSamePicture();
   assert.doesNotMatch(await readable(wall), /Dentist/);
-  // The picture is still in its opening, which paints the changed calendar at the page's size too: as its entries
-  // come to their places, and once they are there.
-  await wall.clock.runFor(4000);
+  // Its card is painted once more on its own as it comes loose, long after the checks that follow.
   // Checks that bring nothing new leave it as it is.
   const drawn = (await written()).filter((words) => words === "Swimming gala").length;
   for (let check = 0; check < 3; check++) await nextCheck();
@@ -358,7 +359,7 @@ test("an event added on another wall display while the picture runs is drawn in 
 });
 
 test("titles the administrator hides, and a new appearance, reach a running picture at the next check without a new start; on wake no hidden title is on the page at any moment", { timeout: 120_000 }, async (t) => {
-  const { wall, admin, display, nextCheck, written, assertSamePicture } = await runningPicture(t);
+  const { wall, admin, display, nextCheck, afterOpening, written, assertSamePicture } = await runningPicture(t);
   assert.match((await written()).join(" "), /Dentist/);
   await admin.getByLabel("Calendar visibility").selectOption({ label: "Busy only" });
   await admin.getByRole("button", { name: "Save calendar settings" }).click();
@@ -367,20 +368,25 @@ test("titles the administrator hides, and a new appearance, reach a running pict
   await wall.evaluate(() => { (globalThis as unknown as { written: string[] }).written.length = 0; });
 
   await nextCheck();
+  await wall.clock.runFor(100);
+  // At once no picture has the titles any more: every one that is painted from now on is without them.
+  assert.doesNotMatch((await written()).join(" "), /Dentist|Choir practice|Bin day/);
+  await afterOpening();
   await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Busy"));
+  assert.doesNotMatch((await written()).join(" "), /Dentist|Choir practice|Bin day/);
   await assertSamePicture();
   assert.equal(await wall.locator("html").getAttribute("data-theme"), "dark");
-  // The new appearance comes slowly, so that the picture does not flash: hardly any of it after a second, all of it after 16.
-  const ground = () => wall.locator("canvas").evaluate((layer) => Array.from((layer as HTMLCanvasElement).getContext("2d")?.getImageData(2, 2, 1, 1).data ?? []).slice(0, 3));
+  // The new appearance comes slowly from the top down, so that the picture does not flash.
+  const ground = (share: number) => wall.locator("canvas").evaluate((layer, down) => {
+    const { height } = layer as HTMLCanvasElement;
+    return Array.from((layer as HTMLCanvasElement).getContext("2d")?.getImageData(2, Math.floor(height * down), 1, 1).data ?? []).slice(0, 3);
+  }, share);
   const lightOf = (colour: number[]) => colour.reduce((sum, part) => sum + part, 0);
-  await wall.clock.runFor(1000);
-  const atFirst = await ground();
-  assert.ok(lightOf(atFirst) > 500, `The picture's ground is ${atFirst} after a second`);
-  // Frame by frame: a clock that jumps ahead takes the picture no further than one frame.
-  await wall.clock.runFor(17_000);
+  await wall.clock.runFor(10_000);
   await assertSamePicture();
-  const atLast = await ground();
-  assert.ok(lightOf(atLast) < 200, `The picture's ground is ${atLast} in the end`);
+  const [top, bottom] = [await ground(0), await ground(0.9)];
+  assert.ok(lightOf(top) < 200, `The picture's ground is ${top} at the top after a while`);
+  assert.ok(lightOf(bottom) > 450, `The picture's ground is ${bottom} at the bottom after a while`);
 
   // From the touch on, every frame of every page of the display is looked at.
   const watch = () => {
