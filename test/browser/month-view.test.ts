@@ -48,7 +48,16 @@ const inputEvents = [
   "click", "auxclick", "dblclick", "contextmenu", "wheel", "scroll", "dragstart", "selectstart", "focusin", "input", "keydown", "keypress", "keyup",
 ];
 
-/** A month view with three events today, on a wall display whose clock the test moves. */
+/**
+ * Holds the wall display's clock still from here on, so that it moves only as the test moves it: an installed clock
+ * runs on by itself, and on a slow machine what a test does between two steps would take up the time it is to measure.
+ * It is held a minute ahead, since a clock cannot be held at a time that has passed.
+ */
+async function holdClock(wall: Page) {
+  await wall.clock.pauseAt(await wall.evaluate(() => Date.now()) + minutes);
+}
+
+/** A month view with three events today, on a wall display whose clock the test alone moves. */
 async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: HouseholdOptions = {}) {
   const household = await pairedEditingWall(t, { ...options, viewport: { width: 1920, height: 1080 } });
   const now = Date.now();
@@ -64,6 +73,7 @@ async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: Hou
   await wall.goto(household.origin + "/wall/calendar");
   const event = wall.getByRole("link", { name: "Dentist" }).first();
   await event.waitFor();
+  await holdClock(wall);
   const canvas = wall.locator("canvas");
   /** Everything the page is told of from now on, before any part of it is. */
   const told = async () => wall.evaluate(() => (globalThis as unknown as { told: string[] }).told);
@@ -105,9 +115,16 @@ test("a month view nobody touches for ten minutes is covered by a picture, and t
   // The page as it is: its widgets alone follow the clock.
   const markup = () => wall.evaluate(() => [document.documentElement.cloneNode(false), document.body.cloneNode(false), document.querySelector("main")]
     .map((element) => (element as Element | null)?.outerHTML));
-  await wall.clock.fastForward(10 * minutes - 5000);
+  // Five seconds short of ten minutes from when the page itself says it was last touched.
+  const untouchedFor = () => wall.evaluate(() => Date.now() - Number(localStorage.getItem("openskyframe.lastTouch")));
+  await wall.clock.fastForward(10 * minutes - 5000 - await untouchedFor());
+  assert.equal(await untouchedFor(), 10 * minutes - 5000);
   assert.equal(await canvas.count(), 0);
   const before = await markup();
+  await wall.clock.fastForward(5000);
+  await canvas.waitFor();
+  await wall.keyboard.press("Escape");
+  await canvas.waitFor({ state: "detached" });
 
   await leaveAlone();
   assert.deepEqual(await canvas.evaluate((layer) => {
@@ -268,6 +285,7 @@ async function runningPicture(t: Parameters<typeof pairedEditingWall>[0]) {
   await wall.clock.install({ time: Date.now() });
   await wall.goto(household.origin + "/wall/calendar");
   await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
+  await holdClock(wall);
   await wall.clock.fastForward(10 * minutes);
   await wall.locator("canvas").waitFor();
   const [picture, page] = [await wall.locator("canvas").elementHandle(), await wall.evaluateHandle(() => document)];
@@ -275,8 +293,12 @@ async function runningPicture(t: Parameters<typeof pairedEditingWall>[0]) {
     ...household, wall,
     /** The next check with the server, and its answer. */
     async nextCheck() {
-      const answered = wall.waitForResponse((response) => new URL(response.url()).pathname === "/wall/snapshot");
-      await wall.clock.fastForward(16_000);
+      const isCheck = (sent: { url(): string }) => new URL(sent.url()).pathname === "/wall/snapshot";
+      let asked = false;
+      const answered = wall.waitForResponse(isCheck);
+      void wall.waitForRequest(isCheck).then(() => { asked = true; });
+      // The page waits for its next check only once it is done with the last one, however long that takes.
+      while (!asked) await wall.clock.fastForward(1000);
       await (await answered).finished();
     },
     written: () => wall.evaluate(() => (globalThis as unknown as { written: string[] }).written),
@@ -308,6 +330,8 @@ test("an event added on another wall display while the picture runs is drawn in 
   await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Swimming gala"));
   await assertSamePicture();
   assert.doesNotMatch(await readable(wall), /Dentist/);
+  // The picture is still in its opening, whose next frame paints the changed calendar at the page's size too.
+  await wall.clock.runFor(100);
   // Checks that bring nothing new leave it as it is.
   const drawn = (await written()).filter((words) => words === "Swimming gala").length;
   for (let check = 0; check < 3; check++) await nextCheck();
@@ -369,7 +393,9 @@ test("titles the administrator hides, and a new appearance, reach a running pict
 });
 
 test("a pairing revoked while the picture runs ends it at the next check, with no touch: the pairing page shows and nothing of the calendar is kept", { timeout: 90_000 }, async (t) => {
-  const { wall, admin, origin } = await runningPicture(t);
+  const { wall, admin, origin, nextCheck } = await runningPicture(t);
+  // A check that was under way as the clock jumped ahead is too old to keep: the next one is kept.
+  await nextCheck();
   await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
   await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
   await admin.getByRole("button", { name: "Revoke wall display 1" }).waitFor({ state: "detached" });
@@ -382,6 +408,8 @@ test("a pairing revoked while the picture runs ends it at the next check, with n
 
 test("a touch while the server is lost counts: the month view the wall display returns to is not covered at once, but ten minutes after that touch", { timeout: 90_000 }, async (t) => {
   const { wall, event, canvas, stopServer, restartServer } = await idleWall(t);
+  // The display finds out for itself that the server is lost and is back, and four minutes are to spare below.
+  await wall.clock.resume();
   await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await stopServer();
