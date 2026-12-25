@@ -1333,6 +1333,27 @@ const entries: Entry[] = [
     await admin.getByRole("button", { name: /^Undo skip of Water the plants, Household, due / }).waitFor();
     return admin;
   } },
+  // A chore assigned to Teen, so that the wall's page groups its occurrences by assignee, under a heading for Teen
+  // before the household's; then the page filtered to Teen by its profile filter, which says so and offers Show
+  // everyone.
+  { screen: "chores page grouped by assignee", async arrive({ admin, origin, wall }) {
+    await admin.goto(origin + "/admin/chores");
+    await admin.getByLabel("Title").fill("Make the bed");
+    await admin.getByRole("combobox", { name: "Assigned to" }).selectOption({ label: "Teen" });
+    await admin.getByRole("button", { name: "Add chore" }).click();
+    await admin.locator(".chore-assignment").filter({ hasText: /^Teen$/ }).waitFor();
+    await wall.reload();
+    await wall.getByRole("heading", { name: "Teen", exact: true, level: 3 }).waitFor();
+    await wall.getByRole("button", { name: "Complete Make the bed, Teen" }).waitFor();
+    return wall;
+  } },
+  { screen: "chores page filtered to a profile", async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Show the chores of Teen" }).click();
+    await wall.getByText("Showing the chores of Teen.").waitFor();
+    await wall.getByRole("link", { name: "Show everyone" }).waitFor();
+    assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 0);
+    return wall;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", async arrive({ wall, display }) {

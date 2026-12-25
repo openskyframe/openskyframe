@@ -19,7 +19,7 @@ import {
   wallListItemCheckPath, wallListItemUncheckPath, wallListRenamePath, wallListItemEditPath, itemParameter, wallListItemMoveUpPath,
   wallListItemMoveDownPath, wallListItemRemovePath, wallListRemoveCheckedPath, wallListDeletePath, wallListsReplyPath, contentParameter,
   mealDateParameter, mealSlotOpenedFromCalendar, mealSlotParameter, wallMealOverlayPath, wallMealPlanReplyPath, wallMealSlotPath,
-  wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath,
+  wallMealsPath, weekParameter, wallChoreCompletionPath, wallChoresPath, choreProfileParameter, choresAddress,
   carriedCalendarView, carriedCalendarUrl, carryingCalendarView, type CalendarViewAddress, type CarriedCalendarView,
 } from "./browser/wall-addresses.ts";
 import { listNoLongerAvailable, type ListsReply } from "./browser/lists-reply.ts";
@@ -96,7 +96,7 @@ import {
   changedSlotMessage, clearedSlotMessage, currentMealContent, entryRefusalMessage, mealPlanPage, mealPlanPageRevision, mealSlotPage, mealsDestination,
   mealSlotReturnUrl, missingMealSlotPage,
 } from "./meals-view.ts";
-import { choresPaths, draftOf, isCompletionState, type ChoreDraft } from "./chores.ts";
+import { choresPaths, draftOf, householdAssigneeValue, isCompletionState, type ChoreDraft } from "./chores.ts";
 import {
   alreadyArchivedMessage, archivedChoreMessage, changedChoreMessage, choreArchiveField, choreArchivePage, choreDefinitionFields,
   choreDefinitionsPage, choreEditPage, choreHistoryAddress, choreHistoryPage, choreNotArchivablePage, choreRefusalMessage, choreRevisionField,
@@ -1649,6 +1649,8 @@ export function openAdministration({
     // The calendar view the address carries, as a lists address does: the navigation bar and every completion carry
     // it on, and lead back to it.
     const view = carriedCalendarView(url.search);
+    // The profile filter the address carries: a profile the household does not have filters nothing.
+    const filter = url.searchParams.get(choreProfileParameter) ?? undefined;
     const instant = now();
     const householdDate = calendarDateFormat(timezone);
     const household = { today: householdDate.format(instant), dateAt: (at: number) => householdDate.format(at) };
@@ -1661,7 +1663,8 @@ export function openAdministration({
       const navigation = navigationBar(navigationDestinations, choresDestination.name, shown.layout.navigation, undefined, {
         editLayout: store.wallPin.read() !== undefined, view, canEdit: store.nativeCalendar.wallCanEdit(),
       });
-      return wallHtml(choresPage(shown.occurrences, today, timezone, navigation, { error, view }), status,
+      const shownProfile = shown.profiles.find(({ id }) => id === filter);
+      return wallHtml(choresPage(shown.occurrences, today, timezone, navigation, { error, view, profiles: shown.profiles, shownProfile }), status,
         status === writePauseStatus ? writePauseHeaders : {});
     };
     if (url.pathname === wallChoresPath) return page(200);
@@ -1676,12 +1679,12 @@ export function openAdministration({
       case "not-shown": return page(404, missingOccurrenceMessage);
       case "skipped": return page(409, skippedOccurrenceMessage);
       case "changed":
-      case "unchanged": return redirect(carryingCalendarView(wallChoresPath, view));
+      case "unchanged": return redirect(choresAddress(wallChoresPath, filter, view));
     }
   }
 
   function showChoreDefinitions(today: string, options: Parameters<typeof choreDefinitionsPage>[2] = {}, status = 200) {
-    return html(choreDefinitionsPage(store.chores.definitions(today), today, options), status);
+    return html(choreDefinitionsPage(store.chores.definitions(today), today, { profiles: store.profiles.list(), ...options }), status);
   }
 
   /** The chore definition typed into a form that adds or edits one. */
@@ -1690,6 +1693,8 @@ export function openAdministration({
       title: form.get(choreDefinitionFields.title) ?? "", notes: form.get(choreDefinitionFields.notes) ?? "",
       schedule: form.get(choreDefinitionFields.schedule) ?? "", date: form.get(choreDefinitionFields.date) ?? "",
       weekdays: form.getAll(choreDefinitionFields.weekdays),
+      // A form from before chores could be assigned, which posts no assignment, adds a shared chore.
+      assignee: form.get(choreDefinitionFields.assignee) ?? householdAssigneeValue,
     };
   }
 
@@ -1707,18 +1712,19 @@ export function openAdministration({
     const definition = store.chores.definitions(today).find((stored) => stored.id === id);
     if (!definition) return html(choreNotArchivablePage(), 404);
     if (definition.archivedOn !== undefined) return archived(definition.title);
-    if (request.method === "GET") return html(choreEditPage(definition, { draft: draftOf(definition), revision: definition.revision }));
+    const profiles = store.profiles.list();
+    if (request.method === "GET") return html(choreEditPage(definition, { draft: draftOf(definition), revision: definition.revision, profiles }));
     const draft = choreDraftFrom(form);
     const revision = form.get(choreRevisionField) ?? "";
-    const paused = refusedWhilePaused({ page: (error) => choreEditPage(definition, { draft, revision, error }) });
+    const paused = refusedWhilePaused({ page: (error) => choreEditPage(definition, { draft, revision, error, profiles }) });
     if (paused) return paused;
     const edited = store.chores.edit(id, revision, draft, today);
     switch (edited.status) {
       case "missing": return html(choreNotArchivablePage(), 404);
       case "archived": return archived(edited.title);
-      case "stale": return html(choreEditPage(edited.current, { draft, revision: edited.current.revision, error: changedChoreMessage }), 409);
+      case "stale": return html(choreEditPage(edited.current, { draft, revision: edited.current.revision, error: changedChoreMessage, profiles }), 409);
       case "refused": return html(choreEditPage(definition, {
-        draft, revision, error: choreRefusalMessage(edited.refusal, true), inError: edited.refusal,
+        draft, revision, error: choreRefusalMessage(edited.refusal, true), inError: edited.refusal, profiles: store.profiles.list(),
       }), 400);
       case "saved":
       case "unchanged": return redirect(choresPaths.page);
@@ -1950,7 +1956,7 @@ export function openAdministration({
     if (request.method === "GET") return showChoreDefinitions(today);
     const form = new URLSearchParams(await request.text());
     const draft = choreDraftFrom(form);
-    const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), today, { draft, error }) });
+    const paused = refusedWhilePaused({ page: (error) => choreDefinitionsPage(store.chores.definitions(today), today, { draft, error, profiles: store.profiles.list() }) });
     if (paused) return paused;
     const created = store.chores.create(draft, today);
     if (created.status === "refused") return showChoreDefinitions(today, { draft, error: choreRefusalMessage(created.refusal), inError: created.refusal }, 400);

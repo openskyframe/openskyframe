@@ -5,13 +5,14 @@
 // history by month. All are drawn with the one stylesheet and no style of their own; every form is sent by the browser
 // and works without scripts.
 import { adminPage, errorMessage, fieldErrorAttributes } from "./admin-view.ts";
-import { carryingCalendarView, wallChoreCompletionPath, wallChoresPath, type CarriedCalendarView } from "./browser/wall-addresses.ts";
+import { choresAddress, wallChoreCompletionPath, wallChoresPath, type CarriedCalendarView } from "./browser/wall-addresses.ts";
 import { choreFormFields, wallFormFields, wallHooks } from "./browser/wall-markup.ts";
 import { weekdayNames } from "./calendar-date.ts";
 import {
-  choreNotesLimit, choresPaths, choreTitleLimit, emptyChoreDraft, isFinished,
-  type ChoreDefinition, type ChoreDraft, type ChoreOccurrence, type ChoreRefusal, type ChoreSchedule,
+  choreNotesLimit, choresPaths, choreTitleLimit, emptyChoreDraft, householdAssigneeValue, isFinished,
+  type ChoreAssignee, type ChoreDefinition, type ChoreDraft, type ChoreOccurrence, type ChoreRefusal, type ChoreSchedule,
 } from "./chores.ts";
+import type { HouseholdProfile } from "./household-profiles.ts";
 import type { NavigationDestination } from "./navigation-bar.ts";
 import { escapeHtml } from "./page-shell.ts";
 import { wallFramePage, type WallFrame } from "./wall-frame.ts";
@@ -26,7 +27,7 @@ export const choresDestination: NavigationDestination = {
  * that the event editor's recurrence controls post them.
  */
 export const choreDefinitionFields = {
-  title: "title", notes: "notes", schedule: "schedule", date: "date", weekdays: wallFormFields.weekdays,
+  title: "title", notes: "notes", schedule: "schedule", date: "date", weekdays: wallFormFields.weekdays, assignee: "assignee",
 } as const;
 
 /**
@@ -44,8 +45,16 @@ export const choreRevisionField = "revision";
  */
 export const choreSkipFields = { chore: "chore", date: "date", month: "month", narrowedTo: "narrowed-to" } as const;
 
-/** How every chore definition so far is assigned, in words. */
+/** How a shared chore is assigned, in words. */
 const householdAssignment = "Household";
+
+/**
+ * Whose a chore or an occurrence is, in words: the household's, a household profile's by its name now, or a deleted
+ * profile's by the name it had, kept as text. Never told by colour alone.
+ */
+export function assigneeName(assignee: ChoreAssignee) {
+  return assignee.kind === "household" ? householdAssignment : assignee.name;
+}
 
 const fullDateLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 
@@ -84,6 +93,7 @@ export function choreRefusalMessage(refusal: ChoreRefusal, editing = false) {
       ? "Choose a date after today for a one-time chore, or keep the date it has: a changed schedule applies from tomorrow."
       : "Choose a date of today or later for a one-time chore.";
     case "weekdays": return "Select at least one weekday for a weekly chore.";
+    case "assignee": return "Choose a household profile or the household.";
   }
 }
 
@@ -101,7 +111,8 @@ type Navigation = WallFrame["navigation"];
 function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTime: Intl.DateTimeFormat, action: string) {
   const { definition, title, notes, date, completedAt, skippedAt } = occurrence;
   const overdue = date < today;
-  const named = `${escapeHtml(title)}, ${householdAssignment}${overdue ? `, due ${fullDate(date)}` : ""}`;
+  const assignee = escapeHtml(assigneeName(occurrence.assignee));
+  const named = `${escapeHtml(title)}, ${assignee}${overdue ? `, due ${fullDate(date)}` : ""}`;
   const completed = completedAt !== undefined;
   const skipped = skippedAt !== undefined;
   const state = completed
@@ -112,7 +123,7 @@ function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTi
         <li class="${classes}">
           <div class="chore-text">
             <p class="chore-title">${escapeHtml(title)}</p>
-            <p class="chore-assignee">${householdAssignment}</p>${notes ? `
+            <p class="chore-assignee">${assignee}</p>${notes ? `
             <p class="notes">${escapeHtml(notes)}</p>` : ""}${overdue ? `
             <p class="chore-due">Due <time datetime="${date}">${fullDate(date)}</time></p>` : ""}
             ${state}
@@ -127,28 +138,74 @@ function occurrenceItem(occurrence: ChoreOccurrence, today: string, completionTi
 }
 
 /**
+ * The groups occurrences are shown in, by assignee: one for each household profile, in the order profiles are listed,
+ * then one for shared chores, labelled for the household, then one for each profile deleted since, by the name kept
+ * as text, in the order of the alphabet. A group with no occurrence is left out.
+ */
+function byAssignee(occurrences: readonly ChoreOccurrence[], profiles: readonly HouseholdProfile[]) {
+  const deleted = [...new Set(occurrences.flatMap(({ assignee }) => assignee.kind === "deleted-profile" ? [assignee.name] : []))]
+    .sort((one, other) => one.localeCompare(other, "en-US"));
+  const groups: { name: string; occurrences: ChoreOccurrence[] }[] = [
+    ...profiles.map(({ id, name }) => ({ name, occurrences: occurrences.filter(({ assignee }) => assignee.kind === "profile" && assignee.id === id) })),
+    { name: householdAssignment, occurrences: occurrences.filter(({ assignee }) => assignee.kind === "household") },
+    ...deleted.map((name) => ({ name, occurrences: occurrences.filter(({ assignee }) => assignee.kind === "deleted-profile" && assignee.name === name) })),
+  ];
+  return groups.filter((group) => group.occurrences.length);
+}
+
+/**
+ * The profile filter of the chores page, offered while the household has profiles: a link for each profile, in the
+ * order profiles are listed, to the page filtered to it, the shown one marked current; while it is filtered, the words
+ * that say whose chores are shown and Show everyone. Each link carries the calendar view the page does.
+ */
+function choreFilter(profiles: readonly HouseholdProfile[], shown: HouseholdProfile | undefined, view: CarriedCalendarView | undefined) {
+  if (!profiles.length) return "";
+  const links = profiles.map((profile) => {
+    const name = escapeHtml(profile.name);
+    return `
+        <a href="${escapeHtml(choresAddress(wallChoresPath, profile.id, view))}"${profile.id === shown?.id ? ' aria-current="true"' : ""} aria-label="Show the chores of ${name}">${name}</a>`;
+  });
+  const everyone = shown ? `
+        <a href="${escapeHtml(choresAddress(wallChoresPath, undefined, view))}" class="show-everyone">Show everyone</a>` : "";
+  return `
+      <nav class="chore-filter" aria-label="Chores of one profile">${links.join("")}${everyone}
+      </nav>${shown ? `
+      <p class="chore-filter-status" role="status">Showing the chores of ${escapeHtml(shown.name)}.</p>` : ""}`;
+}
+
+/**
  * The chores page: today's chore occurrences under a heading for today, then, when there are any, the overdue ones
- * under a heading of their own, oldest first, each with the date it was due; each is completed or undone by one
- * press. With neither, the words that there are no chores today. A completion time is written in the household
- * timezone. Every completion is posted with the calendar view the page's own address carries, `view`, as a lists
- * page's forms are, and the section of today's chores tells the wall display's script that this is the chores page.
+ * under a heading of their own, oldest first, each with the date it was due; in each, the occurrences are grouped by
+ * assignee under a heading that names it (byAssignee). Each is completed or undone by one press. With neither, the
+ * words that there are no chores today. A completion time is written in the household timezone. Filtered to a
+ * profile, only that profile's occurrences are shown. Every completion is posted with the profile filter and the
+ * calendar view the page's own address carries, `view`, as a lists page's forms are, and leads back to the page as it
+ * was; the section of today's chores tells the wall display's script that this is the chores page.
  */
 export function choresPage(
   occurrences: readonly ChoreOccurrence[], today: string, timezone: string, navigation: Navigation,
-  { error, view }: { error?: string; view?: CarriedCalendarView } = {},
+  { error, view, profiles = [], shownProfile }: {
+    error?: string; view?: CarriedCalendarView; profiles?: readonly HouseholdProfile[];
+    /** The profile the page is filtered to, one of `profiles`, or nothing when it shows everyone's chores. */
+    shownProfile?: HouseholdProfile;
+  } = {},
 ) {
   const completionTime = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
-  const action = carryingCalendarView(wallChoreCompletionPath, view);
-  const items = (shown: readonly ChoreOccurrence[]) => `<ul class="chore-occurrences">${shown.map((occurrence) => occurrenceItem(occurrence, today, completionTime, action)).join("")}
-      </ul>`;
-  const due = occurrences.filter(({ date }) => date === today);
-  const overdue = occurrences.filter(({ date }) => date < today);
-  const dueShown = due.length ? items(due) : overdue.length ? "<p>No chores are due today.</p>" : "<p>There are no chores today.</p>";
+  const action = choresAddress(wallChoreCompletionPath, shownProfile?.id, view);
+  const shown = shownProfile
+    ? occurrences.filter(({ assignee }) => assignee.kind === "profile" && assignee.id === shownProfile.id) : occurrences;
+  const groups = (section: string, listed: readonly ChoreOccurrence[]) => byAssignee(listed, profiles).map((group, index) => `
+      <h3 id="chores-${section}-${index + 1}">${escapeHtml(group.name)}</h3>
+      <ul class="chore-occurrences" aria-labelledby="chores-${section}-${index + 1}">${group.occurrences.map((occurrence) => occurrenceItem(occurrence, today, completionTime, action)).join("")}
+      </ul>`).join("");
+  const due = shown.filter(({ date }) => date === today);
+  const overdue = shown.filter(({ date }) => date < today);
+  const dueShown = due.length ? groups("today", due) : overdue.length ? "<p>No chores are due today.</p>" : "<p>There are no chores today.</p>";
   return wallFramePage({ title: "Chores", navigation, centre: `
     <header>
       <div>
         <h1>Chores</h1>
-      </div>
+      </div>${choreFilter(profiles, shownProfile, view)}
     </header>
     <section class="chores" ${wallHooks.choresPage} aria-labelledby="chores-today">
       <h2 id="chores-today">Today, <time datetime="${today}">${fullDate(today)}</time></h2>
@@ -156,8 +213,7 @@ export function choresPage(
       ${dueShown}
     </section>${overdue.length ? `
     <section class="chores" aria-labelledby="chores-overdue">
-      <h2 id="chores-overdue">Overdue</h2>
-      ${items(overdue)}
+      <h2 id="chores-overdue">Overdue</h2>${groups("overdue", overdue)}
     </section>` : ""}` });
 }
 
@@ -175,11 +231,19 @@ function choices(offered: Record<string, string>, chosen: string) {
  * The fields of a chore definition, filled with the draft. The field a refusal is about, if any, takes the page's
  * error (fieldErrorAttributes); for the weekdays, that is the first weekday's checkbox.
  */
-function definitionFields(draft: ChoreDraft, date: { min?: string; help: string }, inError?: ChoreRefusal) {
+function definitionFields(draft: ChoreDraft, profiles: readonly HouseholdProfile[], date: { min?: string; help: string }, inError?: ChoreRefusal) {
   const fields = choreDefinitionFields;
+  const assignees = [
+    `<option value="${householdAssigneeValue}"${draft.assignee === householdAssigneeValue ? " selected" : ""}>${householdAssignment}</option>`,
+    ...profiles.map(({ id, name }) => `<option value="${escapeHtml(id)}"${draft.assignee === id ? " selected" : ""}>${escapeHtml(name)}</option>`),
+  ];
   return `<label>Title<input name="${fields.title}" required maxlength="${choreTitleLimit}" autocomplete="off" value="${escapeHtml(draft.title)}"${fieldErrorAttributes(inError === "title")}></label>
       <label>Notes<textarea name="${fields.notes}" maxlength="${choreNotesLimit}"${fieldErrorAttributes(inError === "notes", "chore-notes-help")}>${escapeHtml(draft.notes)}</textarea></label>
       <div id="chore-notes-help" class="help">Optional. Say how the chore is done.</div>
+      <label>Assigned to<select name="${fields.assignee}"${fieldErrorAttributes(inError === "assignee", "chore-assignee-help")}>
+          ${assignees.join("\n          ")}
+        </select></label>
+      <div id="chore-assignee-help" class="help">A household profile, or the household for a shared chore, which one completion covers. A chore each person must do is one chore for each.</div>
       <label>Schedule<select name="${fields.schedule}"${fieldErrorAttributes(inError === "schedule")}>
           ${choices({ once: "Once on a date", daily: "Every day", weekly: "Every week on the weekdays selected" }, draft.schedule)}
         </select></label>
@@ -199,12 +263,12 @@ function definitionFields(draft: ChoreDraft, date: { min?: string; help: string 
  */
 export function choreDefinitionsPage(
   definitions: readonly ChoreDefinition[], today: string,
-  { draft = emptyChoreDraft, error, inError }: { draft?: ChoreDraft; error?: string; inError?: ChoreRefusal } = {},
+  { draft = emptyChoreDraft, error, inError, profiles = [] }: { draft?: ChoreDraft; error?: string; inError?: ChoreRefusal; profiles?: readonly HouseholdProfile[] } = {},
 ) {
   const current = definitions.filter(({ archivedOn }) => archivedOn === undefined);
   const archived = definitions.filter(({ archivedOn }) => archivedOn !== undefined);
-  const described = ({ title, schedule }: ChoreDefinition) =>
-    `<span class="chore-title">${escapeHtml(title)}</span> <span class="chore-assignment">${householdAssignment}</span> <span class="chore-schedule">${scheduleWords(schedule)}</span>`;
+  const described = ({ title, schedule, assignee }: ChoreDefinition) =>
+    `<span class="chore-title">${escapeHtml(title)}</span> <span class="chore-assignment">${escapeHtml(assigneeName(assignee))}</span> <span class="chore-schedule">${scheduleWords(schedule)}</span>`;
   const list = current.length ? `<ul class="chore-definitions" aria-labelledby="chores-current">${current.map((definition) => `
       <li>${described(definition)}${isFinished(definition, today) ? ' <span class="chore-finished">Finished</span>' : ""} <a href="${choresPaths.edit}?${choreArchiveField}=${encodeURIComponent(definition.id)}" aria-label="Edit ${escapeHtml(definition.title)}">Edit</a> <a href="${choresPaths.archive}?${choreArchiveField}=${encodeURIComponent(definition.id)}" aria-label="Archive ${escapeHtml(definition.title)}">Archive</a></li>`).join("")}
     </ul>` : archived.length ? "<p>The household has no current chores.</p>" : "<p>The household has no chores yet.</p>";
@@ -222,8 +286,8 @@ export function choreDefinitionsPage(
     <h2>Add a chore</h2>
     ${errorMessage(error)}
     <form method="post" action="${choresPaths.page}">
-      ${definitionFields(draft, { min: today, help: "Today or later." }, inError)}
-      <p>Assigned to the ${householdAssignment.toLowerCase()} as a shared chore, which one completion covers. A chore scheduled every day or every week starts today.</p>
+      ${definitionFields(draft, profiles, { min: today, help: "Today or later." }, inError)}
+      <p>A chore scheduled every day or every week starts today.</p>
       <button type="submit">Add chore</button>
     </form>
     <p class="actions"><a href="/admin">Return to administration</a></p>`);
@@ -257,7 +321,7 @@ export const changedChoreMessage = "This chore was changed after the form was op
  */
 export function choreEditPage(
   { id, title }: ChoreDefinition,
-  { draft, revision, error, inError }: { draft: ChoreDraft; revision: string; error?: string; inError?: ChoreRefusal },
+  { draft, revision, error, inError, profiles = [] }: { draft: ChoreDraft; revision: string; error?: string; inError?: ChoreRefusal; profiles?: readonly HouseholdProfile[] },
 ) {
   return adminPage(`Edit ${escapeHtml(title)}`, `
     <p class="edit-consequence">Changes to the schedule and the assignment apply from tomorrow: today's and earlier occurrences keep the schedule and the assignment they have.</p>
@@ -266,8 +330,7 @@ export function choreEditPage(
     <form method="post" action="${choresPaths.edit}">
       <input type="hidden" name="${choreArchiveField}" value="${escapeHtml(id)}">
       <input type="hidden" name="${choreRevisionField}" value="${escapeHtml(revision)}">
-      ${definitionFields(draft, { help: "A new date must be after today." }, inError)}
-      <p>Assigned to the ${householdAssignment.toLowerCase()} as a shared chore, which one completion covers.</p>
+      ${definitionFields(draft, profiles, { help: "A new date must be after today." }, inError)}
       <button type="submit">Save chore</button>
       <a class="cancel" href="${choresPaths.page}">Cancel</a>
     </form>`);
@@ -316,11 +379,11 @@ export function overdueChoresPage(overdue: readonly ChoreOccurrence[], { error }
         <input type="hidden" name="${choreSkipFields.chore}" value="${escapeHtml(definition)}">
         <button type="submit">Skip all ${occurrences.length} overdue occurrence${occurrences.length === 1 ? "" : "s"} of ${named}</button>
       </form>
-      <ul class="chore-overdue-occurrences">${occurrences.map(({ date }) => `
-        <li><span class="chore-due">Due <time datetime="${date}">${fullDate(date)}</time></span> <span class="chore-assignment">${householdAssignment}</span>
+      <ul class="chore-overdue-occurrences">${occurrences.map(({ date, assignee }) => `
+        <li><span class="chore-due">Due <time datetime="${date}">${fullDate(date)}</time></span> <span class="chore-assignment">${escapeHtml(assigneeName(assignee))}</span>
         <form method="post" action="${choresPaths.skip}">
           ${occurrenceFields(definition, date)}
-          <button type="submit" aria-label="Skip ${named}, ${householdAssignment}, due ${fullDate(date)}">Skip</button>
+          <button type="submit" aria-label="Skip ${named}, ${escapeHtml(assigneeName(assignee))}, due ${fullDate(date)}">Skip</button>
         </form></li>`).join("")}
       </ul>
     </section>`;
@@ -369,13 +432,14 @@ export function choreHistoryPage(
     : skippedAt !== undefined ? "Skipped" : date < today ? "Overdue" : "Due";
   const entries = occurrences.map((occurrence) => {
     const { definition, title, date, completedAt, skippedAt } = occurrence;
+    const assignee = escapeHtml(assigneeName(occurrence.assignee));
     const state = completedAt !== undefined ? "completed" : skippedAt !== undefined ? "skipped" : date < today ? "overdue" : "due";
     return `
-      <li class="${state}"><span class="chore-due"><time datetime="${date}">${fullDate(date)}</time></span> <span class="chore-title">${escapeHtml(title)}</span> <span class="chore-assignment">${householdAssignment}</span> <span class="chore-status">${status(occurrence)}</span>${skippedAt === undefined ? "" : `
+      <li class="${state}"><span class="chore-due"><time datetime="${date}">${fullDate(date)}</time></span> <span class="chore-title">${escapeHtml(title)}</span> <span class="chore-assignment">${assignee}</span> <span class="chore-status">${status(occurrence)}</span>${skippedAt === undefined ? "" : `
         <form method="post" action="${choresPaths.unskip}">
           ${occurrenceFields(definition, date)}${narrowedTo ? `
           <input type="hidden" name="${choreSkipFields.narrowedTo}" value="${escapeHtml(narrowedTo)}">` : ""}
-          <button type="submit" aria-label="Undo skip of ${escapeHtml(title)}, ${householdAssignment}, due ${fullDate(date)}">Undo skip</button>
+          <button type="submit" aria-label="Undo skip of ${escapeHtml(title)}, ${assignee}, due ${fullDate(date)}">Undo skip</button>
         </form>`}</li>`;
   }).join("");
   const options = definitions.map(({ id, title, archivedOn }) =>

@@ -433,6 +433,17 @@ ${toolbarHeadingHookValues[wallHooks.shortHeadingNeeds].map((needs) => `@contain
 .chore-assignment, .chore-schedule, .chore-archived { color: var(--color-text-secondary); }
 .chore-status { font-weight: 600; }
 .chore-finished { font-weight: 600; }
+/* Under the heading for today and the overdue one, each assignee's occurrences follow a heading with its name. The
+   profile filter sits in the header, a pill for each profile and, while filtered, Show everyone, as the header's other
+   links are; the profile shown is filled, bolder and underlined, as the open view's segment is, so that it shows by
+   more than colour, and the words beside it say whose chores are shown. */
+.chores h3 { margin: var(--space-8) 0 0; font-size: var(--type-event); font-weight: 700; line-height: 1.2; }
+.wall-calendar header .chore-filter { flex-wrap: wrap; gap: var(--space-8); }
+.wall-calendar header .chore-filter > a[aria-current] { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-surface-calendar);
+  font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.wall-calendar header .chore-filter > a[aria-current]:hover { background: var(--accent-hover); }
+.wall-calendar header .chore-filter > a[aria-current]:active { background: var(--accent-pressed); }
+.chore-filter-status { font-size: var(--type-label); font-weight: 600; }
 
 nav { display: flex; align-items: center; gap: var(--space-16); }
 /* The calendar's own navigation wraps its groups onto another line when the centre is too narrow for them, as with

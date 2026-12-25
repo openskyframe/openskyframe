@@ -147,6 +147,14 @@ const versionRecordings: Record<number, { says: string; rows: string }> = {
         ('5f1c0b6e93a7d284be40c8f2176d9ae5038b7c41f6e2d9507a13c4e8b60d72f9', 1796000800000);
     `,
   },
+  25: {
+    says: "25 (chore assignees), with the one-time chore assigned to Teen, and the archived chore and its occurrence holding the name of a\n-- profile deleted since, as text.",
+    rows: `
+      UPDATE chore_definitions SET profile_id = 'c41f8a2e-7b63-4d09-a5e8-2f9d6b0c3e71' WHERE id = '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f';
+      UPDATE chore_definitions SET deleted_profile_name = 'Lodger' WHERE id = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+      UPDATE chore_occurrences SET deleted_profile_name = 'Lodger' WHERE definition_id = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    `,
+  },
 };
 
 /** A recorded database without the comment that says what it is: the statements that write it. */

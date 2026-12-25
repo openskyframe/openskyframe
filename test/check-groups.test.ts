@@ -58,3 +58,8 @@ test("CI runs each group as a job of its own, on every Node of the checks job an
     assert.doesNotMatch(text, /npm run check$/m, `Expected the ${job} job not to run the whole check`);
   }
 });
+
+test("the tests of chores assigned to household profiles run in the household group alone, beside the other chore tests", () => {
+  assert.deepEqual(groups.filter((group) => filesOf(group).includes("test/chore-assignees.test.ts")), ["household"]);
+  assert.ok(filesOf("household").includes("test/chores.test.ts"));
+});
