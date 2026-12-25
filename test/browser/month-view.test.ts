@@ -52,11 +52,14 @@ const inputEvents = [
 async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: HouseholdOptions = {}) {
   const household = await pairedEditingWall(t, { ...options, viewport: { width: 1920, height: 1080 } });
   const now = Date.now();
-  // Still to end by the server's clock as the test ends: an event that ends has the page opened anew.
+  // Still to end by the server's clock as the test ends: an event that ends has the page opened anew. The dentist
+  // starts a minute before the others, so that it is the date's first entry and drawn when its week holds only one
+  // (#134).
   withDatabase(household.dataDirectory, (database) => {
     for (const title of ["Dentist", "Choir practice", "Bin day"]) {
+      const starts = now - (title === "Dentist" ? minutes : 0);
       database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')")
-        .run(title, new Date(now).toISOString(), new Date(now + 60 * minutes).toISOString(), title);
+        .run(title, new Date(starts).toISOString(), new Date(now + 60 * minutes).toISOString(), title);
     }
   });
   const wall = await replaceWithNewPage(household.wall);
