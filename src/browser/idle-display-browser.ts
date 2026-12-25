@@ -81,10 +81,13 @@ const pictureColours = {
   border: "--color-border", accent: "--color-accent", weekend: "--fill-weekend", fill: "--fill-accent",
 };
 
-/** Starts the idle module on a live wall page. A page without the month view starts no screensaver and counts its touches. */
+/**
+ * Starts the idle module on a live wall page. A page without the month view starts no screensaver and counts its touches.
+ * Returns the connection module's side of it.
+ */
 export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, displayTimeAtRefresh, whenResized }: OfThePage, screensaver: Screensaver) {
   const { inputs, layer } = coveredInputs(browser);
-  startIdleDisplay({ clock, storage, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
+  return startIdleDisplay({ clock, storage, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
 }
 
 function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtRefresh: number, whenResized: OfThePage["whenResized"]): IdlePage {
@@ -116,6 +119,13 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       if (place.calendar.width === 0) return undefined;
       return { ...monthCalendar(calendar, heading.getAttribute("aria-label") ?? heading.textContent?.trim() ?? ""), place };
     },
+    calendarOf({ title, month, calendarHtml }) {
+      // The snapshot of a month alone names it so.
+      if (month === undefined) return undefined;
+      const calendar = document.createElement("div") as ReadElement & { innerHTML: string };
+      calendar.innerHTML = calendarHtml;
+      return monthCalendar(calendar, title);
+    },
     time() {
       const stated = (hook: WallHook) => calendarOnPage()?.dataset[hookDataKey(hook)];
       return screensaverNow({
@@ -123,12 +133,11 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
         displayTimeAtRefresh, displayTime: displayTime(),
       });
     },
-    theme(): ScreensaverTheme {
+    theme({ profiles }): ScreensaverTheme {
       const computed = browser.getComputedStyle(root);
       const valueOf = (name: string) => computed.getPropertyValue(name).trim();
       const colours = Object.fromEntries(Object.entries(pictureColours).map(([name, property]) => [name, valueOf(property)]));
-      const calendar = calendarOnPage();
-      for (const { colour } of calendar ? monthCalendar(calendar, "").profiles : []) colours[colour] = valueOf(`--profile-${colour}`);
+      for (const { colour } of profiles) colours[colour] = valueOf(`--profile-${colour}`);
       return { name: root.dataset[hookDataKey(wallHooks.appearanceTheme)] === "dark" ? "dark" : "light", colours };
     },
     wantsLessMotion: () => root.dataset[hookDataKey(wallHooks.appearanceEffects)] === "reduced" || (lessMotion?.matches ?? false),

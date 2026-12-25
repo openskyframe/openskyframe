@@ -59,6 +59,15 @@ test("a module imported by two others is linked once, before both", () => {
   assert.equal(runInNewContext(script + "\ntotal;"), 23);
 });
 
+test("a function that gives its results one after another is exported and declared as any other", () => {
+  const files = {
+    "entry.ts": 'import { upTo } from "./count.ts";\nconst total = [...upTo(3)].join();\n',
+    "count.ts": "export function* upTo(last: number): Generator<number> {\n  for (let at = 1; at <= last; at++) yield at;\n}\n",
+  };
+  assert.equal(runInNewContext(linkBrowserScript("entry.ts", sources(files)) + "\ntotal;"), "1,2,3");
+  refuses({ ...files, "entry.ts": `${files["entry.ts"]}function* upTo() {}\n` }, /upTo is also declared/);
+});
+
 test("linking refuses module syntax it does not understand, naming the file", () => {
   const helper = { "helper.ts": "export const helper = 1;\n" };
   refuses({ "entry.ts": "export default function entry() {}\n" }, /entry\.ts.*export default/s);
