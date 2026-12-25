@@ -218,7 +218,7 @@ export function paintedMonth(data: CalendarData, theme: ScreensaverTheme) {
     const tall = height - titleRow;
     brush.save();
     brush.beginPath();
-    brush.roundRect(0, titleRow, width, tall, 24);
+    brush.roundRect(0, titleRow, width, tall, 28);
     brush.clip();
     brush.fillStyle = colours.surface;
     brush.fillRect(0, titleRow, width, tall);

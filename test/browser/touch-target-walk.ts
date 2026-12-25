@@ -168,7 +168,8 @@ export function movingParts(page: Page) {
   });
 }
 
-// What reduced effects remove: a backdrop filter, a translucent surface, and motion. Each finding names the element.
+// What reduced effects remove: a backdrop filter, a translucent surface, the wash and a lens edge's rim, and motion.
+// Each finding names the element.
 export function effectsShown(page: Page) {
   return page.evaluate(() => [...document.querySelectorAll<HTMLElement>("*")].flatMap((element) => {
     const style = getComputedStyle(element);
@@ -177,6 +178,7 @@ export function effectsShown(page: Page) {
     return [
       ...(style.backdropFilter && style.backdropFilter !== "none" ? [`${name} has the backdrop filter ${style.backdropFilter}`] : []),
       ...(alpha > 0 && alpha < 1 ? [`${name} has the translucent surface ${style.backgroundColor}`] : []),
+      ...(getComputedStyle(element, "::before").backgroundImage !== "none" ? [`${name} draws ${getComputedStyle(element, "::before").backgroundImage}`] : []),
     ];
   }));
 }
@@ -194,7 +196,9 @@ async function assertMotionAndReducedEffects(page: Page, { screen, sizes = {}, r
     assert.deepEqual(moving.filter(({ control }) => !control).map(({ part }) => part), [], `${screen}: expected motion on controls only`);
     assert.deepEqual(moving.filter(({ durations }) => durations.some((duration) => duration < 120 || duration > 220))
       .map(({ part, durations }) => `${part} moves for ${durations.join(", ")} ms`), [], `${screen}: expected motion of 120-220 ms`);
-    assert.ok((await effectsShown(page)).length > 0, `${screen}: expected a glass surface with full effects`);
+    // Glass is for the wall display's main screens. Every other page is solid on the plain background (DESIGN.md §5).
+    const [shown, mainScreen] = [await effectsShown(page), await page.locator(".wall-calendar").count() > 0];
+    assert.equal(shown.length > 0, mainScreen, `${screen}: expected ${mainScreen ? "a glass surface" : "solid surfaces alone"} with full effects, got ${JSON.stringify(shown)}`);
   }
   const still = async (how: string) => {
     assert.deepEqual((await movingParts(page)).map(({ part, durations }) => `${part} moves for ${durations.join(", ")} ms`), [],

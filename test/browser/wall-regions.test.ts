@@ -13,11 +13,21 @@ function intersect(one: Box, other: Box) {
   return one.x < other.x + other.width && other.x < one.x + one.width && one.y < other.y + other.height && other.y < one.y + one.height;
 }
 
-/** Every region shown, the navigation bar and the calendar's centre, each by name with its box as Firefox laid it out. */
+/**
+ * Every region shown, the navigation bar and the calendar's centre, each by name with its box as Firefox laid it out.
+ * The centre is taken as what it draws of the calendar and its toolbar inside its own padding, which ends a gap above a
+ * navigation bar that floats over its foot.
+ */
 async function boxes(wall: Page) {
   const named: [string, Box | null][] = [
     ["navigation bar", await wall.getByRole("navigation", { name: "Navigation bar" }).boundingBox()],
-    ["calendar", await wall.locator("main").boundingBox()],
+    ["calendar", await wall.locator("main").evaluate((centre) => {
+      const box = centre.getBoundingClientRect();
+      const style = getComputedStyle(centre);
+      const [x, y] = [box.left + parseFloat(style.paddingLeft), box.top + parseFloat(style.paddingTop)];
+      const bar = centre.parentElement!.querySelector("main ~ .navigation-bar");
+      return { x, y, width: box.right - parseFloat(style.paddingRight) - x, height: (bar ? bar.getBoundingClientRect().top - 16 : box.bottom) - y };
+    })],
   ];
   for (const region of await wall.getByRole("complementary").all()) {
     if (await region.isVisible()) named.push([String(await region.getAttribute("aria-label")), await region.boundingBox()]);
@@ -70,7 +80,7 @@ test("at 1920 by 1080 in calendar-only mode, switched on from the navigation bar
   await wall.setViewportSize({ width: 1920, height: 1080 });
   await wall.goto(origin + "/wall/calendar?month=2027-06");
   await wall.locator("[data-paired-calendar]").waitFor();
-  const withRegions = await wall.locator("main").boundingBox();
+  const withRegions = (await boxes(wall)).find(({ name }) => name === "calendar")?.box;
   assert.ok(withRegions, "Expected the calendar to be laid out");
   assert.equal(await wall.getByRole("complementary", { name: "Right region" }).isVisible(), true);
 
