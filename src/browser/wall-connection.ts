@@ -359,8 +359,8 @@ export type WallPage = {
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
-  /** Replaces this page with the one at `url`. */
-  goTo(url: string): void;
+  /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
+  goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;
   /** Calls the listener when one of these happens to the page. */
   listen(listener: (happened: WallPageEvent) => void): void;

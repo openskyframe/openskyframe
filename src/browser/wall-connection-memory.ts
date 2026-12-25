@@ -339,7 +339,7 @@ export function inMemoryPage(
     applyAppearance(applied) { appearance = applied; },
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; tell("hide"); },
-    goTo(url) { tell("go to " + url); },
+    goTo(url, keepsPlace) { tell("go to " + url + (keepsPlace ? " and keep its place" : "")); },
     reload() { tell("reload"); },
     listen(listener) { listeners.push(listener); },
   };

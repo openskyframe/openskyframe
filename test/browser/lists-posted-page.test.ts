@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { Page, Response } from "playwright-core";
 import { updateHoldFile } from "../../src/updates.ts";
 import { withDatabase } from "../recorded-household.ts";
+import { wallListUrl } from "../../src/browser/wall-addresses.ts";
 import { pairedEditingWall } from "./support.ts";
 
 type Household = Awaited<ReturnType<typeof pairedEditingWall>>;
@@ -105,3 +106,43 @@ for (const [name, { refuse, change, opens, shows, lists }] of Object.entries(cas
     });
   }
 }
+
+/** Opens an address and waits for the end of the page's first check. */
+async function open(wall: Page, address: string) {
+  const checked = wall.waitForResponse(isListsReply);
+  await wall.goto(address);
+  await (await checked).finished();
+  await wall.waitForTimeout(300);
+}
+
+test("a list and the lists index that were scrolled down stay where they were when another wall display changes them, and open at their top when they are opened again", { timeout: 90_000 }, async (t) => {
+  const { wall, origin, dataDirectory } = await pairedEditingWall(t, { viewport: { width: 1920, height: 1080 } });
+  const id = (kind: number, index: number) => `7a8b9c0d-${kind}${String(index).padStart(3, "0")}-4f60-8a9b-1c2d3e4f5a6b`;
+  withDatabase(dataDirectory, (database) => {
+    for (let index = 0; index < 40; index++) {
+      database.prepare("INSERT INTO shared_lists VALUES (?, ?, ?)").run(id(1, index), `List ${index + 1}`, "as stored");
+      database.prepare("INSERT INTO shared_list_items VALUES (?, ?, ?, ?, NULL)").run(id(2, index), id(1, 0), `Item ${index + 1}`, index);
+    }
+  });
+  const scrolled = () => wall.evaluate(() => Math.round(scrollY));
+  await wall.clock.install();
+  await open(wall, origin + "/wall/lists");
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  for (const address of [origin + wallListUrl(id(1, 0)), origin + "/wall/lists"]) {
+    await open(wall, address);
+    await wall.mouse.move(960, 600);
+    await wall.mouse.wheel(0, 700);
+    await wall.waitForTimeout(700);
+    const before = await scrolled();
+    assert.ok(before > 300, `Expected ${address} to be scrolled down, got ${before}`);
+    changeList(dataDirectory, `name = name || ' changed', revision = revision || ' and changed' WHERE id = '${id(1, 0)}'`);
+    const replaced = wall.waitForEvent("load");
+    await wall.clock.fastForward(16_000);
+    await replaced;
+    await wall.getByText("List 1 changed").first().waitFor();
+    await wall.waitForTimeout(800);
+    assert.equal(await scrolled(), before, address);
+    await open(wall, address);
+    assert.equal(await scrolled(), 0, address);
+  }
+});

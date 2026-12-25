@@ -186,7 +186,8 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
         // by its own address and never loaded again: it can be the server's answer to a form, a refused one or a move
         // or a removal, and the browser loads such a page again by sending that form a second time.
         if (page && !view.hasDraft() && (changed || replacedBy !== "")) {
-          return { goTo: page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried) };
+          const address = page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried);
+          return { goTo: address, keepsPlace: true };
         }
         resumeSaving({ showsDraft: true, showsCurrentEvent: true });
         if (replacedBy !== "") void askForSubjectAfresh(lists);

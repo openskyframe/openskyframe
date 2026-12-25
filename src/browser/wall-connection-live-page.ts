@@ -15,7 +15,7 @@ import type { SnapshotReply } from "./snapshot-reply.ts";
 import type { WallDisplayAdapters } from "./wall-connection.ts";
 
 /** What becomes of a live wall page: it stays, is replaced by the server's current answer, or by another page. */
-export type PageOutcome = "stay" | "reload" | { goTo: string };
+export type PageOutcome = "stay" | "reload" | { goTo: string; keepsPlace?: true };
 
 /** What the lists reply says of what the index or a list's page shows: its revision now, or that the list is gone. */
 export type ListsState = ListsReply | "missing";
@@ -89,15 +89,15 @@ export function keepLivePageCurrent({ clock, network, page }: WallDisplayAdapter
   }
 
   /** Replaces the page with the one at `url`, or with the server's current answer for its own address. */
-  function leave(url?: string) {
+  function leave(url?: string, keepsPlace?: true) {
     startLeaving();
     if (url === undefined) page.reload();
-    else page.goTo(url);
+    else page.goTo(url, keepsPlace);
   }
 
   function follow(outcome: PageOutcome) {
     if (outcome === "reload") leave();
-    else if (outcome !== "stay") leave(outcome.goTo);
+    else if (outcome !== "stay") leave(outcome.goTo, outcome.keepsPlace);
   }
 
   function loseConnection() {

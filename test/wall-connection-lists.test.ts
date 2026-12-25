@@ -399,7 +399,7 @@ test("a list's page with no draft is replaced by the list as it is now when the 
   empty.display.clock.advance(15_000);
   await settled();
   await answer(empty, "list-2");
-  assert.deepEqual(empty.page.instructions.slice(-2), ["hide", "go to /wall/lists/view?list=groceries"]);
+  assert.deepEqual(empty.page.instructions.slice(-2), ["hide", "go to /wall/lists/view?list=groceries and keep its place"]);
 
   const typing = await connected("add item");
   typing.display.clock.advance(15_000);
@@ -414,7 +414,7 @@ test("a list's page with no draft is replaced by the list as it is now when the 
   blank.display.clock.advance(15_000);
   await settled();
   await answer(blank, "index-2");
-  assert.equal(blank.page.instructions.at(-1), "go to /wall/lists");
+  assert.equal(blank.page.instructions.at(-1), "go to /wall/lists and keep its place");
 });
 
 test("a list's page with no draft whose list is gone is replaced by the server's answer, and one with a draft that stayed through a loss says the list is no longer available and offers the way back to Lists, with the draft kept", async () => {
@@ -425,7 +425,7 @@ test("a list's page with no draft whose list is gone is replaced by the server's
   await settled();
   empty.latest().reply(404);
   await settled();
-  assert.equal(empty.page.instructions.at(-1), "go to /wall/lists/view?list=groceries");
+  assert.equal(empty.page.instructions.at(-1), "go to /wall/lists/view?list=groceries and keep its place");
 
   const typing = await connected("add item");
   await loseServer(typing);
@@ -558,7 +558,7 @@ test("a list's page whose draft was cleared while the server was lost is replace
   await settled();
   await answer(opened);
 
-  assert.deepEqual(opened.page.instructions.slice(-2), ["hide", "go to /wall/lists/view?list=groceries"]);
+  assert.deepEqual(opened.page.instructions.slice(-2), ["hide", "go to /wall/lists/view?list=groceries and keep its place"]);
 });
 
 test("a rename form that showed nothing of the list but the draft shows it again when the server answers, asking for nothing more", async () => {
@@ -964,7 +964,7 @@ test("the index and a list's page open their own address, with the calendar view
         network.requests[1].reply(200, listsReply({ revision: "changed" }));
         await settled();
         const expected = query === "" ? opens : opens + (opens.includes("?") ? "&" : "?") + query;
-        assert.deepEqual(page.instructions.slice(-2), ["hide", "go to " + expected]);
+        assert.deepEqual(page.instructions.slice(-2), ["hide", "go to " + expected + " and keep its place"]);
       }
     }
   }
