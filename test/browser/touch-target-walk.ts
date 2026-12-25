@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import type { Locator, Page } from "playwright-core";
+import { calendarDateFormat, dateOf, dayOf } from "../../src/calendar-date.ts";
 import { themes, type Theme } from "../../src/design-tokens.ts";
 import { wallHooks } from "../../src/browser/wall-markup.ts";
+import { withDatabase } from "../recorded-household.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
 import { assertNoWcagViolations } from "./accessibility-audit.ts";
@@ -1226,9 +1228,111 @@ const entries: Entry[] = [
     await wall.getByRole("link", { name: "Choose a list" }).waitFor();
     return wall;
   } },
+  // Chores: the wall's page with no chores; administration's chores page, refusing a weekly chore with no weekday,
+  // then with a daily chore, its edit form, as opened and refusing the same, and its archive confirmation, left by
+  // Cancel; then the wall's page with the chore's occurrence open and completed, and with overdue occurrences.
+  { screen: "chores page without chores", async arrive({ wall }) {
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Chores" }).click();
+    await wall.getByText("There are no chores today.").waitFor();
+    return wall;
+  } },
+  { screen: "administrator chores page", async arrive({ admin, origin }) {
+    await admin.goto(origin + "/admin/chores");
+    await admin.getByRole("heading", { name: "Chores", exact: true, level: 1 }).waitFor();
+    return admin;
+  } },
+  { screen: "administrator chores page with an error", fieldInError: "weekdays", async arrive({ admin }) {
+    await admin.getByLabel("Title").fill("Feed the cat");
+    await admin.getByRole("combobox", { name: "Schedule" }).selectOption("weekly");
+    await admin.getByRole("button", { name: "Add chore" }).click();
+    await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  { screen: "administrator chores page with a chore", async arrive({ admin }) {
+    await admin.getByRole("combobox", { name: "Schedule" }).selectOption("daily");
+    await admin.getByRole("button", { name: "Add chore" }).click();
+    await admin.locator(".chore-schedule").filter({ hasText: /^Every day$/ }).waitFor();
+    return admin;
+  } },
+  { screen: "chore edit form", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Edit Feed the cat" }).click();
+    await admin.getByRole("heading", { name: "Edit Feed the cat" }).waitFor();
+    return admin;
+  } },
+  { screen: "chore edit form with an error", fieldInError: "weekdays", async arrive({ admin }) {
+    await admin.getByRole("combobox", { name: "Schedule" }).selectOption("weekly");
+    await admin.getByRole("button", { name: "Save chore" }).click();
+    await admin.getByRole("alert").waitFor();
+    return admin;
+  } },
+  { screen: "chore archive confirmation", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Cancel" }).click();
+    await admin.getByRole("heading", { name: "Chores", exact: true, level: 1 }).waitFor();
+    await admin.getByRole("link", { name: "Archive Feed the cat" }).click();
+    await admin.getByRole("heading", { name: "Archive Feed the cat?" }).waitFor();
+    return admin;
+  } },
+  { screen: "chores page with an open occurrence", async arrive({ admin, wall }) {
+    await admin.getByRole("link", { name: "Cancel" }).click();
+    await admin.getByRole("heading", { name: "Chores", exact: true, level: 1 }).waitFor();
+    await wall.reload();
+    await wall.getByRole("button", { name: "Complete Feed the cat, Household" }).waitFor();
+    return wall;
+  } },
+  { screen: "chores page with a completed occurrence", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Complete Feed the cat, Household" }).click();
+    await wall.getByRole("button", { name: "Undo Feed the cat, Household" }).waitFor();
+    await wall.getByText(/^Completed at /).waitFor();
+    return wall;
+  } },
+  // A chore scheduled every day from two household dates ago, which nobody read since, so that its two earlier
+  // occurrences are overdue; then one of them completed.
+  { screen: "chores page with overdue occurrences", async arrive({ wall, dataDirectory }) {
+    const today = calendarDateFormat("America/Chicago").format(Date.now());
+    withDatabase(dataDirectory, (database) => database.prepare(`
+      INSERT INTO chore_definitions (id, title, notes, schedule, first_date, weekdays, caught_up_to, revision)
+      VALUES ('b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e', 'Water the plants', '', 'daily', ?, '', NULL, 'c2d3e4f5-a6b7-4c8d-9e0f-1a2b3c4d5e6f')
+    `).run(dateOf(dayOf(today) - 2)));
+    await wall.reload();
+    await wall.getByRole("heading", { name: "Overdue" }).waitFor();
+    assert.equal(await wall.locator("p.chore-state").filter({ hasText: /^Overdue$/ }).count(), 2);
+    return wall;
+  } },
+  { screen: "chores page with a completed overdue occurrence", async arrive({ wall }) {
+    await wall.getByRole("button", { name: "Complete Water the plants, Household, due " }).first().click();
+    await wall.getByRole("button", { name: /^Undo Water the plants, Household, due / }).waitFor();
+    return wall;
+  } },
+  // Administration's overdue chores, with the other overdue occurrence, then with it skipped; the wall's page, where
+  // it is shown skipped with no control; and chore history, where its skip can be undone.
+  { screen: "overdue chores", async arrive({ admin, origin }) {
+    await admin.goto(origin + "/admin/chores/overdue");
+    await admin.getByRole("heading", { name: "Overdue chores", exact: true, level: 1 }).waitFor();
+    await admin.getByRole("button", { name: /^Skip Water the plants, Household, due / }).waitFor();
+    return admin;
+  } },
+  { screen: "overdue chores with none", async arrive({ admin }) {
+    await admin.getByRole("button", { name: /^Skip Water the plants, Household, due / }).click();
+    await admin.getByText("No chore occurrence is overdue.").waitFor();
+    return admin;
+  } },
+  { screen: "chores page with a skipped occurrence", async arrive({ wall }) {
+    await wall.reload();
+    await wall.locator("p.chore-state").filter({ hasText: /^Skipped$/ }).waitFor();
+    // Today's Complete and the completed overdue occurrence's Undo, and none for the skipped one.
+    assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 2);
+    return wall;
+  } },
+  { screen: "chore history", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Chore history" }).click();
+    await admin.getByRole("heading", { name: "Chore history", exact: true, level: 1 }).waitFor();
+    await admin.getByRole("button", { name: /^Undo skip of Water the plants, Household, due / }).waitFor();
+    return admin;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", async arrive({ wall, display }) {
+    await wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "Calendar" }).click();
     await wall.getByRole("link", { name: "Shared list: Groceries, open the list" }).click();
     await wall.getByRole("heading", { name: "Groceries" }).waitFor();
     await listItemField(wall).fill("Oat milk, 2 litres");
@@ -1397,6 +1501,9 @@ const administrationScreens = new Set([
   "household administration with a saved appearance", "save your recovery key", "confirm your recovery key with an error",
   "household administration with backups set up", "check your recovery key with an error", "diagnostics",
   "profiles page", "profile deletion confirmation", "profile deletion confirmation refused by a check",
+  "administrator chores page", "administrator chores page with an error", "administrator chores page with a chore",
+  "chore edit form", "chore edit form with an error", "chore archive confirmation", "overdue chores",
+  "overdue chores with none", "chore history",
 ]);
 
 /** Opens `entry`, and asserts that it arrived on the administrator's browser exactly when it is a screen of household administration. */
@@ -1410,9 +1517,11 @@ async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
 
 /**
  * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
- * 360 s, past the 330 s at which a group is split. The second half starts at this entry.
+ * 360 s, past the 330 s at which a group is split. The second half starts at this entry, the month view with a
+ * series, so that with the chores screens (spec #85) each half stays under that: the second half took 350 s from
+ * the month view's event details on, and the first 352 s up to the series screens.
  */
-const secondHalfStartsAt = "month view with an event's details open";
+const secondHalfStartsAt = "month view with a series";
 export type WalkHalf = "first" | "second";
 
 /**

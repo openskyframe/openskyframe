@@ -1,7 +1,7 @@
 // Rules about how the source is written that a reviewer would otherwise have to catch by eye: how an error is
-// recognised, where the system clock is read, where the data directory's file names are spelled, where a range of
-// dates or times is written, and which words the glossary says to avoid. Each test reads src/ and names the file and
-// line of each breach.
+// recognised, where the system clock is read, where the data directory's file names are spelled, where a weekly
+// series' first weekday is joined to its weekdays, where a range of dates or times is written, and which words the
+// glossary says to avoid. Each test reads src/ and names the file and line of each breach.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -196,6 +196,15 @@ test("the household database's, the server lock's and the integration secret sto
   });
 
   assert.deepEqual(found, []);
+});
+
+// A weekly series always occurs on its first occurrence's weekday, listed or not. The event timing module reads that
+// weekday in one function, which the series expansion, the rule in words and the rule stored from a form all call.
+// The date placement a chore schedule uses takes the weekdays alone, so the rule is not written there.
+test("the event timing module joins a weekly series' first occurrence's weekday to its weekdays in one place", () => {
+  const found = matches("event-timing.ts", ["comment", "string"], /\bweekdayOf\(/g);
+
+  assert.equal(found.length, 1, `The first occurrence's weekday is read in more than one place:\n${found.join("\n")}`);
 });
 
 // The runtime's range formatter changes its whitespace between Node versions, and a range reaches the recorded wall

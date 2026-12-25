@@ -503,6 +503,7 @@ function browserPage(browser: BrowserWindow): WallPage {
   const mealPlan = find(wallHooks.mealPlanRevision);
   // The confirmations about a shared list, which hold no draft.
   const listsConfirmation = find(wallHooks.listsConfirmation);
+  const chores = find(wallHooks.choresPage);
   let view: WallView | undefined;
   if (calendar) view = calendarView(browser, calendar);
   else if (snapshotCalendar) view = disconnectedView(browser, snapshotCalendar);
@@ -513,13 +514,14 @@ function browserPage(browser: BrowserWindow): WallPage {
   else if (layoutEditor) view = layoutEditorView(layoutEditor);
   else if (mealPlan) view = mealPlanView(browser, mealPlan);
   else if (listsConfirmation) view = { kind: "lists confirmation", returnView: carriedCalendarView(browser.location.search) };
+  else if (chores) view = { kind: "chores", returnView: carriedCalendarView(browser.location.search) };
   // A calendar view and event details are served hidden as a whole. Of the disconnected calendar page only the
   // calendar is hidden.
   // A form is served hidden inside a main that is not: the form is what is revealed, the main what is hidden.
-  // The layout editor, the meal plan and the confirmations about a shared list are served shown: each is hidden only
-  // as it leaves.
+  // The layout editor, the meal plan, the confirmations about a shared list and the chores page are served shown: each
+  // is hidden only as it leaves.
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
-    ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main");
+    ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main");
   const formPage = form?.closest("main");
   return {
     view,

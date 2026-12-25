@@ -480,6 +480,61 @@ function mealOverlay(database: DatabaseSync) {
 }
 
 /**
+ * Schema version 20: chores. Each chore definition holds the identity the server drew for it, its title, its notes,
+ * the household date its schedule starts on, the last household date its occurrences were created through, or
+ * nothing before the first, and its revision. Every definition so far is a shared chore scheduled every day. Each
+ * chore occurrence is one definition on one due date, at most one for each pair, holding the time it was completed,
+ * or nothing while it is open. A household from before has no chores.
+ */
+function chores(database: DatabaseSync) {
+  database.exec(`
+    CREATE TABLE chore_definitions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      first_date TEXT NOT NULL,
+      caught_up_to TEXT,
+      revision TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE chore_occurrences (
+      definition_id TEXT NOT NULL REFERENCES chore_definitions (id),
+      due_date TEXT NOT NULL,
+      completed_at INTEGER,
+      PRIMARY KEY (definition_id, due_date)
+    ) STRICT;
+  `);
+}
+
+/**
+ * Schema version 21: chore schedules. Each chore definition holds its schedule's kind: once on its first date, every
+ * day from it, or every week from it on the weekdays it holds, named and separated by commas as a weekly series'
+ * weekdays are, and empty for any other kind. A household from before has only chores scheduled every day.
+ */
+function choreSchedules(database: DatabaseSync) {
+  database.exec(`
+    ALTER TABLE chore_definitions ADD COLUMN schedule TEXT NOT NULL DEFAULT 'daily' CHECK (schedule IN ('once', 'daily', 'weekly'));
+    ALTER TABLE chore_definitions ADD COLUMN weekdays TEXT NOT NULL DEFAULT '';
+  `);
+}
+
+/**
+ * Schema version 22: chore archival. Each chore definition holds the household date it was archived on, from which
+ * it produces no further occurrence, or nothing while it is current. A household from before has no archived chore.
+ */
+function choreArchival(database: DatabaseSync) {
+  database.exec("ALTER TABLE chore_definitions ADD COLUMN archived_on TEXT;");
+}
+
+/**
+ * Schema version 23: skipped chore occurrences. Each chore occurrence holds the instant the administrator skipped it,
+ * or nothing while it is not skipped; a skipped occurrence was open and is never completed as well. A household from
+ * before has no skipped occurrence.
+ */
+function skippedChoreOccurrences(database: DatabaseSync) {
+  database.exec("ALTER TABLE chore_occurrences ADD COLUMN skipped_at INTEGER CHECK (skipped_at IS NULL OR completed_at IS NULL);");
+}
+
+/**
  * The migration registry: every migration the server holds, in order, numbered from 1 without a gap. A table, a
  * column or a stored setting is added by adding one migration at the end, and nowhere else. A branch takes the
  * next free number when it merges.
@@ -504,6 +559,10 @@ export const householdMigrations: readonly Migration[] = [
   { number: 17, name: "shared lists", change: sharedLists },
   { number: 18, name: "meal plan", change: mealPlan },
   { number: 19, name: "meal overlay", change: mealOverlay },
+  { number: 20, name: "chores", change: chores },
+  { number: 21, name: "chore schedules", change: choreSchedules },
+  { number: 22, name: "chore archival", change: choreArchival },
+  { number: 23, name: "skipped chore occurrences", change: skippedChoreOccurrences },
 ];
 
 /**
