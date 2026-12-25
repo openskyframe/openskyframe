@@ -1,6 +1,6 @@
 #!/bin/sh
 # Blank after idle (#237), started by labwc's autostart when the kiosk session starts: after the idle time saved on the
-# client's setup screen, 10 minutes unless another was saved, the display is powered down through labwc's output power
+# client's setup screen, 360 minutes unless another was saved, the display is powered down through labwc's output power
 # management (ADR-0017), and the next touch powers it up; the wall display is shown again once input stops. The idle
 # time is read once, here, so a change on the setup screen takes effect when the session next starts. With the idle
 # time 0 the display is never blanked.

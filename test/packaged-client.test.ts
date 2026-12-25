@@ -317,15 +317,15 @@ test("a setup request is kept by a launch that finds the client running already,
   assert.equal(existsSync(request), false);
 });
 
-test("the setup screen offers to blank the display after 10 idle minutes, saves another idle time with the address, takes 0 for never, and refuses one that is not a whole number of minutes up to a day", async (t) => {
+test("the setup screen offers to blank the display after 360 idle minutes (6 hours), saves another idle time with the address, takes 0 for never, and refuses one that is not a whole number of minutes up to a day", async (t) => {
   const { origin, caPath } = await householdServer(t);
   const client = clientAccount();
   const idleField = (page: string) => /<input name="idleMinutes" type="number"[^>]*value="(\d+)"/.exec(page)?.[1];
   await client.launch([], async (start) => {
     const screen = new URL("/setup", start).href;
-    assert.equal(idleField(await (await fetch(screen)).text()), "10");
+    assert.equal(idleField(await (await fetch(screen)).text()), "360");
     assert.equal((await submitSetup(screen, origin, caPath)).status, 200);
-    assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 10);
+    assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 360);
 
     assert.equal((await submitSetup(screen, origin, undefined, "1")).status, 200);
     assert.deepEqual(readClientConfiguration(client.directories.configuration), { serverAddress: origin, idleMinutes: 1 });
@@ -342,6 +342,21 @@ test("the setup screen offers to blank the display after 10 idle minutes, saves 
     assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 0);
     assert.equal(idleField(await (await fetch(screen)).text()), "0");
   });
+});
+
+test("a display that saved 10 idle minutes, the default before it was 360, is offered 10 on the setup screen and keeps 10 when the address is saved again", async (t) => {
+  const { origin, caPath } = await householdServer(t);
+  const client = clientAccount();
+  mkdirSync(client.directories.configuration, { recursive: true });
+  writeFileSync(join(client.directories.configuration, "client.json"), JSON.stringify({ serverAddress: origin, idleMinutes: 10 }));
+  assert.equal(readClientConfiguration(client.directories.configuration)?.idleMinutes, 10);
+  assert.equal(savedIdleMinutes(client.directories.configuration), 10);
+  await client.launch(["--setup"], async (start) => {
+    const screen = new URL("/setup", start).href;
+    assert.match(await (await fetch(screen)).text(), /<input name="idleMinutes" type="number"[^>]*value="10"/);
+    assert.equal((await submitSetup(screen, origin, caPath)).status, 200);
+  });
+  assert.deepEqual(readClientConfiguration(client.directories.configuration), { serverAddress: origin, idleMinutes: 10 });
 });
 
 test("an idle time saved before any server address, as on a machine prepared for the kiosk, is offered on the setup screen and saved with the address, and the first launch still opens the setup screen", async (t) => {
@@ -376,7 +391,7 @@ test("a saved configuration that is not JSON is reported and taken for nothing s
   assert.equal(reported.length, 2, reported.join("\n"));
   assert.match(reported[0] ?? "", new RegExp(`^The OpenSkyframe client's configuration ${file} could not be read, so nothing saved is used: `));
   assert.match(reported[1] ?? "", /opening the setup screen at /);
-  assert.deepEqual(readClientConfiguration(client.directories.configuration), { serverAddress: origin, idleMinutes: 10 });
+  assert.deepEqual(readClientConfiguration(client.directories.configuration), { serverAddress: origin, idleMinutes: 360 });
 });
 
 test("a second launch while the client is running says so and starts no second Firefox", async () => {

@@ -29,8 +29,11 @@ const certificateAuthorityFile = "certificate-authority.pem";
  */
 export const setupRequestFile = "setup-requested";
 
-/** The idle time after which the kiosk session blanks the display, unless another is saved. */
-export const defaultIdleMinutes = 10;
+/**
+ * The idle time after which the kiosk session blanks the display, unless another is saved: 6 hours. A display that
+ * saved another idle time, such as 10 minutes, the default before, keeps it.
+ */
+export const defaultIdleMinutes = 360;
 /** The longest idle time the setup screen takes: a day. */
 export const longestIdleMinutes = 24 * 60;
 

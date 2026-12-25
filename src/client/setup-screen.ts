@@ -73,7 +73,7 @@ function setupPage({ address = "", error = "", needsCertificateAuthority = false
       <label>Certificate authority file<input name="${certificateAuthority}" type="file" accept=".pem,.crt,.cer"${needsCertificateAuthority ? " required" : ""} aria-describedby="certificate-authority-help"></label>
       <div id="certificate-authority-help" class="help">The household's certificate authority, ca.pem, which the server's setup named. Needed once, when the server's certificate is issued by it.</div>
       <label>Blank the display after this many idle minutes<input name="${setupScreenFields.idleMinutes}" type="number" required min="0" max="${longestIdleMinutes}" step="1" inputmode="numeric" value="${escapeHtml(idleMinutes)}" aria-describedby="idle-minutes-help"></label>
-      <div id="idle-minutes-help" class="help">In the kiosk session, the display turns off after this many minutes without a touch, and the next touch turns it on. 0 keeps it on. A change takes effect when the kiosk session next starts.</div>
+      <div id="idle-minutes-help" class="help">In the kiosk session, the display turns off after this many minutes without a touch, and the next touch turns it on. 360 minutes, 6 hours, unless another is saved; 0 keeps it on. A change takes effect when the kiosk session next starts.</div>
       <button type="submit">Test and save</button>
     </form>${leave}`);
 }

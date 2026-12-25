@@ -12,7 +12,7 @@
 #      field in sight above it once scrolled to; with its window saved as maximized, Firefox started again shows the
 #      window, covering the screen, with the keyboard coming up above it;
 #   4. the client killed, the kiosk shows the wall display again with no manual start;
-#   5. the kiosk session blanks the display after the idle time saved on its setup screen, 10 minutes when none is
+#   5. the kiosk session blanks the display after the idle time saved on its setup screen, 360 minutes when none is
 #      saved, wakes it on a touch that reaches no page, and shows the wall display current; with the idle time 0 it
 #      never blanks it (#237, kiosk-blanking.ts). Until then the kiosk account's idle time is 0, so the display is
 #      never blanked while parts 2 to 4 drive it;

@@ -10,7 +10,7 @@
 // the idle time 0 saved for the kiosk account, as check-kiosk-in-systemd.sh saves it so that nothing blanks the display
 // before this part. In order, it checks that:
 //   - the kiosk session started with no idle watcher, the idle time being 0;
-//   - with no idle time saved, the next session start takes the default, 10 minutes;
+//   - with no idle time saved, the next session start takes the default, 360 minutes (6 hours);
 //   - an idle time of 1 minute saved on the setup screen leaves the running session as it was, and the next session
 //     start takes it (criterion 6);
 //   - the display is reported powered down after 1 minute without input and not before (criterion 1), the minute
@@ -445,18 +445,18 @@ try {
   const atStart = await runningIdleTimeout();
   if (atStart !== undefined) throw new Error(`the kiosk session, started with the idle time 0, runs an idle watcher with ${atStart} seconds`);
 
-  // With no idle time saved, the session blanks after 10 minutes.
+  // With no idle time saved, the session blanks after 360 minutes (6 hours).
   await forgetIdleTime();
   let restarted = await restartSession(kiosk);
   const byDefault = await until("the restarted kiosk session's idle watcher", 60, runningIdleTimeout);
-  if (byDefault !== 600) throw new Error(`with no idle time saved, the session started with an idle time of ${byDefault} seconds, not the default 10 minutes`);
-  report("Passed: with no idle time saved, the kiosk session blanks the display after 10 minutes.");
+  if (byDefault !== 21600) throw new Error(`with no idle time saved, the session started with an idle time of ${byDefault} seconds, not the default 360 minutes`);
+  report("Passed: with no idle time saved, the kiosk session blanks the display after 360 minutes.");
 
   // Criterion 6: the idle time saved on the setup screen is the next session's.
   kiosk = await attachKiosk(directory, restarted);
   await saveIdleTime(kiosk, 1);
   const unchanged = await runningIdleTimeout();
-  if (unchanged !== 600) throw new Error(`saving an idle time changed the running session's to ${unchanged} seconds`);
+  if (unchanged !== 21600) throw new Error(`saving an idle time changed the running session's to ${unchanged} seconds`);
   restarted = await restartSession(kiosk);
   const saved = await until("the restarted kiosk session's idle watcher", 60, runningIdleTimeout);
   if (saved !== 60) throw new Error(`the next session started with an idle time of ${saved} seconds, not the 1 minute saved`);
