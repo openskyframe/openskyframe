@@ -77,12 +77,12 @@ function wallDisplay() {
  * Opens one of the four forms on a display, with `typed` typed into it, which is the form's own draft unless told
  * otherwise. `moments` holds what the household saw at the moment of each instruction.
  */
-function openForm(name: FormName, { typed, display = wallDisplay() }: { typed?: Record<string, string>; display?: ReturnType<typeof wallDisplay> } = {}) {
+function openForm(name: FormName, { typed, display = wallDisplay(), renderedError }: { typed?: Record<string, string>; display?: ReturnType<typeof wallDisplay>; renderedError?: string } = {}) {
   const shape = forms[name];
   const network = inMemoryNetwork(display.clock);
   const moments: { told: string; seen: ReturnType<typeof page.seen>; revealed: boolean }[] = [];
   const page = inMemoryPage({
-    kind: "form", action: "Saving", subject: shape.subject, address: shape.address,
+    kind: "form", action: "Saving", subject: shape.subject, address: shape.address, renderedError,
     ...(shape.pageContent === undefined ? {} : { pageContent: shape.pageContent }),
   }, (told) => moments.push({ told, seen: page.seen(), revealed: page.revealed() }));
   Object.assign(page.form.fields, typed ?? shape.typed);
@@ -945,4 +945,16 @@ test("the disconnected page of a week with its date still goes back to the week 
   disconnectedNetwork.requests[0].reply(200);
   await settled();
   assert.equal(disconnected.instructions.at(-1), "go to /wall/calendar?view=week&date=2027-06-10");
+});
+
+test("the index and a list's page that answer a post they refused, with no draft left, are replaced by their own address when what they show changes: loaded again, the browser would send the post again", async () => {
+  for (const [name, address] of [["create list", "/wall/lists"], ["add item", "/wall/lists/view?list=groceries"]] as const) {
+    for (const renderedError of ["Enter 1 to 80 characters.", ""]) {
+      const opened = await connected(name, { typed: {}, renderedError });
+      opened.display.clock.advance(15_000);
+      await settled();
+      await answer(opened, "changed since");
+      assert.equal(opened.page.instructions.at(-1), renderedError === "" ? "reload" : `go to ${address}`);
+    }
+  }
 });

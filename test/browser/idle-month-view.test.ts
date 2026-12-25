@@ -749,3 +749,55 @@ test("a half-written form goes dark too: it has no focus meanwhile, and a touch 
   assert.deepEqual(await written(), ["Swimming gala", 12, true]);
   assert.deepEqual([wall.url(), sent], [address, []]);
 });
+
+test("the answer to a refused form is never sent again by a dark display that wakes: after a lost server that is back it opens the calendar, and a list page whose lists changed opens anew", { timeout: 120_000 }, async (t) => {
+  const { wall, origin, dataDirectory, stopServer, restartServer } = await idleWall(t, { hasTouch: true });
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  const posted: string[] = [];
+  wall.on("request", (request) => { if (request.method() === "POST") posted.push(new URL(request.url()).pathname); });
+  // Whoever is asked whether to send the form again says yes.
+  const asked: string[] = [];
+  wall.on("dialog", (dialog) => { asked.push(dialog.message()); void dialog.accept(); });
+  const wake = async () => {
+    await wall.touchscreen.tap(960, 540);
+    await wall.clock.runFor(400);
+  };
+  await wall.goto(origin + "/wall/lists");
+  await wall.getByLabel("List name").fill("Groceries");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByRole("link", { name: "Delete list" }).click();
+  await wall.getByLabel("Administrator password").fill("not the password");
+  posted.length = 0;
+  await wall.getByRole("button", { name: "Delete list" }).click();
+  await wall.getByText("The administrator password is incorrect.").waitFor();
+  assert.deepEqual(posted, ["/wall/lists/delete"]);
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  await answered(wall);
+  await stopServer();
+  await jump(wall, 16_000);
+  await wall.locator("main").waitFor({ state: "hidden" });
+  await restartServer();
+  for (let check = 0; check < 2; check++) await jump(wall, 16_000);
+  await answered(wall);
+  assert.equal(await wall.locator(dark).count(), 1);
+  await wake();
+  await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
+  assert.deepEqual([new URL(wall.url()).pathname, posted, asked], ["/wall/calendar", ["/wall/lists/delete"], []]);
+  const lists = () => withDatabase(dataDirectory, (database) => database.prepare("SELECT name FROM shared_lists").all().map((list) => (list as { name: string }).name));
+  assert.deepEqual(lists(), ["Groceries"]);
+
+  await wall.goto(origin + "/wall/lists");
+  await wall.getByLabel("List name").fill("   ");
+  await wall.getByRole("button", { name: "Create list" }).click();
+  await wall.getByText("Enter a list name").waitFor();
+  posted.length = 0;
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
+  withDatabase(dataDirectory, (database) => { database.prepare("UPDATE shared_lists SET name = 'Packing'").run(); });
+  await jump(wall, 16_000);
+  await wall.locator("main").waitFor({ state: "hidden" });
+  await wake();
+  await wall.getByRole("link", { name: /Packing/ }).waitFor();
+  assert.deepEqual([new URL(wall.url()).pathname, posted, asked], ["/wall/lists", [], []]);
+});

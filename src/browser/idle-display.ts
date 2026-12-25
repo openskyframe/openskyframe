@@ -110,6 +110,8 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
   let picture: Picture | undefined;
   /** The page is covered in black. There is no picture then. */
   let dark = false;
+  /** Dark is what covers the page, or covered it last. */
+  let lastDark = false;
   /** Gives a field the focus it lost as the page was covered. */
   let giveFocusBack = () => {};
   /** A screensaver that failed is not started again before the next touch. */
@@ -169,7 +171,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
     // A picture has taken the focus already.
     if (picture) picture.end();
     else giveFocusBack = page.releaseField();
-    dark = true;
+    dark = lastDark = true;
     layer.coverInBlack();
   }
 
@@ -183,6 +185,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
 
   function start(data: CalendarData) {
     letGoOfTouch();
+    lastDark = false;
     giveFocusBack = page.releaseField();
     const { canvas, size } = layer.cover();
     let running: RunningScreensaver | undefined;
@@ -378,7 +381,7 @@ export function startIdleDisplay({ clock, storage, inputs, page, layer, screensa
 
   return {
     holdsPage,
-    isDark: () => dark,
+    holdsLostServer: () => lastDark && holdsPage(),
     onRelease(listener) { releaseListeners.push(listener); },
     showCalendar(snapshot) {
       const told = picture;

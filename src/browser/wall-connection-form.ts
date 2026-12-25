@@ -9,8 +9,8 @@ import { readChangeReply } from "./change-reply.ts";
 // content is not kept shows them on the disconnected calendar page.
 import { unavailableWhileDisconnected } from "./kept-regions.ts";
 import {
-  calendarViewParameters, calendarViewUrl, carriedSnapshotParameters, changeScopes, disconnectedCalendarViewUrl, occurrenceParameter, returnViewOf,
-  scopeParameter, wallListsReplyUrl,
+  calendarViewParameters, calendarViewUrl, carriedCalendarUrl, carriedSnapshotParameters, carryingCalendarView, changeScopes, disconnectedCalendarViewUrl,
+  occurrenceParameter, returnViewOf, scopeParameter, wallListsPath, wallListsReplyUrl, wallListUrl,
 } from "./wall-addresses.ts";
 import { listNoLongerAvailable, readListsReply } from "./lists-reply.ts";
 import { keepLivePageCurrent } from "./wall-connection-live-page.ts";
@@ -162,6 +162,11 @@ export function connectFormView(adapters: WallDisplayAdapters, snapshots: Snapsh
   }
 
   const live = keepLivePageCurrent(adapters, snapshots, {
+    // A form rendered with an error answers the post it refused. The index and a list's page have an address of their
+    // own, with what they show now; any other form is left for the calendar.
+    insteadOfReload: view.renderedError === "" ? undefined
+      : page === undefined ? returnView ? calendarViewUrl(returnView) : carriedCalendarUrl(carried)
+      : page.list === undefined ? carryingCalendarView(wallListsPath, carried) : wallListUrl(page.list, carried),
     snapshotQuery(): Record<string, string> {
       // A form about anything else the server stores asks only whether the server answers, about the view the wall left.
       if (event === undefined || returnView === undefined) return carriedSnapshotParameters(carried);

@@ -391,8 +391,8 @@ export type WallPageEvent =
 export type WallIdleness = {
   /** Whether the page is covered, or the touch that ended that is not over: the page is not replaced meanwhile. */
   holdsPage(): boolean;
-  /** Whether the display is dark. A lost server does not have the page replaced then either. */
-  isDark(): boolean;
+  /** Whether the display is dark, or the touch that ended that is not over: a lost server does not have the page replaced then either. */
+  holdsLostServer(): boolean;
   /** Calls the listener when that is so no more. It can be called when nothing was held. */
   onRelease(listener: () => void): void;
   /** Gives the calendar as the server has it now, which the picture shows from now on. */

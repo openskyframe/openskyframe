@@ -645,7 +645,8 @@ test("with reduced effects, or a browser that asks for less motion, the display 
   assert.equal(wall.sees(), "dark");
   for (const less of [false, true]) {
     page.setLessMotion(less);
-    assert.equal(wall.sees(), "dark");
+    // Not even for a moment is it lit, or the page let go.
+    assert.deepEqual([wall.sees(), wall.released()], ["dark", 0]);
   }
   assert.deepEqual(wall.told, []);
 
@@ -738,18 +739,39 @@ test("a field that gave up focus for the screensaver does not have it while the 
   assert.deepEqual([page.focus(), page.focusedTimes()], ["field", 1]);
 });
 
+test("a field gives up focus as a page with no picture goes dark, and has it again on wake; so it has when a picture fails", () => {
+  const page = inMemoryPage({ calendar: "none" });
+  page.focusField();
+  const form = dark({ page });
+  assert.deepEqual([page.focus(), page.focusedTimes()], ["nothing", 0]);
+  form.inputs.press().lift();
+  assert.deepEqual([page.focus(), page.focusedTimes()], ["field", 1]);
+
+  const failing = inMemoryPage();
+  failing.focusField();
+  const wall = idle({ page: failing, screensaver: inMemoryScreensaver({ fails: "frame" }) });
+  assert.equal(failing.focus(), "nothing");
+  for (const time of [100, 200]) wall.layer.draws(time);
+  assert.deepEqual([wall.layer.over(), failing.focus()], ["nothing", "field"]);
+});
+
 test("the page is held through the picture and dark alike, and let go once, when the touch that ends dark is over or as the page is hidden", () => {
   const wall = dark();
-  assert.deepEqual([wall.idleness.holdsPage(), wall.idleness.isDark(), wall.released()], [true, true, 0]);
+  assert.deepEqual([wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], [true, true, 0]);
   const touch = wall.inputs.press();
-  assert.deepEqual([wall.idleness.holdsPage(), wall.idleness.isDark(), wall.released()], [true, false, 0]);
+  assert.deepEqual([wall.sees(), wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], ["calendar", true, true, 0]);
   touch.lift();
   wall.clock.advance(second);
-  assert.deepEqual([wall.idleness.holdsPage(), wall.released()], [false, 1]);
+  assert.deepEqual([wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], [false, false, 1]);
+  // Not so under a picture, nor under the touch that ends one, even after a night.
+  wall.clock.advance(10 * minute);
+  assert.deepEqual([wall.sees(), wall.idleness.holdsLostServer()], ["screensaver", false]);
+  wall.inputs.press();
+  assert.equal(wall.idleness.holdsLostServer(), false);
 
   const hidden = dark();
   hidden.page.hide();
-  assert.deepEqual([hidden.idleness.holdsPage(), hidden.idleness.isDark(), hidden.released()], [false, false, 1]);
+  assert.deepEqual([hidden.idleness.holdsPage(), hidden.idleness.holdsLostServer(), hidden.released()], [false, false, 1]);
 });
 
 test("a display whose access is gone ends its picture for good, and what is touched then reaches nothing", () => {
