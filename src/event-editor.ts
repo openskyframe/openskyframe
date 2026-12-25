@@ -1,4 +1,4 @@
-import { adminPage, administratorPasswordField, errorMessage, escapeHtml, pageErrorId } from "./admin-view.ts";
+import { adminPage, administratorPasswordField, errorMessage, escapeHtml, pageErrorId, type PageError } from "./admin-view.ts";
 import {
   calendarViewUrl, changeScopes, returnViewParameters, wallEventDeletePath, wallEventDetailsPath, wallEventEditPath, wallEventsPath,
   wallEventUrl, wallScriptPath, type CalendarViewAddress,
@@ -115,8 +115,7 @@ type EventForm =
 
 /** Why a form is refused, and the field the refusal is about when the form points to it. */
 interface FormRefusal {
-  error: string;
-  field?: typeof profilesField;
+  error: PageError<typeof profilesField>;
 }
 
 /**
@@ -126,8 +125,10 @@ interface FormRefusal {
 export function removedProfileRefusal(profiles: readonly HouseholdProfile[]): FormRefusal {
   const now = profiles.length ? `The profiles are now: ${profiles.map(({ name }) => name).join(", ")}.` : "It has no profiles now.";
   return {
-    error: `A profile ticked on this form was removed from the household, so nothing was saved. ${now} Check who the event is for, and save again.`,
-    field: profilesField,
+    error: {
+      message: `A profile ticked on this form was removed from the household, so nothing was saved. ${now} Check who the event is for, and save again.`,
+      field: profilesField,
+    },
   };
 }
 
@@ -140,7 +141,7 @@ export function validateEvent(
   const notes = fields.notes.trim();
   const location = fields.location.trim();
   if (!saved && !isRequestId(requestId)) {
-    return { error: "The save request is invalid. Try saving again." };
+    return { error: { message: "The save request is invalid. Try saving again." } };
   }
   // Every form says who the event, the series or the occurrence is for. Said before anything else that is wrong with
   // the draft: the form shown with a refusal has no box for a profile that was removed, so a tick it lost would
@@ -148,16 +149,16 @@ export function validateEvent(
   const profiles = profilesNamed(householdProfiles, fields.profiles).map(({ id }) => id);
   if (fields.profiles.some((id) => !profiles.includes(id))) return removedProfileRefusal(householdProfiles);
   if (!title || title.length > titleLimit || notes.length > notesLimit || location.length > locationLimit) {
-    return { error: "Enter a title and keep the event details within the field limits." };
+    return { error: { message: "Enter a title and keep the event details within the field limits." } };
   }
 
   if ([title, notes, location].some((value) => value.includes("\0"))) {
-    return { error: "Remove null characters from the event details." };
+    return { error: { message: "Remove null characters from the event details." } };
   }
 
   // Only a timed event has an event timezone, so an all-day event's is not looked at.
   const offered = kind === "all-day" || eventTimezones(saved?.timezone).includes(timezone);
-  if ((kind !== "all-day" && kind !== "timed") || !offered) return { error: "Choose a valid event type and timezone." };
+  if ((kind !== "all-day" && kind !== "timed") || !offered) return { error: { message: "Choose a valid event type and timezone." } };
 
   const { startsAt, endsAt } = fields;
   const recurrence = posted.form === "add" || posted.form === "series" ? fields.recurrence : undefined;
@@ -169,8 +170,8 @@ export function validateEvent(
   if ("error" in stored) {
     // The occurrence form selects no timezone: its times are in its series' event timezone, which it names.
     return posted.form === "occurrence" && stored.error === noSuchStartOrEnd
-      ? { error: `Choose a valid start and end in the series' event timezone, ${timezone}.` }
-      : stored;
+      ? { error: { message: `Choose a valid start and end in the series' event timezone, ${timezone}.` } }
+      : { error: { message: stored.error } };
   }
   return {
     event: { id: saved?.id ?? requestId, title, notes, location, ...stored.timing, ...(profiles.length ? { profiles } : {}) },
@@ -357,9 +358,12 @@ export function savedEventFields(event: NativeEvent, householdTimezone: string):
   return { requestId: "", kind, title, location, notes, timezone, ...eventTimingFields(event, timezone), profiles: [...event.profiles ?? []], recurrence };
 }
 
-interface EventEditorOptions extends Partial<FormRefusal> {
-  /** Whether the error is the refusal of the administrator password, which the series form then has focus in. */
-  passwordRefused?: boolean;
+interface EventEditorOptions {
+  /**
+   * The form's error, and the field it is about: the profiles, or on the series form the administrator password,
+   * which the series form then has focus in.
+   */
+  error?: PageError<typeof profilesField | typeof seriesFormFields.password>;
   showCurrent?: boolean;
 }
 
@@ -418,10 +422,10 @@ function seriesCancelUrl(view: SeriesView) {
  * The confirmation that names the series that will be removed with every one of its occurrences, and asks for the
  * administrator password that authorizes it.
  */
-export function seriesDeletionPage(view: SeriesView, { error, passwordRefused }: { error?: string; passwordRefused?: boolean } = {}) {
+export function seriesDeletionPage(view: SeriesView, { error }: { error?: PageError<typeof seriesFormFields.password> } = {}) {
   const { event, returnView, occurrence } = view;
   return adminPage("Delete entire series", `
-    ${mutationError(error)}
+    ${mutationError(error?.message)}
     <div ${wallHooks.reviewedEvent}>
       <h2>${escapeHtml(event.title)}</h2>
       ${seriesDetails(view)}
@@ -430,7 +434,7 @@ export function seriesDeletionPage(view: SeriesView, { error, passwordRefused }:
     ${mutationStatus(returnView)}
     <form method="post" action="${seriesUrl(wallEventDeletePath, view)}" ${wallHooks.eventMutation}="Deleting" hidden>
       ${mutationFields(returnView, event, occurrence, "series")}
-      ${passwordField("this deletion", passwordRefused)}
+      ${passwordField("this deletion", error?.field === seriesFormFields.password)}
       <button class="delete-event" type="submit">Delete series</button>
       <a class="cancel" href="${seriesCancelUrl(view)}">Cancel</a>
     </form>`, wallScriptPath);
@@ -481,7 +485,7 @@ const backToSeriesForm = "back-to-series-form";
  */
 export function seriesReviewPage(
   fields: EventFields, editing: SeriesView, unmatched: readonly (NativeRecurrenceException & { reason: UnmatchedReason })[],
-  { error, passwordRefused }: { error?: string; passwordRefused?: boolean } = {},
+  { error }: { error?: PageError<typeof seriesFormFields.password> } = {},
 ) {
   const { event, householdTimezone, returnView, occurrence } = editing;
   // A changed occurrence is listed with who it is for, after its title, time and location: that goes with it too.
@@ -495,7 +499,7 @@ export function seriesReviewPage(
   const draft = seriesDraft(fields).map(([name, value]) => carried(name, value));
   return adminPage("Review occurrences this edit removes", `
     <p>Native calendar</p>
-    ${mutationError(error)}
+    ${mutationError(error?.message)}
     ${mutationStatus(returnView)}
     <form method="post" action="${seriesUrl(wallEventEditPath, editing)}" ${wallHooks.eventMutation}="Saving" hidden>
       ${mutationFields(returnView, event, occurrence, "series")}
@@ -510,7 +514,7 @@ export function seriesReviewPage(
         unmatched.length === 1 ? "It" : "They"} cannot be kept.</p>
       ${draft.join("\n      ")}
       ${carried(seriesFormFields.reviewed, unmatched.map(({ occurrenceDate }) => occurrenceDate).join(","))}
-      ${passwordField("this edit", passwordRefused)}
+      ${passwordField("this edit", error?.field === seriesFormFields.password)}
       </div>
       <button type="submit">Save series and remove ${unmatched.length === 1 ? "this change" : "these changes"}</button>
       <button class="cancel" type="submit" form="${backToSeriesForm}">Cancel</button>
@@ -551,9 +555,9 @@ export function currentOccurrencePanel(view: OccurrenceView) {
  * event type and the event timezone stay the series', so the form has no control for either, and it has no
  * recurrence control: those are the series'.
  */
-export function editOccurrencePage(fields: EventFields, editing: OccurrenceView, { error, field, showCurrent }: EventEditorOptions = {}) {
+export function editOccurrencePage(fields: EventFields, editing: OccurrenceView, { error, showCurrent }: EventEditorOptions = {}) {
   const { event, returnView, occurrence } = editing;
-  const errorId = field && pageErrorId;
+  const errorId = error?.field === profilesField ? pageErrorId : undefined;
   const timing = event.kind === "all-day"
     ? `<fieldset>
         <legend>Occurrence date</legend>
@@ -568,7 +572,7 @@ export function editOccurrencePage(fields: EventFields, editing: OccurrenceView,
   return adminPage("Edit this occurrence", `
     <p>Native calendar</p>
     <p>Only this occurrence changes. The rest of the series stays as it is.</p>
-    ${mutationError(error)}
+    ${mutationError(error?.message)}
     <div ${wallHooks.reviewedEvent}${showCurrent ? "" : " hidden"}>
       ${showCurrent ? currentOccurrencePanel(editing) : ""}
     </div>
@@ -666,11 +670,11 @@ export function currentEventPanel(view: EventView) {
 
 function eventEditorPage(
   fields: EventFields, returnView: CalendarViewAddress,
-  { error, field, passwordRefused, showCurrent, profiles, editing, entireSeries = false }: EventEditorOptions & {
+  { error, showCurrent, profiles, editing, entireSeries = false }: EventEditorOptions & {
     profiles: readonly HouseholdProfile[]; editing?: SeriesView; entireSeries?: boolean;
   },
 ) {
-  const errorId = field && pageErrorId;
+  const errorId = error?.field === profilesField ? pageErrorId : undefined;
   const allDay = fields.kind === "all-day";
   // The series form is reached from an occurrence, or from a single event that is to repeat, and leads back there
   // while there is such a page.
@@ -694,7 +698,7 @@ function eventEditorPage(
   return adminPage(heading, `
     <p>Native calendar</p>${entireSeries ? `
     <p>${reach}</p>` : ""}
-    ${editing ? mutationError(error) : errorMessage(error)}
+    ${editing ? mutationError(error?.message) : errorMessage(error?.message)}
     ${current}
     ${mutationStatus(returnView)}
     <form method="post" action="${action}" ${wallHooks.eventEditor} ${wallHooks.eventMutation}="Saving" hidden>
@@ -723,7 +727,7 @@ function eventEditorPage(
       ${recurrenceControls(fields)}`}${profileChoices(profiles, fields.profiles, errorId)}
       <label>Location<input name="location" maxlength="${locationLimit}" value="${escapeHtml(fields.location)}"></label>
       <label>Notes<textarea name="notes" rows="3" maxlength="${notesLimit}">\n${escapeHtml(fields.notes)}</textarea></label>${entireSeries ? `
-      ${passwordField("this edit", passwordRefused)}` : ""}
+      ${passwordField("this edit", error?.field === seriesFormFields.password)}` : ""}
       </div>
       <button type="submit">${entireSeries ? "Save series" : "Save event"}</button>
       <a class="cancel" href="${back}">Cancel</a>
