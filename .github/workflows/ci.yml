@@ -9,9 +9,11 @@ permissions:
   contents: read
 
 jobs:
+  # The application tests, one job for each group of their files and each Node. Each group's check stops itself after
+  # 5 minutes, so a group runs alone where the whole suite would come near that limit (#384).
   checks:
     runs-on: ${{ matrix.runner }}
-    # The check stops itself after 5 minutes, so this limit is reached only when something else hangs.
+    # Each group's check stops itself after 5 minutes, so this limit is reached only when something else hangs.
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -19,10 +21,13 @@ jobs:
         # "pinned" is the exact Node 24 version in .node-version, the one supported installations run (ADR-0016).
         # Node 22 is a development configuration: running from source on Node 22.18 or later stays possible. The fast
         # suite runs on the pinned Node on AMD64 and on a native ARM64 runner (spec #90), as the Firefox suite does below.
-        include:
-          - { node: "22", runner: ubuntu-24.04 }
-          - { node: pinned, runner: ubuntu-24.04 }
-          - { node: pinned, runner: ubuntu-24.04-arm }
+        node: ["22", "pinned"]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        # The groups of package.json, each run by its script check:<group>, the household group after the typecheck;
+        # test/check-groups.test.ts holds this list to them.
+        group: ["server", "household"]
+        exclude:
+          - { node: "22", runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,8 +38,10 @@ jobs:
           node-version-file: ${{ matrix.node == 'pinned' && '.node-version' || '' }}
       - name: Install Node dependencies
         run: npm ci
-      - name: Typecheck and application tests
-        run: npm run check
+      - name: Application tests of the group, and the typecheck in one group
+        env:
+          GROUP: ${{ matrix.group }}
+        run: npm run "check:$GROUP"
 
   # The Firefox suite, one job for each group of its files and each Node of the checks job. Each group's command stops
   # itself after 10 minutes, so a group runs alone where the whole suite would come near that limit (#303).
@@ -131,6 +138,8 @@ jobs:
       fail-fast: false
       matrix:
         node: ["24", "current"]
+        # The groups of the checks job.
+        group: ["server", "household"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,8 +150,10 @@ jobs:
           check-latest: true
       - name: Install Node dependencies
         run: npm ci
-      - name: Typecheck and application tests
-        run: npm run check
+      - name: Application tests of the group, and the typecheck in one group
+        env:
+          GROUP: ${{ matrix.group }}
+        run: npm run "check:$GROUP"
 
   # The runtime image, built and checked once per architecture, each on a native runner of its own architecture.
   container:

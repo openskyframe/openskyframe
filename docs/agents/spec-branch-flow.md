@@ -54,6 +54,8 @@ Every test command runs under `timeout --signal=TERM --kill-after=10s <limit>`; 
 
 **Firefox groups:** split a group when it passes about 330 s locally or about 450 s in a CI step (`ci:wait` prints each step's time). The 600 s limit stays. Every file of `test/browser/` is in exactly one group, which `test/browser-groups.test.ts` enforces.
 
+**Application test groups:** split a group of the `checks` job (`npm run check:<group>`) when it passes about 200 s in CI. The 300 s limit stays. Every application test file is in exactly one group, which `test/check-groups.test.ts` enforces.
+
 ## CI
 
 Wait with `npm run ci:wait -- <branch|pr-number|run-id> [timeout-seconds]`. It polls every 30 s (3000 s by default), then prints each job's conclusion, each Firefox job's Browser tests step time and the failing tests of each failed job, and exits 0 only when every job succeeded. A number of up to 7 digits is a PR, a longer one a run.
