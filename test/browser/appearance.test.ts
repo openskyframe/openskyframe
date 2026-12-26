@@ -88,13 +88,13 @@ test("a wall display in reduced-effects mode has no backdrop filter, translucent
 });
 
 /** The wall display's calendar with one event, whose notes open from a disclosure. */
-async function monthWithAnEvent(paired: Page, origin: string) {
-  const wall = await replaceWithNewPage(paired, origin + "/wall/calendar?month=2027-06");
+async function monthWithAnEvent(paired: Page, origin: string, month: string) {
+  const wall = await replaceWithNewPage(paired, origin + `/wall/calendar?month=${month}`);
   await wall.getByRole("link", { name: "Add event" }).click();
   await wall.getByLabel("Title").fill("Picnic");
   await wall.getByLabel("Notes").fill("Bring a blanket");
-  await wall.getByLabel("Start", { exact: true }).fill("2027-06-19T12:00");
-  await wall.getByLabel("End", { exact: true }).fill("2027-06-19T14:00");
+  await wall.getByLabel("Start", { exact: true }).fill(`${month}-19T12:00`);
+  await wall.getByLabel("End", { exact: true }).fill(`${month}-19T14:00`);
   await wall.getByRole("button", { name: "Save event" }).click();
   await wall.getByRole("link", { name: "Picnic" }).waitFor();
   return wall;
@@ -133,7 +133,8 @@ test("an appearance saved in Household administration appears on an open month v
 
 test("with the server stopped, the disconnected calendar of a wall display set to dark with reduced effects is dark, opaque and still in a browser that prefers light, with touch-sized controls that show focus, and once its snapshot is cleared it follows the browser", { timeout: 120_000 }, async (t) => {
   const { admin, wall: paired, origin, display, stopServer } = await pairedEditingWall(t, { colorScheme: "light", viewport: referenceScreen });
-  const wall = await monthWithAnEvent(paired, origin);
+  // February 2026 has four weeks, each tall enough at the reference screen for the event's entry (#134).
+  const wall = await monthWithAnEvent(paired, origin, "2026-02");
   await setWallAppearance(admin, 1, { theme: "dark", effects: "reduced" });
   await waitForAppearance(wall, "dark", "reduced");
 
@@ -147,13 +148,14 @@ test("with the server stopped, the disconnected calendar of a wall display set t
     assert.deepEqual(await movingParts(page), []);
   };
   await assertDarkOpaqueAndStill(wall);
-  assert.ok(await wall.locator("a[href], summary").count() >= 2, "Expected Try again and an event's disclosure");
+  // The month leaves the event's disclosure to its details (#134): Try again is the page's control.
+  assert.ok(await wall.locator("a[href], summary").count() >= 1, "Expected Try again");
   await assertEveryControlIsTouchSized(wall, screen);
   await assertKeyboardReachesEveryControl(wall, screen);
 
   // A page the display opens afresh while the server is stopped has the appearance too. It then clears the snapshot.
   const other = await display.newPage();
-  await other.goto(origin + "/wall/calendar?month=2027-06");
+  await other.goto(origin + "/wall/calendar?month=2026-02");
   await other.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
   await assertDarkOpaqueAndStill(other);
   await other.evaluate(() => localStorage.clear());

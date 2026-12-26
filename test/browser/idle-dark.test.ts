@@ -6,7 +6,7 @@ import type { Page } from "playwright-core";
 import { sizes } from "../../src/design-tokens.ts";
 import { prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
-import { answered, dark, idleWall, jump, lit, minutes, readable, run, runningPicture, turn, untilDark } from "./idle-wall.ts";
+import { answered, dark, idleWall, jump, lit, minutes, readable, run, runningPicture, scrolledToFocus, turn, untilDark } from "./idle-wall.ts";
 import { fingersOn, setWallAppearance } from "./support.ts";
 
 /** The forms a page sends from here on, and what the browser asks, which is answered so. */
@@ -26,7 +26,7 @@ test("six hours after the last touch the picture ends and the whole window is bl
   await wall.setViewportSize({ width: 1280, height: 420 });
   await event.focus();
   await wall.keyboard.press("Shift");
-  await wall.waitForFunction(() => (globalThis as unknown as { told: string[] }).told.includes("scroll"));
+  await scrolledToFocus(wall);
   const state = () => wall.evaluate(() => ({
     address: location.href, focused: document.activeElement?.textContent ?? "", outlined: getComputedStyle(document.activeElement as Element).outlineStyle,
     scrolled: document.scrollingElement?.scrollTop, scrollBar: getComputedStyle(document.documentElement).scrollbarColor,

@@ -67,7 +67,7 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   await wall.goto(monthUrl);
   assert.equal((await firstReply).status(), 200);
   await assertPageStays(wall);
-  await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
+  await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventTitle });
 
   // Records what the wall display has kept when the reconnected calendar starts to load, before that page's own
   // script runs and keeps the calendar it shows.
@@ -101,7 +101,7 @@ test("a wall display drops to the disconnected calendar when its browser goes of
   await applySettings("Full details", true);
   await title().waitFor({ timeout: 25_000 });
   assert.equal(await title().count(), 1);
-  await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
+  await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventTitle });
 
   const secondPage = await display.newPage();
   await secondPage.goto(monthUrl);
@@ -130,7 +130,7 @@ test("a wall display drops to the disconnected calendar when its browser goes of
 
   // Revoked with the month view open: its next snapshot request is refused, and the display clears what it kept
   // and returns to pairing.
-  await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventNotes });
+  await wall.waitForFunction(({ key, note }) => localStorage.getItem(key)?.includes(note), { key: snapshotKey, note: eventTitle });
   const refused = wall.waitForResponse((response) =>
     new URL(response.url()).pathname === "/wall/snapshot" && response.status() === 403, { timeout: 25_000 });
   // Records what the wall display has kept when the pairing page starts to load, before that page's own script

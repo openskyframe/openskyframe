@@ -35,7 +35,7 @@ test("each half of the walk of every page, in a light colour scheme and in a dar
   }
 });
 
-test("the navigation bar is a group of its own, and the regions and the layout editor are a group of their own apart from it and from the walk of every page in a light colour scheme, so each stays well under the limit (#355)", () => {
+test("the navigation bar is a group of its own, and the regions, the layout editor and the picture that covers a month view nobody touches are a group of their own apart from it and from the walk of every page in a light colour scheme, so each stays well under the limit (#355)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const navigationBar = groupOf("test/browser/navigation-bar.test.ts");
   const layout = groupOf("test/browser/layout-editor.test.ts");
@@ -70,12 +70,12 @@ test("the install check, the certificate setup (spec #90) and the on-screen keyb
   }
 });
 
-test("the month view, the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
+test("the month view, the month fitting the screen (#134), the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
   assert.ok(monthView && connection);
-  assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts"]);
+  assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/month-fit.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
     "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts",
     "test/browser/lists-posted-page.test.ts"]);

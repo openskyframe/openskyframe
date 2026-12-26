@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
 import { withDatabase } from "../recorded-household.ts";
-import { idleWall, jump, minutes, readable, run, runningPicture } from "./idle-wall.ts";
+import { idleWall, jump, minutes, readable, run, runningPicture, scrolledToFocus } from "./idle-wall.ts";
 import { fingersOn, replaceWithNewPage, setWallAppearance } from "./support.ts";
 
 test("a month view nobody touches for ten minutes is covered by a picture, and the touch that ends it, however it is made, follows no link and tells the page nothing; the next touch follows the link", { timeout: 90_000 }, async (t) => {
@@ -328,7 +328,7 @@ test("a key ends the picture and does nothing else: the address, the scroll posi
   await wall.setViewportSize({ width: 1280, height: 420 });
   await event.focus();
   // The page is told of that scroll only after the focus: until it has been, it would be taken for the first key's.
-  await wall.waitForFunction(() => (globalThis as unknown as { told: string[] }).told.includes("scroll"));
+  await scrolledToFocus(wall);
   const state = () => wall.evaluate(() => ({
     address: location.href, length: history.length, focused: document.activeElement?.textContent ?? "",
     scrolled: [document.scrollingElement, ...document.querySelectorAll("main, body, .calendar")].map((element) => element?.scrollTop),

@@ -1,7 +1,7 @@
 // The card that writes one occurrence for a calendar view: its title, or "Busy" on a busy-only calendar, its timing,
 // the repeat marker of an occurrence of a series, the labels of the profiles it is for, its location and notes, and
 // the link to its details. Every calendar view writes an occurrence with this card, so that what a card shows is added
-// once and appears in every view.
+// once and appears in every view; the month view writes the one line of it that a date's cell has room for.
 import { escapeHtml } from "./admin-view.ts";
 import { wallEventDetailsPath, wallEventUrl, type CalendarViewAddress } from "./browser/wall-addresses.ts";
 import { dateRangeText, dateWithWeekday } from "./calendar-date.ts";
@@ -45,13 +45,15 @@ function continues({ continues }: Block) {
  * lead back to that calendar view. With `allDayDates`, the card of an all-day occurrence that occupies several dates
  * names its first and last, as a timed one crossing midnight names its dated start and end. With `block`, the card is
  * a block of a timed region: its title, its timing, the repeat marker, its profiles and its location, with no
- * disclosure and no notes. `shown.profiles` is every profile of the household, in its order, of which a full-detail
- * card names those its occurrence is for, after its timing.
+ * disclosure and no notes. With `line`, the card is an entry of the month view: one line, the time it starts, or "All
+ * day", with its repeat marker, and its title in its link, with its location, notes and profiles left to its details
+ * (#134). `shown.profiles` is every profile of the household, in its order, of which a full-detail card names
+ * those its occurrence is for, after its timing.
  */
 export function eventCard(
   { event, startsAt, endsAt, clock, occurrenceDate, replacement }: Occurrence<WallCalendarEvent>,
   shown: { date: string; returnView?: CalendarViewAddress; profiles: readonly HouseholdProfile[] },
-  { allDayDates = false, block }: { allDayDates?: boolean; block?: Block } = {},
+  { allDayDates = false, block, line = false }: { allDayDates?: boolean; block?: Block; line?: boolean } = {},
 ) {
   const lastDate = allDayLastDate({ endsAt });
   const allDay = allDayDates && lastDate !== startsAt ? `All day, ${dateRangeText(startsAt, lastDate)}` : "All day";
@@ -59,6 +61,15 @@ export function eventCard(
     <time datetime="${escapeHtml(startsAt)}">${clock.start}</time>
     <span aria-hidden="true">–</span>
     <time datetime="${escapeHtml(endsAt)}">${clock.end}</time>` : allDay;
+  if (line) {
+    const starts = clock ? `<time datetime="${escapeHtml(startsAt)}">${clock.start}</time>` : allDay;
+    if (event.visibility === "busy-only") return lineEntry(starts, "Busy");
+    const lineTitle = shownVersion(event, replacement).title;
+    const repeats = occurrenceDate === undefined ? "" : ` ${repeatMarker}`;
+    if (shown.returnView === undefined) return lineEntry(starts + repeats, lineTitle);
+    const lineName = `${lineTitle}, ${dateWithWeekday(shown.date)}${clock ? `, starting ${clock.start}` : ""}`;
+    return lineEntry(starts + repeats, lineTitle, { href: wallEventUrl(wallEventDetailsPath, event.id, shown.returnView, occurrenceDate), name: lineName });
+  }
   if (event.visibility === "busy-only") {
     // A busy-only calendar shows time and availability: not that the time is part of a series.
     const busy = `<strong><span class="event-title">Busy</span></strong><div class="event-timing">${clockTimes}</div>`;
@@ -90,4 +101,15 @@ export function eventCard(
   return `<li><strong>${linked}</strong>
     <div class="event-timing">${timing}</div>${labels}
     <details><summary aria-label="${name} Details">Details</summary>${details}</details></li>`;
+}
+
+/**
+ * The one line of an entry of the month view: its title, and when it starts, which the stylesheet draws before it. With
+ * `link`, the title is the link to its details, named as a card's is, and the link lies under the whole line, as a
+ * card's lies under its timing, so that the words it shows are the start of its name.
+ */
+function lineEntry(starts: string, title: string, link?: { href: string; name: string }) {
+  const words = `<span class="event-title">${escapeHtml(title)}</span>`;
+  const linked = link ? `<a href="${escapeHtml(link.href)}" aria-label="${escapeHtml(link.name)}">${words}</a>` : words;
+  return `<li><strong>${linked}</strong><span class="event-timing">${starts}</span></li>`;
 }
