@@ -77,7 +77,8 @@ test("the month view, the month fitting the screen (#134), the install check and
   assert.ok(monthView && connection);
   assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/month-fit.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
-    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts"]);
+    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts",
+    "test/browser/lists-posted-page.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
   assert.ok(groupOf("test/browser/idle-month-view.test.ts"));
   assert.equal(groupOf("test/browser/idle-month-view.test.ts"), groupOf("test/browser/layout-editor.test.ts"));
