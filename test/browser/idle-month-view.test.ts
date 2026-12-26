@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
 import type { BrowserContext, Page } from "playwright-core";
+import { wallSnapshotPath } from "../../src/browser/wall-addresses.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { fingersOn, pairedEditingWall, replaceWithNewPage, setWallAppearance, type HouseholdOptions } from "./support.ts";
 
@@ -25,34 +26,39 @@ async function holdClock(wall: Page) {
   await wall.clock.pauseAt(await wall.evaluate(() => Date.now()) + minutes);
 }
 
-type Asked = { times: number; waiting: number };
+/** `snapshotLast` is whether the latest answer was a snapshot, after which a page of the lists asks once more. */
+type Asked = { times: number; waiting: number; snapshotLast: boolean };
 
 /** Has every page of a wall display that opens from here on count what it asks the server and has no whole answer to. */
 async function countAsked(display: BrowserContext) {
-  await display.addInitScript(() => {
-    const asked = { times: 0, waiting: 0 };
+  await display.addInitScript((snapshotPath) => {
+    const asked = { times: 0, waiting: 0, snapshotLast: false };
     const { fetch } = globalThis;
     Object.assign(globalThis, {
       asked,
       fetch: async (...what: Parameters<typeof fetch>) => {
         asked.times++;
         asked.waiting++;
+        asked.snapshotLast = false;
         try {
           const reply = await fetch(...what);
           await reply.clone().arrayBuffer();
+          asked.snapshotLast = reply.ok && new URL(String(what[0]), location.href).pathname === snapshotPath;
           return reply;
         } finally {
           asked.waiting--;
         }
       },
     });
-  });
+  }, wallSnapshotPath);
 }
 
 /** The server has answered all that the page has asked, its first check among that. */
 async function answered(wall: Page) {
   await wall.waitForFunction(() => {
-    const { times, waiting } = (globalThis as unknown as { asked: Asked }).asked;
+    const { times, waiting, snapshotLast } = (globalThis as unknown as { asked: Asked }).asked;
+    // Between the two requests of one check nothing is waited for either, and a jump then would cut off the second.
+    if (snapshotLast && document.querySelector("[data-lists-revision]")) return false;
     // The page of a wall display that is not paired asks nothing.
     return waiting === 0 && (times > 0 || !document.querySelector(".calendar"));
   });
