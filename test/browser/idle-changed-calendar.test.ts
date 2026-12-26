@@ -16,8 +16,13 @@ import { withDatabase } from "../recorded-household.ts";
 import { answered, dark, holdClock, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
 import { fingersOn, setWallAppearance } from "./support.ts";
 
-/** Nobody touches the wall display for six hours, and it goes dark. */
+/**
+ * Nobody touches the wall display for six hours, and it goes dark. The mouse, where a test has clicked with it, is taken
+ * off the calendar before: the page that comes would underline a link that happens to lie under it, and the hour decides
+ * where the events lie.
+ */
 async function goesDark(wall: Page) {
+  await wall.mouse.move(0, 0);
   await untilDark(wall);
   await wall.locator(dark).waitFor();
   await answered(wall);
