@@ -13,7 +13,10 @@ import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
 import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
-import { browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
+import {
+  browserClock, browserSession, browserStorage, connectBrowserWallDisplay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear,
+  resizeWatcher,
+} from "./wall-connection-browser.ts";
 import {
   endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
 } from "./wall-markup.ts";
@@ -106,11 +109,12 @@ export function startWallPage(browser: WallPageWindow) {
       whenResized: (action) => { watch(action); browser.addEventListener("resize", action); },
     });
   }
-  // A week view's row of date headings grows when a heading needs a third line, and what takes focus is brought clear
-  // of it and of the bars.
+  // A week view's row of date headings grows when a heading needs a third line, a month view's weeks fit its calendar,
+  // and what takes focus is brought clear of the headings and of the bars.
   const centre = find("main");
   if (centre) {
     fitWeekHeadings(browser, centre);
+    fitMonth(browser, centre);
     keepFocusClear(centre);
   }
 

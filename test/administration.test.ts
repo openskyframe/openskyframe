@@ -178,10 +178,16 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   const response = await send("/wall/calendar?month=2027-05", wall);
   const busy = await response.text();
   assert.match(busy, /Calendar read-only/);
-  // The month view's one layout check: a card sits in its day's cell and carries the occurrence's start and end.
+  // The month view's one layout check: an entry sits in its day's cell, one line of its start and "Busy" (#134).
   // Which dates and clock times an occurrence has is asserted as table rows in test/event-timing.test.ts.
   assert.match(busy, new RegExp([
-    'datetime="2027-05-14">14</time></a>', '<ul class="events"><li><strong><span class="event-title">Busy</span></strong><div class="event-timing">',
+    'datetime="2027-05-14">14</time></a>', '<ul class="events"><li data-more-on-date hidden="">(?:(?!</li>)[\\s\\S])*</li><li><strong><span class="event-title">Busy</span></strong><span class="event-timing">',
+    '<time datetime="2027-05-15T04:00:00\\.000Z">May 14, 11:00\\sPM</time></span></li>',
+  ].join("\\s*")));
+  // Its card in the agenda carries its start and its end.
+  const agenda = await (await send("/wall/calendar?view=agenda&date=2027-05-14", wall)).text();
+  assert.match(agenda, new RegExp([
+    '<span class="event-title">Busy</span></strong><div class="event-timing">',
     '<time datetime="2027-05-15T04:00:00\\.000Z">May 14, 11:00\\sPM</time>', '<span aria-hidden="true">–</span>',
     '<time datetime="2027-05-16T06:00:00\\.000Z">May 16, 1:00\\sAM</time>',
   ].join("\\s*")));
@@ -208,9 +214,8 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   const full = await (await send("/wall/calendar?month=2027-05", wall)).text();
   assert.match(full, /Calendar editing permitted/);
   assert.match(full, /Private event/);
-  assert.match(full, /Private notes/);
-  assert.match(full, /Private place/);
-  assert.doesNotMatch(full, /Malformed event/);
+  // The month leaves an entry's notes and location to its details (#134).
+  assert.doesNotMatch(full, /Private notes|Private place|Malformed event/);
 });
 
 test("a paired wall can save a native event exactly once while both permissions are granted", async (t) => {
@@ -406,13 +411,14 @@ function linkTo(page: string, name: string) {
   return link.replaceAll("&amp;", "&");
 }
 
-test("each day of an event across midnight names its details disclosure after its own title, which says the day", async (t) => {
+test("each day of an event across midnight names its details disclosure in the agenda after its own title, which says the day", async (t) => {
   const { send, post, wall } = await nativeEventFixture(t);
   assert.equal((await post("/wall/events", {
     requestId: "5d0c7f0e-6a55-4c1e-9d55-0a4a1c0e7b11", title: "Night shift", notes: "Bring a lamp", kind: "timed",
     timezone: "America/Chicago", startsAt: "2027-05-20T22:00", endsAt: "2027-05-21T02:00", month: "2027-05",
   }, wall)).status, 303);
-  const month = await (await send("/wall/calendar?month=2027-05", wall)).text();
+  // The month leaves an entry's details to its event view, and the agenda shows them (#134).
+  const month = await (await send("/wall/calendar?view=agenda&date=2027-05-14", wall)).text();
   // The picnic on May 14, and the night shift on May 20 and May 21: each entry's link, and its disclosure after it.
   const names = Array.from(month.matchAll(/<a href="\/wall\/events\/[^"]*"[^>]*aria-label="([^"]+)">[\s\S]*?<summary aria-label="([^"]+) Details">Details<\/summary>/g),
     ([, link, disclosure]) => {
@@ -822,7 +828,9 @@ const repeatMarker = '<span role="img" aria-label="Repeats">↻</span>';
 /** The cards in each day's cell that has any, by date: each card's title, whether it carries the repeat marker, and its link. */
 function cardsByDate(page: string) {
   const cells = page.matchAll(/<time class="day-number"[^>]* datetime="([^"]+)">\d+<\/time>(?:<\/a>)?\s*<ul class="events">(.*?)<\/ul>/gs);
-  return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.split("<li>").slice(1).map((card) => ({
+  // A date's "+N more" is not a card, and a card the server writes for the script to draw is one.
+  const more = new RegExp(`<li ${wallHooks.moreOnDate}[^>]*>.*?</li>`, "s");
+  return Object.fromEntries(Array.from(cells, ([, date, cards]) => [date, cards.replace(more, "").split(/<li(?: hidden="")?>/).slice(1).map((card) => ({
     title: card.match(/<span class="event-title">([^<]+)<\/span>/)?.[1],
     repeats: card.includes(repeatMarker),
     link: card.match(/<a [^>]*href="([^"]+)"/)?.[1].replaceAll("&amp;", "&"),
@@ -882,7 +890,8 @@ test("posting the add form with each Repeats value stores one event with the id 
   const [juneView, septemberView, nextJune] = await Promise.all(["2027-06", "2027-09", "2028-06"].map(async (month) =>
     (await send(`/wall/calendar?month=${month}`, wall)).text()));
   // June 10 holds all five, more than a day's cell draws: its cell shows two and "+3 more", and its day view all five.
-  assert.match(juneView, /datetime="2027-06-10">10<\/time><\/a>\s*<ul class="events">(?:(?!<\/ul>)[\s\S])*>\+3 more<\/span><\/a><\/li><\/ul>/);
+  // "+N more" heads the date's list, as it is drawn beside its number or above its entries.
+  assert.match(juneView, /datetime="2027-06-10">10<\/time><\/a>\s*<ul class="events"><li data-more-on-date><a [^>]*><span>\+3 more<\/span><\/a><\/li>/);
   const tenth = await (await send("/wall/calendar?view=day&date=2027-06-10", wall)).text();
   for (const row of rows) {
     const onTenth = tenth.includes(`<span class="event-title">Repeats ${row.repeats}</span>`) ? ["2027-06-10"] : [];
@@ -1057,10 +1066,14 @@ test("each occurrence's month card carries the repeat marker with its accessible
   assert.deepEqual(cards["2027-06-14"].find((card) => card.title === "Dentist"),
     { title: "Dentist", repeats: false, link: "/wall/events/view?event=77777777-7777-4777-8777-777777777772&month=2027-06" });
   assert.equal(june.split(repeatMarker).length - 1, lessonDates.length);
-  // Each occurrence's disclosure is named after its own entry, with its day.
-  const disclosures = Array.from(june.matchAll(/<summary aria-label="([^"]+)">/g), (match) => match[1]);
+  // The month leaves the disclosures to the event view; in the agenda each occurrence's is named after its own entry,
+  // with its day (#134).
+  assert.doesNotMatch(june, /<summary/);
+  const agenda = await (await send("/wall/calendar?view=agenda&date=2027-06-01", wall)).text();
+  const disclosures = Array.from(agenda.matchAll(/<summary aria-label="([^"]+)">/g), (match) => match[1]);
   assert.equal(new Set(disclosures).size, disclosures.length);
-  assert.equal(disclosures.length, lessonDates.length);
+  assert.deepEqual(disclosures.map((name) => name.replace(/\s/g, " ")), lessonDates.filter((date) => date < "2027-06-29")
+    .map((date) => `Piano lesson, ${new Date(date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })}, starting 4:00 PM Details`));
 });
 
 test("the disconnected calendar snapshot kept by the wall display carries the same repeat marker on each occurrence", async (t) => {
@@ -1630,10 +1643,12 @@ test("changing one occurrence's start, end, title, notes and location is stored,
   for (const date of lessonDates.filter((date) => date !== "2027-06-17")) {
     assert.deepEqual(cards[date], [{ title: "Piano lesson", repeats: true, link: occurrenceAddresses(lesson, date).details }], date);
   }
-  // The replacement is complete: the card and the details show its own time, location and notes, and none of the series'.
+  // The replacement is complete: the month's entry shows its own time, and the agenda's card and the details its
+  // own location and notes, and none of the series'.
   const june = await (await send("/wall/calendar?month=2027-06", wall)).text();
   assert.match(june, /<time datetime="2027-06-18T23:30:00.000Z">6:30\sPM<\/time>/);
-  assert.match(june, /<p>Town hall<\/p><p>Bring the black folder<\/p>/);
+  const agenda = await (await send("/wall/calendar?view=agenda&date=2027-06-01", wall)).text();
+  assert.match(agenda, /<p>Town hall<\/p><p>Bring the black folder<\/p>/);
   const details = await (await send(occurrenceAddresses(lesson, "2027-06-17").details, wall)).text();
   assert.match(details, /<h1>Recital<\/h1>/);
   assert.match(details, /<p>Jun 18, 2027, 6:30\s[–-]\s8:00\sPM \(America\/Chicago\)<\/p>/);

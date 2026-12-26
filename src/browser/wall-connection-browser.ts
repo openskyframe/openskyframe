@@ -4,14 +4,15 @@ import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
-  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath, weekParameter,
+  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallChoreCompletionPath,
+  wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
-  displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks,
-  weekHeadingProperty,
+  displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, moreEventsName,
+  monthWeekProperty, wallFormFields, wallHooks, weekHeadingProperty,
 } from "./wall-markup.ts";
-import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
+import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
   CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, ReadOnlyCalendar, WallClock, WallIdleness,
   WallNetwork, WallPage,
@@ -190,6 +191,8 @@ function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarVi
   // The sizes the page's script sets through the CSSOM (ADR-0020) are this page's measurements: the snapshot keeps the
   // markup as the server wrote it, without a style attribute, and is measured again where it is drawn.
   for (const sized of withoutLinks.querySelectorAll("[style]")) sized.removeAttribute("style");
+  // So are the entries a month draws in each date: the snapshot draws them as the server wrote them.
+  drawMonthAsWritten(monthDates(withoutLinks));
   return {
     kind: "calendar",
     shows: calendarViewMarked(calendar.dataset[hookDataKey(wallHooks.pairedCalendar)] ?? ""),
@@ -432,7 +435,8 @@ type Sized = PageElement & {
 
 /**
  * Keeps the week view's row of date headings as tall as its tallest heading needs, when what is given holds a week
- * view: the live page, or the disconnected page's kept snapshot each time it is drawn.
+ * view: the live page, the calendar it shows for reading only, or the disconnected page's kept snapshot, each time it is
+ * drawn.
  */
 export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, within: PageElement) {
   // The disconnected page draws its snapshot again into the same holder: the headings it drew before are gone.
@@ -446,6 +450,68 @@ export function fitWeekHeadings(browser: Pick<BrowserWindow, "ResizeObserver">, 
   keepWeekHeadingsWhole({
     headings, week, property: weekHeadingProperty, outline: focusOutlineRoom,
     whenResized: (action) => { weekHeadingWatches.set(within, watch(action)); },
+  });
+}
+
+/** What stops the watch on the month each holder last drew, as for the week headings. */
+const monthWatches = new WeakMap<PageElement, () => void>();
+
+type Placed = PageElement & { getBoundingClientRect(): { top: number; bottom: number } };
+
+/** The dates of a month view, each with its entries and its "+N more", as fitMonthWeeks and drawMonthAsWritten take them. */
+function monthDates(within: PageElement): MonthDate[] {
+  return Array.from(within.querySelectorAll("tbody td:not(.outside)"), (cell) => {
+    const more = cell.querySelector(hookSelector(wallHooks.moreOnDate)) as Placed | null;
+    const entries = Array.from(cell.querySelectorAll(".events > li"), (entry) => entry as Placed)
+      .filter((entry) => entry !== more)
+      .map((entry) => ({
+        get hidden() { return entry.hidden; },
+        set hidden(hidden: boolean) { entry.hidden = hidden; },
+        getBoundingClientRect: () => entry.getBoundingClientRect(),
+      }));
+    // On a live page "+N more" is a link named by its count; in a snapshot its words alone.
+    const words = more?.querySelector("span") ?? null;
+    const link = more?.querySelector("a") ?? null;
+    return {
+      cell: cell as Placed,
+      number: (cell.firstElementChild ?? cell) as Placed,
+      lists: Array.from(cell.querySelectorAll(":scope > ul"), (list) => list as Placed),
+      entries,
+      more,
+      count(hidden: number) {
+        if (words) words.textContent = `+${hidden} more`;
+        const name = link?.getAttribute("aria-label");
+        if (link && name) link.setAttribute("aria-label", name.replace(/^\d+ more events?/, moreEventsName(hidden)));
+      },
+    };
+  });
+}
+
+/**
+ * Fits the weeks of a month view to its calendar (fitMonthWeeks), when what is given holds one: the live page, the
+ * calendar it shows for reading only, or the disconnected page's kept snapshot, each time it is drawn. Fitted again, it
+ * stays scrolled to where it was: while the weeks are measured there is nothing to scroll.
+ */
+export function fitMonth(browser: Pick<BrowserWindow, "ResizeObserver"> & Scrolled, within: PageElement) {
+  monthWatches.get(within)?.();
+  monthWatches.delete(within);
+  const table = within.querySelector(".calendar > table");
+  const calendar = table?.closest(".calendar") as (Placed & Pick<Sized, "style"> & { clientTop: number; clientHeight: number }) | null;
+  const head = table?.querySelector("thead") as Placed | null | undefined;
+  if (!table || !calendar || !head) return;
+  const weeks = Array.from(table.querySelectorAll("tbody > tr")).length;
+  // The room under the headings, inside the calendar's border, and its headings, the box it measures.
+  const watch = resizeWatcher(browser)([calendar, head]);
+  fitMonthWeeks({
+    calendar, weeks, dates: monthDates(table), property: monthWeekProperty,
+    room: () => calendar.getBoundingClientRect().top + calendar.clientTop + calendar.clientHeight - head.getBoundingClientRect().bottom,
+    whenResized: (action) => {
+      monthWatches.set(within, watch(() => {
+        const place = placeOf(browser);
+        action();
+        scrollToPlace(browser, place);
+      }));
+    },
   });
 }
 
@@ -557,6 +623,7 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
     snapshotCalendar.innerHTML = screen.calendar.html;
     unwrapLinks(snapshotCalendar);
     fitWeekHeadings(browser, snapshotCalendar);
+    fitMonth(browser, snapshotCalendar);
   } else {
     refresh.hidden = snapshotCalendar.hidden = true;
     refreshTime.removeAttribute("datetime");
@@ -571,6 +638,8 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   return {
     kind: "disconnected",
     shows: disconnectedPageReturnView(browser.location.pathname, browser.location.search),
+    // The service worker answers a chore's Complete or Undo that cannot reach the server with this page, at the completion address.
+    answersChorePress: browser.location.pathname === wallChoreCompletionPath,
     show(screen) {
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;
@@ -611,7 +680,6 @@ function drawReadOnly(browser: BrowserWindow, calendar: PageElement, centre: Pag
   calendar.innerHTML = shown.calendarHtml;
   unwrapLinks(calendar);
   standInForLinks(browser, calendar, titlesAreLinks);
-  fitWeekHeadings(browser, centre);
   const linkedTitles = new Set(Array.from(browser.document.querySelectorAll(hookSelector(wallHooks.widget)))
     .filter((widget) => widget.querySelector(".widget-title > a")).map((widget) => widget.getAttribute(wallHooks.widget)));
   drawRegions(browser, calendar, { ...shown, html: shown.calendarHtml, perimeterHtml: shown.perimeterHtml ?? "" }, stillDrawn,
@@ -627,6 +695,7 @@ const placeKey = "openskyframe.wall.place";
 /** What scrolls on a calendar view besides the window: its centre, and the hours of a week and of a day. */
 const scrollers = ["main", ".week-view", ".timed-region"];
 type Scrolling = { scrollTop: number; scrollLeft: number };
+type Scrolled = Pick<BrowserWindow, "document" | "scrollY" | "scrollTo">;
 
 /**
  * Where a page is scrolled to: the window, and each of `scrollers` as its left and top. `readOnly` says that the page
@@ -634,7 +703,7 @@ type Scrolling = { scrollTop: number; scrollLeft: number };
  */
 type Place = { top: number; within?: [left: number, top: number][]; readOnly?: true };
 
-function placeOf(browser: BrowserWindow): Place {
+function placeOf(browser: Scrolled): Place {
   const within = scrollers.map((selector): [number, number] => {
     const scroller = browser.document.querySelector(selector) as Scrolling | null;
     return [scroller?.scrollLeft ?? 0, scroller?.scrollTop ?? 0];
@@ -642,7 +711,7 @@ function placeOf(browser: BrowserWindow): Place {
   return { top: browser.scrollY, within };
 }
 
-function scrollToPlace(browser: BrowserWindow, { top, within = [] }: Place) {
+function scrollToPlace(browser: Scrolled, { top, within = [] }: Place) {
   if (top > 0) browser.scrollTo({ top, behavior: "instant" });
   for (const [index, [left, top]] of within.entries()) {
     const scroller = browser.document.querySelector(scrollers[index]) as Scrolling | null;
@@ -764,7 +833,10 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
       centre.hidden = false;
       const drawing = ++readOnlyDrawings;
       drawReadOnly(browser, calendar, centre, shown, () => drawing === readOnlyDrawings);
+      // The regions first, as on a page that opens: they decide what room the calendar has.
       fitRegions?.();
+      fitWeekHeadings(browser, centre);
+      fitMonth(browser, centre);
       scrollToPlace(browser, place);
     },
     goTo(url, keepsPlace) {

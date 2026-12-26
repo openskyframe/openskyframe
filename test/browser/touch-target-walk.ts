@@ -126,11 +126,11 @@ async function reflowFindings(page: Page) {
 // Each entry must still be needed.
 const wallOnlyReflowExemptions = new Set([
   "six-week month view", "month view", "month view with a profile hidden", "month view in calendar-only mode",
-  "month view with an event's details open", "month view with a series", "month view with lists widgets",
+  "month view with the widgets shown again", "month view with a series", "month view with lists widgets",
   "month view with a lists widget whose list was deleted", "month view with profile labels in its widgets",
   // The other calendar views (spec #81), also shown only on the wall display: a live view's toolbar keeps the view
   // selector and the steps on one row, and a disconnected view's entries, blocks and columns keep their width.
-  "agenda view", "day view", "week view", "month view with a crowded date", "day view of a crowded date",
+  "agenda view", "agenda view with an event's details open", "day view", "week view", "month view with a crowded date", "day view of a crowded date",
   "week view with a crowded date", "agenda view with a crowded date", "disconnected agenda view",
   "disconnected agenda view with an event's details open", "disconnected day view of a crowded date",
   "disconnected week view with a crowded date",
@@ -373,7 +373,7 @@ type Entry = {
 
 // May 2027 begins on a Saturday: its 31 days span six weeks of a calendar that starts on Sunday.
 const sixWeekMonth = "/wall/calendar?month=2027-05";
-const monthSizes = { h1: 36, ".events a": 16, ".event-timing": 14, ".profile-label": 14, th: 14, ".day-number": 24, "nav a": 16 };
+const monthSizes = { h1: 36, ".events a": 16, ".event-timing": 14, th: 14, ".day-number": 24, "nav a": 16 };
 
 // A stand-in for a component that refuses to delete Teen, so that a refused deletion confirmation is walked too.
 const refusesTeen = ({ name }: { name: string }) => name === "Teen" ? "Teen has a chore that is not archived." : undefined;
@@ -385,7 +385,7 @@ const firstDay = (wall: Page) => wall.getByLabel("First day", { exact: true });
 const lastDay = (wall: Page) => wall.getByLabel("Last day", { exact: true });
 const notes = (wall: Page) => wall.getByText("Bring a blanket", { exact: true });
 const disclosure = (wall: Page) => wall.locator(".events summary");
-// The household profiles' checkboxes on an event form, and the labels of who an event is for on the month view.
+// The household profiles' checkboxes on an event form, and the labels of who an event is for in the agenda view.
 const profileChoices = (wall: Page) => wall.getByRole("group", { name: "For", exact: true });
 const parent = (wall: Page) => profileChoices(wall).getByRole("checkbox", { name: "Parent", exact: true });
 const teen = (wall: Page) => profileChoices(wall).getByRole("checkbox", { name: "Teen", exact: true });
@@ -680,21 +680,20 @@ const entries: Entry[] = [
     await wall.getByText("Event saved.", { exact: true }).waitFor();
     const eventLink = wall.getByRole("link", { name: "Picnic" });
     await eventLink.waitFor();
-    assert.equal(await wall.locator("summary a").count(), 0);
-    assert.equal(await disclosure(wall).count(), 1);
-    // The visible text stays "Details"; the accessible name says which event it expands, and on which day.
-    assert.equal(await disclosure(wall).innerText(), "Details");
-    assert.equal(await disclosure(wall).getAttribute("aria-label"), "Picnic, Saturday, June 19 Details");
-    const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure(wall))];
-    assertTouchSized(linkBox, disclosureBox);
-    assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
-    // The picnic's day number, in the week row its disclosure makes taller, links to its day view above the entry.
+    // The picnic's entry is one line, its time and its title, whose link lies under the whole line: its location,
+    // notes, profiles and Details are left to its details, and the agenda view shows them (#134).
+    const entry = wall.locator("main .calendar .events > li").filter({ has: eventLink });
+    assert.deepEqual([await eventLink.innerText(), await entry.locator(".event-timing").innerText()], ["Picnic", "All day"]);
+    const calendar = wall.locator("main .calendar");
+    assert.equal(await calendar.locator("details").count(), 0);
+    assert.equal(await calendar.getByRole("list", { name: "For", exact: true }).count(), 0);
+    assert.equal(await calendar.getByText(/Riverside park|Bring a blanket/).count(), 0);
+    const linkBox = await target(eventLink);
+    assertTouchSized(linkBox);
+    // The picnic's day number links to its day view above the entry.
     const dayNumberBox = await target(wall.getByRole("link", { name: "Saturday, June 19, 2027", exact: true }));
     assertTouchSized(dayNumberBox);
     assert.ok(linkBox.y >= dayNumberBox.y + dayNumberBox.height, "Expected the day number and the event link not to overlap");
-    assert.equal(await notes(wall).isVisible(), false);
-    // The card's profile labels, under its link and over its disclosure, are text and no control.
-    assert.deepEqual(await profileLabelsShown(wall).getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
     // The profile filter bar, with nothing hidden: a button for each profile and one for events with no profile.
     assert.deepEqual(await profileFilter(wall).getByRole("button").allInnerTexts(), ["Parent", "Teen", "No profile"]);
     // The navigation bar's controls are among those measured, and each is touch sized where the bar puts it: its
@@ -753,7 +752,7 @@ const entries: Entry[] = [
     await walk.wall.getByText("The wall layout is changed in household administration.").waitFor();
     return walk.wall;
   } },
-  { screen: "month view with an event's details open", sizes: monthSizes, async arrive(walk) {
+  { screen: "month view with the widgets shown again", sizes: monthSizes, async arrive(walk) {
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
     const { wall } = walk;
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
@@ -761,23 +760,35 @@ const entries: Entry[] = [
     await wall.getByRole("button", { name: "Show widgets" }).click();
     await wall.getByRole("button", { name: "Hide widgets" }).waitFor();
     await wall.getByRole("complementary", { name: "Right region" }).waitFor();
-    const monthUrl = wall.url();
+    await wall.getByRole("link", { name: "Picnic" }).waitFor();
+    return wall;
+  } },
+  // The other calendar views, opened from the month view's selector: the agenda, with the picnic's link, profile
+  // labels and disclosure among its controls, which the month leaves to the event view (#134), and the day view at
+  // the agenda's first date.
+  { screen: "agenda view", sizes: { h1: 36, h2: 24, ".events a": 16, ".event-timing": 14, ".profile-label": 14, "nav a": 16 }, async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Agenda", exact: true }).click();
+    await wall.getByRole("heading", { name: "June 1 – 28, 2027" }).waitFor();
+    const eventLink = wall.getByRole("link", { name: "Picnic" });
+    assert.equal(await wall.locator("summary a").count(), 0);
+    assert.equal(await disclosure(wall).count(), 1);
+    // The visible text stays "Details"; the accessible name says which event it expands, and on which day.
+    assert.equal(await disclosure(wall).innerText(), "Details");
+    assert.equal(await disclosure(wall).getAttribute("aria-label"), "Picnic, Saturday, June 19 Details");
+    const [linkBox, disclosureBox] = [await target(eventLink), await target(disclosure(wall))];
+    assertTouchSized(linkBox, disclosureBox);
+    assert.ok(disclosureBox.y >= linkBox.y + linkBox.height, "Expected the event link and its disclosure not to overlap");
+    assert.equal(await notes(wall).isVisible(), false);
+    // The card's profile labels, under its link and over its disclosure, are text and no control.
+    assert.deepEqual(await wall.locator("main").getByRole("list", { name: "For", exact: true }).getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
+    return wall;
+  } },
+  { screen: "agenda view with an event's details open", sizes: { ".events summary": 16 }, async arrive({ wall }) {
+    const agendaUrl = wall.url();
     await disclosure(wall).press("Enter");
     await notes(wall).waitFor();
     await wall.getByText("Riverside park", { exact: true }).waitFor();
-    assert.equal(wall.url(), monthUrl);
-    return wall;
-  } },
-  // The other calendar views, opened from the month view's selector: the agenda, with the picnic's link and
-  // disclosure among its controls, and the day view at the agenda's first date.
-  { screen: "agenda view", sizes: { h1: 36, h2: 24, ".events a": 16, ".event-timing": 14, "nav a": 16 }, async arrive({ wall }) {
-    const monthUrl = wall.url();
-    await disclosure(wall).click();
-    await notes(wall).waitFor({ state: "hidden" });
-    assert.equal(wall.url(), monthUrl);
-    await wall.getByRole("link", { name: "Agenda", exact: true }).click();
-    await wall.getByRole("heading", { name: "June 1 – 28, 2027" }).waitFor();
-    assert.equal(await disclosure(wall).getAttribute("aria-label"), "Picnic, Saturday, June 19 Details");
+    assert.equal(wall.url(), agendaUrl);
     return wall;
   } },
   { screen: "day view", sizes: { h1: 36, h2: 24, "nav a": 16 }, async arrive({ wall }) {
@@ -823,7 +834,7 @@ const entries: Entry[] = [
     return wall;
   } },
 
-  // A series that occurs on two days: each entry, and each disclosure, is named for its own day.
+  // A series that occurs on two days: each entry is named for its own day.
   { screen: "month view with a series", sizes: monthSizes, async arrive({ wall }) {
     await cancelTo(wall, "Picnic");
     await eventActions(wall)[2].press("Enter");
@@ -878,8 +889,9 @@ const entries: Entry[] = [
   } },
 
   // A crowded date: seven timed events on Wednesday June 30, stored straight into the household, and the month
-  // opened again in a new page, so that the live page does not replace itself under the walk. The cell draws two and
-  // "+5 more", a touch target of its own below the date's number and the two event links.
+  // opened again in a new page, so that the live page does not replace itself under the walk. The cell draws as many
+  // as its week holds, one at 1920 by 1080 (#134), and "+N more" for the rest, a touch target of its own apart from
+  // the date's number and the event links.
   { screen: "month view with a crowded date", sizes: monthSizes, async arrive(walk) {
     const database = new DatabaseSync(join(walk.dataDirectory, "household.sqlite3"));
     try {
@@ -895,11 +907,15 @@ const entries: Entry[] = [
     walk.wall = await replaceWithNewPage(walk.wall, walk.origin + "/wall/calendar?month=2027-06");
     const wall = walk.wall;
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
-    const more = wall.getByRole("link", { name: "5 more events, Wednesday, June 30", exact: true });
-    assert.equal(await more.innerText(), "+5 more");
+    const more = wall.getByRole("link", { name: /^\d more events?, Wednesday, June 30$/ });
+    const hidden = Number((await more.getAttribute("aria-label"))?.match(/^\d/)?.[0]);
+    assert.ok(hidden >= 1 && hidden <= 7, `Expected "+N more" to count what June 30 hides, got ${hidden}`);
+    assert.equal(await more.innerText(), `+${hidden} more`);
     const moreBox = await target(more);
     assertTouchSized(moreBox);
-    const others = [wall.getByRole("link", { name: "Wednesday, June 30, 2027", exact: true }), wall.getByRole("link", { name: /^Errand [12],/ })];
+    const errands = wall.getByRole("link", { name: /^Errand \d,/ });
+    assert.equal(await errands.count(), 7 - hidden);
+    const others = [wall.getByRole("link", { name: "Wednesday, June 30, 2027", exact: true }), errands];
     for (const other of await Promise.all([others[0], ...await others[1].all()].map(target))) {
       const apart = Math.max(other.x - (moreBox.x + moreBox.width), moreBox.x - (other.x + other.width),
         other.y - (moreBox.y + moreBox.height), moreBox.y - (other.y + other.height));
@@ -1363,7 +1379,7 @@ const entries: Entry[] = [
   } },
 
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
-  { screen: "disconnected calendar page", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
+  { screen: "disconnected calendar page", sizes: { h1: 36, ".event-title": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
     async arrive({ wall, display, origin }) {
       await display.setOffline(false);
       await wall.goto(origin + "/wall/calendar?month=2027-06");
@@ -1380,19 +1396,13 @@ const entries: Entry[] = [
         ["Meals today Unavailable while disconnected", "Shared list Unavailable while disconnected", "Shared list Unavailable while disconnected"]);
       const kept = await wall.evaluate(() => Object.values(localStorage).join(" "));
       for (const shown of ["Pancakes", "Groceries", "Milk", "unchecked items", "Check off"]) assert.ok(!kept.includes(shown), `The wall display keeps ${shown}`);
-      assert.deepEqual(await profileLabelsShown(wall).first().getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
       return wall;
     } },
-  { screen: "disconnected calendar page with an event's details open", sizes: { ".events summary": 16 }, async arrive({ wall }) {
-    await disclosure(wall).press("Enter");
-    await notes(wall).waitFor();
-    await wall.getByText("Riverside park", { exact: true }).waitFor();
-    return wall;
-  } },
 
   // The other calendar views disconnected. Each is the view the wall display last showed live, kept as its snapshot
-  // and shown read-only when the connection is lost: the agenda with the picnic's disclosure closed and then open,
-  // then the crowded day and week of July 1. Each is reached live again once the connection is back.
+  // and shown read-only when the connection is lost: the agenda with the picnic's profile labels and its disclosure
+  // closed and then open, which the month leaves to the event view (#134), then the crowded day and week of July 1.
+  // Each is reached live again once the connection is back.
   { screen: "disconnected agenda view", sizes: { h1: 36, h2: 24, ".events summary": 16, ".event-timing": 14, ".retry": 16 },
     async arrive({ wall, display }) {
       await reconnect(wall, display, "June 2027");
@@ -1402,6 +1412,7 @@ const entries: Entry[] = [
       await wall.getByText("Picnic", { exact: true }).waitFor();
       assert.equal(await wall.getByRole("link", { name: "Picnic" }).count(), 0);
       assert.equal(await notes(wall).isVisible(), false);
+      assert.deepEqual(await profileLabelsShown(wall).first().getByRole("listitem").allInnerTexts(), ["Parent", "Teen"]);
       return wall;
     } },
   { screen: "disconnected agenda view with an event's details open", sizes: { ".events summary": 16 }, async arrive({ wall }) {

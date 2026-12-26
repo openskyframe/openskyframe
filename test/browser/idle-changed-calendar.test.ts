@@ -16,8 +16,13 @@ import { withDatabase } from "../recorded-household.ts";
 import { answered, dark, holdClock, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
 import { fingersOn, setWallAppearance } from "./support.ts";
 
-/** Nobody touches the wall display for six hours, and it goes dark. */
+/**
+ * Nobody touches the wall display for six hours, and it goes dark. The mouse, where a test has clicked with it, is taken
+ * off the calendar before: the page that comes would underline a link that happens to lie under it, and the hour decides
+ * where the events lie.
+ */
 async function goesDark(wall: Page) {
+  await wall.mouse.move(0, 0);
   await untilDark(wall);
   await wall.locator(dark).waitFor();
   await answered(wall);
@@ -79,13 +84,15 @@ async function noMinuteBegins() {
 
 /**
  * Changes something about a dark wall display and touches it: what the calendar shown for reading only says, and where
- * its picture differs from that of the page that replaces it. Both are scrolled to `at`.
+ * its picture differs from that of the page that replaces it. Both are scrolled to `at`. `held` is done while the
+ * changed calendar is held in the dark.
  */
-async function wakesToOnePicture(wall: Page, reader: Page, change: () => void, at: Awaited<ReturnType<typeof places>>) {
+async function wakesToOnePicture(wall: Page, reader: Page, change: () => void, at: Awaited<ReturnType<typeof places>>, held?: () => Promise<void>) {
   await noMinuteBegins();
   change();
   await jump(wall, 16_000);
   await showsReadOnly(wall);
+  await held?.();
   const fingers = fingersOn(wall);
   const { width, height } = wall.viewportSize() ?? { width: 0, height: 0 };
   await fingers.press([width / 2, height / 2]);
@@ -114,7 +121,6 @@ test("in every view the calendar shown on wake and the page that replaces it are
   const busyOnly = (directory: string) => withDatabase(directory, (database) => { database.exec("UPDATE native_calendar SET visibility = 'busy-only'"); });
   for (const [name, view, [width, height], scrolled, change, before] of [
     ["month", "month", [1920, 1080], 0, rename("Recorder")],
-    ["scrolled month", "month", [1920, 1080], 180, rename("Swimming")],
     ["month in a low window", "month", [1280, 420], 150, rename("Judo")],
     ["month in a narrow window", "month", [600, 1080], 100, rename("Chess")],
     ["week", "week", [1920, 1080], 120, rename("Football")],
@@ -146,6 +152,54 @@ test("in every view the calendar shown on wake and the page that replaces it are
     // Hiding the titles takes the profile filter and "Add event" from the page's bars, which only the new page knows.
     } else assert.deepEqual(differs, { sameSize: true, pixels: 0, box: "" }, name);
   }
+});
+
+/** What the dates of the month on the page draw: how many entries, and their "+N more". */
+const drawnOn = (wall: Page) => wall.evaluate(() => [...document.querySelectorAll("[data-paired-calendar] tbody td")].map((cell) => {
+  const drawn = [...cell.querySelectorAll(".events > li")].filter((entry) => entry.checkVisibility());
+  const more = drawn.find((entry) => entry.matches("[data-more-on-date]"));
+  return `${cell.querySelector("time")?.dateTime ?? ""}: ${drawn.length - (more ? 1 : 0)} ${more?.textContent?.trim() ?? ""}`;
+}));
+
+test("a busy month shown on wake draws as many entries of each date as the page that replaces it, wide and tall, after a later change and after the window changed its size", { timeout: 150_000 }, async (t) => {
+  const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
+  fillHousehold(dataDirectory, Date.now());
+  // On the first six days of the month, so that they are there whatever the day: one entry on the first, six on the sixth.
+  const add = (count: number, title: string) => withDatabase(dataDirectory, (database) => {
+    const month = new Date(Date.now() - 6 * 60 * minutes).toISOString().slice(0, 7);
+    for (let day = 1; day <= 6; day++) for (let index = 0; index < Math.min(day, count); index++) {
+      database.prepare(`INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone)
+        VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')`).run(`${title}-${day}-${index}`, `${month}-0${day}T${15 + index}:00:00.000Z`, `${month}-0${day}T${16 + index}:00:00.000Z`, `${title} ${index + 1}`);
+    }
+  });
+  const [wide, tall] = [{ width: 1920, height: 1080 }, { width: 1080, height: 1920 }];
+  const drawn: string[][] = [];
+  for (const [index, [opened, later]] of [[wide, wide], [tall, tall], [wide, tall], [tall, wide]].entries()) {
+    const name = `${opened.width} by ${opened.height}, then ${later.width} by ${later.height}`;
+    await wall.setViewportSize(opened);
+    await wall.goto(origin + wallCalendarPath);
+    await wall.locator("[data-paired-calendar] a").first().waitFor();
+    await answered(wall);
+    const [at, before] = [await places(wall), await drawnOn(wall)];
+    await goesDark(wall);
+    let shown: string[] = [];
+    const { differs } = await wakesToOnePicture(wall, admin, () => add(index + 1, `Rehearsal ${index}`), at, async () => {
+      const first = await drawnOn(wall);
+      assert.notDeepEqual(first, before, `${name}: the first change`);
+      add(index + 2, `Concert ${index}`);
+      await jump(wall, 16_000);
+      await wall.waitForFunction((title) => document.querySelector("[data-paired-calendar]")?.textContent?.includes(title), `Concert ${index}`);
+      await answered(wall);
+      if (later !== opened) await wall.setViewportSize(later);
+      shown = await drawnOn(wall);
+      assert.notDeepEqual(shown, first, `${name}: the later change`);
+    });
+    assert.deepEqual([shown, differs], [await drawnOn(wall), { sameSize: true, pixels: 0, box: "" }], name);
+    drawn.push(shown);
+  }
+  // Tall weeks have room for more entries than wide ones.
+  assert.ok(drawn.every((dates) => dates.some((date) => /\+\d+ more$/.test(date))));
+  assert.notDeepEqual(drawn[1], drawn[3]);
 });
 
 test("as a new day begins, the heading shown on wake is that of the page that replaces it, in the form that has room, and so is all else, in every view, wide and tall", { timeout: 240_000 }, async (t) => {
@@ -255,10 +309,11 @@ function holdCalendarPages(t: TestContext, until: () => Promise<unknown>) {
 }
 
 /**
- * The frames of a recorded page, each as the share of the window, or of a part of it at its full size, in which it
- * differs from every one of `pictures`, or "black". The page of `reader` plays the recording. The recorder can take a
- * picture of the window half drawn, and hold it for two frames: what is black in the first two after the black is not
- * counted, and `leftBlack` is the most of it in one of them.
+ * The frames of a recorded page, each as the share of the window, or of a part of it at its full size, whose pixels are
+ * those of none of `pictures`, or "black". The page of `reader` plays the recording. The recorder can take a picture of
+ * the window half drawn, and hold it for two frames. As one page follows another, such a picture has parts of both, so
+ * each pixel may be either's. What is black in the first two after the black is not counted, and `leftBlack` is the
+ * most of it in one of them.
  */
 async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: { x: number; y: number; width: number; height: number }) {
   return reader.evaluate(async ({ files: [recording, ...shown], part }) => {
@@ -282,13 +337,11 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: 
       if (frame.every((_, index) => index % 4 !== 0 || black(index))) frames.push("black");
       else {
         const mayBeTorn = frames.slice(-2).includes("black");
-        const [differs, stillBlack] = expected.map((picture) => {
-          const counts = [0, 0];
-          for (let index = 0; index < frame.length; index += 4) {
-            if ([0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48)) counts[mayBeTorn && black(index) ? 1 : 0]++;
-          }
-          return counts.map((pixels) => pixels / (width * height));
-        }).sort(([one], [other]) => one - other)[0];
+        const counts = [0, 0];
+        for (let index = 0; index < frame.length; index += 4) {
+          if (expected.every((picture) => [0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48))) counts[mayBeTorn && black(index) ? 1 : 0]++;
+        }
+        const [differs, stillBlack] = counts.map((pixels) => pixels / (width * height));
         frames.push(differs);
         // A black that comes later begins anew.
         leftBlack = frames.at(-2) === "black" ? stillBlack : Math.max(leftBlack, stillBlack);
@@ -341,11 +394,13 @@ for (const [what, then, server] of [
       const fingers = fingersOn(wall);
       await wall.goto(origin + wallCalendarPath + (newDay ? "?view=agenda" : ""));
       // Not the disconnected calendar, which has no links and can come first after the server was gone.
-      await wall.locator(".calendar a[href]", { hasText: "Birthday" }).first().waitFor();
+      // The event that is held daily is there on every date: the month's last day shows none of the next day's.
+      await wall.locator(".calendar a[href]", { hasText: /Piano lesson|Dentist/ }).first().waitFor();
       await holdClock(wall);
-      await wall.evaluate(() => { for (const each of [document.scrollingElement, document.querySelector("main")]) if (each) each.scrollTop = 180; });
+      // The month fits the screen. The agenda is scrolled.
+      if (newDay) await wall.evaluate(() => { for (const each of [document.scrollingElement, document.querySelector("main")]) if (each) each.scrollTop = 180; });
       const [at, left] = [[960, 540] as const, await places(wall)];
-      assert.ok(left.includes(180));
+      if (newDay) assert.ok(left.includes(180));
       await goesDark(wall);
       await noMinuteBegins();
       rename("Orthodontist")(dataDirectory);
