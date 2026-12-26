@@ -1748,9 +1748,11 @@ export const walkedPages: ReadonlyMap<PageAddress, string> = new Map(entries.toR
 /**
  * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
  * 360 s, past the 330 s at which a group is split. The second half starts at this entry, which leaves each half about
- * as long as the other since the refusals of #379 joined the walk.
+ * as long as the other once the second half's opening of the first half's entries is counted: from "event details",
+ * as the refusals of #379 and the list alerts joined the second half, it ran about 410 s in CI against the first's
+ * 300 s.
  */
-const secondHalfStartsAt = "event details";
+const secondHalfStartsAt = "month view with a crowded date";
 export type WalkHalf = "first" | "second";
 
 /**
