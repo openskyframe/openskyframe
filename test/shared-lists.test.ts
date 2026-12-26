@@ -443,10 +443,10 @@ test("the month view links to Lists, with the month it shows when its address na
   const bar = (page: string) => page.match(/<nav class="navigation-bar"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
 
   assert.match(bar(await (await home.send("/wall/calendar", home.wall)).text()),
-    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/chores">Chores<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><form [^>]*action="\/wall\/calendar-only"/);
+    /^<a href="\/wall\/calendar" aria-current="page">Calendar<\/a><a href="\/wall\/chores">Chores<\/a><a href="\/wall\/lists">Lists<\/a><a href="\/wall\/meals">Meals<\/a><a href="\/about">About<\/a><form [^>]*action="\/wall\/calendar-only"/);
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
     assert.equal(bar(page), '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>'
-      + '<p class="access">Calendar read-only</p>');
+      + '<a href="/about">About</a><p class="access">Calendar read-only</p>');
   }
 });
 
@@ -530,7 +530,7 @@ test("while a wall PIN is set, the lists pages offer Edit layout in their naviga
   for (const page of [await home.index(), await (await home.send(address, home.wall)).text()]) {
     assert.equal(bar(page),
       '<a href="/wall/calendar">Calendar</a><a href="/wall/chores">Chores</a><a href="/wall/lists" aria-current="page">Lists</a><a href="/wall/meals">Meals</a>'
-        + '<a href="/wall/layout">Edit layout</a><p class="access">Calendar read-only</p>');
+        + '<a href="/wall/layout">Edit layout</a><a href="/about">About</a><p class="access">Calendar read-only</p>');
   }
 });
 
@@ -1282,6 +1282,7 @@ test("the navigation bar of a week view leads to Lists with that week, and every
   // Chores (spec #85) and Meals (spec #87) carry the week too, as every destination but the calendar does.
   assert.deepEqual(navigationLinks(await household.page(weekAddress)), {
     Calendar: "/wall/calendar", Chores: "/wall/chores?" + weekQuery, Lists: "/wall/lists?" + weekQuery, Meals: "/wall/meals?" + weekQuery,
+    About: "/about?" + weekQuery,
   });
 
   const index = await household.page("/wall/lists?" + weekQuery);
@@ -1351,6 +1352,7 @@ test("on the calendar's default view of today the navigation bar carries only th
     const choresAddress = query === "" ? "/wall/chores" : "/wall/chores?" + query;
     assert.deepEqual(navigationLinks(await household.page(calendar)), {
       Calendar: "/wall/calendar", Chores: choresAddress, Lists: listsAddress, Meals: mealsAddress,
+      About: query === "" ? "/about" : "/about?" + query,
     }, calendar);
     const index = await household.page(listsAddress);
     assert.equal(navigationLinks(index).Calendar, calendar, calendar);

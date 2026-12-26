@@ -5,6 +5,7 @@ import {
   adminPage, appearanceFields, appearanceSavedParameter, displayAppearancePath, errorMessage, escapeHtml, householdPage, setupPage, signInPage,
   wallPasswordRefusalPeriodMessage, type FieldInError,
 } from "./admin-view.ts";
+import { aboutPage, aboutPath, readNotices } from "./about-view.ts";
 import { isAppearanceEffects, isAppearanceTheme } from "./browser/appearance.ts";
 import { applicationVersion } from "./application-version.ts";
 import { calendarDateFormat, calendarMonth } from "./calendar-date.ts";
@@ -143,6 +144,7 @@ function listAddresses(method: keyof typeof listRoutes, routes: readonly ListRou
 
 const snapshotWorker = wallSnapshotWorker(disconnectedCalendarPage, [
   "/", wallPairingPath, wallCalendarPath, newWallEventPath, wallEventDetailsPath, wallEventEditPath, wallEventDeletePath, wallLayoutEditorPath,
+  aboutPath,
   // Every lists page a wall display opens. The lists reply is asked for by its script, never opened.
   ...listAddresses("GET", ["index", "list", "edit", "move or remove", "delete"]),
   wallMealsPath, wallMealSlotPath, wallChoresPath,
@@ -459,6 +461,8 @@ export function openAdministration({
   // here, beside the registered types.
   const widgetTypes = givenWidgetTypes ?? [...registeredWidgetTypes, listsWidget(store.sharedLists), mealsWidget(store.plannedMeals)];
   const startedAt = now();
+  // The notices file of the application tree this server runs from, read once: it does not change while it runs.
+  const notices = readNotices();
   const passwordTurn = passwordCheckTurns(passwordWaitTimer);
   // Wrong passwords at each wall display are counted for the display, under the hash of its token. Those at sign-in
   // are counted for the recognized browser whose valid token the request presents, under the lineage that token
@@ -2490,6 +2494,24 @@ export function openAdministration({
   }
 
   /**
+   * The About page, served only to a paired wall display and to a signed-in administrator; every other request is
+   * refused, from the private LAN or through the hosted preview's tunnel alike (as ruled on 2026-12-25). A
+   * paired wall display is sent it as a wall page, in its appearance; an administrator, as a page of administration.
+   */
+  async function about(request: Request, url: URL) {
+    const household = store.household();
+    if (!household) return redirect("/setup");
+    const display = credentialHash(request, displayCookie);
+    if (display !== undefined && store.displays.paired(display)) {
+      return inDisplayAppearance(display, wallHtml(aboutPage({ version, buildIdentity, notices, wall: { view: carriedCalendarView(url.search) } })));
+    }
+    if (activeSession(request)) return html(aboutPage({ version, buildIdentity, notices }));
+    // A wall display that is not paired is answered as its other wall pages are.
+    if (display !== undefined) return store.displays.pendingCode(display) ? displayAccessRequired() : redirect(wallPairingPath);
+    return redirect("/sign-in");
+  }
+
+  /**
    * Answers the health request, which needs no session and is answered before the household is claimed. The reply
    * holds no household data, no path and no count, and it does not say why the database could not be read.
    */
@@ -2519,6 +2541,7 @@ export function openAdministration({
       }
       if (request.method === "GET" && url.pathname === healthPath) return health();
       if (request.method === "GET" && url.pathname === stylesheetPath) return serveStylesheet(request);
+      if (request.method === "GET" && url.pathname === aboutPath) return about(request, url);
       if (url.pathname === wallRootPath || url.pathname.startsWith(wallRootPath + "/")) return handleWall(request, url);
       if (request.method === "POST" && url.pathname === "/admin/calendar") return updateCalendarSettings(request);
       if ((request.method === "GET" || request.method === "POST") && url.pathname === wallLayoutPaths.editor) return editLayout(request, url);

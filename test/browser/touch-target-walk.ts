@@ -671,6 +671,15 @@ const entries: Entry[] = [
     await admin.getByRole("heading", { name: "Diagnostics" }).waitFor();
     return admin;
   } },
+  // The About page, from administration's link to it, which is touch sized (#251).
+  { screen: "about page in administration", address: "/about", async arrive({ admin }) {
+    await admin.getByRole("link", { name: "Return to administration" }).click();
+    const about = admin.getByRole("link", { name: "About OpenSkyframe", exact: true });
+    assertTouchSized(await target(about));
+    await about.click();
+    await admin.getByRole("heading", { name: "About OpenSkyframe" }).waitFor();
+    return admin;
+  } },
   // The refusals of Household administration's forms in the page shell: an appearance that names no wall display, a
   // calendar-only switch that asks for neither, and a revocation that names no wall display.
   { screen: "invalid wall display, from an appearance", address: "/admin/displays/appearance", async arrive({ admin, origin }) {
@@ -1570,6 +1579,18 @@ const entries: Entry[] = [
     return wall;
   } },
 
+  // The About page at the wall display, from the navigation bar of the month view, whose About link is touch sized (#251).
+  { screen: "about page at a wall display", address: "/about", async arrive({ wall, display, origin }) {
+    await display.setOffline(false);
+    await wall.goto(origin + "/wall/calendar?month=2027-06");
+    const about = wall.getByRole("navigation", { name: "Navigation bar" }).getByRole("link", { name: "About", exact: true });
+    assertTouchSized(await target(about));
+    await about.click();
+    await wall.getByRole("heading", { name: "About OpenSkyframe" }).waitFor();
+    await wall.getByRole("link", { name: "Return to calendar" }).waitFor();
+    return wall;
+  } },
+
   // The disconnected calendar page, which carries the stylesheet itself: it is drawn as the live month view is.
   { screen: "disconnected calendar page", address: "/wall/calendar", sizes: { h1: 36, ".events summary": 16, ".event-timing": 14, th: 14, ".day-number": 24, ".retry": 16 },
     async arrive({ wall, display, origin }) {
@@ -1727,6 +1748,7 @@ const administrationScreens = new Set([
   "administrator chores page", "administrator chores page with an error", "administrator chores page with a chore",
   "chore edit form", "chore edit form with an error", "chore archive confirmation", "overdue chores",
   "overdue chores with none", "chore history", "invalid move", "profile not found",
+  "about page in administration",
 ]);
 
 /**

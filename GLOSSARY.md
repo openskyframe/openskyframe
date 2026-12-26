@@ -306,6 +306,10 @@ The one assembled copy of a release's application from which every **Installatio
 **Build identity**
 The commit a build was made from, reported beside the version so that two builds of one version can be told apart.
 
+**Notices**
+The licences and attributions of everything distributed in an artefact, carried in the notices file at the root of the **Release tree** and shown on the About page.
+_Avoid_: Credits
+
 **Update command**
 The one command that holds the order of an update's steps and decides, at each step, what happens next, including a **Rollback**.
 
