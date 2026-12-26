@@ -148,9 +148,10 @@ export async function runningPicture(t: Parameters<typeof pairedEditingWall>[0])
     const [written, told]: string[][] = [[], []];
     Object.assign(globalThis, { written, told });
     for (const type of types) document.addEventListener(type, () => told.push(type), { capture: true });
-    const { prototype } = OffscreenCanvasRenderingContext2D;
-    const { fillText } = prototype;
-    prototype.fillText = function (...line) { written.push(line[0]); fillText.apply(this, line); };
+    for (const { prototype } of [OffscreenCanvasRenderingContext2D, CanvasRenderingContext2D]) {
+      const { fillText } = prototype;
+      prototype.fillText = function (this: typeof prototype, ...line: Parameters<typeof fillText>) { written.push(line[0]); fillText.apply(this, line); };
+    }
   }, inputEvents);
   const wall = await replaceWithNewPage(household.wall);
   await wall.clock.install({ time: Date.now() });
@@ -159,6 +160,8 @@ export async function runningPicture(t: Parameters<typeof pairedEditingWall>[0])
   await holdClock(wall);
   await jump(wall, 10 * minutes);
   await wall.locator("canvas").waitFor();
+  // The jump set off a check. Its answer is not to come after a change that the test makes next.
+  await answered(wall);
   const [picture, page] = [await wall.locator("canvas").elementHandle(), await wall.evaluateHandle(() => document)];
   return {
     ...household, wall,

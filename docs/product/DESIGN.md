@@ -145,7 +145,7 @@ Every colour is one of these roles or made from them, with three deliberate exce
 | Radius | 8 px compact, 12 px today's date in the week view, 16 px card, 24 px panel, 28 px calendar and widgets, 36 px event panel, pill for segmented controls, the toolbar's capsules and the navigation bar |
 | Type | Candidate Inter or system sans; sizes as drawn against the 18 px root (below): 18-20.25 px body/event text, 16.875-18 px secondary labels, 27-36 px headings, 49.5 px clock |
 | Touch | 48 x 48 CSS px preferred for frequent controls; actual physical size and browser zoom must be checked on reference screen |
-| Motion | 120-220 ms feedback/transitions, no continuous decorative motion; reduced motion alternative |
+| Motion | 120-220 ms feedback/transitions, no continuous decorative motion, the screensaver of an idle wall display excepted (section 9); reduced motion alternative |
 | Glass | 14-24 px backdrop blur on limited surfaces, lens edge, low elevation, as section 5 gives them; blur speed on the reference hardware is not yet measured (section 5; O-24, #236) |
 | Layering | Wash < content < floating controls < popovers < event panel's backdrop < event panel < critical alert |
 
@@ -198,9 +198,11 @@ Support touch, mouse and keyboard; never rely solely on hover or swipe. Provide 
 
 Light/dark theme and a reduced-effects mode are proposed MVP. Wallpaper customization and auto theme switching are candidates. Idle return to calendar, dimming, sleep/wake schedules and photo ambient mode require separate configuration; avoid waking users by bright nighttime transitions. Preserve unsaved work when idle. Physical display wake behavior is unverified.
 
-The screensaver of an idle wall display ([ADR-0025](../adr/0025-the-screensaver-runs-on-the-wall-page.md)) is the one exception to section 6's "no continuous decorative motion". It starts only when nobody has touched the display for 10 minutes, a touch ends it at once and does nothing else, and it never starts with reduced effects or in a browser that asks for less motion. No part of the screen flashes more than twice in any second.
+The screensaver of an idle wall display ([ADR-0025](../adr/0025-the-screensaver-runs-on-the-wall-page.md)) is the one exception to section 6's "no continuous decorative motion". It starts only when nobody has touched the display for 10 minutes, and a touch ends it at once and does nothing else. No part of the screen flashes more than twice in any second.
 
-Six hours after the last touch, with or without a screensaver and with reduced effects too, the wall display goes dark: the whole window is plain black, with no scroll bar, focus outline or pointer. A touch brings the page back as it was left and does nothing else. A display that starts, or a page that somebody opens, always shows the calendar first, at night too: that counts as a touch. In an ordinary browser the screen itself stays powered.
+With reduced effects, or in a browser that asks for less motion, no screensaver ever starts. A still calendar takes its place at the same time and ends in the same way: the month over the whole screen in the display's theme, with the time large above it and the date. Nothing in it moves, fades or flashes. As each household minute begins it is drawn again with the new time, up to 6 px from where it was and never more than 8 px across or down from its middle place, so that no line stays in one place on the panel. When the effects are changed meanwhile, the one picture takes the place of the other in one step, and the page does not show between them.
+
+Six hours after the last touch, with or without a screensaver or a still calendar, the wall display goes dark: the whole window is plain black, with no scroll bar, focus outline or pointer. A touch brings the page back as it was left and does nothing else. A display that starts, or a page that somebody opens, always shows the calendar first, at night too: that counts as a touch. In an ordinary browser the screen itself stays powered.
 
 ## 10. Prototype review and acceptance
 

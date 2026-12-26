@@ -4,6 +4,7 @@
 import type { IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import type { CalendarData, CalendarPlace, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
+import type { StillCalendar } from "./still-calendar.ts";
 import type { WallClock } from "./wall-connection.ts";
 
 /** What is done at the display. A thing done is answered with whether the page is told of it. */
@@ -98,15 +99,21 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
   };
 }
 
-/** The layer over the page. */
-export function inMemoryLayer() {
-  let over: "nothing" | "picture" | "black" | "clear layer" = "nothing";
+/** The layer over the page. With `fails`, no still calendar can be drawn on it. */
+export function inMemoryLayer({ fails = false } = {}) {
+  let over: "nothing" | "picture" | "still calendar" | "black" | "clear layer" = "nothing";
   let size: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 };
+  const stills: (StillCalendar & { size: ScreenSize })[] = [];
   const drawing = new Set<(time: number) => void>();
   const layer: IdleLayer = {
     cover() {
       over = "picture";
       return { canvas: { width: size.width, height: size.height, getContext: () => null }, size };
+    },
+    drawStillCalendar(still) {
+      if (fails) throw new Error("This still calendar fails");
+      over = "still calendar";
+      stills.push({ ...still, size });
     },
     coverInBlack() { over = "black"; },
     size: () => size,
@@ -121,6 +128,8 @@ export function inMemoryLayer() {
     ...layer,
     /** What lies over the page. */
     over: () => over,
+    /** Every drawing of a still calendar so far. */
+    stills,
     /** The screen is drawn at this time. */
     draws(time: number) { for (const draw of [...drawing]) draw(time); },
     /** Whether anything still asks to be told of the next frame. */
@@ -134,8 +143,8 @@ export function inMemoryScreensaver({ fails }: { fails?: "start" | "frame" | "up
   const told: string[] = [];
   const failing = (call: string) => { if (call === fails) throw new Error("This screensaver fails"); };
   const screensaver: Screensaver = {
-    start({ data, now }) {
-      told.push(`start ${data.title} ${now.time}`);
+    start({ data, now, replaces }) {
+      told.push(`start ${data.title} ${now.time}${replaces ? " in place of another picture" : ""}`);
       failing("start");
       return {
         frame(time) { told.push(`frame ${Math.round(time)}`); failing(time === 0 ? "" : "frame"); },
