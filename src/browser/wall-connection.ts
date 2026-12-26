@@ -87,6 +87,8 @@ export type CalendarView = {
   perimeterHtml: string;
   /** The server's clock when it rendered the page. */
   refreshedAt: number;
+  /** Undefined on a page rendered before it stated one. */
+  householdTimezone?: string;
   /** What the server calls this state of the calendar. A snapshot reply that names another means the view is stale. */
   revision: string | undefined;
   /** The wall display's clock when it asked for this page. */
@@ -310,9 +312,13 @@ export type DisconnectedScreen = {
    * The snapshot's calendar and the regions around it, which are empty for a snapshot kept without them, and the
    * server's clock at its last refresh with the wall display's clock at that refresh: the clock and the calendar
    * widgets' entries follow the server's clock by the difference last learned between the two. Undefined shows no
-   * calendar, no region and no refresh time.
+   * calendar, no region and no refresh time. `shows` is the calendar view, which a snapshot kept before it named one
+   * leaves out, and `householdTimezone` what a picture of the calendar tells the time in.
    */
-  calendar: { refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string } | undefined;
+  calendar: {
+    refreshedAt: number; displayTimeAtRefresh: number; html: string; perimeterHtml: string;
+    shows?: CalendarViewAddress; householdTimezone?: string;
+  } | undefined;
   /** Whether "Try again" can be pressed. */
   canRetry: boolean;
 };
@@ -402,14 +408,16 @@ export type WallPageEvent =
 export type WallIdleness = {
   /** Whether the page is covered, or the touch that ended that is not over: the page is not replaced meanwhile. */
   holdsPage(): boolean;
-  /** Whether the display is dark, or the touch that ended that is not over: a lost server does not have the page replaced then either. */
-  holdsLostServer(): boolean;
   /** Calls the listener when that is so no more. It can be called when nothing was held. */
   onRelease(listener: () => void): void;
   /** Calls the listener in the moment that what covers the page ends, before the browser draws the page. */
   onUncover(listener: () => void): void;
-  /** Gives the calendar as the server has it now, which the picture shows from now on. */
+  /** Gives the calendar as the server has it now, which the picture shows from now on. The server is not lost any more. */
   showCalendar(snapshot: CalendarSnapshot): void;
+  /** The server is lost: a picture goes on with the calendar it has, and says so until it is given the next one. */
+  loseServer(): void;
+  /** What a picture shows may not be shown any more: ends it without a touch. The display still goes dark at its time, and one that is dark stays so. */
+  endPicture(): void;
   /**
    * The page is to be replaced: from now on nothing that is done to the display reaches it, also once it is on screen
    * again and the touch that woke it is over.
@@ -419,7 +427,7 @@ export type WallIdleness = {
   end(): void;
 };
 
-/** `idleness` is left out on a page that draws no picture, as the disconnected calendar page. */
+/** `idleness` is left out where no page is ever covered, as in a test of the rest. */
 export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage; idleness?: WallIdleness };
 
 /** Starts the connection behaviour of one page of a wall display. Everything after this reaches it through the adapters. */

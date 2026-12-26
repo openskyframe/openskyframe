@@ -189,17 +189,25 @@ export function inMemoryNetwork(
 export function inMemoryIdleness({ covered = true } = {}) {
   let holds = covered;
   let ended = false;
+  let serverLost = false;
   const calendars: CalendarSnapshot[] = [];
   const listeners: (() => void)[] = [];
   const uncoverListeners: (() => void)[] = [];
+  function wake() {
+    for (const listener of uncoverListeners) listener();
+    holds = false;
+    for (const listener of listeners) listener();
+  }
+  // It covers the page with a picture. A test of a dark display runs the idle module itself.
   const idleness: WallIdleness = {
     holdsPage: () => holds,
     onRelease(listener) { listeners.push(listener); },
     onUncover(listener) { uncoverListeners.push(listener); },
-    showCalendar(snapshot) { calendars.push(snapshot); },
+    showCalendar(snapshot) { serverLost = false; calendars.push(snapshot); },
+    loseServer() { serverLost = true; },
+    // As the idle module does: the page is let go, with no touch.
+    endPicture() { if (holds) wake(); },
     keepTouchesFromPage() {},
-    // This one shows a picture. A test of a dark display runs the idle module itself.
-    holdsLostServer: () => false,
     end() { ended = true; holds = false; },
   };
   return {
@@ -208,14 +216,12 @@ export function inMemoryIdleness({ covered = true } = {}) {
     calendars,
     /** Whether the picture was ended for good. */
     ended: () => ended,
+    /** Whether the picture says that the server is lost. */
+    saysServerLost: () => holds && serverLost,
     /** Nobody has touched the display for a while: a picture covers the page. */
     start() { holds = true; },
     /** A touch has ended the picture, and is over itself. */
-    wake() {
-      for (const listener of uncoverListeners) listener();
-      holds = false;
-      for (const listener of listeners) listener();
-    },
+    wake,
   };
 }
 

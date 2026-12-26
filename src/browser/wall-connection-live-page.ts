@@ -4,13 +4,13 @@
 // (wall-connection-calendar.ts, wall-connection-event-details.ts, wall-connection-form.ts,
 // wall-connection-layout-editor.ts, wall-connection-meal-plan.ts). While a picture covers the page of an idle display,
 // or the display is dark, a page that a reply would replace is hidden and stays under it until the display is touched.
-// On a dark display so is a page that a lost server would replace, until the touch that ends dark is over.
+// So is a page that a lost server would replace. The picture then shows the kept calendar for as long as that may be shown.
 // Browser source (ADR-0013). Part of the connection module (wall-connection.ts).
 import { readListsReply } from "./lists-reply.ts";
 import { readMealPlanReply } from "./meal-plan-reply.ts";
-import { invalidationKey, snapshotKey } from "./calendar-snapshot.ts";
+import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
 import { calendarReturnedTo, calendarViewNamed, wallListsReplyUrl, wallPairingPath, wallSnapshotPath } from "./wall-addresses.ts";
-import { longestDeparture, refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
+import { longestDeparture, longestWaitBetweenExpiryChecks, refreshInterval, retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { SnapshotStore } from "./calendar-snapshot.ts";
 import type { ListsReply } from "./lists-reply.ts";
 import type { MealPlanReply } from "./meal-plan-reply.ts";
@@ -99,12 +99,16 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   // "hidden" while such a page shows nothing, and undefined while the page is not held.
   let lastReply: { snapshot: SnapshotReply; requestedAt: number } | undefined;
   let readOnly: string | undefined;
+  // The two clocks as the server was lost, until the next calendar that is kept, and the wait for the end of what is kept.
+  let serverLost: { at: number; monotonic: number } | undefined;
+  let stopWaitingForExpiry = (): void => undefined;
 
   /** Marks the page as leaving and takes it off the screen. A page that leaves asks no more, so no timer stays waiting. */
   function startLeaving() {
     showHeld();
     leaving = true;
     stopWaiting();
+    stopWaitingForExpiry();
     // The last reply's calendar stays until the next page is there.
     if (readOnly === undefined || readOnly === hidden) page.hide();
   }
@@ -186,7 +190,11 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
   // the pairing was revoked, before the touch or while the page waits to be replaced.
   idleness?.onUncover(showHeld);
   storage.onChange((key) => {
-    if (key === null || key === invalidationKey || key === snapshotKey) showHeld();
+    if (key !== null && key !== invalidationKey && key !== snapshotKey) return;
+    showHeld();
+    // Another page of this display found the server back, or the pairing revoked. A picture that goes on without the
+    // server shows what was cleared: the server is asked now, and the picture ends if it does not answer.
+    if (serverLost && snapshots.read() === undefined) void refresh();
   });
 
   idleness?.onRelease(() => {
@@ -196,16 +204,40 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
     else followHeld();
   });
 
+  /**
+   * The server is lost. While a picture or dark covers the page the move is held as any other is: the disconnected
+   * calendar page would light the room.
+   */
   function loseConnection() {
+    serverLost ??= { at: clock.now(), monotonic: clock.monotonic() };
     snapshots.markDisconnected();
+    idleness?.loseServer();
     const outcome = live.afterConnectionLoss();
-    if (!idleness?.holdsLostServer()) {
+    if (!idleness?.holdsPage()) {
       follow(outcome);
       return;
     }
-    // The disconnected calendar page, which would clear the kept snapshot as its 24 hours end, does not open.
-    void snapshots.clearExpired();
     hold(outcome, typeof outcome === "object" ? calendarReturnedTo(outcome.goTo) : undefined);
+    void watchKeptCalendar();
+  }
+
+  /**
+   * The disconnected calendar page does not open, which would clear the kept snapshot as its 24 hours end or as the
+   * display's clock is found set back. That is done here meanwhile, and a picture ends with what it shows.
+   */
+  async function watchKeptCalendar() {
+    stopWaitingForExpiry();
+    if (serverLost && clock.now() - serverLost.at + clockTolerance < clock.monotonic() - serverLost.monotonic) snapshots.clear();
+    await snapshots.clearExpired();
+    if (!serverLost || leaving) return;
+    const kept = snapshots.read();
+    if (!kept) {
+      idleness?.endPicture();
+      return;
+    }
+    stopWaitingForExpiry();
+    const remaining = snapshotLifetime - (clock.now() - kept.requestedAt);
+    stopWaitingForExpiry = clock.wait(Math.min(longestWaitBetweenExpiryChecks, remaining), watchKeptCalendar);
   }
 
   /** The page stays as it is for the page the browser is leaving for, and asks again soon in case it does not leave. */
@@ -316,6 +348,8 @@ export function keepLivePageCurrent({ storage, clock, network, page, idleness }:
         return undefined;
       }
       if (!await snapshots.keep(snapshot, requestedAt, true) || !isCurrent()) return undefined;
+      serverLost = undefined;
+      stopWaitingForExpiry();
       lastReply = { snapshot, requestedAt };
       if (snapshot.appearance) page.applyAppearance(snapshot.appearance);
       idleness?.showCalendar(snapshot);

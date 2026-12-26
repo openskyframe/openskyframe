@@ -4,11 +4,11 @@ import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
 import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
-  calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath, weekParameter,
+  calendarViewMark, calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
 import { connectWallDisplay } from "./wall-connection.ts";
 import {
-  focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks,
+  displayTimeAtRefreshAttribute, focusOutlineRoom, headingFormClasses, hookDataKey, hookSelector, listFormFields, mealFormFields, wallFormFields, wallHooks,
   weekHeadingProperty,
 } from "./wall-markup.ts";
 import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
@@ -19,7 +19,7 @@ import type {
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
-import { countTouches, markReplacements } from "./last-touch.ts";
+import { markReplacements } from "./last-touch.ts";
 
 export type PageElement = {
   dataset: Record<string, string | undefined>;
@@ -102,7 +102,7 @@ export type BrowserWindow = {
   ): void;
 };
 
-function browserStorage(browser: BrowserWindow): WallStorage {
+export function browserStorage(browser: BrowserWindow): WallStorage {
   return {
     // Reading `localStorage` itself can throw, so it is read at each use, where the caller expects that.
     getItem: (key) => browser.localStorage.getItem(key),
@@ -126,7 +126,7 @@ export function browserSession(browser: Pick<BrowserWindow, "sessionStorage">): 
   };
 }
 
-function browserClock(browser: BrowserWindow): WallClock {
+export function browserClock(browser: BrowserWindow): WallClock {
   return {
     now: () => browser.Date.now(),
     wait(delay, action) {
@@ -200,6 +200,7 @@ function calendarView(browser: BrowserWindow, calendar: PageElement): CalendarVi
     calendarHtml: withoutLinks.innerHTML,
     perimeterHtml: keptRegions(browser),
     refreshedAt: Number(calendar.dataset[hookDataKey(wallHooks.refreshedAt)]),
+    householdTimezone: calendar.dataset[hookDataKey(wallHooks.householdTimezone)],
     revision: calendar.dataset[hookDataKey(wallHooks.calendarRevision)],
     requestedAt: Math.floor(browser.Date.now() - browser.performance.now()),
   };
@@ -538,6 +539,16 @@ function drawDisconnected(browser: BrowserWindow, snapshotCalendar: PageElement,
   const retry = browser.document.querySelector(hookSelector(wallHooks.retryWall));
   if (screen.canRetry) retry?.removeAttribute("aria-disabled");
   else retry?.setAttribute("aria-disabled", "true");
+  const stated: [string, string | undefined][] = [
+    [wallHooks.refreshedAt, screen.calendar?.refreshedAt.toString()],
+    [displayTimeAtRefreshAttribute, screen.calendar?.displayTimeAtRefresh.toString()],
+    [wallHooks.householdTimezone, screen.calendar?.householdTimezone],
+  ];
+  for (const [hook, value] of stated) {
+    if (value === undefined) snapshotCalendar.removeAttribute(hook);
+    else snapshotCalendar.setAttribute(hook, value);
+  }
+  snapshotCalendar.setAttribute(wallHooks.snapshotCalendar, screen.calendar?.shows ? calendarViewMark(screen.calendar.shows) : "");
   if (screen.calendar) {
     const refreshedAt = new Date(screen.calendar.refreshedAt);
     refreshTime.dateTime = refreshedAt.toISOString();
@@ -788,7 +799,4 @@ export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: Wal
   const [storage, session, clock] = [browserStorage(browser), browserSession(browser), browserClock(browser)];
   const page = markReplacements(browserPage(browser, fitRegions), () => browser.document.hidden, { clock, session });
   connectWallDisplay({ storage, clock, network: browserNetwork(browser), page, idleness });
-  // The live pages count touches with their idle module (wall-page-behaviours.ts). This page shows no screensaver, and
-  // the live page it returns to counts the ten minutes from the last touch here.
-  if (page.view?.kind === "disconnected") countTouches(browser as unknown as Parameters<typeof countTouches>[0], { storage, session, clock });
 }

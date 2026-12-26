@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   endRegionsAttribute, headingFormClasses, navigationBarHeightProperty, timedRegion, timedRegionHookValues, toolbarHeadingHookValues, toolbarHeightProperty, wallHooks,
-  weekHeadingProperty, weekLimits, weekViewHookValues,
+  labelPlaceProperties, weekHeadingProperty, weekLimits, weekViewHookValues,
 } from "./browser/wall-markup.ts";
 import { paletteKeys, reducedEffectsDeclarations, sizes, tokenDeclarations, toolbarHeadingLineHeight } from "./design-tokens.ts";
 
@@ -974,6 +974,12 @@ ${schematicRules()}
 .idle-dark { background: var(--idle-dark); forced-color-adjust: none; }
 html:has(> body > .idle-dark) { scrollbar-color: var(--idle-dark) var(--idle-dark); forced-color-adjust: none; }
 .idle-over { opacity: 0; }
+/* What the page says over a picture, at the bottom right and a few px from there in each minute. A touch on it is one on
+   the layer under it. */
+.idle-label { position: fixed; right: var(--space-24); bottom: var(--space-24); z-index: 11; margin: 0; padding: var(--space-8) var(--space-16);
+  border: 1px solid var(--color-text-secondary); border-radius: var(--radius-compact); background: var(--color-surface-calendar);
+  color: var(--color-text-primary); font-weight: 600; pointer-events: none;
+  transform: translate(var(${labelPlaceProperties.across}), var(${labelPlaceProperties.down})); }
 
 /* Reduced effects: every surface opaque, nothing blurred and nothing moving. These are the same declarations for a
    browser that asks for reduced motion or reduced transparency as for reduced-effects mode. */

@@ -810,7 +810,7 @@ const juneScreen = {
   title: "June 2027",
   tabTitle: "June 2027 \u00b7 OpenSkyframe",
   message: "Disconnected \u00b7 Calendar read-only",
-  calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: june, perimeterHtml: "" },
+  calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: june, perimeterHtml: "", shows: { kind: "month", date: "2027-06-01" }, householdTimezone: undefined },
   canRetry: true,
 };
 const connectionLost = {
@@ -1091,7 +1091,7 @@ test("a disconnected calendar page shows the kept agenda with its title, refresh
     title: agendaTitle,
     tabTitle: agendaTitle + " · OpenSkyframe",
     message: "Disconnected · Calendar read-only",
-    calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: agenda, perimeterHtml: "" },
+    calendar: { refreshedAt: noon - 5_000, displayTimeAtRefresh: noon - 6_000, html: agenda, perimeterHtml: "", shows: agendaShown, householdTimezone: undefined },
     canRetry: true,
   };
   assert.deepEqual(moments.map((each) => each.told), [showAgenda]);
@@ -2334,7 +2334,7 @@ test("a snapshot reply with perimeterHtml is kept with it, and the disconnected 
   const { network } = display.openMonthView();
   await settled();
   // The server's clock is an hour ahead of the wall display's.
-  network.requests[0].reply(200, { ...snapshotReply(june, noon + 3_600_000), perimeterHtml: rightRegion });
+  network.requests[0].reply(200, { ...snapshotReply(june, noon + 3_600_000), perimeterHtml: rightRegion, householdTimezone: "America/Chicago" });
   await settled();
 
   assert.equal(display.snapshots.lastKept()?.perimeterHtml, rightRegion);
@@ -2342,7 +2342,8 @@ test("a snapshot reply with perimeterHtml is kept with it, and the disconnected 
   const { page } = display.openDisconnectedPage();
   await settled();
 
-  assert.deepEqual(page.screen()?.calendar, { refreshedAt: noon + 3_600_000, displayTimeAtRefresh: noon, html: june, perimeterHtml: rightRegion });
+  assert.deepEqual(page.screen()?.calendar, { refreshedAt: noon + 3_600_000, displayTimeAtRefresh: noon, html: june, perimeterHtml: rightRegion,
+    shows: { kind: "month", date: "2027-06-01" }, householdTimezone: "America/Chicago" });
 });
 
 test("an opened month view has kept its own regions, without links, with its calendar by the time it is revealed", async () => {

@@ -6,7 +6,7 @@ import { monthCalendar } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
 import { stillCalendarOn } from "./still-calendar.ts";
 import { calendarViewMarked } from "./wall-addresses.ts";
-import { hookDataKey, hookSelector, wallHooks } from "./wall-markup.ts";
+import { displayTimeAtRefreshAttribute, hookDataKey, hookSelector, labelPlaceProperties, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
 import type { CalendarPlace, PaintedCanvas, Screensaver, ScreensaverTheme, ScreenSize } from "./screensaver.ts";
 import type { ReadElement } from "./screensaver-calendar.ts";
@@ -17,7 +17,7 @@ type IdleElement = ReadElement & {
   getBoundingClientRect(): { x: number; y: number; width: number; bottom: number };
 };
 type FocusedField = { matches(selector: string): boolean; blur(): void; focus(options: { preventScroll: boolean }): void };
-type LayerElement = { className: string; setAttribute(name: string, value: string): void; remove(): void };
+type LayerElement = { className: string; textContent: string; style: { setProperty(name: string, value: string): void }; setAttribute(name: string, value: string): void; remove(): void };
 
 /** An event of a pointer, a wheel, a key or a field, with what the adapter reads of it. */
 type InputEvent = {
@@ -61,7 +61,7 @@ export type IdleWindow = {
 
 /** What the page's script already has of the display: its clock, its storage and the page's sizes. */
 type OfThePage = Omit<IdleDisplay, "inputs" | "page" | "layer" | "screensaver"> & {
-  /** The display's clock at the page's refresh. */
+  /** The display's clock at the page's refresh, on a page whose calendar does not state it. */
   displayTimeAtRefresh: number;
   whenResized: (elements: unknown[]) => (action: () => void) => unknown;
 };
@@ -83,7 +83,7 @@ const pictureColours = {
 };
 
 /**
- * Starts the idle module on a live wall page. A page without the month view shows no picture, counts its touches
+ * Starts the idle module on a wall page, live or disconnected. A page without the month view shows no picture, counts its touches
  * and goes dark as the others do.
  * Returns the connection module's side of it.
  */
@@ -97,7 +97,9 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
   const root = document.documentElement;
   const find = (selector: string) => document.querySelector(selector) as IdleElement | null;
   const lessMotion = browser.matchMedia?.("(prefers-reduced-motion: reduce)");
-  const calendarOnPage = () => find(hookSelector(wallHooks.pairedCalendar));
+  // The live page's calendar, or the kept snapshot's on the disconnected calendar page. Each names its view.
+  const calendarHook = find(hookSelector(wallHooks.pairedCalendar)) ? wallHooks.pairedCalendar : wallHooks.snapshotCalendar;
+  const calendarOnPage = () => find(hookSelector(calendarHook));
 
   function placeOf(calendar: IdleElement, heading: IdleElement): CalendarPlace {
     const { x, y, width, bottom } = calendar.getBoundingClientRect();
@@ -115,7 +117,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
     calendar() {
       const calendar = calendarOnPage();
       const heading = find("h1");
-      const mark = calendar?.dataset[hookDataKey(wallHooks.pairedCalendar)];
+      const mark = calendar?.dataset[hookDataKey(calendarHook)];
       if (!calendar || !heading || !mark || calendarViewMarked(mark).kind !== "month") return undefined;
       const place = placeOf(calendar, heading);
       // The calendar has no size until the page shows it.
@@ -133,7 +135,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
       const stated = (hook: WallHook) => calendarOnPage()?.dataset[hookDataKey(hook)];
       return screensaverNow({
         householdTimezone: stated(wallHooks.householdTimezone), serverTime: Number(stated(wallHooks.refreshedAt)) || undefined,
-        displayTimeAtRefresh, displayTime: displayTime(),
+        displayTimeAtRefresh: Number(calendarOnPage()?.getAttribute(displayTimeAtRefreshAttribute)) || displayTimeAtRefresh, displayTime: displayTime(),
       });
     },
     theme({ profiles }): ScreensaverTheme {
@@ -168,6 +170,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLayer } {
   let tell: (input: IdleInput) => "swallow" | undefined = () => undefined;
   let laid: LayerElement | undefined;
+  let label: LayerElement | undefined;
   /** Draws the still calendar again, while that is what is laid over the page. */
   let drawStillAgain: ReturnType<typeof stillCalendarOn> | undefined;
   const moves = pointerMoves();
@@ -263,6 +266,23 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
         laid?.remove();
         laid = drawStillAgain = undefined;
         for (const type of layerEvents) browser.removeEventListener(type, take, stopping);
+      },
+      label(said) {
+        if (!said) {
+          label?.remove();
+          label = undefined;
+          return;
+        }
+        const element = label ?? browser.document.createElement("p") as LayerElement;
+        element.style.setProperty(labelPlaceProperties.across, `${said.place.x}px`);
+        element.style.setProperty(labelPlaceProperties.down, `${said.place.y}px`);
+        if (label) return;
+        element.className = "idle-label";
+        element.textContent = said.words;
+        // The page under it says so itself, to who does not see the picture.
+        element.setAttribute("aria-hidden", "true");
+        browser.document.body.append(element);
+        label = element;
       },
     },
   };

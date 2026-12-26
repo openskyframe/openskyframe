@@ -35,7 +35,7 @@ test("the snapshot reply is byte for byte what it was, with an event state only 
 
   assertRecorded(recorded, "snapshot-replies/", replies);
   assert.deepEqual(Object.keys(JSON.parse(replies["no-event"])),
-    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "canEdit", "revision", "appearance", "perimeterHtml"]);
+    ["version", "title", "month", "calendarHtml", "refreshedAt", "expiresAt", "householdTimezone", "canEdit", "revision", "appearance", "perimeterHtml"]);
   // A display whose profile filter hides something is answered with the same keys and the same version.
   assert.deepEqual(Object.keys(JSON.parse(replies["filtered-display"])), Object.keys(JSON.parse(replies["no-event"])));
   assert.equal(JSON.parse(replies["filtered-display"]).version, JSON.parse(replies["no-event"]).version);

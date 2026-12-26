@@ -301,7 +301,7 @@ test("a wall page that is opened, loaded again or opened in a new window more th
 });
 
 test("a page the wall display replaces by itself, for a changed calendar, a lost server and one that is back, does not count as a touch: the display is dark six hours after the last one", { timeout: 120_000 }, async (t) => {
-  const { wall, dataDirectory, stopServer, restartServer } = await idleWall(t);
+  const { wall, admin, dataDirectory, stopServer, restartServer } = await idleWall(t);
   // All of it before the ten minutes are over: under a picture the page would be held.
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   const lastTouch = () => wall.evaluate(() => localStorage.getItem("openskyframe.lastTouch"));
@@ -317,14 +317,33 @@ test("a page the wall display replaces by itself, for a changed calendar, a lost
   await jump(wall, 16_000);
   await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
   assert.equal(await lastTouch(), touched);
-  // The kept calendar is shown there, lit, until the server is back.
-  await jump(wall, 400 * minutes);
   await answered(wall);
   await restartServer();
   await run(wall, 4000);
-  await wall.locator(dark).waitFor({ timeout: 25_000 });
-  assert.equal(new URL(wall.url()).search.includes("disconnected"), false);
+  await wall.getByRole("link", { name: "Orthodontist" }).first().waitFor();
   assert.equal(await lastTouch(), touched);
+  // One more check, whose calendar is kept: one that is asked for just as the display is back is not (#411).
+  await jump(wall, 16_000);
+  await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
+  await answered(wall);
+  await stopServer();
+  await jump(wall, 16_000);
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+  // The disconnected calendar page goes dark as the others do, and a server that is back does not light it.
+  await untilDark(wall, { shortBy: 1000 });
+  assert.equal(await wall.locator(dark).count(), 0);
+  await jump(wall, 1000);
+  await wall.locator(dark).waitFor();
+  await answered(wall);
+  await restartServer();
+  await run(wall, 20_000);
+  assert.equal((await lit(wall, admin)).pixels, 0);
+  assert.equal(new URL(wall.url()).search.includes("disconnected"), true);
+  assert.equal(await lastTouch(), touched);
+  await wall.mouse.click(400, 400);
+  await run(wall, 1000);
+  await wall.getByRole("link", { name: "Orthodontist" }).first().waitFor();
+  assert.equal(await wall.locator(dark).count(), 0);
 });
 
 test("a disconnected calendar page that is shown again after seven hours counts that as a touch: the calendar the wall display returns to is lit, and dark six hours later", { timeout: 90_000 }, async (t) => {
