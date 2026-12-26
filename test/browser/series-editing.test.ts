@@ -98,6 +98,15 @@ test("a wall display edits an entire series and then deletes it using only the k
     await wall.waitForTimeout(1_000);
     assert.equal(await wrongPasswordMessage.count(), 1, "the wrong-password message after the first snapshot reply");
   }
+  /**
+   * Waits for the series review as the wall script shows it. The page is served with its form hidden, which holds the
+   * list, and its heading outside that form: the script reveals the form only once it has started on the page, so the
+   * heading alone can be found while the list is still hidden, as on a slow runner.
+   */
+  async function reviewShown() {
+    await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
+    await wall.getByRole("button", { name: "Save series and remove this change" }).waitFor();
+  }
   await lessons.first().waitFor();
   assert.equal(await lessons.count(), 3);
 
@@ -137,7 +146,7 @@ test("a wall display edits an entire series and then deletes it using only the k
   await tabTo(passwordField);
   await wall.keyboard.type(testAdministratorPassword);
   await activate(wall.getByRole("button", { name: "Save series" }));
-  await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
+  await reviewShown();
   await wall.getByRole("listitem").filter({ hasText: "Thursday, June 10, 2027: this date is no longer part of the series. It was cancelled." }).waitFor();
   assert.equal(await wall.getByRole("listitem").count(), 1);
   assert.equal(await passwordField.inputValue(), "");
@@ -161,14 +170,14 @@ test("a wall display edits an entire series and then deletes it using only the k
   await tabTo(passwordField);
   await wall.keyboard.type(testAdministratorPassword);
   await activate(wall.getByRole("button", { name: "Save series" }));
-  await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
+  await reviewShown();
   assert.equal(await wall.getByRole("listitem").count(), 1);
   assert.equal(await passwordField.inputValue(), "");
   // A wrong password on the review page: the review is shown again, with its list.
   await tabTo(passwordField);
   await wall.keyboard.type(wrongPassword);
   await wrongPasswordMessageStays(wall.getByRole("button", { name: "Save series and remove this change" }));
-  await wall.getByRole("heading", { name: "Review occurrences this edit removes" }).waitFor();
+  await reviewShown();
   assert.equal(await wall.getByRole("listitem").count(), 1);
   assert.equal(await passwordField.inputValue(), "");
   await tabTo(passwordField);
