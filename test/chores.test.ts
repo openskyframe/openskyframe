@@ -890,7 +890,7 @@ function editFormShown(page: string) {
     hidden: Object.fromEntries(Array.from(form.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g), ([, name, value]) => [name, value])),
     title: fieldValue(form, "title"),
     notes: textareaValue(form, "notes"),
-    schedule: form.match(/<option value="([^"]+)" selected>/)?.[1],
+    schedule: form.match(/<select name="schedule"[^>]*>([\s\S]*?)<\/select>/)?.[1].match(/<option value="([^"]+)" selected>/)?.[1],
     date: fieldValue(form, "date"),
     weekdays: Array.from(form.matchAll(/<input type="checkbox" name="weekdays" value="([^"]+)" checked[^>]*>/g), ([, weekday]) => weekday),
     button: form.match(/<button type="submit">([^<]*)<\/button>/)?.[1],
@@ -1693,7 +1693,7 @@ function choreModule() {
   return {
     database, module, inTransaction,
     create(draft: Partial<ChoreDraft>, today: string) {
-      const created = inTransaction(() => module.create({ title: "Feed the cat", notes: "", schedule: "daily", date: "", weekdays: [], ...draft }, today));
+      const created = inTransaction(() => module.create({ title: "Feed the cat", notes: "", schedule: "daily", date: "", weekdays: [], assignee: "household", ...draft }, today, []));
       assert.equal(created.status, "created");
       return created.status === "created" ? created.id : "";
     },
