@@ -1479,7 +1479,8 @@ export function openAdministration({
    * The form that renames a list or edits one of its items, and the post that saves it. The answers come in the
    * order: an item that is missing, a revision that is not the list's, writes paused, a draft that is refused, and
    * the save. A save refused because the list changed shows the draft with the list or the item as it is now and
-   * the list's revision now, so that the same form posted again saves.
+   * the list's revision now, so that the same form posted again saves. A refused draft and a stale one mark the
+   * field in error; one refused while writes are paused does not.
    *
    * The wall display's script sends the save asking for JSON, and is answered with a change reply in place of each
    * page. A GET it sends asking for JSON asks for the list or the item as it is now, and is answered as a save
@@ -1494,7 +1495,7 @@ export function openAdministration({
     const item = renaming ? undefined : itemOf(list);
     const missingItem = () => sentByScript ? changeReply({ outcome: "missing" }) : wallHtml(missingItemPage(list.id, carried), 404);
     if (!renaming && !item) return missingItem();
-    const page = (shown: SharedList, draft: ListEditDraft, options: { error?: string; stale?: boolean }, status?: number) => {
+    const page = (shown: SharedList, draft: ListEditDraft, options: { error?: string; draftRefused?: boolean; stale?: boolean }, status?: number) => {
       if (renaming) return wallHtml(renameListPage(shown, { draft, ...options, view: carried }), status);
       const shownItem = itemOf(shown);
       return shownItem ? wallHtml(editItemPage(shown.id, shownItem, { draft, ...options, view: carried }), status)
@@ -1503,7 +1504,7 @@ export function openAdministration({
     const typed = form?.get(renaming ? listFormFields.name : listFormFields.text) ?? "";
     const stale = (current: SharedList) => {
       const message = renaming ? staleRenameMessage : staleItemMessage;
-      if (!sentByScript) return page(current, { revision: current.revision, typed }, { error: message, stale: true }, 409);
+      if (!sentByScript) return page(current, { revision: current.revision, typed }, { error: message, draftRefused: true, stale: true }, 409);
       const currentItem = itemOf(current);
       if (!renaming && !currentItem) return changeReply({ outcome: "missing" });
       const panel = currentItem ? currentItemContent(currentItem) : currentNameContent(current);
@@ -1527,7 +1528,7 @@ export function openAdministration({
       case "stale": return listReadAgain(display, list.id, stale, sentByScript, carried);
       case "refused": {
         const message = listRefusalMessage(result.refusal);
-        return sentByScript ? changeReply({ outcome: "invalid", message }) : page(list, { revision, typed }, { error: message }, 400);
+        return sentByScript ? changeReply({ outcome: "invalid", message }) : page(list, { revision, typed }, { error: message, draftRefused: true }, 400);
       }
       case "unchanged": case "renamed": case "edited": {
         const location = wallListUrl(list.id, carried);
