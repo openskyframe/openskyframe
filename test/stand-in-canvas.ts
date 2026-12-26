@@ -313,11 +313,11 @@ export class StandInCanvas implements PaintedCanvas {
  * on the whole screen, so that a share of them is that share of the screen, in full detail and in little time. With
  * `Infinity` there are words and no pixels. Two screens in use at once are of the same size and keep the same.
  */
-export function onStandInScreen<Running extends RunningScreensaver>(screensaver: { start(options: ScreensaverStart): Running }, { size, every = 1, ...options }: Omit<ScreensaverStart, "canvas" | "notice" | "moved"> & { every?: number }) {
+export function onStandInScreen<Running extends RunningScreensaver>(screensaver: { start(options: ScreensaverStart): Running }, { size, every = 1, replaces = false, ...options }: Omit<ScreensaverStart, "canvas" | "notice" | "moved" | "replaces"> & { every?: number; replaces?: boolean }) {
   Object.assign(globalThis, { OffscreenCanvas: StandInCanvas });
   const [width, height] = [size.width, size.height].map((length) => Math.round(length * size.pixelRatio));
   screen = { width, height, every };
   const canvas = new StandInCanvas(width, height);
-  const running = screensaver.start({ canvas, size, ...options, notice: { shown: false }, moved() {} });
+  const running = screensaver.start({ canvas, size, ...options, notice: { shown: false }, replaces, moved() {} });
   return { canvas, running, words: (share?: number) => canvas.shown(size.pixelRatio, share) };
 }
