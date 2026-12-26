@@ -372,7 +372,7 @@ export function inMemoryPage(
     reveal() { revealed = true; tell("reveal"); },
     hide() { revealed = false; tell("hide"); },
     hideEverything() { revealed = false; tell("hide everything"); },
-    goTo(url) { tell("go to " + url); },
+    goTo(url, keepsPlace) { tell("go to " + url + (keepsPlace ? " and keep its place" : "")); },
     reload() { tell("reload"); },
     listen(listener) { listeners.push(listener); },
   };
