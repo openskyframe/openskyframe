@@ -1,6 +1,7 @@
 // The connection module while a picture covers an idle wall display (#360): the page is held under the picture and
 // replaced once the display wakes, and a revoked pairing is followed at once. First with an idleness that a test sets,
-// then with the idle module itself, which says when the display wakes.
+// then with the idle module itself, which says when the display wakes. A display that has gone dark (#364) holds its page
+// in the same way, and a lost server does not light it either.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
@@ -8,6 +9,7 @@ import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage as inMemoryIdlePage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { seeded } from "../src/browser/falling-motion.ts";
 import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
+import { markReplacements } from "../src/browser/last-touch.ts";
 import type { SnapshotReply } from "../src/browser/snapshot-reply.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
 import {
@@ -74,10 +76,28 @@ test("a changed calendar hides an idle page and does not reload it; on wake it r
   idleness.wake();
   assert.deepEqual(page.instructions, ["reveal", "hide everything", "hide", "reload"]);
   idleness.wake();
-  clock.advance(60_000);
+  clock.advance(29_999);
   await settled();
   assert.equal(page.instructions.filter((told) => told === "reload").length, 1);
-  assert.equal(clock.waiting(), 0);
+});
+
+test("a hidden page that the browser does not leave as it is told to asks again after half a minute, and the answer replaces it, or a lost server does", async () => {
+  for (const [answers, goesTo] of [[true, "reload"], [false, "go to /wall/calendar?disconnected=1&month=2027-06"]] as const) {
+    const { page, idleness, clock, network, nextCheck } = await openMonthView();
+    await nextCheck(200, reply({ revision: "revision-2" }));
+    idleness.wake();
+    for (let time = 0; time < 3; time++) {
+      const [asked, told] = [network.requests.length, page.instructions.length];
+      clock.advance(30_000);
+      await settled();
+      assert.equal(network.requests.length, asked + 1);
+      if (answers) network.requests[asked].reply(200, reply({ revision: "revision-2" }));
+      else network.requests[asked].fail();
+      await settled();
+      assert.deepEqual(page.instructions.slice(told), ["hide", goesTo]);
+    }
+    assert.equal(clock.waiting(), 1);
+  }
 });
 
 test("a page whose calendar is changed and then changed back while it is idle is replaced on wake all the same", async () => {
@@ -258,33 +278,43 @@ const calendarWith = (...titles: string[]) => JSON.stringify([{
   events: titles.map((title) => ({ id: title, title, time: "All day", allDay: true, from: null, to: null, profiles: [] })),
 }]);
 
-/** A month view whose picture has just started, with the idle module and the connection module on one page. */
-async function idleDisplay() {
+/** A page whose picture has just started, with the idle module and the connection module on it: a month view unless it is given another. */
+async function idleDisplay({ rendered = monthView, ...given }: { rendered?: RenderedView } & Partial<SnapshotReply> = {}) {
   const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];
   const [network, inputs, layer, screensaver] = [inMemoryNetwork(clock), inMemoryInputs(), inMemoryLayer(), inMemoryScreensaver()];
   const idlePage = inMemoryIdlePage();
   const seen: string[] = [];
-  const page = inMemoryPage(monthView, (told) => {
+  const snapshots = snapshotStore({ storage, lock: storage.lock, now: clock.now });
+  const page = inMemoryPage(rendered, (told) => {
     if (told.startsWith("hide")) idlePage.hideCalendar();
-    seen.push(`${told} under ${layer.over()}`);
+    // A form is shown in its state anew with every reply.
+    if (told !== "show form") seen.push(`${told} under ${layer.over()}`);
   });
-  const idleness = startIdleDisplay({ clock, storage, inputs, page: idlePage, layer, screensaver });
+  const idleness = startIdleDisplay({ clock, storage, session: inMemoryStorage(), inputs, page: idlePage, layer, screensaver });
   connectWallDisplay({ storage, clock, network, page, idleness });
   await settled();
   const answered = async (status: number, body?: unknown) => {
     network.requests.at(-1)?.reply(status, body);
     await settled();
-  };
-  await answered(200, reply());
-  for (let check = 0; check < 40; check++) {
-    clock.advance(15_000);
+    // The index of the lists asks this too, which stays as it was.
+    if (!network.requests.at(-1)?.url.startsWith("/wall/lists/reply")) return;
+    network.requests.at(-1)?.reply(200, { revision: "lists-1" });
     await settled();
-    await answered(200, reply({ calendarHtml: "[]" }));
-  }
+  };
+  await answered(200, reply(given));
+  /** Checks with the server 15 seconds apart, each answered so. */
+  const checks = async (times: number, body = reply({ calendarHtml: "[]", ...given })) => {
+    for (let check = 0; check < times; check++) {
+      clock.advance(15_000);
+      await settled();
+      await answered(200, body);
+    }
+  };
+  await checks(40);
   assert.deepEqual([layer.over(), seen], ["picture", ["reveal under nothing"]]);
   seen.length = 0;
   return {
-    clock, inputs, layer, page, seen, told: screensaver.told,
+    clock, inputs, layer, page, seen, told: screensaver.told, storage, snapshots, network, checks, idlePage,
     /** Time passes, and the server is asked if it is time to. */
     async pass(time: number) { clock.advance(time); await settled(); },
     answered,
@@ -308,7 +338,7 @@ test("a picture takes three changes, and a touch then reaches nothing and has th
   assert.equal(touch.reachedPage(), false);
   await pass(300);
   assert.deepEqual(seen.slice(1), ["hide under nothing", "reload under nothing"]);
-  await pass(minute);
+  await pass(20_000);
   assert.equal(seen.length, 3);
 });
 
@@ -342,4 +372,275 @@ test("a pairing revoked as the picture runs, or while the waking touch is down, 
     await pass(20 * minute);
     assert.equal(seen.length, 3);
   }
+});
+
+/** The same, 360 minutes after the last touch. */
+async function darkDisplay(options: Parameters<typeof idleDisplay>[0] = {}) {
+  const display = await idleDisplay(options);
+  await display.checks(4 * 350);
+  assert.deepEqual([display.layer.over(), display.layer.isDrawing(), display.seen], ["black", false, []]);
+  return {
+    ...display,
+    /** A tap, and what the page was told to do until a second after it. */
+    async tap() {
+      const before = display.seen.length;
+      const touch = display.inputs.press();
+      touch.lift();
+      assert.equal(touch.reachedPage(), false);
+      await display.pass(1000);
+      return display.seen.slice(before);
+    },
+  };
+}
+
+test("a dark display stays dark through hours of changed calendars, another appearance and midnight, draws none of it, and a touch then has the page loaded once", async () => {
+  const { layer, seen, told, checks, tap, clock } = await darkDisplay();
+  const [before, waiting] = [told.length, clock.waiting()];
+  await checks(200);
+  assert.deepEqual(seen, []);
+  await checks(200, reply({ calendarHtml: calendarWith("Dentist"), revision: "revision-2" }));
+  await checks(200, reply({ calendarHtml: calendarWith("Dentist"), revision: "revision-2", appearance: { theme: "dark", effects: "reduced" } }));
+  // The day ends, and with it the month.
+  await checks(200, reply({ calendarHtml: calendarWith("Swimming"), title: "July 2027", month: "2027-07", revision: "revision-3" }));
+  assert.deepEqual([layer.over(), layer.isDrawing(), clock.waiting()], ["black", false, waiting]);
+  assert.deepEqual(seen, ["hide everything under black"]);
+  assert.equal(told.length, before);
+  assert.deepEqual(await tap(), ["hide under nothing", "reload under nothing"]);
+});
+
+test("an unchanged calendar is on screen again as a dark display is touched, and is not loaded anew", async () => {
+  const { layer, checks, tap } = await darkDisplay();
+  await checks(400);
+  assert.deepEqual(await tap(), []);
+  assert.equal(layer.over(), "nothing");
+});
+
+test("a dark display that is hidden with a changed calendar under it has the page loaded then, so that it is there when the display is shown again", async () => {
+  const { layer, seen, checks, idlePage } = await darkDisplay();
+  await checks(1, reply({ revision: "revision-2" }));
+  idlePage.hide();
+  assert.deepEqual(seen.slice(1), ["hide under nothing", "reload under nothing"]);
+  assert.equal(layer.over(), "nothing");
+});
+
+test("an event that may no longer be shown leaves the page of a dark display at once, and is not seen on wake", async () => {
+  const { seen, checks, tap, page } = await darkDisplay({ rendered: eventDetails, eventState: "current" });
+  await checks(1, reply({ eventState: "restricted", canEdit: false }));
+  assert.deepEqual(seen, ["hide everything under black"]);
+  assert.equal(page.revealed(), false);
+  assert.deepEqual(await tap(), ["hide under nothing", "go to /wall/calendar?month=2027-06 under nothing"]);
+});
+
+test("a pairing revoked while the display is dark clears the kept snapshot and leaves for pairing at once, without a touch, whether or not the server was lost before", async () => {
+  for (const lostBefore of [false, true]) {
+    const { seen, network, pass, answered, storage, page } = await darkDisplay();
+    if (lostBefore) {
+      await pass(15_000);
+      network.requests.at(-1)?.fail();
+      await pass(0);
+    }
+    await pass(15_000);
+    await answered(403);
+    assert.equal(page.revealed(), false);
+    assert.equal(seen.at(-1)?.split(" under ")[0], "go to /wall");
+    assert.ok(seen.every((each) => /^(hide|go to \/wall under)/.test(each)), seen.join(", "));
+    assert.doesNotMatch(JSON.stringify([...storage.entries]), /calendarHtml/);
+  }
+});
+
+test("a server lost while the display is dark does not light it: a touch then goes to the disconnected calendar", async () => {
+  const { layer, seen, network, snapshots, pass, tap } = await darkDisplay();
+  await pass(15_000);
+  network.requests.at(-1)?.fail();
+  await pass(0);
+  assert.equal(snapshots.wasDisconnected(), true);
+  for (let check = 0; check < 400; check++) {
+    await pass(15_000);
+    network.requests.at(-1)?.fail();
+    await pass(0);
+  }
+  assert.deepEqual([layer.over(), seen], ["black", ["hide everything under black"]]);
+  assert.deepEqual(await tap(), ["hide under nothing", "go to /wall/calendar?disconnected=1&month=2027-06 under nothing"]);
+  assert.ok(snapshots.read());
+});
+
+test("a browser that says it went offline does not light a dark display either", async () => {
+  const { layer, seen, network, tap } = await darkDisplay();
+  network.goOffline();
+  assert.deepEqual([layer.over(), seen], ["black", ["hide everything under black"]]);
+  assert.deepEqual(await tap(), ["hide under nothing", "go to /wall/calendar?disconnected=1&month=2027-06 under nothing"]);
+});
+
+test("a server that is lost and back while the display is dark leaves it dark, and a touch then opens the live calendar and not the disconnected one, with no page loaded again, whether or not the calendar changed", async () => {
+  for (const revision of ["revision-1", "revision-2"]) {
+    const { layer, network, snapshots, pass, checks, tap } = await darkDisplay();
+    await pass(15_000);
+    network.requests.at(-1)?.fail();
+    await pass(0);
+    await checks(20, reply({ revision }));
+    assert.equal(layer.over(), "black");
+    assert.equal(snapshots.wasDisconnected(), false);
+    assert.deepEqual(await tap(), ["hide under nothing", "go to /wall/calendar?month=2027-06 under nothing"]);
+  }
+});
+
+test("whichever page a dark display was left on, one that a lost server would replace leaves for the live calendar it leads back to once the server has been back, and is never loaded again", async () => {
+  const week = { kind: "week", date: "2027-06-07" } as const;
+  const listsPage = { about: "stored", name: "List", returnView: week, page: { list: undefined, revision: "lists-1" } } as const;
+  for (const [name, rendered, goesTo] of [
+    ["the calendar's own address", { ...monthView, followsToday: true }, "/wall/calendar"],
+    ["event details", eventDetails, "/wall/calendar?month=2027-06"],
+    ["a refused deletion of a list", { kind: "lists confirmation", returnView: week }, "/wall/calendar?view=week&date=2027-06-07"],
+    ["the chores of a display that shows today's week", { kind: "chores", returnView: { kind: "week" } }, "/wall/calendar?view=week"],
+    ["a refused new list with nothing typed", { kind: "form", action: "Saving", address: "/wall/lists", subject: listsPage, renderedError: "Enter a list name." },
+      "/wall/calendar?view=week&date=2027-06-07"],
+  ] as [string, RenderedView, string][]) {
+    const { network, pass, tap, answered, layer } = await darkDisplay({ rendered, eventState: "current" });
+    await pass(15_000);
+    network.requests.at(-1)?.fail();
+    await pass(0);
+    for (let check = 0; check < 3; check++) {
+      await pass(15_000);
+      await answered(200, reply({ revision: "revision-2" }));
+    }
+    assert.equal(layer.over(), "black", name);
+    assert.deepEqual(await tap(), ["hide under nothing", `go to ${goesTo} under nothing`], name);
+  }
+});
+
+test("a server found lost while the touch that ends dark is still down is followed when that touch is over, whatever was held before", async () => {
+  for (const before of ["nothing", "a change", "a lost server"]) {
+    const { inputs, seen, network, pass, checks } = await darkDisplay();
+    if (before === "a change") await checks(1, reply({ revision: "revision-2" }));
+    if (before === "a lost server") {
+      await pass(15_000);
+      network.requests.at(-1)?.fail();
+      await pass(0);
+    }
+    const touch = inputs.press();
+    await pass(15_000);
+    network.requests.at(-1)?.fail();
+    await pass(0);
+    assert.deepEqual(seen.map((each) => each.split(" under ")[0]), ["hide everything"], before);
+    touch.lift();
+    assert.equal(touch.reachedPage(), false);
+    await pass(1000);
+    assert.deepEqual(seen.slice(1), ["hide under nothing", "go to /wall/calendar?disconnected=1&month=2027-06 under nothing"], before);
+  }
+});
+
+test("a dark display that has lost the server keeps the calendar for 24 hours and no longer", async () => {
+  const { layer, network, snapshots, storage, pass } = await darkDisplay();
+  const failedChecks = async (times: number) => {
+    for (let check = 0; check < times; check++) {
+      await pass(15_000);
+      network.requests.at(-1)?.fail();
+      await pass(0);
+    }
+  };
+  await failedChecks(4 * 60 * 24 - 2);
+  assert.ok(snapshots.read());
+  await failedChecks(4);
+  assert.equal(layer.over(), "black");
+  assert.doesNotMatch(JSON.stringify([...storage.entries]), /calendarHtml/);
+});
+
+test("a clock set back while a dark display has lost the server does not keep the calendar for longer", async () => {
+  const { clock, network, snapshots, storage, pass } = await darkDisplay();
+  for (let check = 0; check < 4 * 60; check++) {
+    await pass(15_000);
+    network.requests.at(-1)?.fail();
+    await pass(0);
+  }
+  assert.ok(snapshots.read());
+  clock.setBack(30 * minute);
+  await pass(15_000);
+  network.requests.at(-1)?.fail();
+  await pass(0);
+  assert.doesNotMatch(JSON.stringify([...storage.entries]), /calendarHtml/);
+});
+
+test("a form with a draft on a dark display that loses the server is on wake as it was left", async () => {
+  const form: RenderedView = {
+    kind: "form", action: "Saving", address: "/wall/events/event-7/edit",
+    subject: { about: "event", month: "2027-06", event: "event-7" },
+  };
+  const { page, network, pass, tap, seen } = await darkDisplay({ rendered: form, eventState: "current" });
+  page.form.fields.title = "Dentist, moved";
+  await pass(15_000);
+  network.requests.at(-1)?.fail();
+  await pass(0);
+  await tap();
+  assert.equal(page.revealed(), true);
+  assert.equal(page.seen().fields.title, "Dentist, moved");
+  assert.ok(!seen.some((told) => /reload|go to|hide/.test(told)), seen.join(", "));
+});
+
+test("whatever has a page replaced by itself, the time since the last touch goes on in the page that comes, and the display is dark there six hours after that touch", async () => {
+  const disconnected: RenderedView = { kind: "disconnected", shows: { kind: "month", date: "2027-06-01" } };
+  const today: RenderedView = { ...monthView, followsToday: true };
+  type Answer = (network: ReturnType<typeof inMemoryNetwork>) => void;
+  const answers = (body: unknown): Answer => (network) => network.requests.at(-1)?.reply(200, body);
+  for (const [name, rendered, answer, told] of [
+    ["a changed calendar", monthView, answers(reply({ revision: "revision-2" })), "reload"],
+    ["midnight", today, answers(reply({ title: "July 2027", month: "2027-07", revision: "revision-2" })), "reload"],
+    ["a server that is lost", monthView, (network) => network.requests.at(-1)?.fail(), "go to /wall/calendar?disconnected=1&month=2027-06"],
+    ["a server that is back", disconnected, answers(undefined), "go to /wall/calendar?month=2027-06"],
+  ] as [string, RenderedView, Answer, string][]) {
+    const [storage, session, clock] = [inMemoryStorage(), inMemoryStorage(), inMemoryClock(noon)];
+    const network = inMemoryNetwork(clock);
+    /** The idle module of a page of this display, with reduced effects, so that no picture holds the page. */
+    const openIdle = () => {
+      const [idlePage, layer] = [inMemoryIdlePage(), inMemoryLayer()];
+      idlePage.setLessMotion(true);
+      const idleness = startIdleDisplay({ clock, storage, session, inputs: inMemoryInputs(), page: idlePage, layer, screensaver: inMemoryScreensaver() });
+      return { idleness, layer };
+    };
+    const { idleness } = openIdle();
+    clock.advance(200 * minute);
+    const page = inMemoryPage(rendered);
+    connectWallDisplay({ storage, clock, network, page: markReplacements(page, () => false, { clock, session }), idleness: rendered === disconnected ? undefined : idleness });
+    for (let step = 0; step < 6 && !page.instructions.includes(told); step++) {
+      await settled();
+      answer(network);
+      await settled();
+      if (!page.instructions.includes(told)) clock.advance(15_000);
+    }
+    assert.ok(page.instructions.includes(told), `${name}: ${page.instructions.join(", ")}`);
+    const since = clock.now() - noon;
+    const { layer } = openIdle();
+    clock.advance(360 * minute - since - 1);
+    assert.equal(layer.over(), "nothing", name);
+    clock.advance(1);
+    assert.equal(layer.over(), "black", name);
+  }
+});
+
+test("a list's page held while the display is dark opens its own address on wake and keeps its place, and does so again when the browser does not leave it", async () => {
+  const listsPage: RenderedView = { kind: "form", action: "Saving", address: "/wall/lists/items/remove", subject: { about: "stored", name: "Item", page: { list: "list-1", revision: "as rendered" } } };
+  const [storage, clock] = [inMemoryStorage(), inMemoryClock(noon)];
+  const [network, inputs, layer] = [inMemoryNetwork(clock), inMemoryInputs(), inMemoryLayer()];
+  const page = inMemoryPage(listsPage);
+  const idleness = startIdleDisplay({ clock, storage, session: inMemoryStorage(), inputs, page: inMemoryIdlePage({ calendar: "none" }), layer, screensaver: inMemoryScreensaver() });
+  clock.advance(360 * minute);
+  connectWallDisplay({ storage, clock, network, page, idleness });
+  const answered = async () => {
+    await settled();
+    network.requests.at(-1)?.reply(200, reply());
+    await settled();
+    network.requests.at(-1)?.reply(200, { revision: "changed" });
+    await settled();
+  };
+  await answered();
+  assert.deepEqual([layer.over(), page.instructions.at(-1)], ["black", "hide everything"]);
+  const opens = "go to /wall/lists/view?list=list-1 and keep its place";
+  inputs.press().lift();
+  clock.advance(1000);
+  assert.deepEqual(page.instructions.slice(-2), ["hide", opens]);
+  for (let time = 2; time < 4; time++) {
+    clock.advance(30_000);
+    await answered();
+    assert.equal(page.instructions.filter((told) => told === opens).length, time);
+  }
+  assert.equal(page.instructions.includes("reload"), false);
 });
