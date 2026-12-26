@@ -78,7 +78,7 @@ test("the month view, the install check and the certificate setup are a group of
   assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
     "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts",
-    "test/browser/lists-posted-page.test.ts"]);
+    "test/browser/lists-posted-page.test.ts", "test/browser/chores-outage.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
   const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
   assert.ok(idleDisplay);
