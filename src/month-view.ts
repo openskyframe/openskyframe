@@ -58,9 +58,11 @@ export function monthPeriod(month: string, householdTimezone: string) {
  * day view, and the full-detail occurrences to their details. A date's cell lists its occurrences in the agenda's
  * order, each as one line: the time it starts and its title, its location, notes and profiles left to its details. It
  * writes every one, and draws at most `monthCell.mostEntries` entries: a date with more occurrences than that draws as
- * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest. A date with any occurrence ends with its "+N more", hidden while it counts none, so that the wall page's script
- * can draw as many entries as the date's week has room for, and count the rest (text-size-fit.ts). It draws the
- * occurrences the wall display's profile filter shows, and says what the filter hides.
+ * many of its first ones as leave room for one more entry, and that entry is "+N more" for the rest. A date with any
+ * occurrence has its "+N more", hidden while it counts none, so that the wall page's script can draw as many entries
+ * as the date's week has room for, and count the rest (text-size-fit.ts). "+N more" is the first item of its list,
+ * where it is drawn, beside the date's number or above its entries. It draws the occurrences the wall display's
+ * profile filter shows, and says what the filter hides.
  *
  * With `meals`, the meal overlay is shown: each date shows its filled meal slots after its events, in a list of their
  * own outside the date's entries, so that they count neither toward `monthCell.mostEntries` nor in "+N more"; with
@@ -93,7 +95,7 @@ export function wallMonth(
         const card = eventCard(occurrence, { date: isoDate, returnView: linksBackTo, profiles }, { line: true });
         return at < drawn ? card : undrawn(card);
       });
-      if (listed.length) cards.push(moreOnDate(isoDate, listed.length - drawn, linksBackTo));
+      if (listed.length) cards.unshift(moreOnDate(isoDate, listed.length - drawn, linksBackTo));
       const dayNumber = `<time class="day-number"${current} datetime="${isoDate}">${date.getUTCDate()}</time>`;
       const mealLines = meals ? mealOverlayLines(meals, isoDate, linksBackTo) : "";
       return `<td>${linksBackTo ? dayViewLink(isoDate, dayNumber) : dayNumber}

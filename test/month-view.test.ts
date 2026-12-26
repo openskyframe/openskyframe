@@ -103,7 +103,7 @@ test("an entry of the month is one line, its start time and its title, which lin
   const fair = { ...event("Fair", "all-day", "2027-06-20", "2027-06-21"), location: "Showground", profiles: ["parent"] };
   const { calendarHtml } = wallMonth(monthPeriod("2027-06", "UTC"), "2027-06-10", { canEdit: true, events: [picnic, fair] as WallCalendarEvent[], profiles },
     { kind: "month", date: "2027-06-01" });
-  const entry = (date: string) => calendarHtml.match(new RegExp(`datetime="${date}">\\d+</time></a>\\s*<ul class="events">(<li>.*?</li>)`, "s"))?.[1] ?? "";
+  const entry = (date: string) => calendarHtml.match(new RegExp(`datetime="${date}">\\d+</time></a>\\s*<ul class="events">(?:<li data-more-on-date.*?</li>)?(<li>.*?</li>)`, "s"))?.[1] ?? "";
   const words = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
   assert.equal(words(entry("2027-06-19")), "Picnic 2:00 PM");

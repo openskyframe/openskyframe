@@ -181,7 +181,7 @@ test("busy-only wall reads include both endpoint dates for events across midnigh
   // The month view's one layout check: an entry sits in its day's cell, one line of its start and "Busy" (#134).
   // Which dates and clock times an occurrence has is asserted as table rows in test/event-timing.test.ts.
   assert.match(busy, new RegExp([
-    'datetime="2027-05-14">14</time></a>', '<ul class="events"><li><strong><span class="event-title">Busy</span></strong><span class="event-timing">',
+    'datetime="2027-05-14">14</time></a>', '<ul class="events"><li data-more-on-date hidden="">(?:(?!</li>)[\\s\\S])*</li><li><strong><span class="event-title">Busy</span></strong><span class="event-timing">',
     '<time datetime="2027-05-15T04:00:00\\.000Z">May 14, 11:00\\sPM</time></span></li>',
   ].join("\\s*")));
   // Its card in the agenda carries its start and its end.
@@ -890,7 +890,8 @@ test("posting the add form with each Repeats value stores one event with the id 
   const [juneView, septemberView, nextJune] = await Promise.all(["2027-06", "2027-09", "2028-06"].map(async (month) =>
     (await send(`/wall/calendar?month=${month}`, wall)).text()));
   // June 10 holds all five, more than a day's cell draws: its cell shows two and "+3 more", and its day view all five.
-  assert.match(juneView, /datetime="2027-06-10">10<\/time><\/a>\s*<ul class="events">(?:(?!<\/ul>)[\s\S])*>\+3 more<\/span><\/a><\/li><\/ul>/);
+  // "+N more" heads the date's list, as it is drawn beside its number or above its entries.
+  assert.match(juneView, /datetime="2027-06-10">10<\/time><\/a>\s*<ul class="events"><li data-more-on-date><a [^>]*><span>\+3 more<\/span><\/a><\/li>/);
   const tenth = await (await send("/wall/calendar?view=day&date=2027-06-10", wall)).text();
   for (const row of rows) {
     const onTenth = tenth.includes(`<span class="event-title">Repeats ${row.repeats}</span>`) ? ["2027-06-10"] : [];

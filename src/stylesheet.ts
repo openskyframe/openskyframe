@@ -590,7 +590,8 @@ td .events :is(.event-timing, .event-title) { overflow: hidden; white-space: now
 .events > li${moreOnDate} > a:focus-visible { outline-color: var(--color-accent); outline-offset: 2px; }
 /* What a date's week has no room for, and "+N more" while it counts none, are not drawn. Where a date's cell is wide
    enough at its text size, "+N more" stands at the end of the row of its number, so that every entry its week holds
-   has the room under the number; in a narrower one, it comes after them. */
+   has the room under the number; in a narrower one, it heads them, under the number. It is the first item of its
+   list either way, so that it is read and reached where it is drawn. */
 td > ul[hidden], .events > li[hidden] { display: none; }
 td > .events { margin-top: var(--space-4); }
 @container centre (width >= ${sizes.monthMoreBesideNumber}rem) {

@@ -78,12 +78,13 @@ test("a day's number in the month view is a touch target apart from the event li
   assert.ok(numberBox);
   assert.ok(numberBox.width >= minimumTarget && numberBox.height >= minimumTarget, `The day's number is ${numberBox.width} x ${numberBox.height}`);
   assert.equal(await cell.locator("summary").count(), 0, "Expected no disclosure in the cell");
-  // What the cell draws: as many entries as its week holds, one at 1920 by 1080, and "+N more" for the rest.
+  // What the cell draws: as many entries as its week holds, one at 1920 by 1080, and "+N more" for the rest, which
+  // stands beside the number and is read first.
   const others = await cell.locator(".events a").evaluateAll((controls) => controls.filter((control) => control.checkVisibility()).map((control) => {
     const { left, top, right, bottom } = control.getBoundingClientRect();
     return { name: control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "", left, top, right, bottom };
   }));
-  assert.deepEqual(others.map(({ name }) => name), ["Swimming, Wednesday, June 23, starting 9:00 AM", "1 more event, Wednesday, June 23"]);
+  assert.deepEqual(others.map(({ name }) => name), ["1 more event, Wednesday, June 23", "Swimming, Wednesday, June 23, starting 9:00 AM"]);
   for (const other of others) {
     const overlap: boolean = numberBox.x < other.right && other.left < numberBox.x + numberBox.width
       && numberBox.y < other.bottom && other.top < numberBox.y + numberBox.height;

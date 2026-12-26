@@ -157,7 +157,7 @@ test("an entry keeps its identifier while it does not change, and two alike on o
   assert.deepEqual(once, again);
   assert.equal(new Set(once).size, once.length);
 
-  const twice = pages["month-view"].replace(/<ul class="events">(<li>[\s\S]*?<\/li>)<\/ul>/, '<ul class="events">$1$1</ul>');
+  const twice = pages["month-view"].replace(/(<ul class="events">(?:<li data-more-on-date[^>]*>[\s\S]*?<\/li>)?)(<li>[\s\S]*?<\/li>)/, "$1$2$2");
   const ids = monthCalendar(calendarOf(twice), "").days.flatMap(({ events }) => events.map(({ id }) => id));
   assert.equal(ids.length, read("month-view").days.flatMap(({ events }) => events).length + 1);
   assert.equal(new Set(ids).size, ids.length);

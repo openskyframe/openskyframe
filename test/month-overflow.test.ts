@@ -72,10 +72,10 @@ test("a date with three occurrences shows three cards and no control; one with f
   const friday = cellOf(june, "2027-06-18");
   assert.deepEqual(friday.cards, ["Friday 8", "Friday 9"]);
   assert.equal(friday.more?.text, "+5 more");
-  // Every card is written, the ones not drawn hidden, and each date with a card ends with "+N more", hidden on one
+  // Every card is written, the ones not drawn hidden, and each date with a card begins with "+N more", hidden on one
   // that draws all it has.
   assert.deepEqual(writtenCards(june, "2027-06-18"), [8, 9, 10, 11, 12, 13, 14].map((hour) => `Friday ${hour}`));
-  assert.match(itemsOf(june, "2027-06-15").at(-1) ?? "", new RegExp(`^<li ${wallHooks.moreOnDate} hidden=""><a [^>]*aria-label="0 more events, Tuesday, June 15"><span>\\+0 more</span></a></li>$`));
+  assert.match(itemsOf(june, "2027-06-15").at(0) ?? "", new RegExp(`^<li ${wallHooks.moreOnDate} hidden=""><a [^>]*aria-label="0 more events, Tuesday, June 15"><span>\\+0 more</span></a></li>$`));
   // A date with one occurrence is as it was.
   assert.deepEqual(cellOf(june, "2027-06-21"), { cards: ["Piano lesson"], more: undefined });
 });
