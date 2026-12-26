@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
+import { weekHeadingProperty } from "../../src/browser/wall-markup.ts";
+import { sizes } from "../../src/design-tokens.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { answered, dark, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
@@ -69,10 +71,38 @@ const rename = (title: string) => (dataDirectory: string) => {
 const places = (wall: Page) => wall.evaluate(() =>
   [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region")].map((each) => each?.scrollTop));
 
+/**
+ * Changes something about a dark wall display and touches it: what the calendar shown for reading only says, and where
+ * its picture differs from that of the page that replaces it. Both are scrolled to `at`.
+ */
+async function wakesToOnePicture(wall: Page, reader: Page, change: () => void, at: Awaited<ReturnType<typeof places>>) {
+  // The clock on the page tells the server's time: no minute is to begin between the two pictures.
+  const untilNextMinute = 60_000 - Date.now() % 60_000;
+  if (untilNextMinute < 8000) await new Promise((resolve) => { setTimeout(resolve, untilNextMinute); });
+  change();
+  await jump(wall, 16_000);
+  await showsReadOnly(wall);
+  const fingers = fingersOn(wall);
+  const { width, height } = wall.viewportSize() ?? { width: 0, height: 0 };
+  await fingers.press([width / 2, height / 2]);
+  const [shown, words, heading, row, scrolled] = [await wall.screenshot(), await readable(wall), await headingShown(wall), await headingRow(wall), await places(wall)];
+  await fingers.lift([width / 2, height / 2]);
+  await wall.clock.runFor(400);
+  await replaced(wall);
+  await answered(wall);
+  assert.deepEqual([scrolled, await places(wall)], [at, at]);
+  return { words, heading, headingRow: row, differs: await difference(shown, await wall.screenshot(), reader) };
+}
+
+/** The height that the script asks for the week view's row of date headings, on that view. */
+const headingRow = (wall: Page) => wall.evaluate((property) => (document.querySelector(".week-view") as HTMLElement | null)?.style.getPropertyValue(property), weekHeadingProperty);
+
+/** The form of the calendar's heading that is on screen, and its name. */
+const headingShown = (wall: Page) => wall.locator("main h1").evaluate((heading) => ({ form: (heading as HTMLElement).innerText, name: heading.getAttribute("aria-label") }));
+
 test("in every view the calendar shown on wake and the page that replaces it are one picture, at the same place, whatever changed", { timeout: 180_000 }, async (t) => {
   const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
   fillHousehold(dataDirectory, Date.now());
-  const fingers = fingersOn(wall);
   const otherRegions = (directory: string) => withDatabase(directory, (database) => prepareWallLayout(database).storeRegions({
     ...defaultRegions, right: { ...defaultRegions.right, placements: defaultRegions.right.placements.slice(0, 1) },
     bottom: { on: true, size: "medium", placements: defaultRegions.right.placements.slice(1, 2) },
@@ -92,7 +122,7 @@ test("in every view the calendar shown on wake and the page that replaces it are
       await setWallAppearance(admin, 1, { theme: "dark" });
     }],
     ["month whose titles are hidden", "month", [1920, 1080], 0, busyOnly],
-    ["week of a busy-only calendar", "week", [1920, 1080], 0, (directory: string) => withDatabase(directory, (database) => { database.exec("DELETE FROM native_calendar_events WHERE id = 'errand-2'"); })],
+    ["week of a busy-only calendar", "week", [1920, 1080], 0, (directory: string) => withDatabase(directory, (database) => { database.exec("DELETE FROM native_calendar_events WHERE id = 'series'"); })],
   ] as [string, string, [number, number], number, (dataDirectory: string) => void, (() => Promise<void>)?][]) {
     await before?.();
     await wall.setViewportSize({ width, height });
@@ -105,28 +135,103 @@ test("in every view the calendar shown on wake and the page that replaces it are
     const left = await places(wall);
     if (scrolled) assert.ok(left.some((top) => Number(top) > 0), `${name}: nothing scrolls`);
     await goesDark(wall);
-    // The clock on the page tells the server's time: no minute is to begin between the two pictures.
-    const untilNextMinute = 60_000 - Date.now() % 60_000;
-    if (untilNextMinute < 8000) await new Promise((resolve) => { setTimeout(resolve, untilNextMinute); });
-    change(dataDirectory);
-    await jump(wall, 16_000);
-    await showsReadOnly(wall);
-
-    await fingers.press([width / 2, height / 2]);
-    const [shown, words, at] = [await wall.screenshot(), await readable(wall), await places(wall)];
+    const { words, differs } = await wakesToOnePicture(wall, admin, () => change(dataDirectory), left);
     if (change === busyOnly) {
       assert.match(words, /Busy/);
       assert.doesNotMatch(words, /Dentist|Drawing|Violin|Errand|Birthday|Trip/);
-    }
-    await fingers.lift([width / 2, height / 2]);
-    await wall.clock.runFor(400);
-    await replaced(wall);
-    await answered(wall);
-    assert.deepEqual([at, await places(wall)], [left, left], name);
     // Hiding the titles takes the profile filter and "Add event" from the page's bars, which only the new page knows.
-    if (change === busyOnly) continue;
-    assert.deepEqual(await difference(shown, await wall.screenshot(), admin), { sameSize: true, pixels: 0, box: "" }, name);
+    } else assert.deepEqual(differs, { sameSize: true, pixels: 0, box: "" }, name);
   }
+});
+
+test("as a new day begins, the heading shown on wake is that of the page that replaces it, in the form that has room, and so is all else, in every view, wide and tall", { timeout: 240_000 }, async (t) => {
+  const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
+  const forms = new Set<string>();
+  // The server's clock alone: a Saturday that ends a month, and a day from which four weeks reach into the next year.
+  for (const [day, views] of [["2026-10-31", ["month", "week", "day", "agenda"]], ["2026-12-04", ["day", "agenda"]]] as const) {
+    const morning = Date.parse(`${day}T15:00:00Z`);
+    t.mock.timers.enable({ apis: ["Date"], now: morning });
+    if (day === "2026-10-31") fillHousehold(dataDirectory, Date.now());
+    for (const view of views) for (const [width, height] of [[1920, 1080], [1080, 1920]]) {
+      const name = `${view}, ${width} by ${height}, after ${day}`;
+      t.mock.timers.setTime(morning);
+      await wall.setViewportSize({ width, height });
+      await wall.goto(`${origin}${wallCalendarPath}?view=${view}`);
+      await wall.locator("[data-paired-calendar] a").first().waitFor();
+      await answered(wall);
+      const [before, at] = [await headingShown(wall), await places(wall)];
+      await goesDark(wall);
+      const { heading, differs } = await wakesToOnePicture(wall, admin, () => t.mock.timers.setTime(morning + 24 * 60 * minutes), at);
+      assert.notEqual(heading.name, before.name, name);
+      assert.deepEqual([heading, differs], [await headingShown(wall), { sameSize: true, pixels: 0, box: "" }], name);
+      forms.add(heading.form === heading.name ? "full" : /^\d/.test(heading.form) ? "in figures" : "short");
+    }
+    t.mock.timers.reset();
+  }
+  assert.deepEqual([...forms].sort(), ["full", "in figures", "short"]);
+});
+
+test("a receipt, a week whose date headings need more room, regions that do not fit, and a widget that the reply says nothing of are shown on wake as on the page that replaces it", { timeout: 120_000 }, async (t) => {
+  const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
+  fillHousehold(dataDirectory, Date.now());
+  const same = { sameSize: true, pixels: 0, box: "" };
+  const off = { on: false, size: "wide", placements: [] } as const;
+  const store = (regions: Partial<Parameters<ReturnType<typeof prepareWallLayout>["storeRegions"]>[0]>) =>
+    withDatabase(dataDirectory, (database) => prepareWallLayout(database).storeRegions({
+      top: { on: false, size: "short", placements: [] }, bottom: { on: false, size: "short", placements: [] },
+      right: { ...off, placements: [] }, left: { ...off, placements: [] }, ...regions,
+    }));
+
+  await wall.goto(origin + wallCalendarPath);
+  await wall.getByRole("link", { name: "Add event" }).click();
+  await wall.getByLabel("Title").fill("Swimming gala");
+  await wall.getByRole("button", { name: "Save event" }).click();
+  await wall.getByText("Event saved.").waitFor();
+  await answered(wall);
+  let at = await places(wall);
+  await goesDark(wall);
+  const saved = await wakesToOnePicture(wall, admin, () => rename("Recorder")(dataDirectory), at);
+  assert.doesNotMatch(saved.words, /Event saved/);
+  assert.deepEqual(saved.differs, same);
+
+  // The lists are not in the reply: their widget has its title, and does not say that the server is lost.
+  store({ right: { on: true, size: "medium", placements: [{ type: "lists", size: "medium", options: {} }] } });
+  await wall.goto(origin + wallCalendarPath);
+  await wall.locator('[data-region="right"]').waitFor();
+  await answered(wall);
+  at = await places(wall);
+  await goesDark(wall);
+  const { words } = await wakesToOnePicture(wall, admin, () => rename("Football")(dataDirectory), at);
+  assert.match(words, /Football/);
+  assert.match(words, /Lists/);
+  assert.doesNotMatch(words, /Unavailable/);
+
+  // So narrow, the navigation bar wraps, and the script rather than the stylesheet hides the region.
+  store({});
+  await wall.setViewportSize({ width: 600, height: 1080 });
+  await wall.goto(origin + wallCalendarPath);
+  await wall.locator("[data-paired-calendar] a").first().waitFor();
+  await answered(wall);
+  const { margin, gap, calendar, endRegion, navigationBar } = sizes.frame;
+  const bar = (await wall.getByRole("navigation", { name: "Navigation bar" }).boundingBox())?.height ?? 0;
+  assert.ok(bar > navigationBar);
+  await wall.setViewportSize({ width: 600, height: Math.ceil(calendar.height + 2 * margin + bar + gap + endRegion.short + gap) - 1 });
+  at = await places(wall);
+  await goesDark(wall);
+  const tooLow = await wakesToOnePicture(wall, admin, () => store({ top: { on: true, size: "short", placements: [] } }), at);
+  assert.deepEqual([await wall.locator('[data-region="top"]').count(), tooLow.differs], [1, same]);
+
+  // Narrow, with "Wednesday, September 30" in the week. The row's height is asked for too: the fonts decide whether it shows.
+  store({});
+  await wall.setViewportSize({ width: 800, height: 1080 });
+  await wall.goto(`${origin}${wallCalendarPath}?view=week&date=2027-09-29`);
+  await wall.locator(".week-view a").first().waitFor();
+  await answered(wall);
+  at = await places(wall);
+  await goesDark(wall);
+  const week = await wakesToOnePicture(wall, admin, () => rename("Judo")(dataDirectory), at);
+  assert.match(week.headingRow ?? "", /^[1-9][0-9.]*px$/);
+  assert.deepEqual([week.headingRow, week.differs], [await headingRow(wall), same]);
 });
 
 /**
@@ -137,7 +242,7 @@ function holdCalendarPages(t: TestContext, until: () => Promise<unknown>) {
   let asked = 0;
   const { emit } = Server.prototype;
   t.mock.method(Server.prototype, "emit", function (this: Server, event: string, ...given: unknown[]) {
-    if (event !== "request" || (given[0] as IncomingMessage).url !== wallCalendarPath) return Reflect.apply(emit, this, [event, ...given]);
+    if (event !== "request" || (given[0] as IncomingMessage).url?.split("?")[0] !== wallCalendarPath) return Reflect.apply(emit, this, [event, ...given]);
     asked++;
     void until().then(() => Reflect.apply(emit, this, [event, ...given]));
     return true;
@@ -146,17 +251,18 @@ function holdCalendarPages(t: TestContext, until: () => Promise<unknown>) {
 }
 
 /**
- * The frames of a recorded page, each as the share of the window in which it differs from every one of `pictures`, or
- * "black". The page of `reader` plays the recording.
+ * The frames of a recorded page, each as the share of the window, or of a part of it at its full size, in which it
+ * differs from every one of `pictures`, or "black". The page of `reader` plays the recording.
  */
-async function framesOf(video: string, pictures: Buffer[], reader: Page) {
-  return reader.evaluate(async ([recording, ...shown]) => {
-    const [width, height] = [640, 360];
+async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: { x: number; y: number; width: number; height: number }) {
+  return reader.evaluate(async ({ files: [recording, ...shown], part }) => {
+    const { width, height } = part ?? { width: 640, height: 360 };
     const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("No canvas");
     const bytes = (base64: string) => Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0));
     const pixels = (source: CanvasImageSource) => {
-      context.drawImage(source, 0, 0, width, height);
+      if (part) context.drawImage(source, part.x, part.y, width, height, 0, 0, width, height);
+      else context.drawImage(source, 0, 0, width, height);
       return context.getImageData(0, 0, width, height).data;
     };
     const expected = await Promise.all(shown.map(async (picture) => pixels(await createImageBitmap(new Blob([bytes(picture)])))));
@@ -165,11 +271,17 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page) {
     const frames: ("black" | number)[] = [];
     const look = () => {
       const frame = pixels(player);
-      if (frame.every((value, index) => index % 4 === 3 || value < 40)) frames.push("black");
+      const black = (index: number) => [0, 1, 2].every((part) => frame[index + part] < 40);
+      if (frame.every((_, index) => index % 4 !== 0 || black(index))) frames.push("black");
       else {
+        // The recorder can take a picture of the window half drawn, and hold it for a frame or two: what is black in it is not
+        // yet of the calendar.
+        const torn = frames.slice(-3).includes("black");
         frames.push(Math.min(...expected.map((picture) => {
           let differs = 0;
-          for (let index = 0; index < frame.length; index += 4) if ([0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48)) differs++;
+          for (let index = 0; index < frame.length; index += 4) {
+            if ([0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48) && !(torn && black(index))) differs++;
+          }
           return differs / (width * height);
         })));
       }
@@ -181,19 +293,25 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page) {
     await player.play();
     await ended;
     return frames;
-  }, [readFileSync(video), ...pictures].map((bytes) => bytes.toString("base64")));
+  }, { files: [readFileSync(video), ...pictures].map((bytes) => bytes.toString("base64")), part });
 }
 
-for (const [then, server] of [["the page that replaces it", "answers"], ["the disconnected calendar", "is gone"]] as const) {
-  test(`frame by frame, a touch shows the changed calendar as the black goes, and nothing but that until ${then} is there`, { timeout: 120_000 }, async (t) => {
+for (const [what, then, server] of [
+  ["the changed calendar", "the page that replaces it", "answers"], ["the changed calendar", "the disconnected calendar", "is gone"],
+  ["the calendar of a new day", "the page that replaces it", "answers"],
+] as const) {
+  test(`frame by frame, a touch shows ${what} as the black goes, and nothing but that until ${then} is there`, { timeout: 120_000 }, async (t) => {
     const recordings = mkdtempSync(join(tmpdir(), "openskyframe-recording-"));
     t.after(() => rmSync(recordings, { recursive: true, force: true }));
     const size = { width: 1920, height: 1080 };
     const { wall, admin, display, origin, dataDirectory, stopServer } = await idleWall(t, { hasTouch: true, recordVideo: { dir: recordings, size } });
     const fingers = fingersOn(wall);
     await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+    // Four weeks from the next day reach into the next year, and their heading has room for its shorter form alone.
+    const [newDay, morning] = [what !== "the changed calendar", Date.parse("2026-12-04T15:00:00Z")];
+    if (newDay) t.mock.timers.enable({ apis: ["Date"], now: morning });
     fillHousehold(dataDirectory, Date.now());
-    await wall.goto(origin + wallCalendarPath);
+    await wall.goto(origin + wallCalendarPath + (newDay ? "?view=agenda" : ""));
     await wall.locator(".calendar", { hasText: "Birthday" }).waitFor();
     await wall.evaluate(() => { for (const each of [document.scrollingElement, document.querySelector("main")]) if (each) each.scrollTop = 180; });
     const [at, left] = [[960, 540] as const, await places(wall)];
@@ -211,6 +329,7 @@ for (const [then, server] of [["the page that replaces it", "answers"], ["the di
     });
     await goesDark(wall);
     rename("Orthodontist")(dataDirectory);
+    if (newDay) t.mock.timers.setTime(morning + 24 * 60 * minutes);
     await jump(wall, 16_000);
     await showsReadOnly(wall);
     await answered(wall);
@@ -230,8 +349,9 @@ for (const [then, server] of [["the page that replaces it", "answers"], ["the di
     } else await wall.locator("[data-snapshot-calendar]", { hasText: "Orthodontist" }).waitFor();
     await wall.waitForTimeout(700);
     const last = await wall.screenshot();
+    const heading = await wall.locator("h1").boundingBox();
     const video = await wall.video()?.path();
-    assert.ok(video);
+    assert.ok(video && heading);
     await wall.close();
 
     const reader = await admin.context().newPage();
@@ -241,6 +361,16 @@ for (const [then, server] of [["the page that replaces it", "answers"], ["the di
     assert.ok(frames.includes("black"));
     assert.ok(since.length > (server === "answers" ? 25 : 10), `${since.length} frames`);
     assert.deepEqual(since.filter((share) => Number(share) > 0.03), []);
+    if (!newDay) return;
+    // The heading is too small a part of the window to tell by that.
+    const part = { x: Math.round(heading.x), y: Math.round(heading.y), width: Math.round(heading.width), height: Math.round(heading.height) };
+    const parts = await framesOf(video, [shown, last], reader, part);
+    const headings = parts.slice(parts.lastIndexOf("black") + 1);
+    assert.ok(headings.length > 25, `${headings.length} frames of the heading`);
+    t.diagnostic(`the heading differs in ${Math.max(...headings.map(Number))} at most`);
+    // Both pictures are one, so no frame shows another heading: neither the day before's nor a longer form of the new one.
+    assert.deepEqual(await difference(shown, last, reader), { sameSize: true, pixels: 0, box: "" });
+    assert.deepEqual(headings.filter((share) => Number(share) > 0.15), []);
   });
 }
 
@@ -266,6 +396,31 @@ test("a wall display that lost the server and has it back while it is dark opens
   await wall.clock.runFor(400);
   await replaced(wall);
   assert.deepEqual(await places(wall), left);
+});
+
+test("a touch shows nothing of a held calendar once another window of the wall display has learned that its pairing was revoked", { timeout: 90_000 }, async (t) => {
+  const { wall, display, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
+  await goesDark(wall);
+  rename("Orthodontist")(dataDirectory);
+  await jump(wall, 16_000);
+  await showsReadOnly(wall);
+  await answered(wall);
+  const other = await display.newPage();
+  await other.goto(origin + wallCalendarPath);
+  await other.locator("[data-paired-calendar] a").first().waitFor();
+  withDatabase(dataDirectory, (database) => { database.exec("DELETE FROM wall_display"); });
+  await other.reload();
+  await other.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") === null);
+
+  const at = [960, 540] as const;
+  const fingers = fingersOn(wall);
+  await fingers.press(at);
+  assert.equal(await wall.locator(dark).evaluateAll((layers) => layers.every((layer) => getComputedStyle(layer).opacity === "0")), true);
+  assert.deepEqual([await wall.locator("main").isVisible(), await wall.locator("[data-region]:visible").count()], [false, 0]);
+  assert.doesNotMatch(await readable(wall), /Orthodontist|Dentist|Choir practice/);
+  await fingers.lift(at);
+  await wall.clock.runFor(400);
+  await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
 });
 
 test("until the page is replaced, a tap, a drag and a key reach nothing on the calendar shown for reading only, nothing on it can be used or is announced as a control, and none of it is carried over", { timeout: 90_000 }, async (t) => {

@@ -9,7 +9,7 @@ import { setImmediate as settled } from "node:timers/promises";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import { inMemoryInputs, inMemoryLayer, inMemoryPage as inMemoryIdlePage, inMemoryScreensaver } from "../src/browser/idle-display-memory.ts";
 import { seeded } from "../src/browser/falling-motion.ts";
-import { snapshotStore } from "../src/browser/calendar-snapshot.ts";
+import { snapshotKey, snapshotStore } from "../src/browser/calendar-snapshot.ts";
 import { markReplacements } from "../src/browser/last-touch.ts";
 import type { SnapshotReply } from "../src/browser/snapshot-reply.ts";
 import { connectWallDisplay } from "../src/browser/wall-connection.ts";
@@ -76,7 +76,7 @@ test("an idle page takes the calendar of every reply that changed it, for readin
 
   idleness.wake();
   assert.deepEqual(page.instructions.slice(5), ["reload"]);
-  assert.deepEqual(page.readOnly(), { title: "June 2027", calendarHtml: "revision-5", perimeterHtml: undefined, refreshedAt: noon, displayTimeAtRefresh: clock.now() });
+  assert.deepEqual(page.readOnly(), { shows: { kind: "month", date: "2027-06-01" }, title: "June 2027", calendarHtml: "revision-5", perimeterHtml: undefined, refreshedAt: noon, displayTimeAtRefresh: clock.now() });
   idleness.wake();
   clock.advance(29_999);
   await settled();
@@ -196,6 +196,49 @@ test("a held calendar is on screen no longer than a snapshot may be: with none k
     assert.equal(page.revealed(), false, ends);
     assert.ok(page.instructions.includes("hide everything"), ends);
   }
+});
+
+test("a held calendar that another window's page has cleared since, as one that learns of a revoked pairing does, is not on screen on wake, nor while the page waits to be replaced, also when that window keeps a new one", async () => {
+  const cleared = ({ snapshots, storage }: Pick<Awaited<ReturnType<typeof openMonthView>>, "snapshots" | "storage">, told: boolean) => {
+    const done = snapshots.clearDisconnected(true);
+    return done.then(() => { if (told) storage.changedElsewhere(snapshotKey); });
+  };
+  // The browser may tell of the change only after the touch: the page looks as it wakes.
+  for (const told of [false, true]) {
+    const display = await openMonthView();
+    await display.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+    await cleared(display, told);
+    assert.equal(display.page.readOnly() === undefined, told);
+    display.idleness.wake();
+    assert.deepEqual(display.page.instructions.slice(2), ["hide everything", "hide", "reload"]);
+    assert.deepEqual([display.page.readOnly(), display.page.revealed()], [undefined, false]);
+  }
+
+  // On its way to the next page, which is slow to come.
+  const leaving = await openMonthView();
+  await leaving.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+  leaving.idleness.wake();
+  assert.ok(leaving.page.readOnly());
+  await cleared(leaving, true);
+  assert.deepEqual([leaving.page.readOnly(), leaving.page.instructions.at(-1)], [undefined, "hide everything"]);
+
+  // The display was paired again there. What this page was told before that is not shown, and what it is told next is.
+  const again = await openMonthView();
+  await again.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+  await cleared(again, true);
+  again.clock.advance(1);
+  assert.equal(await again.snapshots.keep(reply({ calendarHtml: june }), again.clock.now(), true), true);
+  again.storage.changedElsewhere(snapshotKey);
+  assert.equal(again.page.readOnly(), undefined);
+  await again.nextCheck(200, reply({ calendarHtml: june, revision: "revision-3" }));
+  assert.equal(again.page.readOnly()?.calendarHtml, june);
+});
+
+test("a held page that the browser puts away keeps nothing of the calendar, its regions among that", async () => {
+  const { page, nextCheck } = await openMonthView();
+  await nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+  page.putAway();
+  assert.deepEqual([page.instructions.at(-1), page.readOnly()], ["hide everything", undefined]);
 });
 
 test("a calendar view that comes in place of one that showed it for reading only is on screen before it has kept its snapshot, unless the display was disconnected", async () => {
@@ -407,6 +450,20 @@ test("a pairing revoked as the picture runs, or while the waking touch is down, 
     assert.equal(late.reachedPage(), false);
     await pass(20 * minute);
     assert.equal(seen.length, 3);
+  }
+});
+
+test("a held calendar that may no longer be shown is gone in the moment a finger or a key wakes the display, and not only once it is lifted", async () => {
+  for (const wakes of ["a finger", "a key"]) {
+    const { inputs, seen, page, layer, snapshots, checks } = await idleDisplay();
+    await checks(1, reply({ calendarHtml: calendarWith("Dentist"), revision: "revision-2" }));
+    assert.ok(page.readOnly());
+    // By another window, of which this one has not been told yet.
+    await snapshots.clearDisconnected(true);
+    if (wakes === "a finger") inputs.press();
+    else inputs.does({ kind: "key down", key: "Enter", repeats: false });
+    assert.deepEqual([page.readOnly(), page.revealed(), layer.over()], [undefined, false, "clear layer"], wakes);
+    assert.deepEqual(seen.slice(1), ["hide everything under clear layer"]);
   }
 });
 

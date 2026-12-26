@@ -75,7 +75,7 @@ test("the month view, the install check and the certificate setup are a group of
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
   assert.ok(monthView && connection);
-  assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts"]);
+  assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts", "test/browser/idle-changed-calendar.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
     "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts",
     "test/browser/lists-posted-page.test.ts"]);
@@ -85,7 +85,7 @@ test("the month view, the install check and the certificate setup are a group of
   assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts"]);
   const idleDark = groupOf("test/browser/idle-dark.test.ts");
   assert.ok(idleDark);
-  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts", "test/browser/idle-changed-calendar.test.ts"]);
+  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts"]);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {

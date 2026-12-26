@@ -146,6 +146,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
   /** The page is on its way to pairing: nothing covers it any more, and a touch reaches it only if nothing did. */
   let over: { taken: boolean } | undefined;
   const releaseListeners: (() => void)[] = [];
+  const uncoverListeners: (() => void)[] = [];
 
   /** Whether the page is covered, by a picture or in black. */
   function covered() {
@@ -202,6 +203,8 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
 
   /** Ends what covers the page. The layer is for the caller to take away. */
   function uncover() {
+    // The browser draws nothing before all of this is done.
+    for (const listener of uncoverListeners) listener();
     picture?.end();
     dark = false;
     giveFocusBack();
@@ -459,6 +462,7 @@ export function startIdleDisplay({ clock, storage, session, inputs, page, layer,
     holdsPage,
     holdsLostServer: () => lastDark && holdsPage(),
     onRelease(listener) { releaseListeners.push(listener); },
+    onUncover(listener) { uncoverListeners.push(listener); },
     showCalendar(snapshot) {
       const told = picture;
       told?.attempt(() => {

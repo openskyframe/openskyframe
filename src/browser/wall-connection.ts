@@ -349,8 +349,9 @@ export type WallView =
   | CalendarView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | ChoresView | DisconnectedView
   | WithoutAccessView;
 
-/** The calendar of a snapshot reply, with the wall display's clock when it was asked for. */
-export type ReadOnlyCalendar = Pick<CalendarSnapshot, "title" | "calendarHtml" | "perimeterHtml" | "refreshedAt"> & { displayTimeAtRefresh: number };
+/** The calendar of a snapshot reply and the view it is of, with the wall display's clock when it was asked for. */
+export type ReadOnlyCalendar = Pick<CalendarSnapshot, "title" | "calendarHtml" | "perimeterHtml" | "refreshedAt">
+  & { shows: CalendarViewAddress | undefined; displayTimeAtRefresh: number };
 
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
@@ -405,6 +406,8 @@ export type WallIdleness = {
   holdsLostServer(): boolean;
   /** Calls the listener when that is so no more. It can be called when nothing was held. */
   onRelease(listener: () => void): void;
+  /** Calls the listener in the moment that what covers the page ends, before the browser draws the page. */
+  onUncover(listener: () => void): void;
   /** Gives the calendar as the server has it now, which the picture shows from now on. */
   showCalendar(snapshot: CalendarSnapshot): void;
   /**

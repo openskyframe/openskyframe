@@ -2,6 +2,7 @@
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { keepRegion } from "./kept-regions.ts";
 import { isAppearance } from "./appearance.ts";
+import { headingNeeds, shorterHeadings, shownDates } from "./calendar-heading.ts";
 import {
   calendarViewMarked, calendarViewNamed, carriedCalendarView, disconnectedPageReturnView, wallSnapshotWorkerPath, weekParameter,
 } from "./wall-addresses.ts";
@@ -567,6 +568,23 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   };
 }
 
+/** Writes a calendar view's heading as the server does (toolbar-heading.ts): each of its forms, and the width each needs. */
+function drawHeading(browser: BrowserWindow, heading: PageElement, { title, shows }: ReadOnlyCalendar) {
+  const forms = [title, ...(shows ? shorterHeadings(shows.kind, shownDates(shows)) : [])];
+  heading.setAttribute("aria-label", title);
+  for (const [index, hook] of [wallHooks.headingNeeds, wallHooks.shortHeadingNeeds].entries()) {
+    // The last form needs no width: it is shown when no other fits.
+    if (index < forms.length - 1) heading.setAttribute(hook, String(headingNeeds(forms[index])));
+    else heading.removeAttribute(hook);
+  }
+  heading.replaceChildren(...forms.map((form, index) => {
+    const span = browser.document.createElement("span");
+    span.className = headingFormClasses[index];
+    span.textContent = form;
+    return span;
+  }));
+}
+
 /**
  * Shows the calendar of a snapshot reply on a live calendar view, in place of the page's own calendar and regions, for
  * reading only. The page's bars, which the reply says nothing of, stay as they are and can no longer be used.
@@ -574,8 +592,7 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
 function drawReadOnly(browser: BrowserWindow, calendar: PageElement, centre: PageElement, shown: ReadOnlyCalendar, stillDrawn: () => boolean) {
   const heading = centre.querySelector("h1");
   if (heading && heading.getAttribute("aria-label") !== shown.title) {
-    heading.setAttribute("aria-label", shown.title);
-    for (const form of heading.querySelectorAll("span")) form.textContent = shown.title;
+    drawHeading(browser, heading, shown);
     browser.document.title = shown.title + " \u00b7 OpenSkyframe";
   }
   for (const receipt of Array.from(centre.querySelectorAll(".receipt"))) receipt.remove();

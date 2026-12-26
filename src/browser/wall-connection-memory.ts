@@ -191,9 +191,11 @@ export function inMemoryIdleness({ covered = true } = {}) {
   let ended = false;
   const calendars: CalendarSnapshot[] = [];
   const listeners: (() => void)[] = [];
+  const uncoverListeners: (() => void)[] = [];
   const idleness: WallIdleness = {
     holdsPage: () => holds,
     onRelease(listener) { listeners.push(listener); },
+    onUncover(listener) { uncoverListeners.push(listener); },
     showCalendar(snapshot) { calendars.push(snapshot); },
     keepTouchesFromPage() {},
     // This one shows a picture. A test of a dark display runs the idle module itself.
@@ -210,6 +212,7 @@ export function inMemoryIdleness({ covered = true } = {}) {
     start() { holds = true; },
     /** A touch has ended the picture, and is over itself. */
     wake() {
+      for (const listener of uncoverListeners) listener();
       holds = false;
       for (const listener of listeners) listener();
     },

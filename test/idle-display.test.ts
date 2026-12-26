@@ -1133,6 +1133,16 @@ test("a display whose access is gone ends its picture for good, and what is touc
   down.lift();
   assert.equal(down.reachedPage(), false);
 
+  // The answer comes once the waking touch is over, on a page that is about to be replaced.
+  const replaced = idle();
+  replaced.idleness.keepTouchesFromPage();
+  replaced.inputs.press().lift();
+  replaced.clock.advance(second);
+  replaced.idleness.end();
+  const late = replaced.inputs.press();
+  late.lift();
+  assert.deepEqual([late.reachedPage(), replaced.inputs.key("Enter"), replaced.layer.over()], [false, false, "clear layer"]);
+
   // A display that somebody is using has no picture to end, and starts none.
   const used = open();
   used.idleness.end();
