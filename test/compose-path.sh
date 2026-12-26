@@ -15,6 +15,10 @@
 #   test/compose-path.sh update <version> <expected>      run the update script as root without Node, recording what
 #                                                          it gives Docker; <expected> is completed or rolled-back
 #   test/compose-path.sh reports <version>                the server reports that version and holds the event
+#   test/compose-path.sh restore-check                    restore the newest backup archive onto a fresh installation,
+#                                                          then copy an archive off it, give it a backup destination and
+#                                                          end an unfinished update by hand, each with the commands of
+#                                                          the backup, restore and update documentation, as it shows them
 #
 # Settings: IMAGE, the image name; INSTALL, the installation directory; COMPOSE_PROJECT_NAME. On a machine where the
 # check may not restart Docker or run sudo, RESTART=service restarts the service instead of the engine, and AS_ROOT=
@@ -31,19 +35,58 @@ checkout=$(cd "$(dirname "$0")/.." && pwd)
 origin=https://127.0.0.1:8443
 tls_dir=$INSTALL-tls
 backup_dir=$INSTALL-backups
+recovery_key_file=$INSTALL-recovery-key
+# The fresh installation the restore check restores onto: a directory, a Compose project and volumes of its own.
+fresh=$INSTALL-fresh
+fresh_tls=$INSTALL-fresh-tls
+fresh_backup_dir=$INSTALL-fresh-backups
+fresh_project=$COMPOSE_PROJECT_NAME-fresh
+documentation=docs/installation/backup-restore-and-update.md
 event_title="Install check appointment"
 
-compose() { (cd "$INSTALL" && docker compose "$@"); }
+compose_in() { local directory=$1 project=$2; shift 2; (cd "$directory" && COMPOSE_PROJECT_NAME=$project docker compose "$@"); }
+compose() { compose_in "$INSTALL" "$COMPOSE_PROJECT_NAME" "$@"; }
+fresh_compose() { compose_in "$fresh" "$fresh_project" "$@"; }
 setting() { sed -n "s/^$1=//p" "$INSTALL/.env" | tail -n 1; }
 
-# The household's data that an update keeps: the household, its wall displays and its events, as rows.
+# The household's data that an update keeps, as rows: the household, its wall displays and its events, or with
+# "events", its calendar and events alone, which a restore keeps too.
 household_data() {
-  compose exec -T openskyframe node --input-type=module -e '
+  local tables='["household", "wall_display", "native_calendar", "native_calendar_events", "native_calendar_deleted_events"]'
+  if [ "${1:-}" = events ]; then tables='["native_calendar", "native_calendar_events", "native_calendar_deleted_events"]'; shift; fi
+  "${@:-compose}" exec -T openskyframe node --input-type=module -e '
     import { DatabaseSync } from "node:sqlite";
     const database = new DatabaseSync(process.env.OPENSKYFRAME_DATA_DIR + "/household.sqlite3", { readOnly: true });
-    for (const table of ["household", "wall_display", "native_calendar", "native_calendar_events", "native_calendar_deleted_events"]) {
+    for (const table of '"$tables"') {
       console.log(table, JSON.stringify(database.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()));
     }'
+}
+
+# The commands of a block of the backup, restore and update documentation (#104), as it shows them.
+documented_commands() { (cd "$checkout" && node test/documented-commands.ts "$1" "$2"); }
+
+# Runs a block of commands of the documentation as it shows them, as root in an installation directory, with the
+# shell variables given, which the documentation names: documented compose <name> <directory> [<name>=<value>...].
+# The Compose project is the one the directory's .env names, as for an administrator.
+documented() {
+  local runner=$1 name=$2 directory=$3 commands
+  shift 3
+  commands=$(documented_commands "$runner" "$name")
+  printf '\n--- %s, as %s shows it, in %s with %s:\n%s\n' "$name" "$documentation" "$directory" "${*:-no variables}" "$commands" >&2
+  (cd "$directory" && $as_root env -u COMPOSE_PROJECT_NAME "$@" sh -e -c "$commands")
+}
+
+# The files and settings of a new installation from the private-LAN definition, not started yet.
+new_installation() {
+  local directory=$1 tls=$2 version=$3 project=$4
+  mkdir -p "$directory"
+  cp "$checkout"/packaging/compose/{compose.yaml,backup-destination.yaml,update.sh,renew-certificate.sh} "$directory/"
+  $as_root install -d -o 1000 -g 1000 -m 0755 "$tls"
+  # The settings env.example names, and no tunnel setting.
+  sed -e "s|^OPENSKYFRAME_VERSION=.*|OPENSKYFRAME_VERSION=$version|" -e "s|^OPENSKYFRAME_ORIGIN=.*|OPENSKYFRAME_ORIGIN=$origin|" \
+    "$checkout/packaging/compose/env.example" >"$directory/.env"
+  printf 'COMPOSE_PROJECT_NAME=%s\nOPENSKYFRAME_IMAGE=%s\nOPENSKYFRAME_PUBLISH=127.0.0.1:8443\nOPENSKYFRAME_TLS_DIR=%s\n' \
+    "$project" "$IMAGE" "$tls" >>"$directory/.env"
 }
 
 build() {
@@ -59,15 +102,8 @@ build() {
 
 install_path() {
   local version=$1
-  mkdir -p "$INSTALL"
-  cp "$checkout"/packaging/compose/{compose.yaml,backup-destination.yaml,update.sh,renew-certificate.sh} "$INSTALL/"
-  $as_root install -d -o 1000 -g 1000 -m 0755 "$tls_dir"
+  new_installation "$INSTALL" "$tls_dir" "$version" "$COMPOSE_PROJECT_NAME"
   $as_root install -d -o 1000 -g 1000 -m 0700 "$backup_dir"
-  # The settings env.example names, and no tunnel setting.
-  sed -e "s|^OPENSKYFRAME_VERSION=.*|OPENSKYFRAME_VERSION=$version|" -e "s|^OPENSKYFRAME_ORIGIN=.*|OPENSKYFRAME_ORIGIN=$origin|" \
-    "$checkout/packaging/compose/env.example" >"$INSTALL/.env"
-  printf 'COMPOSE_PROJECT_NAME=%s\nOPENSKYFRAME_IMAGE=%s\nOPENSKYFRAME_PUBLISH=127.0.0.1:8443\nOPENSKYFRAME_TLS_DIR=%s\n' \
-    "$COMPOSE_PROJECT_NAME" "$IMAGE" "$tls_dir" >>"$INSTALL/.env"
   if grep -i -E 'tunnel|cloudflare' "$INSTALL/.env" | grep -v '^#'; then echo "The installation's .env has a tunnel setting"; exit 1; fi
   if compose --profile setup config --format json | jq -e '[.. | strings | select(test("tunnel|cloudflare"; "i"))] | length > 0'; then
     echo "The private-LAN definition has a tunnel setting or service"
@@ -108,7 +144,7 @@ install_check() {
 }
 
 set_up_backups() {
-  (cd "$checkout" && NODE_EXTRA_CA_CERTS="$tls_dir/ca.pem" node test/compose-path.ts set-up-backups "$origin")
+  (cd "$checkout" && NODE_EXTRA_CA_CERTS="$tls_dir/ca.pem" node test/compose-path.ts set-up-backups "$origin" "$recovery_key_file")
 }
 
 reports() {
@@ -158,11 +194,14 @@ SH
   local reader=$!
   sleep 1
 
-  local home=/root
+  local home=/root commands
   if [ -z "$as_root" ]; then home=$HOME; fi
-  $as_root env -i "PATH=$record/bin:$host_path" "HOME=$home" sh -c '
+  # The update script is run with the documentation's command, in the installation directory.
+  commands=$(documented_commands compose update)
+  echo "documented compose update, with version=$version: $commands"
+  $as_root env -i "PATH=$record/bin:$host_path" "HOME=$home" "version=$version" sh -c '
     if command -v node; then echo "Node is on the update script'"'"'s PATH"; exit 100; fi
-    exec sh "$1/update.sh" "$2"' _ "$INSTALL" "$version" | tee "$record/output" || status=$?
+    cd "$1" && exec sh -e -c "$2"' _ "$INSTALL" "$commands" | tee "$record/output" || status=$?
   sleep 2
   kill "$events"
   wait "$reader" || true
@@ -231,15 +270,85 @@ SH
   echo "The update to version $version ended as expected: $expected."
 }
 
+# As the administrator of the installation in a directory, with its certificate authority file: an action of
+# test/compose-path.ts.
+administration() { (cd "$checkout" && NODE_EXTRA_CA_CERTS="$1" node test/compose-path.ts "$2" "$origin"); }
+
+# A restore onto a fresh server (#104), as the documentation shows it: the newest backup archive of the installation,
+# copied off it, restored with its recovery key onto a fresh installation of the same version, which issues a
+# certificate of its own; then, on the restored installation, the health and diagnostics commands, an archive copied
+# off from the default backup destination, a backup destination of its own, and an unfinished update, left as a power
+# cut leaves one and ended by hand, completed and then rolled back.
+restore_check() {
+  local version archive events newest updates
+  version=$(setting OPENSKYFRAME_VERSION)
+  events=$(household_data events)
+  archive=$($as_root ls -t "$backup_dir" | grep -E '^openskyframe-[a-z-]+-[0-9TZ.-]+\.sqlite3\.gz\.age$' | head -n 1)
+  test -n "$archive" || { echo "The installation has no backup archive to restore"; exit 1; }
+  echo "Restoring $archive onto a fresh installation of version $version."
+  # The installation is stopped, as a lost server is; the archive is copied off it, into the fresh installation's directory.
+  compose stop openskyframe
+  new_installation "$fresh" "$fresh_tls" "$version" "$fresh_project"
+  $as_root install -m 0600 "$backup_dir/$archive" "$fresh/$archive"
+
+  documented compose issue-certificate "$fresh" address=127.0.0.1
+  test -s "$fresh_tls/ca.pem"
+  if cmp -s "$tls_dir/ca.pem" "$fresh_tls/ca.pem"; then echo "The fresh installation has the old certificate authority"; exit 1; fi
+  documented compose restore "$fresh" "archive=$archive" <"$recovery_key_file"
+  fresh_compose exec -T openskyframe node src/command.ts health --expect-version "$version"
+  test "$(household_data events fresh_compose)" = "$events" || { echo "The restored household does not hold the events of the archive"; exit 1; }
+  administration "$fresh_tls/ca.pem" restored
+
+  documented compose health "$fresh" | tee "$fresh/health.txt"
+  grep -F "OpenSkyframe $version is working" "$fresh/health.txt"
+  documented compose diagnostics "$fresh" | tee "$fresh/diagnostics.txt"
+  grep -F "Application version: $version" "$fresh/diagnostics.txt"
+  grep -A3 -F "== Last restore ==" "$fresh/diagnostics.txt" | grep -F "Outcome: restored"
+
+  # An archive in the default backup destination, copied off with the documentation's commands.
+  administration "$fresh_tls/ca.pem" back-up-now
+  newest=$(fresh_compose exec -T openskyframe ls -t /var/lib/openskyframe/household/backups | head -n 1)
+  documented compose copy-off "$fresh" "archive=$newest"
+  test "$($as_root head -n 1 "$fresh/$newest")" = age-encryption.org/v1 || { echo "The archive copied off is not a backup archive"; exit 1; }
+
+  # A backup destination, set as the documentation shows, confirmed and written to.
+  documented compose use-destination "$fresh" "backup_dir=$fresh_backup_dir"
+  administration "$fresh_tls/ca.pem" use-destination
+  administration "$fresh_tls/ca.pem" back-up-now
+  $as_root find "$fresh_backup_dir" -name 'openskyframe-on-demand-*.sqlite3.gz.age' | grep .
+
+  # An update left unfinished, as a power cut leaves one: prepared, with the update hold placed, and never ended.
+  # Completed by hand with the version running, as the documentation shows.
+  fresh_compose stop openskyframe
+  fresh_compose run --rm --no-deps -T openskyframe node src/command.ts prepare-update
+  fresh_compose up --detach --wait --wait-timeout 120 openskyframe
+  documented compose complete-update "$fresh"
+  updates=$(administration "$fresh_tls/ca.pem" updates)
+  echo "$updates"
+  grep -F "to version $version" <<<"$updates" | grep -F "was completed"
+  # Left unfinished again, and rolled back by hand.
+  fresh_compose stop openskyframe
+  fresh_compose run --rm --no-deps -T openskyframe node src/command.ts prepare-update
+  documented compose roll-back-update "$fresh"
+  updates=$(administration "$fresh_tls/ca.pem" updates)
+  echo "$updates"
+  grep -F "was rolled back" <<<"$updates" | grep -F "The update was interrupted, and the administrator rolled it back."
+  fresh_compose exec -T openskyframe node src/command.ts health --expect-version "$version"
+  test "$(household_data events fresh_compose)" = "$events" || { echo "The household's events changed in the update ended by hand"; exit 1; }
+  echo "The backup archive was restored onto a fresh installation, and the documentation's commands did what it says."
+}
+
 # Removes the installation: its containers, volumes and network, found by the Compose project's label, its images
 # and its directories.
 remove() {
-  local project=label=com.docker.compose.project=$COMPOSE_PROJECT_NAME
-  docker ps --all --quiet --filter "$project" | xargs -r docker rm --force || true
-  docker volume ls --quiet --filter "$project" | xargs -r docker volume rm || true
-  docker network ls --quiet --filter "$project" | xargs -r docker network rm || true
+  local project
+  for project in "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" "label=com.docker.compose.project=$fresh_project"; do
+    docker ps --all --quiet --filter "$project" | xargs -r docker rm --force || true
+    docker volume ls --quiet --filter "$project" | xargs -r docker volume rm || true
+    docker network ls --quiet --filter "$project" | xargs -r docker network rm || true
+  done
   docker image ls --format '{{.Repository}}:{{.Tag}}' "$IMAGE" | xargs -r docker image rm || true
-  $as_root rm -rf "$INSTALL" "$tls_dir" "$backup_dir"
+  $as_root rm -rf "$INSTALL" "$tls_dir" "$backup_dir" "$recovery_key_file" "$fresh" "$fresh_tls" "$fresh_backup_dir"
 }
 
 command=${1:-}
@@ -252,6 +361,7 @@ case $command in
   install-step) install_step "$@" ;;
   update) update "$@" ;;
   reports) reports "$@" ;;
+  restore-check) restore_check ;;
   remove) remove ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;;
 esac

@@ -44,7 +44,7 @@ After five wrong passwords in a row, sign-in is refused for one minute even with
 
 The HTTPS port defaults to `8443`. Set `OPENSKYFRAME_PORT` to use a different port. If browsers use a different HTTPS hostname from the listener address, set `OPENSKYFRAME_ORIGIN` to that exact HTTPS origin and use a certificate that covers it.
 
-Backup archives go to `backups/` inside the data directory by default, on the same disk as the household data. To keep them on a mounted drive or share instead, set `OPENSKYFRAME_BACKUP_DESTINATION` to its directory, for the server and for its commands alike. While it is mounted, choose **Use this destination** in the Backups section of administration once: that writes a marker file there. From then on a backup runs only while the marker is present, so an unmounted mount point is reported as unavailable and nothing is written to the disk beneath it; backups are tried again every 15 minutes until it returns. Archives already written to an earlier destination stay where they are.
+Backup archives go to `backups/` inside the data directory by default, on the same disk as the household data. To keep them on a mounted drive or share instead, set `OPENSKYFRAME_BACKUP_DESTINATION` to its directory, for the server and for its commands alike. While it is mounted, choose **Use this destination** in the Backups section of administration once: that writes a marker file there. From then on a backup runs only while the marker is present, so an unmounted mount point is reported as unavailable and nothing is written to the disk beneath it; backups are tried again every 15 minutes until it returns. Archives already written to an earlier destination stay where they are. Setting up backups, keeping the recovery key, copying an archive off the server, restoring it onto a fresh server and opening it without OpenSkyframe, on the Compose path and the native server path, are in [Backups, restore, updates and recovery](docs/installation/backup-restore-and-update.md).
 
 ### Check that the server is working
 
@@ -94,7 +94,7 @@ openskyframe-update openskyframe_<new version>_<architecture>.deb
 
 The first update also needs the installed version's package as a second argument, so that a rollback can install it again. The update script takes a pre-update backup, installs the new version, checks the server's health, and rolls back to the installed version if the new one fails.
 
-**Do not install a newer package directly** with `apt install` or `dpkg -i`. Installing a newer `.deb` directly restarts a running server on the new version straight away, with no backup taken first and nothing to roll back to if the new version fails. `openskyframe-update` is the supported way to update.
+**Do not install a newer package directly** with `apt install` or `dpkg -i`. Installing a newer `.deb` directly restarts a running server on the new version straight away, with no backup taken first and nothing to roll back to if the new version fails. `openskyframe-update` is the supported way to update. What happens when an update fails, and how to finish or roll back an update a power cut interrupted, are in [Backups, restore, updates and recovery](docs/installation/backup-restore-and-update.md#update).
 
 ## Deploy a hosted preview with Coolify
 
@@ -119,19 +119,9 @@ printf '%s\n' "$openskyframe_volume"
 
 Set `OPENSKYFRAME_DATA_VOLUME` on the new application to that exact volume name and `OPENSKYFRAME_EXTERNAL_VOLUME` to `true`. Confirm that the rendered Compose definition mounts the existing Docker volume as external. If your Coolify version rewrites the storage entry, use **Raw (deploy file as-is)** and confirm the resolved volume name before deploying. Fresh installations can leave both variables unset to use the application-managed volume. [Coolify volume documentation](https://coolify.io/docs/core/persistent-storage/storage-mounts/volume-mounts)
 
-Before deploying the new application, stop the old service in Coolify. Back up the volume from the same shell while the database is stopped:
+Before deploying the new application, choose **Back up now** in the old service's administration, with backups set up and the recovery key saved, and copy the newest backup archive, from `/var/lib/openskyframe/household/backups` in its container, off the host, as [Backups, restore, updates and recovery](docs/installation/backup-restore-and-update.md) describes. Then stop the old service in Coolify.
 
-```bash
-umask 077
-openskyframe_backup="openskyframe-household-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
-docker volume inspect "$openskyframe_volume" >/dev/null &&
-  docker run --rm --network none \
-    --mount "type=volume,src=$openskyframe_volume,dst=/household,readonly" \
-    node:22-bookworm-slim tar -C /household -czf - . > "$openskyframe_backup" &&
-  tar -tzf "$openskyframe_backup" | grep -Fx './household/household.sqlite3'
-```
-
-After verifying the backup, start the new application with the same tunnel token and hostname. Sign in with the existing administrator password, verify the household timezone, and check the deployed Git commit in Coolify. Keep the stopped service and backup until the new deployment is verified. To roll back, stop the Git-backed application before restarting the old service.
+Start the new application with the same tunnel token and hostname. Sign in with the existing administrator password, verify the household timezone, and check the deployed Git commit in Coolify. Keep the stopped service and the backup archive until the new deployment is verified. To roll back, stop the Git-backed application before restarting the old service.
 
 ## Pair a wall display
 
