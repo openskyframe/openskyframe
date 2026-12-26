@@ -50,8 +50,12 @@ _Avoid_: Ambient mode, idle animation
 **Falling pieces**
 The **Screensaver** that comes with OpenSkyframe: the month's dates and events come loose, fall into a heap under a large clock, and are dealt back in date order.
 
+**Still calendar**
+The unmoving picture of the month, with the time, that an idle **Wall display** shows in place of a **Screensaver** with **Reduced** effects or in a browser that asks for less motion. It shifts by a few pixels each minute, and a touch ends it and does nothing else.
+_Avoid_: Static screensaver, clock screen
+
 **Dark**
-The state in which a **Wall display** nobody has touched for six hours shows nothing but a plain black page. It ends the **Screensaver**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
+The state in which a **Wall display** nobody has touched for six hours shows nothing but a plain black page. It ends the **Screensaver** or the **Still calendar**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
 _Avoid_: Sleep (for a dark display), standby (for a dark display)
 
 **Native calendar**

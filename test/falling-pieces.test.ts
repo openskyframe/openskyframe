@@ -6,44 +6,11 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { dealtFrom, heapFrom, roundLasts, roundParts } from "../src/browser/falling-motion.ts";
 import { changeLasts, changePrepares, fallingPieces, openingLasts } from "../src/browser/falling-pieces.ts";
-import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreensaverNow, ScreensaverTheme, ScreenSize } from "../src/browser/screensaver.ts";
-import { colour, type Theme } from "../src/design-tokens.ts";
+import type { CalendarData, CalendarDay, RunningScreensaver, Screensaver, ScreensaverNow, ScreenSize } from "../src/browser/screensaver.ts";
+import type { Theme } from "../src/design-tokens.ts";
+import { entries, june, themeOf } from "./june-calendar.ts";
 import { onStandInScreen, type StandInCanvas, type Words } from "./stand-in-canvas.ts";
 
-const themeOf = (name: Theme): ScreensaverTheme => ({
-  name,
-  colours: {
-    background: colour("color.background", name), surface: colour("color.surface.calendar", name), text: colour("color.text.primary", name),
-    secondary: colour("color.text.secondary", name), border: colour("color.border", name), accent: colour("color.accent", name),
-    weekend: colour("fill.weekend", name), fill: colour("fill.accent", name),
-    teal: colour("profile.teal", name), rose: colour("profile.rose", name), violet: colour("profile.violet", name),
-  },
-});
-
-/** Entries by day of June 2027: each a title of its own, whom it is for, and its time unless it lasts all day. */
-const entries: Record<number, [title: string, isFor: string[], time?: string][]> = {
-  1: [["Clarinet", ["Juno"], "3:30 PM – 4:30 PM"]], 3: [["Compost", []]], 4: [["Film night", ["Maren", "Otis"], "7:00 PM – 9:00 PM"]],
-  8: [["Swimming", ["Juno"], "3:30 PM – 4:30 PM"], ["Parents", ["Maren"], "6:30 PM – 8:00 PM"]], 9: [["Wim visits", []]],
-  10: [["Bins out", [], "7:00 AM – 7:30 AM"], ["Dentist", ["Otis"], "3:45 PM – 4:30 PM"]],
-  12: [["Lake day", ["Maren", "Otis", "Juno"]]], 14: [["Football", ["Otis"], "5:00 PM – 6:00 PM"]], 17: [["Recycling", []]],
-  18: [["Last school day", ["Juno", "Otis"]]], 21: [["Camp", ["Juno"]], ["Inspection", ["Maren"], "9:00 AM – 9:30 AM"]],
-  24: [["Eye test", [], "2:00 PM – 3:00 PM"]], 26: [["Birthday", ["Otis"], "4:00 PM – 7:00 PM"]], 30: [["Book circle", ["Maren"], "7:30 PM – 9:00 PM"]],
-};
-const june: CalendarData = {
-  view: "month", title: "June 2027", weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
-  // June 1, 2027 is a Tuesday.
-  days: Array.from({ length: 35 }, (_, index): CalendarDay => {
-    const day = index - 1;
-    const weekend = index % 7 === 0 || index % 7 === 6;
-    if (day < 1 || day > 30) return { date: null, day: null, heading: "", weekend, today: false, events: [], more: 0 };
-    const date = `2027-06-${String(day).padStart(2, "0")}`;
-    const events = (entries[day] ?? []).map(([title, profiles, time]) =>
-      ({ id: `${date} ${title}`, title, time: time ?? "All day", allDay: !time, from: null, to: null, profiles }));
-    return { date, day, heading: String(day), weekend, today: day === 10, events, more: day === 10 ? 3 : 0 };
-  }),
-  profiles: [["Maren", "teal"], ["Otis", "rose"], ["Juno", "violet"]].map(([name, colour]) => ({ id: name, name, colour })),
-  place: { rem: 18, calendar: { x: 24, y: 113, width: 1576, bottom: 967 }, title: { x: 57, y: 33 } },
-};
 const dates = Array.from({ length: 30 }, (_, index) => String(index + 1));
 const titles = Object.values(entries).flat().map(([title]) => title);
 /** Every piece of the month that has words of its own. */

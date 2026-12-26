@@ -589,10 +589,9 @@ test("whatever has a page replaced by itself, the time since the last touch goes
   ] as [string, RenderedView, Answer, string][]) {
     const [storage, session, clock] = [inMemoryStorage(), inMemoryStorage(), inMemoryClock(noon)];
     const network = inMemoryNetwork(clock);
-    /** The idle module of a page of this display, with reduced effects, so that no picture holds the page. */
+    /** The idle module of a page of this display with nothing on it that a picture can draw, so that none holds the page. */
     const openIdle = () => {
-      const [idlePage, layer] = [inMemoryIdlePage(), inMemoryLayer()];
-      idlePage.setLessMotion(true);
+      const [idlePage, layer] = [inMemoryIdlePage({ calendar: "none" }), inMemoryLayer()];
       const idleness = startIdleDisplay({ clock, storage, session, inputs: inMemoryInputs(), page: idlePage, layer, screensaver: inMemoryScreensaver() });
       return { idleness, layer };
     };

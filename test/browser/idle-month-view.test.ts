@@ -1,6 +1,7 @@
 // The screensaver of a month view that nobody touches (idle-display-browser.ts), where only a browser can show it: real
 // input of each kind wakes it and reaches nothing on the page, and what the server says meanwhile reaches the picture.
-// Then the same display six hours after the last touch, when any page of it is dark, and what counts as a touch.
+// With reduced effects that picture is a still calendar. Then the same display six hours after the last touch, when any
+// page of it is dark, and what counts as a touch.
 import assert from "node:assert/strict";
 import { createServer, type Socket } from "node:net";
 import { test } from "node:test";
@@ -304,9 +305,10 @@ async function runningPicture(t: Parameters<typeof pairedEditingWall>[0]) {
     const [written, told]: string[][] = [[], []];
     Object.assign(globalThis, { written, told });
     for (const type of types) document.addEventListener(type, () => told.push(type), { capture: true });
-    const { prototype } = OffscreenCanvasRenderingContext2D;
-    const { fillText } = prototype;
-    prototype.fillText = function (...line) { written.push(line[0]); fillText.apply(this, line); };
+    for (const { prototype } of [OffscreenCanvasRenderingContext2D, CanvasRenderingContext2D]) {
+      const { fillText } = prototype;
+      prototype.fillText = function (this: typeof prototype, ...line: Parameters<typeof fillText>) { written.push(line[0]); fillText.apply(this, line); };
+    }
   }, inputEvents);
   const wall = await replaceWithNewPage(household.wall);
   await wall.clock.install({ time: Date.now() });
@@ -537,27 +539,95 @@ test("a key ends the picture and does nothing else: the address, the scroll posi
   assert.deepEqual(await written(), ["Buy ymilk", 5, 5, true]);
 });
 
-test("with reduced effects, or in a browser that asks for less motion, a month view nobody touches stays as it is, with no canvas", { timeout: 90_000 }, async (t) => {
-  const { wall, admin, origin, canvas, leaveAlone } = await idleWall(t);
-  await leaveAlone();
-  // The browser's own setting ends a picture at once, and holds the next one off.
-  await wall.emulateMedia({ reducedMotion: "reduce" });
-  await canvas.waitFor({ state: "detached" });
-  await jump(wall, 30 * minutes);
-  await run(wall, 1000);
-  assert.equal(await canvas.count(), 0);
-  await wall.emulateMedia({ reducedMotion: "no-preference" });
-  await canvas.waitFor();
+/** The household's time as the wall page's clock widget shows it, which the picture over it is to show too. */
+const clockReads = (wall: Page) => wall.evaluate(() => document.querySelector("[data-clock-time]")?.textContent ?? "");
 
+test("the still calendar: Reduced effects put it in place of a running picture at the next check, with the month's events and the time; it is the same picture for a whole minute, and Full effects bring the screensaver back", { timeout: 120_000 }, async (t) => {
+  const { wall, admin, nextCheck, written } = await runningPicture(t);
+  const forget = () => wall.evaluate(() => { (globalThis as unknown as { written: string[] }).written.length = 0; });
+  await wall.evaluate(() => {
+    const frames = { asked: 0 };
+    const { requestAnimationFrame } = globalThis;
+    Object.assign(globalThis, { frames, requestAnimationFrame: (draw: FrameRequestCallback) => { frames.asked++; return requestAnimationFrame(draw); } });
+  });
+  const asked = () => wall.evaluate(() => (globalThis as unknown as { frames: { asked: number } }).frames.asked);
   await setWallAppearance(admin, 1, { effects: "reduced" });
-  const reduced = await replaceWithNewPage(wall);
-  await reduced.clock.install();
-  await reduced.goto(origin + "/wall/calendar");
-  await reduced.getByRole("link", { name: "Dentist" }).first().waitFor();
-  assert.equal(await reduced.locator("html").getAttribute("data-effects"), "reduced");
-  await jump(reduced, 30 * minutes);
-  await run(reduced, 1000);
-  assert.equal(await reduced.locator("canvas").count(), 0);
+  await forget();
+  await nextCheck();
+  await wall.waitForFunction(() => document.documentElement.dataset.effects === "reduced" && document.querySelectorAll("canvas").length === 1);
+  const first = await written();
+  for (const words of ["Dentist", "Choir practice", "Bin day", await clockReads(wall)]) assert.ok(first.includes(words), `${words} is not among ${first.join(", ")}`);
+
+  // To the beginning of the next minute, when only the heading is written anew: the month is there already.
+  await forget();
+  for (let second = 0; (await written()).length === 0; second++) {
+    assert.ok(second < 61, "Expected the still calendar to be drawn again as a minute begins");
+    await jump(wall, 1000);
+  }
+  const drawn = await written();
+  assert.deepEqual([drawn.length, drawn.filter((words) => words === "Dentist").length], [3, 0]);
+  assert.ok(drawn.includes(await clockReads(wall)));
+  const before = await asked();
+  const pictures = [await wall.screenshot()];
+  await run(wall, 30_000);
+  pictures.push(await wall.screenshot());
+  assert.ok(pictures[0].equals(pictures[1]), "Expected the same picture 30 seconds later");
+  assert.deepEqual([(await written()).length, await asked()], [3, before]);
+  await jump(wall, 31_000);
+  pictures.push(await wall.screenshot());
+  assert.equal(pictures[1].equals(pictures[2]), false, "Expected another picture in the next minute");
+  assert.deepEqual([(await written()).length, await asked()], [6, before]);
+
+  // Titles that are hidden are in no picture from the next check on.
+  await admin.getByLabel("Calendar visibility").selectOption({ label: "Busy only" });
+  await admin.getByRole("button", { name: "Save calendar settings" }).click();
+  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  await forget();
+  await nextCheck();
+  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Busy"));
+  assert.doesNotMatch((await written()).join(" "), /Dentist|Choir practice|Bin day/);
+
+  await setWallAppearance(admin, 1, { effects: "full" });
+  await nextCheck();
+  await wall.waitForFunction(() => document.documentElement.dataset.effects === "full" && document.querySelectorAll("canvas").length === 1);
+  await run(wall, 1000);
+  assert.ok(await asked() > before + 10, "Expected the screensaver to ask for frames");
+  assert.doesNotMatch((await written()).join(" "), /Dentist|Choir practice|Bin day/);
+});
+
+test("in a browser that asks for less motion, ten minutes without a touch bring a still calendar over the whole window; a finger over a link ends it at once and does nothing else, also when the server answers while it is down, and the next tap follows the link", { timeout: 90_000 }, async (t) => {
+  const { wall, canvas, told, leaveAlone, eventAt, assertAwake, settle } = await idleWall(t, { hasTouch: true });
+  const address = wall.url();
+  await wall.emulateMedia({ reducedMotion: "reduce" });
+  await leaveAlone();
+  // Whole from the start: it does not arrive over the page as a screensaver does.
+  const clear = () => canvas.evaluate((layer) => {
+    const { width, height } = layer as HTMLCanvasElement;
+    const { data } = (layer as HTMLCanvasElement).getContext("2d")?.getImageData(0, 0, width, height) ?? { data: [] };
+    let pixels = 0;
+    for (let index = 3; index < data.length; index += 4) if (data[index] < 255) pixels++;
+    return { of: data.length / 4, pixels, hidden: layer.getAttribute("aria-hidden"), styled: layer.hasAttribute("style") };
+  });
+  assert.deepEqual(await clear(), { of: 1920 * 1080, pixels: 0, hidden: "true", styled: false });
+  await wall.setViewportSize({ width: 1080, height: 1920 });
+  await wall.waitForFunction(() => document.querySelector("canvas")?.width === 1080);
+  assert.deepEqual(await clear(), { of: 1080 * 1920, pixels: 0, hidden: "true", styled: false });
+  await wall.setViewportSize({ width: 1920, height: 1080 });
+  await wall.waitForFunction(() => document.querySelector("canvas")?.width === 1920);
+
+  const fingers = fingersOn(wall);
+  const at = await eventAt();
+  await fingers.press(at);
+  await assertAwake("a finger");
+  // The check in this time states the appearance again.
+  await run(wall, 17_000);
+  await assertAwake("a finger that is still down");
+  assert.equal(await canvas.count(), 1);
+  await fingers.lift(at);
+  await settle();
+  assert.deepEqual([await told(), wall.url()], [[], address]);
+  await wall.touchscreen.tap(...at);
+  await wall.getByRole("heading", { name: "Dentist" }).waitFor();
 });
 
 /** How much of the window is anything but black, as Firefox draws it, its scroll bars among that. The page of `reader` reads the picture of it. */
@@ -659,11 +729,12 @@ test("with reduced effects the display is dark at the same time, and one that wa
   const { wall, admin, canvas } = await idleWall(t);
   await wall.emulateMedia({ reducedMotion: "reduce" });
   await untilDark(wall, { shortBy: 1000 });
-  assert.equal(await canvas.count() + await wall.locator(dark).count(), 0);
+  await canvas.waitFor();
+  assert.equal(await wall.locator(dark).count(), 0);
   assert.ok((await lit(wall, admin)).pixels > 0);
   await jump(wall, 1000);
   await wall.locator(dark).waitFor();
-  assert.equal((await lit(wall, admin)).pixels, 0);
+  assert.deepEqual([await canvas.count(), (await lit(wall, admin)).pixels], [0, 0]);
   // A browser that draws every page in a person's own colours does not light it.
   await wall.emulateMedia({ forcedColors: "active" });
   assert.equal((await lit(wall, admin)).pixels, 0);
@@ -878,12 +949,11 @@ test("a wall page that is opened, loaded again or opened in a new window more th
 
 test("a page the wall display replaces by itself, for a changed calendar, a lost server and one that is back, does not count as a touch: the display is dark six hours after the last one", { timeout: 120_000 }, async (t) => {
   const { wall, dataDirectory, stopServer, restartServer } = await idleWall(t);
-  // No picture holds the page with reduced effects, so that the wall display replaces it at once.
-  await wall.emulateMedia({ reducedMotion: "reduce" });
+  // All of it before the ten minutes are over: under a picture the page would be held.
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   const lastTouch = () => wall.evaluate(() => localStorage.getItem("openskyframe.lastTouch"));
   const touched = await lastTouch();
-  await jump(wall, 60 * minutes);
+  await jump(wall, 5 * minutes);
   await answered(wall);
   withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
   await jump(wall, 16_000);
@@ -905,7 +975,6 @@ test("a page the wall display replaces by itself, for a changed calendar, a lost
 
 test("a disconnected calendar page that is shown again after seven hours counts that as a touch: the calendar the wall display returns to is lit, and dark six hours later", { timeout: 90_000 }, async (t) => {
   const { wall, admin, event, stopServer, restartServer } = await idleWall(t);
-  await wall.emulateMedia({ reducedMotion: "reduce" });
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await stopServer();
   await jump(wall, 16_000);
