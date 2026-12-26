@@ -168,6 +168,12 @@ export function disconnectedPageReturnView(path: string, query: string): Carried
   return calendarViewNamed(parameters) ?? (namesNothingOfItsOwn ? undefined : followsToday);
 }
 
+/** The live calendar that a disconnected calendar page returns to, by that page's address. */
+export function calendarReturnedTo(disconnectedUrl: string) {
+  const [path, query = ""] = disconnectedUrl.split("?");
+  return carriedCalendarUrl(disconnectedPageReturnView(path, query));
+}
+
 /** The query that names a carried view: empty for the month of today. */
 function carriedViewQuery(view: CarriedCalendarView) {
   return view.date === undefined

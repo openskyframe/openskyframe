@@ -87,7 +87,7 @@ Benchmark column: `Basic`, `Plus`, `Skylight` (documented but tier not asserted)
 | UI-13 | Different saved layouts per display | OSF | Later | Multi-display capability. |
 | UI-14 | Community add-on registry / SDK | OSF | Later | Trust, permissions and license policy required. |
 | UI-15 | Configurable navigation location | OSF | MVP | Top or bottom; one primary navigation surface at a time. |
-| UI-16 | Screensaver: a moving picture of the calendar on an idle wall display | OSF | Next | Spec #358. Falling pieces starts on the month view after 10 minutes without a touch (#359) and takes a changed calendar while it runs (#360); the other views, its settings and community screensavers follow. |
+| UI-16 | Screensaver: a moving picture of the calendar on an idle wall display | OSF | Next | Spec #358. Falling pieces starts on the month view after 10 minutes without a touch (#359) and takes a changed calendar while it runs (#360), and six hours after the last touch any page goes dark (#364); the other views, its settings and community screensavers follow. |
 
 ## 6. Home Assistant and contextual add-ons
 
