@@ -2075,16 +2075,17 @@ for (const [what, kept, expected] of [
   ["the kept appearance", darkAndReduced, darkAndReduced],
   ["the light theme and full effects when the kept snapshot has no appearance", undefined, lightAndFull],
 ] as const) {
-  test(`a disconnected calendar page is drawn in ${what} from its opening, before the kept calendar is shown`, async () => {
+  test(`a disconnected calendar page shows the kept calendar from its opening, before it has waited for anything, in ${what}`, async () => {
     const display = wallDisplay();
     await display.snapshots.keep({ ...snapshotReply(june, noon), appearance: kept }, noon);
 
     const { moments, page } = display.openDisconnectedPage();
-    // Nothing was awaited: the page has not looked at its snapshot yet and shows no calendar.
-    assert.equal(moments.length, 0);
+    // Nothing was awaited: the page before this one showed a calendar, and the wall is not blank between the two.
+    assert.equal(moments.length, 1);
     assert.deepEqual(page.appearance(), expected);
     await settled();
 
+    assert.equal(moments.length, 1);
     assert.equal(moments[0].screen?.calendar?.html, june);
     assert.deepEqual(moments[0].appearance, expected);
     assert.deepEqual(page.appearance(), expected);

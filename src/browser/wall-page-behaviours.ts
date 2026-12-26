@@ -83,12 +83,15 @@ export function startWallPage(browser: WallPageWindow) {
   // leave the calendar less than its least height.
   const frame = find(".wall-calendar");
   const navigation = find(".wall-calendar > .navigation-bar") as SizedElement | null;
-  const endRegions = Array.from(find("body")?.querySelectorAll(`.wall-calendar > :is([${wallHooks.region}="top"], [${wallHooks.region}="bottom"])`) ?? []);
-  if (frame && navigation && endRegions.length > 0) {
+  const endRegions = () => Array.from(find("body")?.querySelectorAll(`.wall-calendar > :is([${wallHooks.region}="top"], [${wallHooks.region}="bottom"])`) ?? []);
+  let fitRegions: (() => void) | undefined;
+  if (frame && navigation) {
     const watch = whenResized([navigation]);
-    keepEndRegionsInRoom({
+    fitRegions = keepEndRegionsInRoom({
       frame, bar: navigation, viewport: () => browser.innerHeight, attribute: endRegionsAttribute,
       room: () => {
+        const ends = endRegions();
+        if (ends.length === 0) return undefined;
         const computed = browser.getComputedStyle(page);
         // A length in rem, which design-tokens.ts rounds to four places, is taken to the hundredth of a px: 100 px at
         // the default text size, not 100.0008.
@@ -98,7 +101,7 @@ export function startWallPage(browser: WallPageWindow) {
         };
         const gap = length(frameLengthProperties.gap);
         return 2 * length(frameLengthProperties.margin) + length(frameLengthProperties.calendarHeight) + gap
-          + endRegions.reduce((total, end) => total + length(endRegionProperty(end.getAttribute(wallHooks.regionSize) ?? "")) + gap, 0);
+          + ends.reduce((total, end) => total + length(endRegionProperty(end.getAttribute(wallHooks.regionSize) ?? "")) + gap, 0);
       },
       whenResized: (action) => { watch(action); browser.addEventListener("resize", action); },
     });
@@ -206,5 +209,5 @@ export function startWallPage(browser: WallPageWindow) {
     whenResized: (elements) => whenResized(elements as PageElement[]),
   }, fallingPieces);
 
-  connectBrowserWallDisplay(browser, idleness);
+  connectBrowserWallDisplay(browser, idleness, fitRegions);
 }

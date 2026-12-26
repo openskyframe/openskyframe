@@ -1166,3 +1166,54 @@ test("the wall script holds the idle module and not its in-memory adapters", () 
   assert.deepEqual(names.filter((name) => wallScript.includes(name)), []);
   assert.doesNotThrow(() => linkBrowserScript("idle-display.ts"));
 });
+
+test("nothing that is done to a display whose page is to be replaced reaches that page, once the touch or key that woke it is over, however often it is touched", () => {
+  for (const covered of [idle, dark]) {
+    for (const wakes of ["a finger", "a key"]) {
+      const wall = covered();
+      wall.idleness.keepTouchesFromPage();
+      assert.notEqual(wall.sees(), "calendar");
+      if (wakes === "a finger") {
+        const touch = wall.inputs.press();
+        assert.equal(wall.sees(), "calendar");
+        touch.lift();
+        assert.equal(touch.reachedPage(), false);
+      } else {
+        assert.equal(wall.inputs.key("Enter"), false);
+      }
+      wall.clock.advance(second);
+      assert.deepEqual([wall.sees(), wall.layer.over(), wall.released()], ["calendar", "clear layer", 1], wakes);
+      for (let time = 0; time < 3; time++) {
+        const next = wall.inputs.press();
+        next.drag();
+        next.lift();
+        assert.equal(next.reachedPage(), false);
+        assert.equal(wall.inputs.key("Tab"), false);
+        for (const kind of ["input", "click", "echo"] as const) assert.equal(wall.inputs.does({ kind }), false, kind);
+        wall.clock.advance(second);
+        assert.equal(wall.layer.over(), "clear layer");
+      }
+    }
+  }
+});
+
+test("a page that is to be replaced while a waking key is held is covered by a clear layer from then on", () => {
+  const wall = idle();
+  wall.inputs.does({ kind: "key down", key: "Enter", repeats: false });
+  assert.equal(wall.layer.over(), "nothing");
+  wall.idleness.keepTouchesFromPage();
+  assert.equal(wall.layer.over(), "clear layer");
+  assert.equal(wall.inputs.press().reachedPage(), false);
+});
+
+test("a key that is held as the wall display replaces its page does nothing on the new one until it is pressed anew, and one held as a person opens a page does", () => {
+  const held = (key: string) => ({ kind: "key down", key, repeats: true }) as const;
+  const replaced = open({ byItself: true });
+  assert.equal(replaced.inputs.does(held("Enter")), false);
+  assert.equal(replaced.inputs.does({ kind: "key press" }), false);
+  assert.equal(replaced.inputs.does({ kind: "key up", key: "Enter" }), false);
+  assert.equal(replaced.inputs.key("Enter"), true);
+  assert.equal(replaced.inputs.does(held("Enter")), true);
+
+  assert.equal(open().inputs.does(held("Enter")), true);
+});

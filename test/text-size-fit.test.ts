@@ -51,6 +51,24 @@ test("the top and bottom regions are hidden while the window cannot hold them, t
   assert.equal(attributes.get("data-end-regions"), "shown");
 });
 
+test("a page whose top and bottom regions are changed has them fitted again when it says so, and one with neither says nothing of them", () => {
+  const attributes = new Map<string, string>();
+  let room: number | undefined;
+  const { whenResized, resize } = resizes();
+  const fit = keepEndRegionsInRoom({
+    frame: { setAttribute: (name, value) => { attributes.set(name, value); } },
+    bar: { getBoundingClientRect: () => ({ height: 72 }) },
+    viewport: () => 872, room: () => room, attribute: "data-end-regions", whenResized,
+  });
+  resize();
+  assert.equal(attributes.size, 0);
+  for (const [needed, says] of [[801, "hidden"], [800, "shown"]] as const) {
+    room = needed;
+    fit();
+    assert.equal(attributes.get("data-end-regions"), says);
+  }
+});
+
 test("a clock shows its time and date while its widget holds both, and its time alone once the widget cannot, until it can again", () => {
   const attributes = new Map<string, string>();
   // The widget's content is the clock's time and date, or its time alone when the clock is marked so.

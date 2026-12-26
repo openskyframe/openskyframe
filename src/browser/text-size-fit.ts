@@ -32,7 +32,8 @@ export function keepBarClear({ bar, page, property, whenResized }: {
  * Marks the frame as having its top and bottom regions shown while the window holds them, the navigation bar at the
  * height it is drawn and what `room` gives, and as having them hidden while it does not, now and each time the bar
  * changes size or the window does. The stylesheet's own rule for a short screen counts the bar in its one row, before
- * any script runs; this counts the rows it wraps onto in a narrow window, or with larger text.
+ * any script runs; this counts the rows it wraps onto in a narrow window, or with larger text. Returns what fits them
+ * again, for a page that is given other regions.
  */
 export function keepEndRegionsInRoom({ frame, bar, viewport, room, attribute, whenResized }: {
   frame: Marked;
@@ -41,17 +42,21 @@ export function keepEndRegionsInRoom({ frame, bar, viewport, room, attribute, wh
   viewport: () => number;
   /**
    * The height the window must have besides the navigation bar for the regions to be shown: the frame's margins, the
-   * calendar's least height and the gap above the bar, and each top or bottom region that is on and its gap.
+   * calendar's least height and the gap above the bar, and each top or bottom region that is on and its gap. Undefined
+   * while neither is on.
    */
-  room: () => number;
+  room: () => number | undefined;
   attribute: string;
   whenResized: (action: () => void) => void;
 }) {
   function fit() {
-    frame.setAttribute(attribute, viewport() < room() + bar.getBoundingClientRect().height ? "hidden" : "shown");
+    const needed = room();
+    if (needed === undefined) return;
+    frame.setAttribute(attribute, viewport() < needed + bar.getBoundingClientRect().height ? "hidden" : "shown");
   }
   fit();
   whenResized(fit);
+  return fit;
 }
 
 /**

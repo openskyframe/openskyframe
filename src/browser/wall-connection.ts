@@ -349,6 +349,9 @@ export type WallView =
   | CalendarView | EventDetailsView | FormView | LayoutEditorView | MealPlanView | ListsConfirmationView | ChoresView | DisconnectedView
   | WithoutAccessView;
 
+/** The calendar of a snapshot reply, with the wall display's clock when it was asked for. */
+export type ReadOnlyCalendar = Pick<CalendarSnapshot, "title" | "calendarHtml" | "perimeterHtml" | "refreshedAt"> & { displayTimeAtRefresh: number };
+
 /** Page adapter: the one page this module was started on, and what every page can do. */
 export type WallPage = {
   /** What the page is, read once. Undefined on a page the module has no part in. */
@@ -362,6 +365,13 @@ export type WallPage = {
   hide(): void;
   /** Hides the view and the regions around it, so that nothing of the calendar is left on the page. */
   hideEverything(): void;
+  /**
+   * On a calendar view: shows this calendar and its regions in place of the page's own, for reading only, scrolled to
+   * where the page was. Nothing of the page's own calendar and regions is left on it, and none of its controls can be used.
+   */
+  showReadOnly(calendar: ReadOnlyCalendar): void;
+  /** Whether this page comes in place of one that showed its calendar for reading only until now. */
+  followsReadOnly(): boolean;
   /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
   goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;
@@ -397,6 +407,11 @@ export type WallIdleness = {
   onRelease(listener: () => void): void;
   /** Gives the calendar as the server has it now, which the picture shows from now on. */
   showCalendar(snapshot: CalendarSnapshot): void;
+  /**
+   * The page is to be replaced: from now on nothing that is done to the display reaches it, also once it is on screen
+   * again and the touch that woke it is over.
+   */
+  keepTouchesFromPage(): void;
   /** Ends the picture or dark for good, without a touch. */
   end(): void;
 };
