@@ -97,7 +97,8 @@ export type Screensaver = { start(options: ScreensaverStart): RunningScreensaver
 export type PaintedCanvas = {
   width: number;
   height: number;
-  getContext(kind: "2d"): Brush | null;
+  /** `willReadFrequently` keeps the pixels where they can be read without waiting for what draws. */
+  getContext(kind: "2d", options?: { willReadFrequently: boolean }): Brush | null;
 };
 
 type Gradient = { addColorStop(offset: number, colour: string): void };
@@ -139,4 +140,6 @@ export type Brush = {
     image: PaintedCanvas, fromX: number, fromY: number, fromWidth: number, fromHeight: number,
     x: number, y: number, width: number, height: number,
   ): void;
+  /** Four numbers for each pixel, from 0 to 255: red, green, blue and opacity. */
+  getImageData(x: number, y: number, width: number, height: number): { width: number; height: number; data: Uint8ClampedArray };
 };

@@ -17,6 +17,7 @@ import { connectLayoutEditorView } from "./wall-connection-layout-editor.ts";
 import { connectMealPlanView } from "./wall-connection-meal-plan.ts";
 import { connectListsConfirmationView } from "./wall-connection-lists-confirmation.ts";
 import type { Appearance } from "./appearance.ts";
+import type { CalendarSnapshot } from "./calendar-snapshot.ts";
 import type { CalendarViewAddress, CarriedCalendarView } from "./wall-addresses.ts";
 
 /** Storage adapter: what the wall display keeps between pages, shared by every page it has open. */
@@ -359,8 +360,10 @@ export type WallPage = {
   /** Lets the household see the view. Pages are served hidden. */
   reveal(): void;
   hide(): void;
-  /** Replaces this page with the one at `url`. */
-  goTo(url: string): void;
+  /** Hides the view and the regions around it, so that nothing of the calendar is left on the page. */
+  hideEverything(): void;
+  /** Replaces this page with the one at `url`, scrolled to where this one was if it is to keep its place. */
+  goTo(url: string, keepsPlace?: boolean): void;
   reload(): void;
   /** Calls the listener when one of these happens to the page. */
   listen(listener: (happened: WallPageEvent) => void): void;
@@ -381,7 +384,25 @@ export type WallPageEvent =
   // Someone pressed "Try again" on the disconnected calendar page.
   | "retry";
 
-export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage };
+/**
+ * Idleness adapter: the picture that an idle wall display draws over the page, the black it goes dark in, and the touch
+ * that ends either. The idle module (idle-display.ts) is the one that decides about them.
+ */
+export type WallIdleness = {
+  /** Whether the page is covered, or the touch that ended that is not over: the page is not replaced meanwhile. */
+  holdsPage(): boolean;
+  /** Whether the display is dark, or the touch that ended that is not over: a lost server does not have the page replaced then either. */
+  holdsLostServer(): boolean;
+  /** Calls the listener when that is so no more. It can be called when nothing was held. */
+  onRelease(listener: () => void): void;
+  /** Gives the calendar as the server has it now, which the picture shows from now on. */
+  showCalendar(snapshot: CalendarSnapshot): void;
+  /** Ends the picture or dark for good, without a touch. */
+  end(): void;
+};
+
+/** `idleness` is left out on a page that draws no picture, as the disconnected calendar page. */
+export type WallDisplayAdapters = { storage: WallStorage; clock: WallClock; network: WallNetwork; page: WallPage; idleness?: WallIdleness };
 
 /** Starts the connection behaviour of one page of a wall display. Everything after this reaches it through the adapters. */
 export function connectWallDisplay(adapters: WallDisplayAdapters) {

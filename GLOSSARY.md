@@ -44,11 +44,15 @@ A **Wall display**'s **Theme** together with its **Effects: Full/Reduced**, set 
 _Avoid_: Display settings, look (for an appearance), style (for an appearance)
 
 **Screensaver**
-The picture a **Wall display** draws over its page once nobody has touched it for a while. It never changes the page, and a touch ends it and does nothing else.
+The picture a **Wall display** draws over its page once nobody has touched it for a while. It shows the calendar as it is now, and a touch ends it and does nothing else.
 _Avoid_: Ambient mode, idle animation
 
 **Falling pieces**
 The **Screensaver** that comes with OpenSkyframe: the month's dates and events come loose, fall into a heap under a large clock, and are dealt back in date order.
+
+**Dark**
+The state in which a **Wall display** nobody has touched for six hours shows nothing but a plain black page. It ends the **Screensaver**, and a touch brings the calendar back and does nothing else. Opening a page of the display counts as a touch.
+_Avoid_: Sleep (for a dark display), standby (for a dark display)
 
 **Native calendar**
 A calendar owned and maintained by OpenSkyframe.

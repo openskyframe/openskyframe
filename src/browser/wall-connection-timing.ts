@@ -12,3 +12,6 @@ export const refreshInterval = 15_000;
  * disconnected calendar page, or the connection or the permission a form needs before it can be sent.
  */
 export const retryInterval = 3000;
+
+/** How long the browser has to leave a page that is hidden already before the page asks the server again. */
+export const longestDeparture = 30_000;
