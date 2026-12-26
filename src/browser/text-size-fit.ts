@@ -1,7 +1,9 @@
 // What the wall page does when its text, its font or the space around it changes sizes that the stylesheet alone
 // cannot follow: it keeps what is scrolled to clear of the toolbar and the navigation bar that float over it, it
 // shows a clock's time alone when its widget cannot hold the time and the date together, it gives the week view's
-// row of date headings the height its tallest heading needs, and it fits the month view's weeks into the calendar.
+// row of date headings the height its tallest heading needs, it fits the month view's weeks into the calendar, and it
+// hides the top and bottom regions where a navigation bar that wraps onto more rows leaves the calendar less than its
+// least height.
 // Browser source (ADR-0013). The page behaviours (wall-page-behaviours.ts) hand each of these its part of the page.
 import { writtenEntries } from "./wall-markup.ts";
 
@@ -28,6 +30,32 @@ export function keepBarClear({ bar, page, property, whenResized }: {
   }
   measure();
   whenResized(measure);
+}
+
+/**
+ * Marks the frame as having its top and bottom regions shown while the window holds them, the navigation bar at the
+ * height it is drawn and what `room` gives, and as having them hidden while it does not, now and each time the bar
+ * changes size or the window does. The stylesheet's own rule for a short screen counts the bar in its one row, before
+ * any script runs; this counts the rows it wraps onto in a narrow window, or with larger text.
+ */
+export function keepEndRegionsInRoom({ frame, bar, viewport, room, attribute, whenResized }: {
+  frame: Marked;
+  bar: Measured;
+  /** The window's height. */
+  viewport: () => number;
+  /**
+   * The height the window must have besides the navigation bar for the regions to be shown: the frame's margins, the
+   * calendar's least height and the gap above the bar, and each top or bottom region that is on and its gap.
+   */
+  room: () => number;
+  attribute: string;
+  whenResized: (action: () => void) => void;
+}) {
+  function fit() {
+    frame.setAttribute(attribute, viewport() < room() + bar.getBoundingClientRect().height ? "hidden" : "shown");
+  }
+  fit();
+  whenResized(fit);
 }
 
 /**

@@ -165,9 +165,42 @@ test("an entry keeps its identifier while it does not change, and two alike on o
   assert.equal(new Set(ids).size, ids.length);
 });
 
-test("the calendar a snapshot reply carries, which has no links, gives what the page of the same month gives", () => {
-  const replies = recordedFiles(recorded, "snapshot-replies/");
-  const { title, calendarHtml } = JSON.parse(replies["meals-shown"]);
+test("an entry that was added has an identifier no other entry had, and the others keep theirs, whatever their titles say", () => {
+  type Shown = [title: string, isFor?: string];
+  const monthOf = (...entries: Shown[]) => {
+    const items = entries.map(([title, isFor]) => `<li><span class="event-title">${title}</span>${isFor ? `<span class="profile-label profile-teal">${isFor}</span>` : ""}</li>`);
+    return monthCalendar(markupTree(`<table><tbody><tr><td><time class="day-number" datetime="2027-06-01">1</time><ul class="events">${items.join("")}</ul></td></tr></tbody></table>`), "")
+      .days[0].events.map(({ id }) => id);
+  };
+  for (const [name, before, added, at] of [
+    ["another title", [["Dentist"], ["Swimming"]], ["Bins"], 0],
+    ["one like another", [["Dentist"], ["Swimming"]], ["Dentist"], 1],
+    ["a title that reads like the count of one that is there twice", [["Dentist"], ["Dentist"]], ["Dentist · 2"], 0],
+    ["a title that reads like whom another is for", [["Dentist · Juno"]], ["Dentist", "Juno"], 0],
+    ["the same title for someone else", [["Dentist", "Juno"]], ["Dentist", "Otis"], 0],
+  ] as [string, Shown[], Shown, number][]) {
+    const ids = monthOf(...before);
+    const after = monthOf(...before.toSpliced(at, 0, added));
+    assert.equal(new Set(after).size, after.length, name);
+    assert.deepEqual(ids.filter((id) => !after.includes(id)), [], name);
+    assert.equal(after.filter((id) => !ids.includes(id)).length, 1, name);
+    // Each entry, and not only the set of them, keeps its own, where they can be told apart.
+    if (name !== "one like another") assert.deepEqual(after.toSpliced(at, 1), ids, name);
+  }
+});
 
-  assert.deepEqual(monthCalendar(markupTree(calendarHtml), title), monthCalendar(calendarOf(pages["month-view-with-meals"]), title));
+test("the calendar a snapshot reply carries, which has no links, gives what the recorded page of the same month gives, title and all", () => {
+  const replies = recordedFiles(recorded, "snapshot-replies/");
+  for (const [reply, page] of [
+    ["no-event", "month-view"], ["meals-shown", "month-view-with-meals"], ["meals-widget", "month-view-with-meals-widget"],
+    ["lists-widgets", "month-view-with-lists-widgets"], ["filtered-display", "month-view-with-profile-hidden"],
+    ["month-with-crowded-dates", "month-view-with-crowded-dates"], ["occurrence-current", "month-view-with-series"],
+    ["series-changed-after-cancellation", "month-view-with-recurrence-exceptions"],
+  ]) {
+    const { title, calendarHtml, revision } = JSON.parse(replies[reply]);
+    // They show the same state of the calendar.
+    assert.ok(pages[page].includes(revision), `${reply} and ${page}`);
+    const heading = markupTree(pages[page]).querySelector("h1")?.getAttribute("aria-label") ?? "";
+    assert.deepEqual(monthCalendar(markupTree(calendarHtml), title), monthCalendar(calendarOf(pages[page]), heading), reply);
+  }
 });

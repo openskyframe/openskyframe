@@ -98,7 +98,7 @@ test("every script sent to a wall display's browser is valid JavaScript", async 
 test("no script sent to a wall display's browser contains the in-memory adapters, which exist for the fast tests", async (t) => {
   const served = await servedToWallDisplay(t);
   const names = Object.keys(inMemoryAdapters).sort();
-  assert.deepEqual(names, ["inMemoryClock", "inMemoryNetwork", "inMemoryPage", "inMemoryStorage"]);
+  assert.deepEqual(names, ["inMemoryClock", "inMemoryIdleness", "inMemoryNetwork", "inMemoryPage", "inMemoryStorage"]);
 
   // The service worker's text holds the whole disconnected calendar page, script included.
   const scripts = {

@@ -12,7 +12,7 @@ import {
 } from "./wall-markup.ts";
 import { drawMonthAsWritten, fitMonthWeeks, keepWeekHeadingsWhole, type MonthDate } from "./text-size-fit.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, WallClock,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, WallClock, WallIdleness,
   WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
@@ -596,6 +596,10 @@ function browserPage(browser: BrowserWindow): WallPage {
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
     ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main");
   const formPage = form?.closest("main");
+  const hide = () => {
+    if (formPage) formPage.hidden = true;
+    else if (hidden) hidden.hidden = true;
+  };
   return {
     view,
     appearance() {
@@ -620,9 +624,10 @@ function browserPage(browser: BrowserWindow): WallPage {
         form.querySelector("[autofocus]")?.focus();
       } else if (hidden) hidden.hidden = false;
     },
-    hide() {
-      if (formPage) formPage.hidden = true;
-      else if (hidden) hidden.hidden = true;
+    hide,
+    hideEverything() {
+      hide();
+      for (const region of browser.document.querySelector("body")?.querySelectorAll(regionsOfFrame) ?? []) region.hidden = true;
     },
     goTo: (url) => browser.location.replace(url),
     reload: () => browser.location.reload(),
@@ -642,10 +647,10 @@ function browserPage(browser: BrowserWindow): WallPage {
   };
 }
 
-/** Starts the connection behaviour of the page this runs on, on the wall display it runs on. */
-export function connectBrowserWallDisplay(browser: BrowserWindow) {
+/** Starts the connection behaviour of the page this runs on, on the wall display it runs on, with its idle module if it has one. */
+export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness) {
   const [storage, clock, page] = [browserStorage(browser), browserClock(browser), browserPage(browser)];
-  connectWallDisplay({ storage, clock, network: browserNetwork(browser), page });
+  connectWallDisplay({ storage, clock, network: browserNetwork(browser), page, idleness });
   // The live pages count touches with their idle module (wall-page-behaviours.ts). This page shows no screensaver, and
   // the live page it returns to counts the ten minutes from the last touch here.
   if (page.view?.kind === "disconnected") countTouches(browser as unknown as Parameters<typeof countTouches>[0], { storage, clock });

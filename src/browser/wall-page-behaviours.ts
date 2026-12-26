@@ -12,9 +12,11 @@ import { awaitPairingApproval } from "./pairing-approval.ts";
 import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
-import { keepBarClear } from "./text-size-fit.ts";
+import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
 import { connectBrowserWallDisplay, fitMonth, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
-import { hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks } from "./wall-markup.ts";
+import {
+  endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
+} from "./wall-markup.ts";
 import type { BrowserWindow, PageElement } from "./wall-connection-browser.ts";
 import type { FocusedElement } from "./focused-field.ts";
 import type { IdleWindow } from "./idle-display-browser.ts";
@@ -31,6 +33,8 @@ export type WallPageWindow = BrowserWindow & {
   fetch(path: string): Promise<{ status: number }>;
   ResizeObserver: NonNullable<BrowserWindow["ResizeObserver"]>;
   document: { activeElement: unknown };
+  innerHeight: number;
+  getComputedStyle(element: unknown): { fontSize: string; getPropertyValue(name: string): string };
 };
 
 type SizedElement = PageElement & {
@@ -74,6 +78,30 @@ export function startWallPage(browser: WallPageWindow) {
   ] as const) {
     const bar = find(selector) as SizedElement | null;
     if (bar) keepBarClear({ bar, page, property, whenResized: whenResized([bar]) });
+  }
+  // The top and bottom regions, where a navigation bar that wraps onto more rows than the one the stylesheet counts would
+  // leave the calendar less than its least height.
+  const frame = find(".wall-calendar");
+  const navigation = find(".wall-calendar > .navigation-bar") as SizedElement | null;
+  const endRegions = Array.from(find("body")?.querySelectorAll(`.wall-calendar > :is([${wallHooks.region}="top"], [${wallHooks.region}="bottom"])`) ?? []);
+  if (frame && navigation && endRegions.length > 0) {
+    const watch = whenResized([navigation]);
+    keepEndRegionsInRoom({
+      frame, bar: navigation, viewport: () => browser.innerHeight, attribute: endRegionsAttribute,
+      room: () => {
+        const computed = browser.getComputedStyle(page);
+        // A length in rem, which design-tokens.ts rounds to four places, is taken to the hundredth of a px: 100 px at
+        // the default text size, not 100.0008.
+        const length = (property: string) => {
+          const value = computed.getPropertyValue(property).trim();
+          return Math.round(parseFloat(value) * (value.endsWith("rem") ? parseFloat(computed.fontSize) : 1) * 100) / 100;
+        };
+        const gap = length(frameLengthProperties.gap);
+        return 2 * length(frameLengthProperties.margin) + length(frameLengthProperties.calendarHeight) + gap
+          + endRegions.reduce((total, end) => total + length(endRegionProperty(end.getAttribute(wallHooks.regionSize) ?? "")) + gap, 0);
+      },
+      whenResized: (action) => { watch(action); browser.addEventListener("resize", action); },
+    });
   }
   // A week view's row of date headings grows when a heading needs a third line, a month view's weeks fit its calendar,
   // and what takes focus is brought clear of the headings and of the bars.
@@ -161,7 +189,7 @@ export function startWallPage(browser: WallPageWindow) {
 
   // The screensaver of a wall display that nobody touches. Every live page counts touches, and one with the
   // month view starts it. The disconnected calendar page, which this does not run on, counts its own (last-touch.ts).
-  startBrowserIdleDisplay(browser as unknown as IdleWindow, {
+  const idleness = startBrowserIdleDisplay(browser as unknown as IdleWindow, {
     clock: {
       now: () => browser.Date.now(),
       wait(delay, action) {
@@ -178,5 +206,5 @@ export function startWallPage(browser: WallPageWindow) {
     whenResized: (elements) => whenResized(elements as PageElement[]),
   }, fallingPieces);
 
-  connectBrowserWallDisplay(browser);
+  connectBrowserWallDisplay(browser, idleness);
 }

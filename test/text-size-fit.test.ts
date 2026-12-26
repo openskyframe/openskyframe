@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { drawMonthAsWritten, fitClock, fitMonthWeeks, keepBarClear, keepWeekHeadingsWhole, type MonthDate } from "../src/browser/text-size-fit.ts";
+import { drawMonthAsWritten, fitClock, fitMonthWeeks, keepBarClear, keepEndRegionsInRoom, keepWeekHeadingsWhole, type MonthDate } from "../src/browser/text-size-fit.ts";
 import { fitWeekHeadings, type PageElement } from "../src/browser/wall-connection-browser.ts";
 
 // A size change the browser would report, which the test makes happen.
@@ -23,6 +23,32 @@ test("the page is given the height of a bar that floats over it at once and agai
   toolbar.height = 347.5;
   resize();
   assert.equal(properties.get("--toolbar-height"), "347.5px");
+});
+
+test("the top and bottom regions are hidden while the window cannot hold them, the calendar at its least height and the navigation bar as tall as it is drawn, and shown again once it can", () => {
+  const attributes = new Map<string, string>();
+  // The frame's margins, the calendar's least height and the gap above the bar, and a short top region and its gap:
+  // 2 * 24 + 620 + 16 + 100 + 16.
+  const sizes = { viewport: 872, bar: 72 };
+  const { whenResized, resize } = resizes();
+  keepEndRegionsInRoom({
+    frame: { setAttribute: (name, value) => { attributes.set(name, value); } },
+    bar: { getBoundingClientRect: () => ({ height: sizes.bar }) },
+    viewport: () => sizes.viewport, room: () => 800, attribute: "data-end-regions", whenResized,
+  });
+  assert.equal(attributes.get("data-end-regions"), "shown");
+
+  // The bar wraps onto a second row, 144 px tall, and the window is the same.
+  sizes.bar = 144;
+  resize();
+  assert.equal(attributes.get("data-end-regions"), "hidden");
+
+  sizes.viewport = 943;
+  resize();
+  assert.equal(attributes.get("data-end-regions"), "hidden");
+  sizes.viewport = 944;
+  resize();
+  assert.equal(attributes.get("data-end-regions"), "shown");
 });
 
 test("a clock shows its time and date while its widget holds both, and its time alone once the widget cannot, until it can again", () => {

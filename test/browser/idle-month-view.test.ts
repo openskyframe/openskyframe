@@ -1,0 +1,557 @@
+// The screensaver of a month view that nobody touches (idle-display-browser.ts), where only a browser can show it: real
+// input of each kind wakes it and reaches nothing on the page, and what the server says meanwhile reaches the picture.
+import assert from "node:assert/strict";
+import { createServer, type Socket } from "node:net";
+import { test } from "node:test";
+import type { BrowserContext, Page } from "playwright-core";
+import { withDatabase } from "../recorded-household.ts";
+import { fingersOn, pairedEditingWall, replaceWithNewPage, setWallAppearance, type HouseholdOptions } from "./support.ts";
+
+const minutes = 60_000;
+/** Everything a browser tells a page of a pointer or a key. */
+const inputEvents = [
+  "pointerdown", "pointermove", "pointerup", "pointercancel", "mousedown", "mousemove", "mouseup", "touchstart", "touchmove", "touchend", "touchcancel",
+  "click", "auxclick", "dblclick", "contextmenu", "wheel", "scroll", "dragstart", "selectstart", "focusin", "input", "keydown", "keypress", "keyup",
+];
+
+/**
+ * Holds the wall display's clock still from here on, so that it moves only as the test moves it: an installed clock
+ * runs on by itself, and on a slow machine what a test does between two steps would take up the time it is to measure.
+ * It is held a minute ahead, since a clock cannot be held at a time that has passed.
+ */
+async function holdClock(wall: Page) {
+  await answered(wall);
+  await wall.clock.pauseAt(await wall.evaluate(() => Date.now()) + minutes);
+}
+
+type Asked = { times: number; waiting: number };
+
+/** Has every page of a wall display that opens from here on count what it asks the server and has no whole answer to. */
+async function countAsked(display: BrowserContext) {
+  await display.addInitScript(() => {
+    const asked = { times: 0, waiting: 0 };
+    const { fetch } = globalThis;
+    Object.assign(globalThis, {
+      asked,
+      fetch: async (...what: Parameters<typeof fetch>) => {
+        asked.times++;
+        asked.waiting++;
+        try {
+          const reply = await fetch(...what);
+          await reply.clone().arrayBuffer();
+          return reply;
+        } finally {
+          asked.waiting--;
+        }
+      },
+    });
+  });
+}
+
+/** The server has answered all that the page has asked, its first check among that. */
+async function answered(wall: Page) {
+  await wall.waitForFunction(() => {
+    const { times, waiting } = (globalThis as unknown as { asked: Asked }).asked;
+    // The page of a wall display that is not paired asks nothing.
+    return waiting === 0 && (times > 0 || !document.querySelector(".calendar"));
+  });
+}
+
+/**
+ * Has the clock jump ahead. The time a page gives the server is by the same clock, which stands in for
+ * `AbortSignal.timeout` too: were a check under way, the page would take the server for lost after four seconds that
+ * never passed, and leave for the disconnected calendar.
+ */
+async function jump(wall: Page, time: number) {
+  await answered(wall);
+  await wall.clock.fastForward(time);
+}
+
+/** Has the clock run, with every frame in between, and a check that falls in that time answered as above. */
+async function run(wall: Page, time: number) {
+  const atOnce = 2000;
+  for (let left = time; left > 0; left -= atOnce) {
+    await answered(wall);
+    await wall.clock.runFor(Math.min(left, atOnce));
+  }
+}
+
+/** A month view with three events today, on a wall display whose clock the test alone moves. */
+async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: HouseholdOptions = {}) {
+  const household = await pairedEditingWall(t, { ...options, viewport: { width: 1920, height: 1080 } });
+  const now = Date.now();
+  // Still to end by the server's clock as the test ends: an event that ends has the page opened anew. The dentist
+  // starts a minute before the others, so that it is the date's first entry and drawn when its week holds only one
+  // (#134).
+  withDatabase(household.dataDirectory, (database) => {
+    for (const title of ["Dentist", "Choir practice", "Bin day"]) {
+      const starts = now - (title === "Dentist" ? minutes : 0);
+      database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')")
+        .run(title, new Date(starts).toISOString(), new Date(now + 60 * minutes).toISOString(), title);
+    }
+  });
+  await countAsked(household.display);
+  const wall = await replaceWithNewPage(household.wall);
+  await wall.clock.install({ time: now });
+  await wall.goto(household.origin + "/wall/calendar");
+  const event = wall.getByRole("link", { name: "Dentist" }).first();
+  await event.waitFor();
+  await holdClock(wall);
+  const canvas = wall.locator("canvas");
+  /** Everything the page is told of from now on, before any part of it is. */
+  const told = async () => wall.evaluate(() => (globalThis as unknown as { told: string[] }).told);
+  await wall.evaluate((types) => {
+    const told: string[] = [];
+    Object.assign(globalThis, { told });
+    for (const type of types) document.addEventListener(type, () => told.push(type), { capture: true });
+  }, inputEvents);
+  return {
+    ...household, wall, event, canvas, told,
+    /** Nobody touches the wall display for ten minutes. */
+    async leaveAlone() {
+      await wall.evaluate(() => { (globalThis as unknown as { told: string[] }).told.length = 0; });
+      await jump(wall, 10 * minutes);
+      await canvas.waitFor();
+    },
+    /** The middle of the event's link, on the page or under the picture. */
+    async eventAt() {
+      const box = await event.boundingBox();
+      assert.ok(box);
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    },
+    /** The calendar is on screen at once, whatever is still held down, and nothing of the touch has reached the page. */
+    async assertAwake(kind: string) {
+      assert.equal(await canvas.evaluateAll((layers) => layers.every((layer) => getComputedStyle(layer).opacity === "0")), true, `${kind}: the picture is still on screen`);
+      assert.deepEqual(await told(), [], kind);
+    },
+    /** The touch is over, and the page takes the next one. */
+    async settle() {
+      await run(wall, 1000);
+      await canvas.waitFor({ state: "detached" });
+    },
+  };
+}
+
+test("a month view nobody touches for ten minutes is covered by a picture, and the touch that ends it, however it is made, follows no link and tells the page nothing; the next touch follows the link", { timeout: 90_000 }, async (t) => {
+  const { wall, event, canvas, told, leaveAlone, eventAt, assertAwake, settle } = await idleWall(t, { hasTouch: true });
+  const address = wall.url();
+  // The page as it is: its widgets alone follow the clock.
+  const markup = () => wall.evaluate(() => [document.documentElement.cloneNode(false), document.body.cloneNode(false), document.querySelector("main")]
+    .map((element) => (element as Element | null)?.outerHTML));
+  // Five seconds short of ten minutes from when the page itself says it was last touched.
+  const untouchedFor = () => wall.evaluate(() => Date.now() - Number(localStorage.getItem("openskyframe.lastTouch")));
+  await jump(wall, 10 * minutes - 5000 - await untouchedFor());
+  assert.equal(await untouchedFor(), 10 * minutes - 5000);
+  assert.equal(await canvas.count(), 0);
+  const before = await markup();
+  await jump(wall, 5000);
+  await canvas.waitFor();
+  await wall.keyboard.press("Escape");
+  await canvas.waitFor({ state: "detached" });
+
+  await leaveAlone();
+  assert.deepEqual(await canvas.evaluate((layer) => {
+    const { x, y, width, height } = layer.getBoundingClientRect();
+    return { x, y, width, height, styled: layer.hasAttribute("style"), hidden: layer.getAttribute("aria-hidden"), focusable: layer.tabIndex >= 0, children: layer.childElementCount, onTop: document.elementFromPoint(960, 540) === layer };
+  }), { x: 0, y: 0, width: 1920, height: 1080, styled: false, hidden: "true", focusable: false, children: 0, onTop: true });
+  // The picture arrives over the page in its first second, and then nothing of the page shows through.
+  await run(wall, 1500);
+  assert.deepEqual(await canvas.evaluate((layer) => {
+    const { width, height } = layer as HTMLCanvasElement;
+    const { data } = (layer as HTMLCanvasElement).getContext("2d")?.getImageData(0, 0, width, height) ?? { data: [] };
+    let clear = 0;
+    for (let index = 3; index < data.length; index += 4) if (data[index] < 255) clear++;
+    return { pixels: data.length / 4, clear };
+  }), { pixels: 1920 * 1080, clear: 0 });
+
+  const [x, y] = await eventAt();
+  const { mouse, touchscreen, keyboard } = wall;
+  const pressed = async () => { await mouse.move(x, y); await mouse.down(); };
+  for (const [kind, wake, finish] of [
+    ["a tap", () => touchscreen.tap(x, y)],
+    ["two quick taps", () => touchscreen.tap(x, y), () => touchscreen.tap(x, y)],
+    ["a click", () => mouse.click(x, y)],
+    ["a double click", () => mouse.dblclick(x, y)],
+    ["a click of the right button", () => mouse.click(x, y, { button: "right" })],
+    ["a long press", pressed, async () => { await run(wall, 5000); await mouse.up(); }],
+    ["a drag along the link", pressed, async () => { await mouse.move(x + 60, y, { steps: 5 }); await mouse.up(); }],
+    ["a drag across the page", pressed, async () => { await mouse.move(x - 300, y - 200, { steps: 5 }); await run(wall, 2000); await mouse.move(x, y, { steps: 5 }); await mouse.up(); }],
+    ["a wheel turn", async () => { await mouse.move(x, y); await mouse.wheel(0, 400); }, () => mouse.wheel(0, 400)],
+  ] as [string, () => Promise<void>, (() => Promise<void>)?][]) {
+    await leaveAlone();
+    await wake();
+    await assertAwake(kind);
+    await finish?.();
+    await assertAwake(kind);
+    await settle();
+    assert.equal(wall.url(), address, kind);
+    assert.deepEqual(await markup(), before, kind);
+    assert.equal(await wall.evaluate(() => String(getSelection())), "", kind);
+  }
+
+  // A mouse that only moves leaves the picture where it is, and the page is not told.
+  await leaveAlone();
+  await mouse.move(x + 5, y + 5, { steps: 5 });
+  assert.equal(await canvas.evaluate((layer) => getComputedStyle(layer).opacity), "1");
+  assert.deepEqual(await told(), []);
+  await keyboard.press("Escape");
+  await canvas.waitFor({ state: "detached" });
+
+  await leaveAlone();
+  await touchscreen.tap(x, y);
+  await settle();
+  await touchscreen.tap(x, y);
+  await wall.getByRole("heading", { name: "Dentist" }).waitFor();
+  assert.notEqual(wall.url(), address);
+  assert.equal(await event.count(), 0);
+});
+
+test("fingers that end the picture, tapping, held, dragging, two at once or taken off by the browser, follow no link and tell the page nothing; the next tap follows the link", { timeout: 120_000 }, async (t) => {
+  const { wall, told, leaveAlone, eventAt, assertAwake, settle } = await idleWall(t, { hasTouch: true });
+  const address = wall.url();
+  const fingers = fingersOn(wall);
+  const at = await eventAt();
+  const [x, y] = at;
+  const beside = [x + 200, y] as const;
+  // Without a picture the page is told of all this, so that what follows is not silence of the harness.
+  await fingers.press(at);
+  await fingers.move([x, y - 40]);
+  await fingers.cancel([x, y - 40]);
+  assert.deepEqual([...new Set(await told())], ["pointerdown", "touchstart", "pointermove", "touchmove", "pointercancel", "touchcancel"]);
+
+  for (const [kind, finish, both] of [
+    ["a tap", () => fingers.lift(at)],
+    ["a long press", async () => { await run(wall, 5000); await fingers.lift(at); }],
+    ["a drag", async () => {
+      for (let step = 1; step <= 10; step++) { await fingers.move([x, y - step * 30]); await wall.clock.runFor(100); }
+      await fingers.lift([x, y - 300]);
+    }],
+    ["a drag that the browser takes over", async () => { await fingers.move([x, y - 30]); await fingers.cancel([x, y - 30]); }],
+    ["two fingers", async () => { await run(wall, 1000); await fingers.lift(at, beside); }, [at, beside]],
+  ] as [string, () => Promise<unknown>, (typeof beside)[]?][]) {
+    await leaveAlone();
+    await fingers.press(...(both ?? [at]));
+    await assertAwake(kind);
+    await finish();
+    await assertAwake(kind);
+    await settle();
+    assert.deepEqual(await told(), [], kind);
+    assert.equal(wall.url(), address, kind);
+  }
+
+  // Held for longer than the page stays covered for it: the page is still not told of the lift, nor of a click.
+  await leaveAlone();
+  await fingers.press(at);
+  await jump(wall, 31_000);
+  assert.equal(await wall.locator("canvas").count(), 0);
+  await fingers.lift(at);
+  await wall.waitForTimeout(300);
+  assert.deepEqual((await told()).filter((type) => ["pointerup", "click"].includes(type)), []);
+  await leaveAlone();
+  await wall.mouse.move(x, y);
+  await wall.mouse.down();
+  await jump(wall, 31_000);
+  await wall.mouse.up();
+  await wall.waitForTimeout(300);
+  assert.deepEqual((await told()).filter((type) => ["pointerup", "click"].includes(type)), [], "a mouse button held");
+  assert.equal(wall.url(), address);
+
+  await fingers.press(at);
+  await fingers.lift(at);
+  await wall.getByRole("heading", { name: "Dentist" }).waitFor();
+});
+
+test("a wall display whose browser is in another timezone, with its widgets hidden, shows the household's time and date over the heap", { timeout: 60_000 }, async (t) => {
+  const { wall: opened, origin, display } = await idleWall(t, { timezoneId: "Asia/Tokyo" });
+  await opened.getByRole("button", { name: "Hide widgets" }).click();
+  await opened.getByRole("button", { name: "Show widgets" }).waitFor();
+  assert.equal(await opened.locator("[data-region]").count(), 0);
+  // What is written on any canvas, from before the page's script runs.
+  await display.addInitScript(() => {
+    const written: string[] = [];
+    Object.assign(globalThis, { written });
+    const { prototype } = OffscreenCanvasRenderingContext2D;
+    const { fillText } = prototype;
+    prototype.fillText = function (...line) { written.push(line[0]); fillText.apply(this, line); };
+  });
+  const wall = await replaceWithNewPage(opened);
+  const now = Date.now();
+  await wall.clock.install({ time: now });
+  await wall.goto(origin + "/wall/calendar");
+  await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
+  assert.equal(await wall.evaluate(() => new Intl.DateTimeFormat().resolvedOptions().timeZone), "Asia/Tokyo");
+  await jump(wall, 10 * minutes);
+  await wall.locator("canvas").waitFor();
+  const written = await wall.evaluate(() => (globalThis as unknown as { written: string[] }).written.map((words) => words.replace(/\s/g, " ")));
+  const reads = (timezone: string) => [9, 10, 11, 12].flatMap((after) => [{ hour: "numeric", minute: "2-digit" }, { weekday: "long", month: "long", day: "numeric" }]
+    .map((parts) => new Intl.DateTimeFormat("en-US", { timeZone: timezone, ...parts as Intl.DateTimeFormatOptions }).format(now + after * minutes).replace(/\s/g, " ")));
+  const [household, browsers] = [reads("America/Chicago"), reads("Asia/Tokyo")];
+  assert.equal(written.filter((words) => household.includes(words)).length > 1, true, written.slice(0, 5).join(", "));
+  assert.deepEqual(written.filter((words) => browsers.includes(words) && !household.includes(words)), []);
+});
+
+/** What the page itself shows to be read now, whatever lies over it. */
+const readable = (page: Page) => page.evaluate(() => document.body.innerText);
+
+/** A month view under its picture, on a page that notes every word any canvas is given and everything done to each of its documents. */
+async function runningPicture(t: Parameters<typeof pairedEditingWall>[0]) {
+  const household = await idleWall(t, { hasTouch: true });
+  await household.display.addInitScript((types) => {
+    const [written, told]: string[][] = [[], []];
+    Object.assign(globalThis, { written, told });
+    for (const type of types) document.addEventListener(type, () => told.push(type), { capture: true });
+    const { prototype } = OffscreenCanvasRenderingContext2D;
+    const { fillText } = prototype;
+    prototype.fillText = function (...line) { written.push(line[0]); fillText.apply(this, line); };
+  }, inputEvents);
+  const wall = await replaceWithNewPage(household.wall);
+  await wall.clock.install({ time: Date.now() });
+  await wall.goto(household.origin + "/wall/calendar");
+  await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
+  await holdClock(wall);
+  await jump(wall, 10 * minutes);
+  await wall.locator("canvas").waitFor();
+  const [picture, page] = [await wall.locator("canvas").elementHandle(), await wall.evaluateHandle(() => document)];
+  return {
+    ...household, wall,
+    /** The next check with the server, and its answer. */
+    async nextCheck() {
+      const isCheck = (sent: { url(): string }) => new URL(sent.url()).pathname === "/wall/snapshot";
+      let asked = false;
+      const answered = wall.waitForResponse(isCheck);
+      void wall.waitForRequest(isCheck).then(() => { asked = true; });
+      // The page waits for its next check only once it is done with the last one, however long that takes.
+      while (!asked) await jump(wall, 1000);
+      await (await answered).finished();
+    },
+    /** Lets the opening pass, frame by frame: a clock that jumps ahead takes the picture no further than one frame. What was told in it begins to come after it. */
+    afterOpening: () => run(wall, 13_000),
+    written: () => wall.evaluate(() => (globalThis as unknown as { written: string[] }).written),
+    told: () => wall.evaluate(() => (globalThis as unknown as { told: string[] }).told),
+    /** The same canvas on the same page: a picture that starts has a canvas of its own. */
+    assertSamePicture: async () => assert.equal(await wall.evaluate(([canvas, document_]) =>
+      document_ === document && document.querySelectorAll("canvas").length === 1 && canvas === document.querySelector("canvas"), [picture, page] as const), true),
+  };
+}
+
+test("an event added on another wall display while the picture runs is drawn in it after one check, without a new start, and is in the calendar after a touch, which reaches nothing", { timeout: 120_000 }, async (t) => {
+  const { wall, nextCheck, afterOpening, written, told, assertSamePicture, pairAnotherWall } = await runningPicture(t);
+  const address = wall.url();
+  const other = await pairAnotherWall();
+  await other.getByRole("link", { name: "Add event" }).click();
+  await other.getByLabel("Title").fill("Swimming gala");
+  await other.getByLabel("Event type").selectOption("all-day");
+  // Another date of the month than today, whose three events leave room for few more.
+  const today = await other.getByLabel("First day", { exact: true }).inputValue();
+  const date = today.slice(0, 8) + (today.endsWith("-15") ? "16" : "15");
+  await other.getByLabel("Last day", { exact: true }).fill(date);
+  await other.getByLabel("First day", { exact: true }).fill(date);
+  await other.getByLabel("Last day", { exact: true }).fill(date);
+  await other.getByRole("button", { name: "Save event" }).click();
+  await other.getByRole("status").filter({ hasText: "Event saved." }).waitFor();
+
+  assert.equal((await written()).includes("Swimming gala"), false);
+  await nextCheck();
+  await afterOpening();
+  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Swimming gala"));
+  await assertSamePicture();
+  assert.doesNotMatch(await readable(wall), /Dentist/);
+  // Its card is painted once more on its own as it comes loose, long after the checks that follow.
+  // Checks that bring nothing new leave it as it is.
+  const drawn = (await written()).filter((words) => words === "Swimming gala").length;
+  for (let check = 0; check < 3; check++) await nextCheck();
+  assert.equal((await written()).filter((words) => words === "Swimming gala").length, drawn);
+  await assertSamePicture();
+
+  const fingers = fingersOn(wall);
+  await fingers.press([960, 540]);
+  // Held down for a while: the page that is out of date is not shown, and is not replaced under the finger.
+  await run(wall, 2000);
+  assert.equal(await wall.locator("canvas").evaluate((layer) => getComputedStyle(layer).opacity), "0");
+  assert.doesNotMatch(await readable(wall), /Dentist|Choir practice/);
+  assert.deepEqual(await told(), []);
+  await fingers.lift([960, 540]);
+  assert.deepEqual(await told(), []);
+  await run(wall, 1000);
+  await wall.getByRole("link", { name: "Swimming gala" }).first().waitFor();
+  await wall.getByRole("link", { name: "Dentist" }).first().waitFor();
+  assert.deepEqual(await told(), []);
+  assert.equal(await wall.locator("canvas").count(), 0);
+  assert.equal(wall.url(), address);
+});
+
+test("titles the administrator hides, and a new appearance, reach a running picture at the next check without a new start; on wake no hidden title is on the page at any moment", { timeout: 120_000 }, async (t) => {
+  const { wall, admin, display, nextCheck, afterOpening, written, assertSamePicture } = await runningPicture(t);
+  assert.match((await written()).join(" "), /Dentist/);
+  await admin.getByLabel("Calendar visibility").selectOption({ label: "Busy only" });
+  await admin.getByRole("button", { name: "Save calendar settings" }).click();
+  await admin.getByRole("status").filter({ hasText: "Calendar settings saved." }).waitFor();
+  await setWallAppearance(admin, 1, { theme: "dark" });
+  await wall.evaluate(() => { (globalThis as unknown as { written: string[] }).written.length = 0; });
+
+  await nextCheck();
+  await run(wall, 100);
+  // At once no picture has the titles any more: every one that is painted from now on is without them.
+  assert.doesNotMatch((await written()).join(" "), /Dentist|Choir practice|Bin day/);
+  await afterOpening();
+  await wall.waitForFunction(() => (globalThis as unknown as { written: string[] }).written.includes("Busy"));
+  assert.doesNotMatch((await written()).join(" "), /Dentist|Choir practice|Bin day/);
+  await assertSamePicture();
+  assert.equal(await wall.locator("html").getAttribute("data-theme"), "dark");
+  // The new appearance comes slowly from the top down, so that the picture does not flash.
+  const ground = (share: number) => wall.locator("canvas").evaluate((layer, down) => {
+    const { height } = layer as HTMLCanvasElement;
+    return Array.from((layer as HTMLCanvasElement).getContext("2d")?.getImageData(2, Math.floor(height * down), 1, 1).data ?? []).slice(0, 3);
+  }, share);
+  const lightOf = (colour: number[]) => colour.reduce((sum, part) => sum + part, 0);
+  await run(wall, 10_000);
+  await assertSamePicture();
+  const [top, bottom] = [await ground(0), await ground(0.9)];
+  assert.ok(lightOf(top) < 200, `The picture's ground is ${top} at the top after a while`);
+  assert.ok(lightOf(bottom) > 450, `The picture's ground is ${bottom} at the bottom after a while`);
+
+  // From the touch on, every frame of every page of the display is looked at.
+  const watch = () => {
+    const seen = (globalThis as unknown as { sawTitle?: string[] }).sawTitle ??= [];
+    const look = () => {
+      const text = document.body?.innerText ?? "";
+      if (/Dentist|Choir practice|Bin day/.test(text)) seen.push(text);
+    };
+    new MutationObserver(look).observe(document, { childList: true, subtree: true, attributes: true });
+    look();
+  };
+  await display.addInitScript(watch);
+  await wall.evaluate(watch);
+  await wall.touchscreen.tap(960, 540);
+  const sawTitle = () => wall.evaluate(() => (globalThis as unknown as { sawTitle: string[] }).sawTitle);
+  assert.deepEqual(await sawTitle(), []);
+  await run(wall, 1000);
+  await wall.locator("td .event-title", { hasText: "Busy" }).first().waitFor();
+  assert.deepEqual(await sawTitle(), []);
+});
+
+test("a pairing revoked while the picture runs ends it at the next check, with no touch: the pairing page shows and nothing of the calendar is kept", { timeout: 90_000 }, async (t) => {
+  const { wall, admin, origin, nextCheck } = await runningPicture(t);
+  // A check that was under way as the clock jumped ahead is too old to keep: the next one is kept.
+  await nextCheck();
+  await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
+  await admin.getByRole("button", { name: "Revoke wall display 1" }).click();
+  await admin.getByRole("button", { name: "Revoke wall display 1" }).waitFor({ state: "detached" });
+  await jump(wall, 16_000);
+  await wall.getByRole("heading", { name: "Connect this wall display" }).waitFor();
+  assert.equal(wall.url(), origin + "/wall");
+  assert.equal(await wall.locator("canvas").count(), 0);
+  assert.equal(await wall.evaluate(() => localStorage.getItem("openskyframe.disconnectedCalendar")), null);
+});
+
+for (const how of ["refuses", "takes connections and never answers"]) {
+  test(`a server that ${how} when a picture over a changed calendar ends: the wall goes to the disconnected calendar with the change, and never shows the old one`, { timeout: 120_000 }, async (t) => {
+    const { wall, nextCheck, dataDirectory, origin, stopServer } = await runningPicture(t);
+    await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+    withDatabase(dataDirectory, (database) => { database.prepare("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'").run(); });
+    await nextCheck();
+    await wall.waitForFunction(() => (localStorage.getItem("openskyframe.disconnectedCalendar") ?? "").includes("Orthodontist"));
+    await wall.locator("main").waitFor({ state: "hidden" });
+    await stopServer();
+    if (how !== "refuses") {
+      const taken = new Set<Socket>();
+      const silent = createServer((socket) => { taken.add(socket.on("error", () => {})); });
+      await new Promise<void>((resolve) => { silent.listen(Number(new URL(origin).port), new URL(origin).hostname, resolve); });
+      t.after(() => { for (const socket of taken) socket.destroy(); silent.close(); });
+    }
+    await wall.touchscreen.tap(960, 540);
+    const touched = performance.now();
+    await wall.clock.runFor(400);
+    await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor();
+    t.diagnostic(`${Math.round(performance.now() - touched)} ms from the touch to the disconnected calendar`);
+    assert.match(await readable(wall), /Orthodontist/);
+    assert.doesNotMatch(await readable(wall), /Dentist/);
+  });
+}
+
+test("a touch while the server is lost counts: the month view the wall display returns to is not covered at once, but ten minutes after that touch", { timeout: 90_000 }, async (t) => {
+  const { wall, event, canvas, stopServer, restartServer } = await idleWall(t);
+  // The display finds out for itself that the server is lost and is back, and four minutes are to spare below.
+  await wall.clock.resume();
+  await wall.waitForFunction(() => localStorage.getItem("openskyframe.disconnectedCalendar") !== null);
+  await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await stopServer();
+  await wall.clock.fastForward(20_000);
+  await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
+  await wall.clock.fastForward(8 * minutes);
+  await wall.mouse.click(400, 400);
+  await wall.clock.fastForward(5 * minutes);
+  await restartServer();
+  await wall.clock.fastForward(minutes);
+  await event.waitFor({ timeout: 25_000 });
+  await run(wall, 1000);
+  assert.equal(await canvas.count(), 0);
+  await jump(wall, 5 * minutes);
+  await canvas.waitFor();
+});
+
+test("a key ends the picture and does nothing else: the address, the scroll position, the focused link and a half-written field stay as they were", { timeout: 60_000 }, async (t) => {
+  const { wall, event, canvas, leaveAlone, assertAwake } = await idleWall(t);
+  // A window as low as this scrolls, to bring the focused link clear of the bars. The page is told of it a frame later.
+  await wall.setViewportSize({ width: 1280, height: 420 });
+  await event.focus();
+  // The page is told of that scroll only after the focus: until it has been, it would be taken for the first key's.
+  await wall.waitForFunction(() => (globalThis as unknown as { told: string[] }).told.includes("scroll"));
+  const state = () => wall.evaluate(() => ({
+    address: location.href, length: history.length, focused: document.activeElement?.textContent ?? "",
+    scrolled: [document.scrollingElement, ...document.querySelectorAll("main, body, .calendar")].map((element) => element?.scrollTop),
+  }));
+  const before = await state();
+  assert.match(before.focused, /Dentist/);
+  assert.ok(before.scrolled.some((top) => top), "Expected the page to be scrolled");
+  for (const key of ["Enter", "Space", "PageDown", "Tab", "ArrowDown", "a", "Shift+Tab"]) {
+    await leaveAlone();
+    await wall.keyboard.press(key);
+    await assertAwake(key);
+    assert.equal(await canvas.count(), 0, key);
+    assert.deepEqual(await state(), before, key);
+  }
+
+  // No month view has a field today, and a screensaver must be safe over one: this one is the test's own.
+  await wall.evaluate(() => {
+    const field = document.createElement("input");
+    field.id = "field";
+    document.querySelector("main")?.append(field);
+  });
+  const field = wall.locator("#field");
+  await field.pressSequentially("Buy milk");
+  for (let step = 0; step < 4; step++) await wall.keyboard.press("ArrowLeft");
+  const written = () => field.evaluate((element: HTMLInputElement) => [element.value, element.selectionStart, element.selectionEnd, document.activeElement === element]);
+  assert.deepEqual(await written(), ["Buy milk", 4, 4, true]);
+  await jump(wall, 10 * minutes);
+  await canvas.waitFor();
+  // Without focus on a field, an on-screen keyboard is not over the picture.
+  assert.deepEqual(await written(), ["Buy milk", 4, 4, false]);
+  await wall.keyboard.press("x");
+  assert.deepEqual(await written(), ["Buy milk", 4, 4, true]);
+  await wall.keyboard.press("y");
+  assert.deepEqual(await written(), ["Buy ymilk", 5, 5, true]);
+});
+
+test("with reduced effects, or in a browser that asks for less motion, a month view nobody touches stays as it is, with no canvas", { timeout: 90_000 }, async (t) => {
+  const { wall, admin, origin, canvas, leaveAlone } = await idleWall(t);
+  await leaveAlone();
+  // The browser's own setting ends a picture at once, and holds the next one off.
+  await wall.emulateMedia({ reducedMotion: "reduce" });
+  await canvas.waitFor({ state: "detached" });
+  await jump(wall, 30 * minutes);
+  await run(wall, 1000);
+  assert.equal(await canvas.count(), 0);
+  await wall.emulateMedia({ reducedMotion: "no-preference" });
+  await canvas.waitFor();
+
+  await setWallAppearance(admin, 1, { effects: "reduced" });
+  const reduced = await replaceWithNewPage(wall);
+  await reduced.clock.install();
+  await reduced.goto(origin + "/wall/calendar");
+  await reduced.getByRole("link", { name: "Dentist" }).first().waitFor();
+  assert.equal(await reduced.locator("html").getAttribute("data-effects"), "reduced");
+  await jump(reduced, 30 * minutes);
+  await run(reduced, 1000);
+  assert.equal(await reduced.locator("canvas").count(), 0);
+});
