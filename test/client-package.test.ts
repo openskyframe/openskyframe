@@ -3,7 +3,8 @@
 // package itself, installs it in Debian 13 and runs the install check with it as the wall display.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clientControl, nodeArchiveName } from "../packaging/client-package.ts";
+import { clientControl } from "../packaging/client-package.ts";
+import { nodeArchiveName } from "../packaging/server-package.ts";
 
 test("the client package carries the release's version as Debian orders it, depends on Debian's Firefox ESR, certutil and what the kiosk session runs, the tools that blank the display after idle, and names the pinned Node's archive for its architecture", () => {
   assert.match(clientControl("0.1.0-dev", "arm64", 120_000), /^Version: 0\.1\.0~dev\nArchitecture: arm64\n/m);

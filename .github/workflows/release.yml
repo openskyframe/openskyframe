@@ -52,11 +52,7 @@ jobs:
       # The version is the tag's, as assembly stamps it: v followed by a version, never with +.
       - name: Read the version from the tag
         run: |
-          version=${TAG#v}
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "The tag $TAG is not v followed by a version"
-            exit 1
-          fi
+          version=$(node packaging/version.ts "$TAG") || exit 1
           {
             echo "VERSION=$version"
             echo "IMAGE=$REGISTRY_IMAGE"
@@ -154,8 +150,8 @@ jobs:
             | . == {"amd64": $amd64, "arm64": $arm64}' "$RUNNER_TEMP/index.json"
 
   # The server and client .deb of each architecture, built on a native runner from the release tree of the tag, with
-  # the version the tag gives: the build ci.yml runs, test/server-package/build-packages.sh and
-  # packaging/client-package.ts, given the tag. Nothing here writes anywhere but to this run's artifacts.
+  # the version the tag gives: the one package build ci.yml runs, packaging/packages.ts, given the tag. Nothing here
+  # writes anywhere but to this run's artifacts. The packages' version, "~" for every "-", is this job's output.
   packages:
     name: packages (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
@@ -171,6 +167,8 @@ jobs:
     env:
       ARCHITECTURE: ${{ matrix.architecture }}
       TAG: ${{ github.ref_name }}
+    outputs:
+      package-version: ${{ steps.version.outputs.package-version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,17 +178,15 @@ jobs:
           node-version-file: .node-version
       - name: Install Node dependencies
         run: npm ci
-      - name: Build the server package
+      - name: Build the server package and the packaged client
         timeout-minutes: 10
-        run: test/server-package/build-packages.sh "$RUNNER_TEMP/packages" --version-tag "$TAG"
-      - name: Build the packaged client
-        timeout-minutes: 5
-        run: node packaging/client-package.ts "$RUNNER_TEMP/packages" --architecture "$ARCHITECTURE" --version-tag "$TAG"
+        run: node packaging/packages.ts "$RUNNER_TEMP/packages" --architecture "$ARCHITECTURE" --version-tag "$TAG"
       # Exactly the two packages, each for this architecture and each with the tag's version, "~" for every "-".
       - name: Check the packages' architecture and version
+        id: version
         run: |
-          version=${TAG#v}
-          version=${version//-/\~}
+          version=$(node packaging/version.ts "$TAG" --package) || exit 1
+          echo "package-version=$version" >> "$GITHUB_OUTPUT"
           for name in openskyframe openskyframe-client; do
             file="$RUNNER_TEMP/packages/${name}_${version}_${ARCHITECTURE}.deb"
             test "$(dpkg-deb --field "$file" Package)" = "$name"
@@ -215,6 +211,7 @@ jobs:
       contents: write
     env:
       TAG: ${{ github.ref_name }}
+      PACKAGE_VERSION: ${{ needs.packages.outputs.package-version }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -226,8 +223,8 @@ jobs:
       - name: Write SHA256SUMS
         working-directory: ${{ runner.temp }}/packages
         run: |
-          version=${TAG#v}
-          version=${version//-/\~}
+          version=$PACKAGE_VERSION
+          test -n "$version"
           expected=$(printf '%s\n' "openskyframe-client_${version}_amd64.deb" "openskyframe-client_${version}_arm64.deb" \
             "openskyframe_${version}_amd64.deb" "openskyframe_${version}_arm64.deb" | LC_ALL=C sort)
           test "$(printf '%s\n' *.deb | LC_ALL=C sort)" = "$expected"
