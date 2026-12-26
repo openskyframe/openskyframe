@@ -23,7 +23,7 @@ import { prepareRestoredRecord, restoredHouseholdTables } from "./restore.ts";
 import { prepareUpdateRecords, updateHeld, updateTables } from "./updates.ts";
 import { prepareSharedLists, sharedListTables } from "./shared-lists.ts";
 import { mealPlanTables, prepareMealPlan, type MealOverlayState, type MealSlotName } from "./meal-plan.ts";
-import { choreTables, prepareChores, type ChoreDraft, type CompletionState, type HouseholdToday } from "./chores.ts";
+import { assignedChoresReason, choreTables, prepareChores, type ChoreDraft, type CompletionState, type HouseholdToday } from "./chores.ts";
 import { prepareWallLayout, wallLayoutTables, type LayoutArrangement, type WallLayout } from "./wall-layout.ts";
 import { prepareWallPin, wallPinTables, type StoredWallPin } from "./wall-pin.ts";
 import type { WidgetType } from "./wall-widgets.ts";
@@ -147,13 +147,19 @@ export function openHouseholdStore(
     const recoveryKeyChecks = prepareRecoveryKeyChecks(database);
     const backupDestinations = prepareBackupDestinations(database);
     const restored = prepareRestoredRecord(database);
-    const profiles = prepareHouseholdProfiles(database, profileDeletionChecks);
+    // Chores refuse the deletion of a profile while a chore that is not archived is assigned to it, and keep its name
+    // as text on what is left of its chores when it is deleted: both in the transaction that deletes.
+    const chores = prepareChores(database);
+    const choresInTheWay: ProfileDeletionCheck = (profile) => {
+      const assigned = chores.assignedTo(profile.id);
+      return assigned.length ? assignedChoresReason(profile.name, assigned.map(({ title }) => title)) : undefined;
+    };
+    const profiles = prepareHouseholdProfiles(database, [choresInTheWay, ...profileDeletionChecks], [chores.keepNameOf]);
     const profileFilters = prepareProfileFilters(database);
     const integrationSecrets = prepareIntegrationSecretStore(database, directory);
     const wallLayout = prepareWallLayout(database);
     const sharedLists = prepareSharedLists(database);
     const mealPlan = prepareMealPlan(database);
-    const chores = prepareChores(database);
     const wallPin = prepareWallPin(database);
     restored.putSettingsBack(credentials, directory, now());
 
@@ -337,13 +343,13 @@ export function openHouseholdStore(
           return transaction("IMMEDIATE", () => chores.definitions(today, updateHeld(directory)));
         },
         create(draft: ChoreDraft, today: string) {
-          return transaction("IMMEDIATE", () => chores.create(draft, today));
+          return transaction("IMMEDIATE", () => chores.create(draft, today, profiles.list().map(({ id }) => id)));
         },
         archive(id: string, today: string) {
           return transaction("IMMEDIATE", () => chores.archive(id, today));
         },
         edit(id: string, revision: string, draft: ChoreDraft, today: string) {
-          return transaction("IMMEDIATE", () => chores.edit(id, revision, draft, today));
+          return transaction("IMMEDIATE", () => chores.edit(id, revision, draft, today, profiles.list().map(({ id: profile }) => profile)));
         },
         overdue(today: string) {
           return transaction("IMMEDIATE", () => chores.overdue(today, updateHeld(directory)));
@@ -363,11 +369,12 @@ export function openHouseholdStore(
       },
       /**
        * The chore occurrences a paired wall display shows on the household's current date, after catching up to it
-       * unless writes are paused, and the layout its page is drawn in, or nothing when the display is not paired.
+       * unless writes are paused, the household profiles they are grouped and filtered by, and the layout its page is
+       * drawn in, or nothing when the display is not paired.
        */
       readWallChores(display: string, household: HouseholdToday) {
         return transaction("IMMEDIATE", () => displays.paired(display)
-          ? { occurrences: chores.shown(household, updateHeld(directory)), layout: wallLayout.read() } : undefined);
+          ? { occurrences: chores.shown(household, updateHeld(directory)), profiles: profiles.list(), layout: wallLayout.read() } : undefined);
       },
       /**
        * Gives a chore occurrence a completion state for a paired wall display: the pairing check, the catching up and

@@ -1333,6 +1333,27 @@ const entries: Entry[] = [
     await admin.getByRole("button", { name: /^Undo skip of Water the plants, Household, due / }).waitFor();
     return admin;
   } },
+  // A chore assigned to Teen, so that the wall's page groups its occurrences by assignee, under a heading for Teen
+  // before the household's; then the page filtered to Teen by its profile filter, which says so and offers Show
+  // everyone.
+  { screen: "chores page grouped by assignee", async arrive({ admin, origin, wall }) {
+    await admin.goto(origin + "/admin/chores");
+    await admin.getByLabel("Title").fill("Make the bed");
+    await admin.getByRole("combobox", { name: "Assigned to" }).selectOption({ label: "Teen" });
+    await admin.getByRole("button", { name: "Add chore" }).click();
+    await admin.locator(".chore-assignment").filter({ hasText: /^Teen$/ }).waitFor();
+    await wall.reload();
+    await wall.getByRole("heading", { name: "Teen", exact: true, level: 3 }).waitFor();
+    await wall.getByRole("button", { name: "Complete Make the bed, Teen" }).waitFor();
+    return wall;
+  } },
+  { screen: "chores page filtered to a profile", async arrive({ wall }) {
+    await wall.getByRole("link", { name: "Show the chores of Teen" }).click();
+    await wall.getByText("Showing the chores of Teen.").waitFor();
+    await wall.getByRole("link", { name: "Show everyone" }).waitFor();
+    assert.equal(await wall.getByRole("button", { name: /Water the plants/ }).count(), 0);
+    return wall;
+  } },
   // A list's page when the wall display loses the server with an item typed: the item stays in its field, the list is
   // replaced by the words "Unavailable while disconnected", and Add item is disabled (#173).
   { screen: "list page while disconnected", async arrive({ wall, display }) {
@@ -1521,11 +1542,13 @@ async function arriveOnItsBrowser(entry: Entry, walk: Walk) {
 
 /**
  * The walk runs in two halves, each a test file in a Firefox group of its own, as the whole walk in one took over
- * 360 s, past the 330 s at which a group is split. The second half starts at this entry, the month view with a
- * series, so that with the chores screens (spec #85) each half stays under that: the second half took 350 s from
- * the month view's event details on, and the first 352 s up to the series screens.
+ * 360 s, past the 330 s at which a group is split. The second half starts at this entry, the day view of a crowded
+ * date, so that with the chores screens (spec #85) each half stays near that: before the chores page grouped by
+ * assignee and filtered to a profile (#161) the second half, then from the month view with a series, took up to
+ * 370 s in CI and the first up to 300 s, so the month views with a series, with profile labels in its widgets and
+ * with a crowded date moved to the first half.
  */
-const secondHalfStartsAt = "month view with a series";
+const secondHalfStartsAt = "day view of a crowded date";
 export type WalkHalf = "first" | "second";
 
 /**
