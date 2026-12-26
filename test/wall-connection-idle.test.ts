@@ -972,6 +972,49 @@ test("a server that is back and lost again under a picture of the disconnected c
   assert.deepEqual([page.screen()?.message, page.screen()?.calendar?.html], ["Disconnected \u00b7 Calendar read-only", calendarWith("Swimming")]);
 });
 
+test("a picture of the disconnected calendar page is not given a calendar that another window has cleared as it was kept, also when that window keeps a new one", async () => {
+  const { layer, told, storage, clock, snapshots, answered, page, asks } = await idleDisconnected();
+  // The other window learns that the pairing was revoked, and is paired again. It is next to hold the browser's lock.
+  const { entries } = storage;
+  const set = entries.set.bind(entries);
+  let others: Promise<unknown>[] = [];
+  entries.set = (key, value) => {
+    set(key, value);
+    if (key === snapshotKey && value.includes("Swimming") && !others.length) {
+      const pairedAgain = snapshotStore({ storage, lock: storage.lock, now: clock.readingBehind(-1).now });
+      others = [snapshots.clearDisconnected(true), pairedAgain.keep(reply({ calendarHtml: calendarWith("Choir"), refreshedAt: noon + 12 * minute, expiresAt: noon + 12 * minute + day }), clock.now() + 1, true)];
+    }
+    return entries;
+  };
+  await answered(200);
+  await answered(200, reply({ calendarHtml: calendarWith("Swimming"), refreshedAt: noon + 11 * minute, expiresAt: noon + 11 * minute + day }));
+  assert.deepEqual(await Promise.all(others), [true, true]);
+  assert.deepEqual([layer.over(), page.screen()?.calendar?.html], ["picture", calendarWith("Choir")]);
+  assert.ok(!told.some((each) => each.includes("Swimming")), told.join(", "));
+
+  // What the page is told next is drawn.
+  await asks(16_000);
+  await answered(200);
+  await answered(200, reply({ calendarHtml: calendarWith("Football"), refreshedAt: noon + 13 * minute, expiresAt: noon + 13 * minute + day }));
+  assert.equal(told.at(-1), "update June 2027: Football");
+});
+
+test("a touch while the disconnected calendar page is asking a server that is back for the calendar has the live calendar opened as soon as that answer is there, and not at the next check", async () => {
+  const { layer, seen, network, answered, pass, inputs } = await idleDisconnected();
+  await answered(200);
+  assert.equal(network.requests.at(-1)?.url, "/wall/snapshot?month=2027-06");
+  inputs.press().lift();
+  await pass(1000);
+  assert.equal(layer.over(), "nothing");
+  const asked = network.requests.length;
+  await answered(200, reply({ calendarHtml: calendarWith("Swimming"), refreshedAt: noon + 11 * minute, expiresAt: noon + 11 * minute + day }));
+  // No time passes but what a timer of no delay takes.
+  await pass(1, 1);
+  assert.deepEqual(network.requests.slice(asked).map(({ url }) => url), [pairingStatus]);
+  await answered(200);
+  assert.equal(seen.at(-1), "go to /wall/calendar?month=2027-06");
+});
+
 test("a server that answers with no calendar under a picture of the disconnected calendar page changes nothing, and is asked again at its pace", async () => {
   for (const [status, body] of [[500, "error"], [200, "<h1>Sign in to the network</h1>"], [200, { version: 1 }]] as const) {
     const { layer, answered, network, pass, seen, snapshots } = await idleDisconnected();
