@@ -7,119 +7,18 @@ import { Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { BrowserContext, Page } from "playwright-core";
-import { wallCalendarPath, wallSnapshotPath } from "../../src/browser/wall-addresses.ts";
+import type { Page } from "playwright-core";
+import { wallCalendarPath } from "../../src/browser/wall-addresses.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
-import { fingersOn, pairedEditingWall, replaceWithNewPage, setWallAppearance, type HouseholdOptions } from "./support.ts";
+import { answered, dark, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
+import { fingersOn, setWallAppearance } from "./support.ts";
 
-const minutes = 60_000;
-
-/**
- * Holds the wall display's clock still from here on, so that it moves only as the test moves it: an installed clock
- * runs on by itself, and on a slow machine what a test does between two steps would take up the time it is to measure.
- * It is held a minute ahead, since a clock cannot be held at a time that has passed.
- */
-async function holdClock(wall: Page) {
+/** Nobody touches the wall display for six hours, and it goes dark. */
+async function goesDark(wall: Page) {
+  await untilDark(wall);
+  await wall.locator(dark).waitFor();
   await answered(wall);
-  await wall.clock.pauseAt(await wall.evaluate(() => Date.now()) + minutes);
-}
-
-type Asked = { times: number; waiting: number; snapshotLast: boolean };
-
-/** Has every page of a wall display that opens from here on count what it asks the server and has no whole answer to. */
-async function countAsked(display: BrowserContext) {
-  await display.addInitScript((snapshotPath) => {
-    const asked = { times: 0, waiting: 0, snapshotLast: false };
-    const { fetch } = globalThis;
-    Object.assign(globalThis, {
-      asked,
-      fetch: async (...what: Parameters<typeof fetch>) => {
-        asked.times++;
-        asked.waiting++;
-        asked.snapshotLast = false;
-        try {
-          const reply = await fetch(...what);
-          await reply.clone().arrayBuffer();
-          asked.snapshotLast = reply.ok && new URL(String(what[0]), location.href).pathname === snapshotPath;
-          return reply;
-        } finally {
-          asked.waiting--;
-        }
-      },
-    });
-  }, wallSnapshotPath);
-}
-
-/** The server has answered all that the page has asked, its first check among that. */
-async function answered(wall: Page) {
-  await wall.waitForFunction(() => {
-    const { times, waiting, snapshotLast } = (globalThis as unknown as { asked: Asked }).asked;
-    // Between the two requests of one check nothing is waited for either, and a jump then would cut off the second.
-    if (snapshotLast && document.querySelector("[data-lists-revision]")) return false;
-    // The page of a wall display that is not paired asks nothing.
-    return waiting === 0 && (times > 0 || !document.querySelector(".calendar"));
-  });
-}
-
-/**
- * Has the clock jump ahead. The time a page gives the server is by the same clock, which stands in for
- * `AbortSignal.timeout` too: were a check under way, the page would take the server for lost after four seconds that
- * never passed, and leave for the disconnected calendar.
- */
-async function jump(wall: Page, time: number) {
-  await answered(wall);
-  await wall.clock.fastForward(time);
-}
-
-/** Has the clock run, with every frame in between, and a check that falls in that time answered as above. */
-async function run(wall: Page, time: number) {
-  const atOnce = 2000;
-  for (let left = time; left > 0; left -= atOnce) {
-    await answered(wall);
-    await wall.clock.runFor(Math.min(left, atOnce));
-  }
-}
-
-/** What the page itself shows to be read now, whatever lies over it. */
-const readable = (page: Page) => page.evaluate(() => document.body.innerText);
-
-/** A calendar view shows the calendar of a reply for reading only, on screen or under what covers it. */
-const showsReadOnly = (wall: Page) => wall.locator("main:not([hidden]) [inert]").first().waitFor({ state: "attached" });
-
-/** A month view with three events today, on a wall display whose clock the test alone moves. */
-async function idleWall(t: TestContext, options: HouseholdOptions = {}) {
-  const household = await pairedEditingWall(t, { ...options, viewport: { width: 1920, height: 1080 } });
-  const now = Date.now();
-  // Still to end by the server's clock as the test ends: an event that ends has the page opened anew.
-  withDatabase(household.dataDirectory, (database) => {
-    for (const title of ["Dentist", "Choir practice", "Bin day"]) {
-      database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')")
-        .run(title, new Date(now).toISOString(), new Date(now + 60 * minutes).toISOString(), title);
-    }
-  });
-  await countAsked(household.display);
-  const wall = await replaceWithNewPage(household.wall);
-  await wall.clock.install({ time: now });
-  await wall.goto(household.origin + wallCalendarPath);
-  const event = wall.getByRole("link", { name: "Dentist" }).first();
-  await event.waitFor();
-  await holdClock(wall);
-  return {
-    ...household, wall,
-    /** The middle of the event's link. */
-    async eventAt() {
-      const box = await event.boundingBox();
-      assert.ok(box);
-      return [box.x + box.width / 2, box.y + box.height / 2] as const;
-    },
-    /** Nobody touches the wall display for six hours, and it goes dark. */
-    async untilDark() {
-      await jump(wall, 360 * minutes - await wall.evaluate(() => Date.now() - Number(localStorage.getItem("openskyframe.lastTouch"))));
-      await wall.locator(".idle-dark").waitFor();
-      await answered(wall);
-    },
-  };
 }
 
 /** Where two pictures of the window differ by more than a trace: how many pixels, and the box around them. The page of `reader` reads them. */
@@ -166,15 +65,12 @@ const rename = (title: string) => (dataDirectory: string) => {
   withDatabase(dataDirectory, (database) => { database.prepare("UPDATE native_calendar_events SET title = ? WHERE id IN ('series', 'Dentist')").run(title); });
 };
 
-/** The page that replaces it is there. */
-const replaced = (wall: Page) => wall.waitForFunction(() => document.querySelector("main [inert]") === null && document.querySelector("main:not([hidden]) .calendar a[href]"));
-
 /** Where everything that scrolls on the page is scrolled to. */
 const places = (wall: Page) => wall.evaluate(() =>
   [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region")].map((each) => each?.scrollTop));
 
 test("in every view the calendar shown on wake and the page that replaces it are one picture, at the same place, whatever changed", { timeout: 180_000 }, async (t) => {
-  const { wall, admin, origin, dataDirectory, untilDark } = await idleWall(t, { hasTouch: true });
+  const { wall, admin, origin, dataDirectory } = await idleWall(t, { hasTouch: true });
   fillHousehold(dataDirectory, Date.now());
   const fingers = fingersOn(wall);
   const otherRegions = (directory: string) => withDatabase(directory, (database) => prepareWallLayout(database).storeRegions({
@@ -208,7 +104,7 @@ test("in every view the calendar shown on wake and the page that replaces it are
     }, scrolled);
     const left = await places(wall);
     if (scrolled) assert.ok(left.some((top) => Number(top) > 0), `${name}: nothing scrolls`);
-    await untilDark();
+    await goesDark(wall);
     // The clock on the page tells the server's time: no minute is to begin between the two pictures.
     const untilNextMinute = 60_000 - Date.now() % 60_000;
     if (untilNextMinute < 8000) await new Promise((resolve) => { setTimeout(resolve, untilNextMinute); });
@@ -293,7 +189,7 @@ for (const [then, server] of [["the page that replaces it", "answers"], ["the di
     const recordings = mkdtempSync(join(tmpdir(), "openskyframe-recording-"));
     t.after(() => rmSync(recordings, { recursive: true, force: true }));
     const size = { width: 1920, height: 1080 };
-    const { wall, admin, display, origin, dataDirectory, untilDark, stopServer } = await idleWall(t, { hasTouch: true, recordVideo: { dir: recordings, size } });
+    const { wall, admin, display, origin, dataDirectory, stopServer } = await idleWall(t, { hasTouch: true, recordVideo: { dir: recordings, size } });
     const fingers = fingersOn(wall);
     await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
     fillHousehold(dataDirectory, Date.now());
@@ -313,7 +209,7 @@ for (const [then, server] of [["the page that replaces it", "answers"], ["the di
         },
       });
     });
-    await untilDark();
+    await goesDark(wall);
     rename("Orthodontist")(dataDirectory);
     await jump(wall, 16_000);
     await showsReadOnly(wall);
@@ -349,14 +245,14 @@ for (const [then, server] of [["the page that replaces it", "answers"], ["the di
 }
 
 test("a wall display that lost the server and has it back while it is dark opens the live calendar where it was scrolled to", { timeout: 90_000 }, async (t) => {
-  const { wall, origin, dataDirectory, untilDark, stopServer, restartServer } = await idleWall(t, { hasTouch: true });
+  const { wall, origin, dataDirectory, stopServer, restartServer } = await idleWall(t, { hasTouch: true });
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await wall.goto(origin + wallCalendarPath + "?view=week");
   await wall.locator(".week-view").waitFor();
   await wall.evaluate(() => { const view = document.querySelector(".week-view"); if (view) view.scrollTop = 130; });
   const left = await places(wall);
   assert.ok(left.includes(130));
-  await untilDark();
+  await goesDark(wall);
   await stopServer();
   await jump(wall, 16_000);
   await showsReadOnly(wall);
@@ -373,19 +269,14 @@ test("a wall display that lost the server and has it back while it is dark opens
 });
 
 test("until the page is replaced, a tap, a drag and a key reach nothing on the calendar shown for reading only, nothing on it can be used or is announced as a control, and none of it is carried over", { timeout: 90_000 }, async (t) => {
-  const { wall, dataDirectory, eventAt, untilDark } = await idleWall(t, { hasTouch: true });
+  const { wall, dataDirectory, eventAt, told } = await idleWall(t, { hasTouch: true });
   const fingers = fingersOn(wall);
   const at = await eventAt();
-  await untilDark();
+  await goesDark(wall);
   rename("Orthodontist")(dataDirectory);
   await jump(wall, 16_000);
   await showsReadOnly(wall);
-  await wall.evaluate((types) => {
-    const told: string[] = [];
-    Object.assign(globalThis, { told });
-    for (const type of types) document.addEventListener(type, () => told.push(type), { capture: true });
-  }, ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchmove", "touchend", "click", "keydown", "keyup", "wheel", "contextmenu"]);
-  const told = () => wall.evaluate(() => (globalThis as unknown as { told: string[] }).told);
+  await wall.evaluate(() => { (globalThis as unknown as { told: string[] }).told.length = 0; });
 
   let arrives = () => {};
   const waits = new Promise<void>((resolve) => { arrives = resolve; });
