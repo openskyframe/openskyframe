@@ -541,6 +541,13 @@ export async function wallRenderings() {
     await page("month-view-with-profile-hidden", send("/wall/calendar?month=2027-07", wall));
     await page("week-view-with-profile-hidden", send("/wall/calendar?view=week&date=2027-07-07", wall));
     await reply("filtered-display", "month=2027-07");
+    // The chores page grouped by assignee, now that the household has profiles: a chore for Parent and one for Teen
+    // beside the shared chores of above, each under a heading for its assignee; then filtered to Teen, whose name
+    // needs escaping.
+    assert.equal((await post("/admin/chores", { title: "Make the bed", notes: "", schedule: "daily", assignee: parent }, admin)).status, 303);
+    assert.equal((await post("/admin/chores", { title: "Take the bins out", notes: "", schedule: "daily", assignee: teen }, admin)).status, 303);
+    await page("chores-grouped", send("/wall/chores", wall));
+    await page("chores-filtered", send(`/wall/chores?profile=${teen}`, wall));
     await listChanges("applied", 200);
     await mealChange("applied", 200);
     return { pages, replies, changeReplies };
