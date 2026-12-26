@@ -1,10 +1,13 @@
 // What CI does as the administrator of a Compose installation after the install check has claimed it (spec #90):
-// sets up backups, as an update needs them, and reads the Updates section of administration. It signs in with the
-// install check's administrator password, over HTTPS that trusts the certificate authority NODE_EXTRA_CA_CERTS names.
+// sets up backups, as an update needs them, keeping the recovery key in the file given; uses the configured backup
+// destination; asks for a backup now; reads the Updates section of administration; and, after a restore (#104),
+// checks that administration says the household was restored. It signs in with the install check's administrator
+// password, over HTTPS that trusts the certificate authority NODE_EXTRA_CA_CERTS names.
 //
-//   node test/compose-path.ts set-up-backups <address>
-//   node test/compose-path.ts updates <address>
+//   node test/compose-path.ts set-up-backups <address> [<recovery key file>]
+//   node test/compose-path.ts use-destination | back-up-now | updates | restored <address>
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { testAdministratorPassword } from "./browser/support.ts";
 
@@ -24,17 +27,31 @@ async function administrator(address: string) {
 }
 
 /** Sets up backups as an administrator does: a recovery key, typed back, and the configured backup destination used. */
-export async function setUpBackups(address: string) {
+export async function setUpBackups(address: string, recoveryKeyFile?: string) {
   const admin = await administrator(address);
   const shown = await admin.post("/admin/backups/recovery-key");
   const recoveryKey = (await shown.text()).match(/<code class="recovery-key">([^<]+)<\/code>/)?.[1];
   assert.ok(recoveryKey, `Asking for a recovery key was answered with ${shown.status} and no key`);
+  if (recoveryKeyFile) writeFileSync(recoveryKeyFile, recoveryKey + "\n", { mode: 0o600 });
   const confirmed = await admin.post("/admin/backups/recovery-key/confirm", { recoveryKey });
   assert.equal(confirmed.status, 303, "Expected the recovery key to be confirmed");
   const used = await admin.post("/admin/backups/destination");
   assert.equal(used.status, 303, "Expected the configured backup destination to be used");
   const backedUp = await admin.post("/admin/backups");
   assert.equal(backedUp.status, 303, "Expected Back up now to write a backup archive");
+}
+
+/** Asks administration for a backup now, or to use the configured backup destination. */
+async function ask(address: string, path: "/admin/backups" | "/admin/backups/destination") {
+  const answered = await (await administrator(address)).post(path);
+  assert.equal(answered.status, 303, `Expected ${path} to be done, and it was answered with ${answered.status}`);
+}
+
+/** That administration says the household was restored, and that backups are set up with the archive's recovery key. */
+export async function restored(address: string) {
+  const page = await (await (await administrator(address)).get("/admin")).text();
+  assert.match(page, /<h2>Restored household<\/h2>/, "Expected administration to say the household was restored");
+  assert.match(page, /Backups are set up\. Recovery key fingerprint/, "Expected backups set up after the restore");
 }
 
 /** The Updates section of administration, as text. */
@@ -45,14 +62,23 @@ export async function updatesSection(address: string) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [command, address] = process.argv.slice(2);
+  const [command, address, recoveryKeyFile] = process.argv.slice(2);
   if (command === "set-up-backups" && address) {
-    await setUpBackups(address);
+    await setUpBackups(address, recoveryKeyFile);
     console.log("Backups are set up.");
+  } else if (command === "use-destination" && address) {
+    await ask(address, "/admin/backups/destination");
+    console.log("The backup destination is confirmed.");
+  } else if (command === "back-up-now" && address) {
+    await ask(address, "/admin/backups");
+    console.log("A backup archive was written.");
+  } else if (command === "restored" && address) {
+    await restored(address);
+    console.log("Administration says the household was restored.");
   } else if (command === "updates" && address) {
     console.log(await updatesSection(address));
   } else {
-    console.error("Usage: node test/compose-path.ts set-up-backups | updates <address>");
+    console.error("Usage: node test/compose-path.ts set-up-backups <address> [<recovery key file>] | use-destination | back-up-now | updates | restored <address>");
     process.exitCode = 2;
   }
 }
