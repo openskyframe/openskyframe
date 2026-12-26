@@ -89,11 +89,14 @@ export async function run(wall: Page, time: number) {
 export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], options: HouseholdOptions = {}) {
   const household = await pairedEditingWall(t, { ...options, viewport: { width: 1920, height: 1080 } });
   const now = Date.now();
-  // Still to end by the server's clock as the test ends: an event that ends has the page opened anew.
+  // Still to end by the server's clock as the test ends: an event that ends has the page opened anew. The dentist
+  // starts a minute before the others, so that it is the date's first entry and drawn when its week holds only one
+  // (#134).
   withDatabase(household.dataDirectory, (database) => {
     for (const title of ["Dentist", "Choir practice", "Bin day"]) {
+      const starts = now - (title === "Dentist" ? minutes : 0);
       database.prepare("INSERT INTO native_calendar_events (id, kind, starts_at, ends_at, title, notes, location, timezone) VALUES (?, 'timed', ?, ?, ?, '', '', 'America/Chicago')")
-        .run(title, new Date(now).toISOString(), new Date(now + 60 * minutes).toISOString(), title);
+        .run(title, new Date(starts).toISOString(), new Date(now + 60 * minutes).toISOString(), title);
     }
   });
   await countAsked(household.display);
@@ -139,6 +142,22 @@ export async function idleWall(t: Parameters<typeof pairedEditingWall>[0], optio
 }
 
 /** What the page itself shows to be read now, whatever lies over it. */
+/**
+ * The page has been told of the scroll that brought the focused link into view, and of no more of it. That scroll
+ * can take two steps, as where the link is brought clear of the toolbar after it is brought into view, each told on
+ * its own: until it is over, it would be taken for the first key's or touch's.
+ */
+export async function scrolledToFocus(wall: Page) {
+  await wall.waitForFunction(() => (globalThis as unknown as { told: string[] }).told.includes("scroll"));
+  const toldSoFar = () => wall.evaluate(() => (globalThis as unknown as { told: string[] }).told.length);
+  for (let before = await toldSoFar(); ;) {
+    await wall.waitForTimeout(300);
+    const after = await toldSoFar();
+    if (after === before) return;
+    before = after;
+  }
+}
+
 export const readable = (page: Page) => page.evaluate(() => document.body.innerText);
 
 /** A month view under its picture, on a page that notes every word any canvas is given and everything done to each of its documents. */
