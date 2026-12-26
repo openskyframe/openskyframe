@@ -69,6 +69,7 @@ function installation(t: TestContext, { answers, images = [`${image}:${installed
   mkdirSync(install);
   mkdirSync(bin);
   copyFileSync("packaging/compose/update.sh", join(install, "update.sh"));
+  copyFileSync("packaging/update-loop.sh", join(install, "update-loop.sh"));
   writeFileSync(join(install, ".env"), `# The household's settings\nOPENSKYFRAME_IMAGE=${image}\nOPENSKYFRAME_VERSION=${installed}\nOPENSKYFRAME_ORIGIN=https://192.168.50.20:8443\n`);
   writeFileSync(join(directory, "docker.mjs"), standInDocker);
   writeFileSync(join(bin, "docker"), `#!/bin/sh\nexec '${process.execPath}' '${join(directory, "docker.mjs")}' "$@"\n`);

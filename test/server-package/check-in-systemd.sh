@@ -7,7 +7,7 @@
 # the health and diagnostics commands, an archive copied off, a backup destination and an unfinished update ended by
 # hand, each with the commands of the backup, restore and update documentation as it shows them (#104). It is run
 # from the checkout, with Node, the Node dependencies and
-# Playwright's Firefox installed, against the packages test/server-package/build-packages.sh built.
+# Playwright's Firefox installed, against the packages packaging/packages.ts built.
 #
 # Usage: test/server-package/check-in-systemd.sh <packages directory> <output directory>
 #

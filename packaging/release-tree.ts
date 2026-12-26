@@ -15,6 +15,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isVersion, versionTagRefusal } from "./version.ts";
 
 const versionFile = "src/application-version.ts";
 const buildIdentityFile = "src/build-identity.ts";
@@ -58,22 +59,21 @@ export function assembleReleaseTree({ source, destination, versionTag, commit }:
 }
 
 function taggedVersion(tag: string) {
-  if (tag.includes("+")) throw new AssemblyRefused(`A version never contains +, and the version tag ${tag} does.`);
-  const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(tag)?.[1];
-  if (!version) throw new AssemblyRefused(`The version tag ${tag} is not v followed by a version, such as v1.4.2 or v1.4.2-rc.1.`);
-  return version;
+  const refusal = versionTagRefusal(tag);
+  if (refusal) throw new AssemblyRefused(refusal);
+  return tag.slice(1);
 }
 
 function developmentVersion(source: string) {
   const { version } = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as { version?: unknown };
-  if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) {
+  if (typeof version !== "string" || !isVersion(version) || version.includes("-")) {
     throw new AssemblyRefused(`The package manifest's version ${String(version)} is not major.minor.patch.`);
   }
   return `${version}-dev`;
 }
 
 /** The commit checked out in a git checkout, read from its git directory, since a build stage may have no git. */
-function checkedOutCommit(source: string) {
+export function checkedOutCommit(source: string) {
   const refused = new AssemblyRefused("Give the commit the release is assembled from with --commit: the source directory is not a git checkout whose commit can be read.");
   const dotGit = join(source, ".git");
   if (!existsSync(dotGit)) throw refused;

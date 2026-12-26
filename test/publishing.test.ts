@@ -56,11 +56,16 @@ test("on a version tag, the server and client packages of both architectures are
   const release = jobs(workflow("release.yml"));
   const packages = release.get("packages") ?? "";
   for (const architecture of ["amd64", "arm64"]) assert.match(packages, new RegExp(`architecture: ${architecture}, runner: ubuntu-24\\.04`));
-  // The build ci.yml runs, given the tag rather than a -ci. version.
-  assert.match(workflow("ci.yml"), /test\/server-package\/build-packages\.sh "\$RUNNER_TEMP\/packages"\n/);
-  assert.match(workflow("ci.yml"), /node packaging\/client-package\.ts "\$RUNNER_TEMP\/client-package" --architecture "\$ARCHITECTURE"\n/);
-  assert.match(packages, /test\/server-package\/build-packages\.sh "\$RUNNER_TEMP\/packages" --version-tag "\$TAG"\n/);
-  assert.match(packages, /node packaging\/client-package\.ts "\$RUNNER_TEMP\/packages" --architecture "\$ARCHITECTURE" --version-tag "\$TAG"\n/);
+  // The one package build ci.yml runs, given the tag rather than a -ci. version, and no script under test/.
+  const ci = jobs(workflow("ci.yml"));
+  assert.match(ci.get("server-package") ?? "", /node packaging\/packages\.ts "\$RUNNER_TEMP\/packages" --architecture "\$ARCHITECTURE" --version-tag "v\$version" --only server\n/);
+  assert.match(ci.get("server-package") ?? "", /node packaging\/packages\.ts "\$RUNNER_TEMP\/packages" --architecture "\$ARCHITECTURE" --version-tag "v0\.1\.0-ci\.4-\$fault" \\\n\s+--only server --test-patch "\$fault\.patch"\n/);
+  for (const job of ["packaged-client", "kiosk-autostart"]) {
+    assert.match(ci.get(job) ?? "", /node packaging\/packages\.ts "\$RUNNER_TEMP\/client-package" --architecture "\$ARCHITECTURE" --only client\n/, job);
+  }
+  for (const [name, text] of [...ci, ...release]) assert.doesNotMatch(text, /packaging\/(server|client)-package\.ts|build-packages/, name);
+  assert.match(packages, /node packaging\/packages\.ts "\$RUNNER_TEMP\/packages" --architecture "\$ARCHITECTURE" --version-tag "\$TAG"\n/);
+  assert.doesNotMatch(packages, /\btest\//);
   assert.match(packages, /TAG: \$\{\{ github\.ref_name \}\}/);
   assert.doesNotMatch(packages, /-ci\./);
   for (const name of ["openskyframe", "openskyframe-client"]) assert.match(packages, new RegExp(`for name in .*\\b${name}\\b`));
