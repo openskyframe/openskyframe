@@ -72,6 +72,11 @@ export type ScreensaverStart = {
   theme: ScreensaverTheme;
   /** Whether the display says so when a screensaver shows the calendar out of its real order. */
   notice: { shown: boolean };
+  /**
+   * Whether it takes the place of another picture. Its first frame then covers the whole screen, so that the page does
+   * not show between the two. Over the page itself it may arrive as it likes.
+   */
+  replaces: boolean;
   /** Says that the first item has just been put out of its real order. */
   moved(): void;
 };

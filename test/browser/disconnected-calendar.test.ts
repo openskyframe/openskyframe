@@ -74,20 +74,18 @@ test("a paired display keeps its month view without links, shows it when the ser
   // The live month view links to the event and to the add form. What it keeps for a disconnection does not.
   await wall.getByRole("link", { name: "Add event" }).waitFor();
   await wall.getByRole("link", { name: eventTitle }).waitFor();
-  const full = await storedSnapshot(wall, eventNotes);
+  const full = await storedSnapshot(wall, eventTitle);
   // The display's clock is an hour behind the server's: the snapshot's request time is the display's own.
   assert.ok(full.refreshedAt - full.requestedAt > 59 * 60 * 1000);
-  assert.ok(full.raw.includes(eventTitle));
-  assert.ok(full.raw.includes(eventLocation));
+  // It keeps the month as it is drawn: the event's one line, its location and notes left to its details (#134).
   assert.doesNotMatch(full.raw, /Add event|\/wall\/events|private-snapshot-id/);
+  assert.ok(!full.raw.includes(eventLocation) && !full.raw.includes(eventNotes));
 
   await server.close();
   server = undefined;
   await wall.getByText("Disconnected · Calendar read-only", { exact: true }).waitFor({ timeout: 25_000 });
   await wall.getByRole("heading", { name: "May 2027" }).waitFor();
-  // The event's details open from its disclosure, as on the live month view.
-  await wall.getByText("Details", { exact: true }).click();
-  await wall.getByText(eventNotes, { exact: true }).waitFor();
+  await wall.getByText(eventTitle, { exact: true }).waitFor();
   assert.equal(await wall.getByRole("link", { name: "Add event" }).count(), 0);
   assert.equal(await wall.locator("form").count(), 0);
   const beforeRestart = await storedSnapshot(wall, eventTitle);

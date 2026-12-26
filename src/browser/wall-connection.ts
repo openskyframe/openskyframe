@@ -296,6 +296,12 @@ export type DisconnectedView = {
    * view of the household's date then. Undefined when it names neither, and the page returns to the view it kept.
    */
   shows: CarriedCalendarView | undefined;
+  /**
+   * Whether the page is the answer to a chore's Complete or Undo that could not reach the server, as its address, the
+   * completion address, says: the service worker answers such a post with this page, and sends it no further. The
+   * page says that nothing was recorded, and never loads itself again, which would send the post.
+   */
+  answersChorePress?: boolean;
   /** Replaces what the page shows. */
   show(screen: DisconnectedScreen): void;
 };

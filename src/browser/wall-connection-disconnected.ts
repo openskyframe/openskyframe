@@ -5,7 +5,7 @@
 import { defaultAppearance } from "./appearance.ts";
 import { clockTolerance, invalidationKey, snapshotKey, snapshotLifetime } from "./calendar-snapshot.ts";
 import {
-  calendarViewNamed, calendarViewTodayUrl, calendarViewUrl, wallCalendarPath, wallPairingPath, wallPairingStatusPath,
+  calendarViewNamed, calendarViewTodayUrl, calendarViewUrl, disconnectedCalendarViewUrl, wallCalendarPath, wallPairingPath, wallPairingStatusPath,
 } from "./wall-addresses.ts";
 import { retryInterval, serverAnswerTimeout } from "./wall-connection-timing.ts";
 import type { CalendarSnapshot, SnapshotStore } from "./calendar-snapshot.ts";
@@ -13,6 +13,8 @@ import type { DisconnectedScreen, DisconnectedView, WallDisplayAdapters } from "
 
 const longestWaitBetweenExpiryChecks = 60_000;
 const checkingAccess = "Checking calendar access\u2026";
+// What the page adds to its message when it answers a chore's Complete or Undo that could not reach the server.
+const nothingRecorded = " Nothing was recorded.";
 
 /** A screen of the page before it is said whether "Try again" can be pressed: one predicate says that for all of them. */
 type Screen = Omit<DisconnectedScreen, "canRetry">;
@@ -37,6 +39,8 @@ export function connectDisconnectedView(
   let retryPressed = false;
   // What the page shows when no attempt the household asked for is under way. Undefined until its first look at the snapshot.
   let screenWhenIdle: Screen | undefined;
+  // Said after each of the page's own messages for as long as it is on screen.
+  const afterMessage = view.answersChorePress ? nothingRecorded : "";
   const openedAt = clock.now();
   const openedAtMonotonic = clock.monotonic();
 
@@ -60,7 +64,7 @@ export function connectDisconnectedView(
     show({
       title: "Connection lost",
       tabTitle: "Connection lost \u00b7 OpenSkyframe",
-      message: "The local server is unreachable.",
+      message: "The local server is unreachable." + afterMessage,
       calendar: undefined,
     });
     // With no snapshot the page follows the browser's preference.
@@ -144,7 +148,7 @@ export function connectDisconnectedView(
       show({
         title: snapshot.title,
         tabTitle: snapshot.title + " \u00b7 OpenSkyframe",
-        message: "Disconnected \u00b7 Calendar read-only",
+        message: "Disconnected \u00b7 Calendar read-only" + (afterMessage && "." + afterMessage),
         calendar: {
           refreshedAt: snapshot.refreshedAt,
           // The wall display's clock at the start of the request the snapshot answered.
@@ -172,7 +176,10 @@ export function connectDisconnectedView(
       if (screenWhenIdle) show(screenWhenIdle);
       lookForServer();
     } else if (happened === "restored") {
-      page.reload();
+      // The page that answers a chore's Complete or Undo is at the completion address, where loading it again sends
+      // the post: it opens the disconnected page of the view it carries in its place.
+      if (view.answersChorePress) page.goTo(disconnectedCalendarViewUrl(view.shows));
+      else page.reload();
     } else if (happened === "put away") {
       page.hide();
       putAway = true;
