@@ -81,11 +81,12 @@ test("with reduced effects the display is dark at the same time, and one that wa
   const { wall, admin, canvas } = await idleWall(t);
   await wall.emulateMedia({ reducedMotion: "reduce" });
   await untilDark(wall, { shortBy: 1000 });
-  assert.equal(await canvas.count() + await wall.locator(dark).count(), 0);
+  await canvas.waitFor();
+  assert.equal(await wall.locator(dark).count(), 0);
   assert.ok((await lit(wall, admin)).pixels > 0);
   await jump(wall, 1000);
   await wall.locator(dark).waitFor();
-  assert.equal((await lit(wall, admin)).pixels, 0);
+  assert.deepEqual([await canvas.count(), (await lit(wall, admin)).pixels], [0, 0]);
   // A browser that draws every page in a person's own colours does not light it.
   await wall.emulateMedia({ forcedColors: "active" });
   assert.equal((await lit(wall, admin)).pixels, 0);
@@ -300,12 +301,11 @@ test("a wall page that is opened, loaded again or opened in a new window more th
 
 test("a page the wall display replaces by itself, for a changed calendar, a lost server and one that is back, does not count as a touch: the display is dark six hours after the last one", { timeout: 120_000 }, async (t) => {
   const { wall, dataDirectory, stopServer, restartServer } = await idleWall(t);
-  // No picture holds the page with reduced effects, so that the wall display replaces it at once.
-  await wall.emulateMedia({ reducedMotion: "reduce" });
+  // All of it before the ten minutes are over: under a picture the page would be held.
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   const lastTouch = () => wall.evaluate(() => localStorage.getItem("openskyframe.lastTouch"));
   const touched = await lastTouch();
-  await jump(wall, 60 * minutes);
+  await jump(wall, 5 * minutes);
   await answered(wall);
   withDatabase(dataDirectory, (database) => { database.exec("UPDATE native_calendar_events SET title = 'Orthodontist' WHERE title = 'Dentist'"); });
   await jump(wall, 16_000);
@@ -328,7 +328,6 @@ test("a page the wall display replaces by itself, for a changed calendar, a lost
 
 test("a disconnected calendar page that is shown again after seven hours counts that as a touch: the calendar the wall display returns to is lit, and dark six hours later", { timeout: 90_000 }, async (t) => {
   const { wall, admin, event, stopServer, restartServer } = await idleWall(t);
-  await wall.emulateMedia({ reducedMotion: "reduce" });
   await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
   await stopServer();
   await jump(wall, 16_000);

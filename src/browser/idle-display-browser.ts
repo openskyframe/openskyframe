@@ -4,6 +4,7 @@ import { startIdleDisplay } from "./idle-display.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
 import { monthCalendar } from "./screensaver-calendar.ts";
 import { screensaverNow } from "./screensaver-now.ts";
+import { stillCalendarOn } from "./still-calendar.ts";
 import { calendarViewMarked } from "./wall-addresses.ts";
 import { hookDataKey, hookSelector, wallHooks } from "./wall-markup.ts";
 import type { IdleDisplay, IdleInput, IdleInputs, IdleLayer, IdlePage } from "./idle-display.ts";
@@ -82,7 +83,7 @@ const pictureColours = {
 };
 
 /**
- * Starts the idle module on a live wall page. A page without the month view starts no screensaver, counts its touches
+ * Starts the idle module on a live wall page. A page without the month view shows no picture, counts its touches
  * and goes dark as the others do.
  * Returns the connection module's side of it.
  */
@@ -167,6 +168,8 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLayer } {
   let tell: (input: IdleInput) => "swallow" | undefined = () => undefined;
   let laid: LayerElement | undefined;
+  /** Draws the still calendar again, while that is what is laid over the page. */
+  let drawStillAgain: ReturnType<typeof stillCalendarOn> | undefined;
   const moves = pointerMoves();
 
   function inputOf(event: InputEvent): IdleInput | undefined {
@@ -202,7 +205,16 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
     browser.document.body.append(element);
     laid?.remove();
     laid = element;
+    drawStillAgain = undefined;
     for (const type of layerEvents) browser.addEventListener(type, take, stopping);
+  }
+
+  function canvasOf({ width, height, pixelRatio }: ScreenSize) {
+    const canvas = browser.document.createElement("canvas") as LayerElement & PaintedCanvas;
+    canvas.className = "idle-layer";
+    canvas.width = Math.round(width * pixelRatio);
+    canvas.height = Math.round(height * pixelRatio);
+    return canvas;
   }
 
   const size = (): ScreenSize => ({ width: browser.innerWidth, height: browser.innerHeight, pixelRatio: browser.devicePixelRatio || 1 });
@@ -217,13 +229,19 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
     layer: {
       size,
       cover() {
-        const { width, height, pixelRatio } = size();
-        const canvas = browser.document.createElement("canvas") as LayerElement & PaintedCanvas;
-        canvas.className = "idle-layer";
-        canvas.width = Math.round(width * pixelRatio);
-        canvas.height = Math.round(height * pixelRatio);
+        const window = size();
+        const canvas = canvasOf(window);
         lay(canvas);
-        return { canvas, size: { width, height, pixelRatio } };
+        return { canvas, size: window };
+      },
+      drawStillCalendar(still) {
+        if (drawStillAgain) return drawStillAgain(size(), still);
+        const canvas = canvasOf(size());
+        const draw = stillCalendarOn(canvas);
+        // Drawn before it covers anything.
+        draw(size(), still);
+        lay(canvas);
+        drawStillAgain = draw;
       },
       coverInBlack() {
         const black = browser.document.createElement("div") as LayerElement;
@@ -242,7 +260,7 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
       },
       remove() {
         laid?.remove();
-        laid = undefined;
+        laid = drawStillAgain = undefined;
         for (const type of layerEvents) browser.removeEventListener(type, take, stopping);
       },
     },
