@@ -186,6 +186,21 @@ export const toolbarHeightProperty = "--toolbar-height";
 /** The custom property in which the script gives the page the height of the navigation bar that floats over its foot, in px. */
 export const navigationBarHeightProperty = "--navigation-bar-height";
 /**
+ * On the frame, set by the script alone and so on no page as the server renders it: whether its top and bottom regions
+ * are "shown" or "hidden", which the script keeps where a navigation bar wrapped onto more rows leaves the calendar less
+ * than its least height (text-size-fit.ts).
+ */
+export const endRegionsAttribute = "data-end-regions";
+/**
+ * The lengths of the frame that the script reads to tell whether the window holds the top and bottom regions beside the
+ * calendar's least height: the frame's margin, its gap and the calendar's least height in px, and a top or bottom
+ * region's height, by its size, in rem.
+ */
+export const frameLengthProperties = { margin: "--frame-margin", gap: "--frame-gap", calendarHeight: "--calendar-least-height" } as const;
+export function endRegionProperty(size: string) {
+  return `--end-region-${size}`;
+}
+/**
  * The height the week view's tallest date heading needs, which the script keeps on the week view (text-size-fit.ts):
  * the row of headings is the larger of this and its least height.
  */

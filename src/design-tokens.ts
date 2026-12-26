@@ -4,7 +4,9 @@
 // of its own. A browser that asks for a dark colour scheme is drawn in the dark theme; any other in the light theme;
 // a page for a paired wall display in the theme of the display's appearance.
 
-import { navigationBarHeightProperty, toolbarHeightProperty, wallHooks, weekHeadingProperty } from "./browser/wall-markup.ts";
+import {
+  endRegionProperty, frameLengthProperties, navigationBarHeightProperty, toolbarHeightProperty, wallHooks, weekHeadingProperty,
+} from "./browser/wall-markup.ts";
 
 type Rgb = [number, number, number];
 
@@ -526,12 +528,13 @@ export function tokenDeclarations() {
     `--week-date-heading: ${rootRem(sizes.weekView.dateHeading)};`,
     `--week-lane: ${rootRem(sizes.weekView.lane)};`,
     `--week-date-column: ${rootRem(sizes.weekView.dateColumn)};`,
-    `--frame-margin: ${sizes.frame.margin}px;`,
-    `--frame-gap: ${sizes.frame.gap}px;`,
+    `${frameLengthProperties.margin}: ${sizes.frame.margin}px;`,
+    `${frameLengthProperties.gap}: ${sizes.frame.gap}px;`,
+    `${frameLengthProperties.calendarHeight}: ${sizes.frame.calendar.height}px;`,
     `--navigation-bar: ${sizes.frame.navigationBar}px;`,
     // In rem of the 18 px root (rootFontSize): the same px at the default text size, scaled with it.
     ...Object.entries(sizes.frame.sideRegion).map(([name, value]) => `--side-region-${name}: ${rootRem(value)};`),
-    ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `--end-region-${name}: ${rootRem(value)};`),
+    ...Object.entries(sizes.frame.endRegion).map(([name, value]) => `${endRegionProperty(name)}: ${rootRem(value)};`),
     `--region-unit: ${rootRem(sizes.frame.unit)};`,
     // A calendar view's toolbar in its one row (toolbarHeight), and the navigation bar in its one row. What scrolls
     // keeps clear of them by the height the wall page's script measures each at, and by these until it has.

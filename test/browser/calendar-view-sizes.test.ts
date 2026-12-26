@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { toolbarHeight } from "../../src/design-tokens.ts";
+import { sizes, toolbarHeight } from "../../src/design-tokens.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
 import { pairedEditingWall, replaceWithNewPage } from "./support.ts";
@@ -41,9 +41,9 @@ test("at the calendar's least size, 1,120 by 620, two columns in a day of the we
     ...Array.from({ length: 6 }, (_, index): [string, string, string] => [`Lesson ${index + 1}`, "2027-06-23T20:00:00.000Z", "2027-06-23T21:00:00.000Z"]),
   ]);
   const wall = await replaceWithNewPage(household.wall);
-  // The centre's least size beside the frame's margins, clear of the navigation bar, 72 px, and the gap above it; no
-  // region fits.
-  await wall.setViewportSize({ width: 1120 + 2 * 24, height: 620 + 2 * 24 + 72 + 16 });
+  // The centre's least size beside the frame's margins, clear of the navigation bar as tall as the frame counts it, and
+  // the gap above it; no region fits.
+  await wall.setViewportSize({ width: 1120 + 2 * 24, height: 620 + 2 * 24 + sizes.frame.navigationBar + 16 });
   const drawnAtLeastSize = async () => {
     const [toolbar, calendar, bar] = await Promise.all(["[data-toolbar]", "[data-paired-calendar]", "nav.navigation-bar"].map((part) => wall.locator(part).boundingBox()));
     assert.ok(toolbar && calendar && bar);
@@ -192,7 +192,7 @@ test("a week view's date headings show their full date at 1920 by 1080 and their
 
   for (const [screen, viewport, expected] of [
     ["1920 by 1080", { width: 1920, height: 1080 }, ["Sunday, June 20", "Monday, June 21", "Tuesday, June 22", "Wednesday, June 23", "Thursday, June 24", "Friday, June 25", "Saturday, June 26"]],
-    ["the calendar's least size", { width: 1120 + 2 * 24, height: 620 + 2 * 24 + 74 + 16 }, ["Sun 20", "Mon 21", "Tue 22", "Wed 23", "Thu 24", "Fri 25", "Sat 26"]],
+    ["the calendar's least size", { width: 1120 + 2 * 24, height: 620 + 2 * 24 + sizes.frame.navigationBar + 16 }, ["Sun 20", "Mon 21", "Tue 22", "Wed 23", "Thu 24", "Fri 25", "Sat 26"]],
   ] as const) {
     await wall.setViewportSize(viewport);
     await wall.goto(household.origin + "/wall/calendar?view=week&date=2027-06-23");
