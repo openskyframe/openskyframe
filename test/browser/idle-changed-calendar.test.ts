@@ -13,7 +13,7 @@ import { weekHeadingProperty } from "../../src/browser/wall-markup.ts";
 import { sizes } from "../../src/design-tokens.ts";
 import { defaultRegions, prepareWallLayout } from "../../src/wall-layout.ts";
 import { withDatabase } from "../recorded-household.ts";
-import { answered, dark, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
+import { answered, dark, holdClock, idleWall, jump, minutes, readable, replaced, run, showsReadOnly, untilDark } from "./idle-wall.ts";
 import { fingersOn, setWallAppearance } from "./support.ts";
 
 /** Nobody touches the wall display for six hours, and it goes dark. */
@@ -71,14 +71,18 @@ const rename = (title: string) => (dataDirectory: string) => {
 const places = (wall: Page) => wall.evaluate(() =>
   [document.scrollingElement, ...document.querySelectorAll("main, .week-view, .timed-region")].map((each) => each?.scrollTop));
 
+/** The clock on the page tells the server's time: no minute is to begin between two pictures of it. */
+async function noMinuteBegins() {
+  const untilNextMinute = minutes - Date.now() % minutes;
+  if (untilNextMinute < 8000) await new Promise((resolve) => { setTimeout(resolve, untilNextMinute); });
+}
+
 /**
  * Changes something about a dark wall display and touches it: what the calendar shown for reading only says, and where
  * its picture differs from that of the page that replaces it. Both are scrolled to `at`.
  */
 async function wakesToOnePicture(wall: Page, reader: Page, change: () => void, at: Awaited<ReturnType<typeof places>>) {
-  // The clock on the page tells the server's time: no minute is to begin between the two pictures.
-  const untilNextMinute = 60_000 - Date.now() % 60_000;
-  if (untilNextMinute < 8000) await new Promise((resolve) => { setTimeout(resolve, untilNextMinute); });
+  await noMinuteBegins();
   change();
   await jump(wall, 16_000);
   await showsReadOnly(wall);
@@ -252,7 +256,9 @@ function holdCalendarPages(t: TestContext, until: () => Promise<unknown>) {
 
 /**
  * The frames of a recorded page, each as the share of the window, or of a part of it at its full size, in which it
- * differs from every one of `pictures`, or "black". The page of `reader` plays the recording.
+ * differs from every one of `pictures`, or "black". The page of `reader` plays the recording. The recorder can take a
+ * picture of the window half drawn, and hold it for two frames: what is black in the first two after the black is not
+ * counted, and `leftBlack` is the most of it in one of them.
  */
 async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: { x: number; y: number; width: number; height: number }) {
   return reader.evaluate(async ({ files: [recording, ...shown], part }) => {
@@ -269,21 +275,23 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: 
     const player = document.createElement("video");
     player.muted = true;
     const frames: ("black" | number)[] = [];
+    let leftBlack = 0;
     const look = () => {
       const frame = pixels(player);
       const black = (index: number) => [0, 1, 2].every((part) => frame[index + part] < 40);
       if (frame.every((_, index) => index % 4 !== 0 || black(index))) frames.push("black");
       else {
-        // The recorder can take a picture of the window half drawn, and hold it for a frame or two: what is black in it is not
-        // yet of the calendar.
-        const torn = frames.slice(-3).includes("black");
-        frames.push(Math.min(...expected.map((picture) => {
-          let differs = 0;
+        const mayBeTorn = frames.slice(-2).includes("black");
+        const [differs, stillBlack] = expected.map((picture) => {
+          const counts = [0, 0];
           for (let index = 0; index < frame.length; index += 4) {
-            if ([0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48) && !(torn && black(index))) differs++;
+            if ([0, 1, 2].some((part) => Math.abs(frame[index + part] - picture[index + part]) > 48)) counts[mayBeTorn && black(index) ? 1 : 0]++;
           }
-          return differs / (width * height);
-        })));
+          return counts.map((pixels) => pixels / (width * height));
+        }).sort(([one], [other]) => one - other)[0];
+        frames.push(differs);
+        // A black that comes later begins anew.
+        leftBlack = frames.at(-2) === "black" ? stillBlack : Math.max(leftBlack, stillBlack);
       }
       player.requestVideoFrameCallback(look);
     };
@@ -292,7 +300,7 @@ async function framesOf(video: string, pictures: Buffer[], reader: Page, part?: 
     player.src = URL.createObjectURL(new Blob([bytes(recording)], { type: "video/webm" }));
     await player.play();
     await ended;
-    return frames;
+    return { frames, leftBlack };
   }, { files: [readFileSync(video), ...pictures].map((bytes) => bytes.toString("base64")), part });
 }
 
@@ -300,24 +308,23 @@ for (const [what, then, server] of [
   ["the changed calendar", "the page that replaces it", "answers"], ["the changed calendar", "the disconnected calendar", "is gone"],
   ["the calendar of a new day", "the page that replaces it", "answers"],
 ] as const) {
-  test(`frame by frame, a touch shows ${what} as the black goes, and nothing but that until ${then} is there`, { timeout: 120_000 }, async (t) => {
+  test(`frame by frame, a touch shows ${what} as the black goes, and nothing but that until ${then} is there`, { timeout: 180_000 }, async (t) => {
     const recordings = mkdtempSync(join(tmpdir(), "openskyframe-recording-"));
     t.after(() => rmSync(recordings, { recursive: true, force: true }));
     const size = { width: 1920, height: 1080 };
-    const { wall, admin, display, origin, dataDirectory, stopServer } = await idleWall(t, { hasTouch: true, recordVideo: { dir: recordings, size } });
-    const fingers = fingersOn(wall);
-    await wall.evaluate(async () => { await navigator.serviceWorker.ready; });
+    const { wall: first, admin, display, origin, dataDirectory, stopServer, restartServer } = await idleWall(t, { hasTouch: true, recordVideo: { dir: recordings, size } });
+    await first.evaluate(async () => { await navigator.serviceWorker.ready; });
     // Four weeks from the next day reach into the next year, and their heading has room for its shorter form alone.
-    const [newDay, morning] = [what !== "the changed calendar", Date.parse("2026-12-04T15:00:00Z")];
+    const [newDay, morning, started] = [what !== "the changed calendar", Date.parse("2026-12-04T15:00:00Z"), Date.now()];
     if (newDay) t.mock.timers.enable({ apis: ["Date"], now: morning });
     fillHousehold(dataDirectory, Date.now());
-    await wall.goto(origin + wallCalendarPath + (newDay ? "?view=agenda" : ""));
-    await wall.locator(".calendar", { hasText: "Birthday" }).waitFor();
-    await wall.evaluate(() => { for (const each of [document.scrollingElement, document.querySelector("main")]) if (each) each.scrollTop = 180; });
-    const [at, left] = [[960, 540] as const, await places(wall)];
-    assert.ok(left.includes(180));
-    // From the next page on the browser's storage lock is slow, as on a slow computer. The page's own clock stands still.
-    await display.exposeFunction("slowly", () => new Promise((resolve) => { setTimeout(resolve, 400); }));
+    const reader = await admin.context().newPage();
+
+    // From each touch on the server, and the browser's storage lock, are slow, as on a slow computer. The page's own clock
+    // stands still.
+    let slow = false;
+    const wait = (time: number) => new Promise<void>((resolve) => { setTimeout(resolve, slow ? time : 0); });
+    await display.exposeFunction("slowly", () => wait(400));
     await display.addInitScript(() => {
       const { request } = LockManager.prototype as unknown as { request: (...asked: unknown[]) => Promise<unknown> };
       Object.assign(LockManager.prototype, {
@@ -327,50 +334,82 @@ for (const [what, then, server] of [
         },
       });
     });
-    await goesDark(wall);
-    rename("Orthodontist")(dataDirectory);
-    if (newDay) t.mock.timers.setTime(morning + 24 * 60 * minutes);
-    await jump(wall, 16_000);
-    await showsReadOnly(wall);
-    await answered(wall);
-    // The black is in the recording, and so is the time that a slow computer takes for the next page.
-    await wall.waitForTimeout(500);
-    if (server === "is gone") await stopServer();
-    else holdCalendarPages(t, () => new Promise((resolve) => { setTimeout(resolve, 700); }));
-    await fingers.press(at);
-    const shown = await wall.screenshot();
-    assert.match(await readable(wall), /Orthodontist/);
-    assert.doesNotMatch(await readable(wall), /Dentist/);
-    await fingers.lift(at);
-    await wall.clock.runFor(400);
-    if (server === "answers") {
-      await replaced(wall);
-      assert.deepEqual(await places(wall), left);
-    } else await wall.locator("[data-snapshot-calendar]", { hasText: "Orthodontist" }).waitFor();
-    await wall.waitForTimeout(700);
-    const last = await wall.screenshot();
-    const heading = await wall.locator("h1").boundingBox();
-    const video = await wall.video()?.path();
-    assert.ok(video && heading);
-    await wall.close();
+    if (server === "answers") holdCalendarPages(t, () => wait(700));
 
-    const reader = await admin.context().newPage();
-    const frames = await framesOf(video, [shown, last], reader);
-    const since = frames.slice(frames.lastIndexOf("black") + 1);
-    t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest differs in ${Math.max(...since.map(Number))}`);
-    assert.ok(frames.includes("black"));
-    assert.ok(since.length > (server === "answers" ? 25 : 10), `${since.length} frames`);
-    assert.deepEqual(since.filter((share) => Number(share) > 0.03), []);
-    if (!newDay) return;
-    // The heading is too small a part of the window to tell by that.
-    const part = { x: Math.round(heading.x), y: Math.round(heading.y), width: Math.round(heading.width), height: Math.round(heading.height) };
-    const parts = await framesOf(video, [shown, last], reader, part);
-    const headings = parts.slice(parts.lastIndexOf("black") + 1);
-    assert.ok(headings.length > 25, `${headings.length} frames of the heading`);
-    t.diagnostic(`the heading differs in ${Math.max(...headings.map(Number))} at most`);
-    // Both pictures are one, so no frame shows another heading: neither the day before's nor a longer form of the new one.
-    assert.deepEqual(await difference(shown, last, reader), { sameSize: true, pixels: 0, box: "" });
-    assert.deepEqual(headings.filter((share) => Number(share) > 0.15), []);
+    /** Has the display go dark and wakes it, and checks every frame. Returns how much of the window was still black in the first two. */
+    async function wake(wall: Page) {
+      const fingers = fingersOn(wall);
+      await wall.goto(origin + wallCalendarPath + (newDay ? "?view=agenda" : ""));
+      // Not the disconnected calendar, which has no links and can come first after the server was gone.
+      await wall.locator(".calendar a[href]", { hasText: "Birthday" }).first().waitFor();
+      await holdClock(wall);
+      await wall.evaluate(() => { for (const each of [document.scrollingElement, document.querySelector("main")]) if (each) each.scrollTop = 180; });
+      const [at, left] = [[960, 540] as const, await places(wall)];
+      assert.ok(left.includes(180));
+      await goesDark(wall);
+      await noMinuteBegins();
+      rename("Orthodontist")(dataDirectory);
+      if (newDay) t.mock.timers.setTime(morning + 24 * 60 * minutes);
+      await jump(wall, 16_000);
+      await showsReadOnly(wall);
+      await answered(wall);
+      // The black is in the recording, and so is the time that a slow computer takes for the next page.
+      await wall.waitForTimeout(500);
+      if (server === "is gone") await stopServer();
+      slow = true;
+      await fingers.press(at);
+      // What is there for the first few frames alone is not in the picture that they are compared with.
+      await wall.waitForTimeout(300);
+      const shown = await wall.screenshot();
+      assert.match(await readable(wall), /Orthodontist/);
+      assert.doesNotMatch(await readable(wall), /Dentist/);
+      await fingers.lift(at);
+      await wall.clock.runFor(400);
+      if (server === "answers") {
+        await replaced(wall);
+        assert.deepEqual(await places(wall), left);
+      } else await wall.locator("[data-snapshot-calendar]", { hasText: "Orthodontist" }).waitFor();
+      await wall.waitForTimeout(700);
+      const last = await wall.screenshot();
+      const heading = await wall.locator("h1").boundingBox();
+      const video = await wall.video()?.path();
+      assert.ok(video && heading);
+      await wall.close();
+      slow = false;
+
+      const { frames, leftBlack } = await framesOf(video, [shown, last], reader);
+      const since = frames.slice(frames.lastIndexOf("black") + 1);
+      t.diagnostic(`${since.length} frames since the black, of ${frames.length}; the furthest differs in ${Math.max(...since.map(Number))}, and ${leftBlack} of the window was still black in the first two`);
+      assert.ok(frames.includes("black"));
+      assert.ok(since.length > (server === "answers" ? 25 : 10), `${since.length} frames`);
+      assert.deepEqual(since.filter((share) => Number(share) > 0.03), []);
+      // Both pictures are one, so no frame shows what either lacks. The disconnected calendar says that it is one.
+      if (server === "answers") assert.deepEqual(await difference(shown, last, reader), { sameSize: true, pixels: 0, box: "" });
+      if (!newDay) return leftBlack;
+      // The heading is too small a part of the window to tell by that.
+      const part = { x: Math.round(heading.x), y: Math.round(heading.y), width: Math.round(heading.width), height: Math.round(heading.height) };
+      const { frames: parts } = await framesOf(video, [shown, last], reader, part);
+      const headings = parts.slice(parts.lastIndexOf("black") + 1);
+      assert.ok(headings.length > 25, `${headings.length} frames of the heading`);
+      t.diagnostic(`the heading differs in ${Math.max(...headings.map(Number))} at most`);
+      // Neither the day before's heading nor a longer form of the new one.
+      assert.deepEqual(headings.filter((share) => Number(share) > 0.15), []);
+      return leftBlack;
+    }
+
+    // About one wake in five is recorded half drawn. A black part that the page itself draws is there in every wake.
+    const [wakes, whole] = [6, 0.002];
+    let leftBlack = await wake(first);
+    for (let time = 1; time < wakes && leftBlack > whole; time++) {
+      if (server === "is gone") await restartServer();
+      if (newDay) t.mock.timers.setTime(morning);
+      rename("Dentist")(dataDirectory);
+      const wall = await display.newPage();
+      // Later than the last touch of the page before it.
+      await wall.clock.install({ time: started + time * 24 * 60 * minutes });
+      leftBlack = await wake(wall);
+    }
+    assert.ok(leftBlack <= whole, `Part of the window stayed black in each of ${wakes} wakes, ${leftBlack} of it in the last`);
   });
 }
 

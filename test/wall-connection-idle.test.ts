@@ -214,6 +214,12 @@ test("a held calendar that another window's page has cleared since, as one that 
     assert.deepEqual([display.page.readOnly(), display.page.revealed()], [undefined, false]);
   }
 
+  // Another window cleared all that is kept, which the browser tells of without saying what.
+  const emptied = await openMonthView();
+  await emptied.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));
+  emptied.storage.clearedElsewhere();
+  assert.deepEqual([emptied.page.readOnly(), emptied.page.instructions.at(-1)], [undefined, "hide everything"]);
+
   // On its way to the next page, which is slow to come.
   const leaving = await openMonthView();
   await leaving.nextCheck(200, reply({ calendarHtml: withSwimming, revision: "revision-2" }));

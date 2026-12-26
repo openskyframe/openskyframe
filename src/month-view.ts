@@ -31,11 +31,6 @@ function moreOnDate(date: string, count: number, linksBackTo?: CalendarViewAddre
     : `<li ${wallHooks.moreOnDate}>${words}</li>`;
 }
 
-/**
- * The first date of the week that contains a date: its Sunday. The one place a calendar view says which day a week
- * starts on, so that the rows of the month view and the week view start on the same day. The date returned can lie
- * before the year 1000.
- */
 /** The period a wall display's month view shows: every date of one calendar month in the household timezone. */
 export function monthPeriod(month: string, householdTimezone: string) {
   const { firstDate, lastDate } = shownDates({ kind: "month", date: `${month}-01` });

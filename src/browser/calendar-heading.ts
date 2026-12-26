@@ -13,7 +13,11 @@ export const lastShownDay = dayOf("9999-12-31");
 /** The number of household dates an agenda lists, and by which Previous and Next move it. */
 export const agendaLength = 28;
 
-/** The Sunday of the week that contains a date. */
+/**
+ * The first date of the week that contains a date: its Sunday. The one place a calendar view says which day a week
+ * starts on, so that the rows of the month view and the week view start on the same day. The date returned can lie
+ * before the year 1000.
+ */
 export function firstDateOfWeek(date: string) {
   return dateOf(dayOf(date) - new Date(date).getUTCDay());
 }
