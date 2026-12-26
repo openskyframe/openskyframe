@@ -11,7 +11,7 @@ import type { Locator, Page } from "playwright-core";
 import { themes, type Theme } from "../../src/design-tokens.ts";
 import { listFormFields, wallFormFields, wallHooks } from "../../src/browser/wall-markup.ts";
 import { listChangedMessage } from "../../src/lists-view.ts";
-import { itemTextLength } from "../../src/shared-lists.ts";
+import { itemTextLength, listNameLength } from "../../src/shared-lists.ts";
 import { updateHoldFile } from "../../src/updates.ts";
 import { assertControlsAreNamed, assertErrorLeadsToItsField, assertKeyboardReachesEveryControl, assertPageStructure } from "./page-semantics.ts";
 import { describeShortContrast, measureContrast } from "./rendered-contrast.ts";
@@ -460,6 +460,18 @@ async function pressWith(button: Locator, fields: Record<string, string>) {
     }
   }, fields);
   await button.click();
+}
+/**
+ * Has the browser post the form of `button` itself, as it does where the wall display has no disconnected calendar
+ * page, and not the wall display's script, which sends the rename and item forms itself and shows a refusal on the
+ * page it is on: so that the page the server answers a refused draft with is walked.
+ */
+async function postedByTheBrowser(button: Locator) {
+  await button.evaluate((button: HTMLButtonElement) => {
+    if (!button.form) throw new Error(`Expected ${button.textContent} to be in a form`);
+    // The form's own submit() sends no submit event, which is what the script listens for.
+    HTMLFormElement.prototype.submit.call(button.form);
+  });
 }
 // A list and an item the household does not have, and a profile.
 const noSuchList = "00000000-0000-4000-8000-00000000a157";
@@ -1161,7 +1173,8 @@ const entries: Entry[] = [
   } },
   // Lists, from the navigation bar: the index with no list, the list's page with an item, then with unchecked and
   // checked ones, the confirmation that removes the checked items, the forms that rename the list and edit an item,
-  // the confirmation that deletes the list, as opened and with a refused password, and the index with the list.
+  // each as opened and with a refused draft, the confirmation that deletes the list, as opened and with a refused
+  // password, and the index with the list.
   { screen: "lists index without lists", address: "/wall/lists", async arrive({ wall }) {
     await wall.getByRole("link", { name: "Return to calendar" }).press("Enter");
     await wall.getByRole("heading", { name: "June 2027" }).waitFor();
@@ -1239,10 +1252,22 @@ const entries: Entry[] = [
     await wall.getByRole("heading", { name: "Rename list" }).waitFor();
     return wall;
   } },
+  { screen: "rename list form with a refused name", address: "/wall/lists/rename", fieldInError: listFormFields.name, async arrive({ wall }) {
+    await wall.getByLabel("List name").fill("n".repeat(listNameLength.max + 1));
+    await postedByTheBrowser(wall.getByRole("button", { name: "Save name" }));
+    await wall.getByRole("alert").filter({ hasText: `Enter a list name of ${listNameLength.min} to ${listNameLength.max} characters.` }).waitFor();
+    return wall;
+  } },
   { screen: "item form", address: "/wall/lists/items/edit", async arrive({ wall }) {
     await cancelTo(wall, "Groceries");
     await wall.getByRole("link", { name: "Edit Milk" }).click();
     await wall.getByRole("heading", { name: "Edit item" }).waitFor();
+    return wall;
+  } },
+  { screen: "item form with a refused text", address: "/wall/lists/items/edit", fieldInError: listFormFields.text, async arrive({ wall }) {
+    await wall.getByLabel("Item").fill("x".repeat(itemTextLength.max + 1));
+    await postedByTheBrowser(wall.getByRole("button", { name: "Save item" }));
+    await wall.getByRole("alert").filter({ hasText: `Enter an item of ${itemTextLength.min} to ${itemTextLength.max} characters.` }).waitFor();
     return wall;
   } },
   { screen: "list deletion confirmation", address: "/wall/lists/delete", async arrive({ wall }) {
