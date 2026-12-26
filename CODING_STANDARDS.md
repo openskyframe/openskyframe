@@ -39,7 +39,7 @@ When a change handles something the browser can do to the wall display's connect
 A behaviour is tested at its seam:
 
 - The wall display's connection module: `connectWallDisplay` (`src/browser/wall-connection.ts`) with the in-memory adapters, in `test/wall-connection*.test.ts`.
-- What an idle wall display shows, and what the touch that wakes it does: `startIdleDisplay` (`src/browser/idle-display.ts`) with the in-memory adapters (`src/browser/idle-display-memory.ts`), in `test/idle-display.test.ts`. When it shows it is a table of times, `idleShows`, in `test/idle-timing.test.ts`. A screensaver is tested through its contract (`src/browser/screensaver.ts`) on a stand-in canvas (`test/stand-in-canvas.ts`), as in `test/falling-pieces.test.ts`.
+- What an idle wall display shows, and what the touch that wakes it does: `startIdleDisplay` (`src/browser/idle-display.ts`) with the in-memory adapters (`src/browser/idle-display-memory.ts`), in `test/idle-display.test.ts`. When it shows it is a table of times, `idleShows`, in `test/idle-timing.test.ts`. A screensaver is tested through its contract (`src/browser/screensaver.ts`) on a stand-in canvas (`test/stand-in-canvas.ts`), as in `test/falling-pieces.test.ts`, and the still calendar that takes its place with reduced effects on the same canvas, in `test/still-calendar.test.ts`.
 - Request handling: requests to the app's handler, as in `test/administration.test.ts`.
 - Script text as served: `test/served-scripts.test.ts`.
 - Whether an occurrence is shown under a wall display's profile filter: `shownUnderFilter` (`src/profile-filter.ts`), with a table of cases, in `test/profile-filter.test.ts`. It is the one rule every calendar view applies after recurrence expansion.
