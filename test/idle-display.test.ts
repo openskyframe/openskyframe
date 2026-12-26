@@ -5,6 +5,9 @@ import { test } from "node:test";
 import { linkBrowserScript } from "../src/browser-script.ts";
 import { startIdleDisplay } from "../src/browser/idle-display.ts";
 import * as inMemoryAdapters from "../src/browser/idle-display-memory.ts";
+import { markReplacements } from "../src/browser/last-touch.ts";
+import type { CalendarSnapshot } from "../src/browser/calendar-snapshot.ts";
+import type { CalendarData, CalendarDay, Screensaver } from "../src/browser/screensaver.ts";
 import { inMemoryClock, inMemoryStorage } from "../src/browser/wall-connection-memory.ts";
 import { wallScript } from "../src/wall-view.ts";
 
@@ -13,15 +16,35 @@ const second = 1000;
 const minute = 60 * second;
 const noon = Date.UTC(2027, 5, 10, 17);
 
-type Display = { clock: ReturnType<typeof inMemoryClock>; storage: ReturnType<typeof inMemoryStorage> };
-const newDisplay = (): Display => ({ clock: inMemoryClock(noon), storage: inMemoryStorage() });
+/** A wall display's clock and storage, and what its browser keeps for its window alone. */
+type Display = { clock: ReturnType<typeof inMemoryClock>; storage: ReturnType<typeof inMemoryStorage>; session: ReturnType<typeof inMemoryStorage> };
+const newDisplay = (): Display => ({ clock: inMemoryClock(noon), storage: inMemoryStorage(), session: inMemoryStorage() });
 
-/** Opens a page of a wall display, a new display unless it is given one. */
-function open({ display = newDisplay(), page = inMemoryPage(), screensaver = inMemoryScreensaver() } = {}) {
+/** The page on the display puts another in its place by itself, as it does when the calendar changed. */
+function replaceByItself(display: Display, { hidden = false } = {}) {
+  let left = "";
+  markReplacements({ goTo(url) { left = url; }, reload() { left = "reload"; } }, () => hidden, display).reload();
+  assert.equal(left, "reload");
+}
+
+/** Opens a page of a wall display, a new display unless it is given one. A person does, or with `byItself` the page before it. */
+function open({ display = newDisplay(), page = inMemoryPage(), screensaver = inMemoryScreensaver(), byItself = false } = {}) {
+  if (byItself) replaceByItself(display);
   const inputs = inMemoryInputs();
   const layer = inMemoryLayer();
-  startIdleDisplay({ ...display, inputs, page, layer, screensaver });
-  return { ...display, display, inputs, page, layer, told: screensaver.told, sees: () => layer.over() === "picture" ? "screensaver" : "calendar" };
+  page.follow(display.clock);
+  const idleness = startIdleDisplay({ ...display, inputs, page, layer, screensaver });
+  let released = 0;
+  idleness.onRelease(() => { if (!idleness.holdsPage()) released++; });
+  return { ...display, display, inputs, page, layer, idleness, released: () => released, told: screensaver.told, sees: () => ({ picture: "screensaver", black: "dark", nothing: "calendar", "clear layer": "calendar" })[layer.over()] };
+}
+
+/** A page of a display that has gone dark. */
+function dark(options: Parameters<typeof open>[0] = {}) {
+  const wall = open(options);
+  wall.clock.advance(360 * minute);
+  assert.equal(wall.sees(), "dark");
+  return wall;
 }
 
 /** A page whose screensaver is running. */
@@ -38,7 +61,7 @@ test("a wall display nobody has touched for ten minutes shows its screensaver, a
   assert.equal(wall.sees(), "calendar");
   wall.clock.advance(1);
   assert.equal(wall.sees(), "screensaver");
-  assert.deepEqual(wall.told, ["start June 2027 12:20 PM", "frame 0"]);
+  assert.deepEqual(wall.told, ["start June 2027 12:10 PM", "frame 0"]);
 });
 
 for (const [name, input] of [
@@ -65,26 +88,26 @@ test("a moving mouse neither ends a screensaver nor reaches the page under it", 
   assert.equal(wall.sees(), "screensaver");
 });
 
-test("the last touch is kept from page to page: a page that opens with ten minutes already passed shows the screensaver at once, and one that opens sooner waits for the rest", () => {
+test("the last touch is kept from page to page as the wall display replaces them by itself: a page that comes with ten minutes already passed shows the screensaver at once, and one that comes sooner waits for the rest", () => {
   const first = open();
   first.clock.advance(3 * minute);
   first.inputs.press().lift();
   first.clock.advance(4 * minute);
 
-  const second = open({ display: first.display });
+  const second = open({ display: first.display, byItself: true });
   second.clock.advance(6 * minute - 1);
   assert.equal(second.sees(), "calendar");
   second.clock.advance(1);
   assert.equal(second.sees(), "screensaver");
 
-  const third = open({ display: first.display });
+  const third = open({ display: first.display, byItself: true });
   assert.equal(third.sees(), "screensaver");
 });
 
 test("a page the wall opens by itself does not start the ten minutes again, even when nobody has touched the display yet", () => {
   const first = open();
   first.clock.advance(6 * minute);
-  const second = open({ display: first.display });
+  const second = open({ display: first.display, byItself: true });
   second.clock.advance(4 * minute);
   assert.equal(second.sees(), "screensaver");
 });
@@ -105,8 +128,8 @@ test("a clock set back counts the last touch as now, and the ten minutes run fro
   const wall = open();
   wall.clock.advance(9 * minute);
   wall.inputs.press().lift();
-  // The display is started again with its clock an hour earlier.
-  const reopened = open({ display: { clock: inMemoryClock(noon - 60 * minute), storage: wall.storage } });
+  // The next page finds the clock an hour earlier.
+  const reopened = open({ display: { ...wall.display, clock: inMemoryClock(noon - 60 * minute) }, byItself: true });
   reopened.clock.advance(10 * minute - 1);
   assert.equal(reopened.sees(), "calendar");
   reopened.clock.advance(1);
@@ -333,6 +356,19 @@ test("with reduced effects, or a browser that asks for less motion, the calendar
   assert.equal(wall.layer.over(), "nothing");
 });
 
+test("with less motion, a reply that states the appearance again does not end the touch that wakes a dark display: the page is held and covered until the lift", () => {
+  const page = inMemoryPage();
+  page.setLessMotion(true);
+  const wall = dark({ page });
+  const touch = wall.inputs.press();
+  assert.equal(wall.layer.over(), "clear layer");
+  page.stateAppearanceAgain();
+  assert.deepEqual([wall.layer.over(), wall.idleness.holdsPage(), wall.released()], ["clear layer", true, 0]);
+  touch.lift();
+  wall.clock.advance(second);
+  assert.deepEqual([wall.layer.over(), wall.idleness.holdsPage(), wall.released()], ["nothing", false, 1]);
+});
+
 test("a page without a calendar shows no screensaver, and one whose calendar is shown a little after it opens starts it then", () => {
   const month = inMemoryPage().calendar();
   assert.ok(month);
@@ -354,12 +390,10 @@ test("a screensaver is told of each frame at most thirty times a second, of each
   wall.layer.draws(11_000);
   assert.equal(wall.told.at(-1), "frame 1100");
 
-  wall.page.setTime("12:21 PM");
   wall.clock.advance(minute);
-  assert.equal(wall.told.at(-1), "clock 12:21 PM");
-  wall.page.setTime("12:22 PM");
+  assert.equal(wall.told.at(-1), "clock 12:11 PM");
   wall.clock.advance(minute);
-  assert.equal(wall.told.at(-1), "clock 12:22 PM");
+  assert.equal(wall.told.at(-1), "clock 12:12 PM");
   wall.layer.resizeTo({ width: 1280, height: 720, pixelRatio: 1 });
   wall.page.resize();
   assert.equal(wall.told.at(-1), "resize 1280x720");
@@ -392,6 +426,538 @@ for (const fails of ["start", "frame", "stop"] as const) {
     assert.equal(starts(), 2);
   });
 }
+
+/** A date of June with an entry for each title. */
+const dayWith = (...titles: string[]): CalendarDay => ({
+  date: "2027-06-10", day: 10, heading: "10", weekend: false, today: true, more: 0,
+  events: titles.map((title) => ({ id: title, title, time: "All day", allDay: true, from: null, to: null, profiles: [] })),
+});
+/** A snapshot reply's calendar, as the in-memory page reads it. */
+const replyWith = (days: CalendarDay[], title = "June 2027", month = "2027-06"): CalendarSnapshot =>
+  ({ version: 1, title, month, calendarHtml: JSON.stringify(days), refreshedAt: noon, expiresAt: noon + 24 * 60 * minute });
+const starts = (told: string[]) => told.filter((each) => each.startsWith("start")).length;
+
+test("a running screensaver is given a changed calendar, once for each change, and is not started again", () => {
+  const wall = idle();
+  const before = wall.told.length;
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  assert.deepEqual(wall.told.slice(before), ["update June 2027: Dentist"]);
+  for (let check = 0; check < 5; check++) wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  assert.equal(wall.told.length, before + 1);
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist", "Swimming")]));
+  // The month ends while nobody is there.
+  wall.idleness.showCalendar(replyWith([dayWith()], "July 2027", "2027-07"));
+  assert.deepEqual(wall.told.slice(before + 1), ["update June 2027: Dentist, Swimming", "update July 2027: "]);
+  assert.equal(starts(wall.told), 1);
+  assert.equal(wall.sees(), "screensaver");
+});
+
+test("a calendar that arrives with no screensaver running starts none and is told to none", () => {
+  const wall = open();
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  assert.deepEqual(wall.told, []);
+  wall.clock.advance(10 * minute);
+  assert.equal(starts(wall.told), 1);
+  wall.inputs.press().lift();
+  const before = wall.told.length;
+  wall.idleness.showCalendar(replyWith([dayWith("Swimming")]));
+  assert.equal(wall.told.length, before);
+});
+
+test("a screensaver is told of each household minute as it begins and not before, and once", () => {
+  const wall = open();
+  // The display was last touched 20.5 seconds into a minute, so the picture starts within one.
+  wall.clock.advance(20_500);
+  wall.inputs.press().lift();
+  wall.clock.advance(10 * minute);
+  assert.equal(wall.told[0], "start June 2027 12:10 PM");
+  const minutes = () => wall.told.filter((each) => each.startsWith("clock"));
+  wall.clock.advance(39_499);
+  assert.deepEqual(minutes(), []);
+  wall.clock.advance(1);
+  assert.deepEqual(minutes(), ["clock 12:11 PM"]);
+  wall.clock.advance(minute - 1);
+  assert.deepEqual(minutes(), ["clock 12:11 PM"]);
+  // The display's clock is set back a little as the minute would have begun, so that the wait ends before it does.
+  wall.clock.setBack(5);
+  wall.clock.advance(5);
+  assert.deepEqual(minutes(), ["clock 12:11 PM"]);
+  wall.clock.advance(1);
+  assert.deepEqual(minutes(), ["clock 12:11 PM", "clock 12:12 PM"]);
+  assert.equal(starts(wall.told), 1);
+});
+
+test("a screensaver is told of another theme once, not of a reply that states the same appearance again", () => {
+  const wall = idle();
+  const before = wall.told.length;
+  wall.page.stateAppearanceAgain();
+  assert.equal(wall.told.length, before);
+  wall.page.setTheme({ name: "dark", colours: {} });
+  wall.page.stateAppearanceAgain();
+  assert.deepEqual(wall.told.slice(before), ["theme dark"]);
+});
+
+test("a calendar with someone new in it brings their colour before it is drawn", () => {
+  const months: CalendarData[] = [];
+  const colours: Record<string, string>[] = [];
+  const screensaver: Screensaver = {
+    start: ({ theme }) => {
+      colours.push(theme.colours);
+      return { frame() {}, stop() {}, theme: (theme) => { colours.push(theme.colours); }, update: (data) => { months.push(data); } };
+    },
+  };
+  const page = inMemoryPage();
+  const wall = idle({ page: { ...page, calendarOf: (snapshot) => {
+    const read = page.calendarOf(snapshot);
+    return read && { ...read, profiles: read.days[0].events.length ? [{ id: "Juno", name: "Juno", colour: "violet" }] : [] };
+  } }, screensaver: { ...screensaver, told: [] } });
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  assert.deepEqual(colours.map((each) => each.violet), [undefined, "the display's violet"]);
+  // Someone who is gone again, and a calendar that uses fewer colours, is no other theme.
+  wall.idleness.showCalendar(replyWith([dayWith()]));
+  assert.equal(colours.length, 2);
+  assert.deepEqual(months.map(({ profiles }) => profiles.length), [1, 0]);
+});
+
+test("a new size reaches a screensaver whose page is hidden under it", () => {
+  const wall = idle();
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  wall.page.hideCalendar();
+  wall.layer.resizeTo({ width: 1080, height: 1920, pixelRatio: 1 });
+  wall.page.resize();
+  assert.equal(wall.told.at(-1), "resize 1080x1920");
+});
+
+test("the page is held from the start of the picture until the waking touch is over, and let go then", () => {
+  const wall = open();
+  assert.equal(wall.idleness.holdsPage(), false);
+  wall.clock.advance(10 * minute);
+  assert.equal(wall.idleness.holdsPage(), true);
+  const touch = wall.inputs.press();
+  wall.clock.advance(2 * second);
+  assert.equal(wall.sees(), "calendar");
+  assert.deepEqual([wall.idleness.holdsPage(), wall.released()], [true, 0]);
+  touch.lift();
+  assert.deepEqual([wall.idleness.holdsPage(), wall.released()], [true, 0]);
+  wall.clock.advance(second);
+  assert.deepEqual([wall.idleness.holdsPage(), wall.released(), wall.layer.over()], [false, 1, "nothing"]);
+});
+
+test("the page is held until a waking key is released, for half a minute at the most", () => {
+  const released = idle();
+  released.inputs.does({ kind: "key down", key: "Space", repeats: false });
+  released.clock.advance(second);
+  released.inputs.does({ kind: "key down", key: "Space", repeats: true });
+  assert.deepEqual([released.sees(), released.idleness.holdsPage(), released.released()], ["calendar", true, 0]);
+  assert.equal(released.inputs.does({ kind: "key up", key: "Space" }), false);
+  assert.deepEqual([released.idleness.holdsPage(), released.released()], [false, 1]);
+
+  const stuck = idle();
+  stuck.inputs.does({ kind: "key down", key: "Space", repeats: false });
+  stuck.clock.advance(30 * second - 1);
+  assert.equal(stuck.idleness.holdsPage(), true);
+  stuck.clock.advance(1);
+  assert.deepEqual([stuck.idleness.holdsPage(), stuck.released()], [false, 1]);
+
+  const left = idle();
+  left.inputs.does({ kind: "key down", key: "AltLeft", repeats: false });
+  left.page.leave();
+  assert.deepEqual([left.idleness.holdsPage(), left.released()], [false, 1]);
+});
+
+for (const [name, end] of [
+  ["a page that is hidden", (wall) => wall.page.hide()],
+  ["reduced effects", (wall) => wall.page.setLessMotion(true)],
+  ["an input into a field", (wall) => wall.inputs.does({ kind: "input" })],
+  ["a screensaver that fails to take a changed calendar", (wall) => wall.idleness.showCalendar(replyWith([dayWith("Dentist")]))],
+] as [string, (wall: ReturnType<typeof idle>) => void][]) {
+  test(`${name} ends the picture without a touch to wait for, and the page is let go at once`, () => {
+    const wall = idle({ screensaver: inMemoryScreensaver({ fails: "update" }) });
+    end(wall);
+    assert.deepEqual([wall.layer.over(), wall.idleness.holdsPage(), wall.released()], ["nothing", false, 1]);
+  });
+}
+
+test("six hours after the last touch, and not after the screensaver started, the display goes dark: the screensaver is stopped, and nothing is drawn or waited for any more", () => {
+  const wall = open();
+  wall.clock.advance(3 * minute);
+  wall.inputs.press().lift();
+  wall.clock.advance(10 * minute);
+  assert.equal(wall.sees(), "screensaver");
+  // A mouse that is knocked against is no touch.
+  wall.clock.advance(100 * minute);
+  wall.inputs.does({ kind: "move" });
+  wall.clock.advance(250 * minute - 1);
+  assert.deepEqual([wall.sees(), wall.layer.isDrawing(), wall.told.includes("stop")], ["screensaver", true, false]);
+  wall.clock.advance(1);
+  assert.deepEqual([wall.sees(), wall.layer.isDrawing(), wall.told.at(-1)], ["dark", false, "stop"]);
+  assert.equal(wall.clock.waiting(), 0);
+
+  const told = wall.told.length;
+  wall.layer.draws(1000);
+  wall.page.resize();
+  wall.page.setTheme({ name: "dark", colours: {} });
+  wall.idleness.showCalendar(replyWith([dayWith("Dentist")]));
+  wall.inputs.does({ kind: "move" });
+  wall.clock.advance(3 * 24 * 60 * minute);
+  assert.deepEqual([wall.sees(), wall.told.length, wall.clock.waiting()], ["dark", told, 0]);
+});
+
+test("a touch while the display is dark starts both times again", () => {
+  const wall = dark();
+  wall.inputs.press().lift();
+  assert.equal(wall.sees(), "calendar");
+  wall.clock.advance(10 * minute - 1);
+  assert.equal(wall.sees(), "calendar");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "screensaver");
+  wall.clock.advance(350 * minute - 1);
+  assert.equal(wall.sees(), "screensaver");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "dark");
+});
+
+for (const [name, touch] of [
+  ["a tap", (wall) => { const made = wall.inputs.press(); made.lift(); return made.reachedPage(); }],
+  ["a long press", (wall) => { const made = wall.inputs.press(); wall.clock.advance(5 * second); made.heldLong(); made.lift({ clicks: false }); return made.reachedPage(); }],
+  ["a drag", (wall) => { const made = wall.inputs.press(); made.drag(); wall.clock.advance(5 * second); made.drag(); made.lift({ clicks: false }); return made.reachedPage(); }],
+  ["a control pressed with no pointer", (wall) => wall.inputs.does({ kind: "click" })],
+  ["a wheel turn", (wall) => wall.inputs.does({ kind: "wheel" })],
+  ["a key", (wall) => wall.inputs.key("Enter")],
+] as [string, (wall: ReturnType<typeof open>) => boolean][]) {
+  test(`${name} on a dark display shows the calendar and does nothing else, and the next touch reaches the page`, () => {
+    const wall = dark();
+    assert.equal(touch(wall), false);
+    assert.equal(wall.sees(), "calendar");
+    wall.clock.advance(second);
+    assert.equal(wall.layer.over(), "nothing");
+    const next = wall.inputs.press();
+    next.lift();
+    assert.equal(next.reachedPage(), true);
+  });
+}
+
+test("a page that was hidden while it was dark is awake when it is shown again, without a touch, and both times start then", () => {
+  const wall = dark();
+  wall.page.hide();
+  wall.clock.advance(8 * 60 * minute);
+  wall.page.show();
+  assert.deepEqual([wall.sees(), wall.layer.over()], ["calendar", "nothing"]);
+  wall.clock.advance(10 * minute - 1);
+  assert.equal(wall.sees(), "calendar");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "screensaver");
+  wall.clock.advance(350 * minute);
+  assert.equal(wall.sees(), "dark");
+
+  // Hidden before the six hours were over, seconds before or hours, and shown after them.
+  for (const shortBy of [3 * second, 300 * minute]) {
+    const before = open();
+    before.clock.advance(360 * minute - shortBy);
+    before.page.hide();
+    before.clock.advance(shortBy + minute);
+    assert.equal(before.layer.over(), "nothing");
+    before.page.show();
+    assert.equal(before.sees(), "calendar");
+    before.clock.advance(10 * minute - 1);
+    assert.equal(before.sees(), "calendar");
+    // Nobody touches it after that either, and it goes dark by itself.
+    before.clock.advance(350 * minute);
+    assert.equal(before.sees(), "screensaver");
+    before.clock.advance(1);
+    assert.equal(before.sees(), "dark");
+  }
+});
+
+test("with reduced effects, or a browser that asks for less motion, the display goes dark at the same time, and stays so whichever it is set to then", () => {
+  const page = inMemoryPage();
+  page.setLessMotion(true);
+  const wall = open({ page });
+  wall.clock.advance(360 * minute - 1);
+  assert.equal(wall.sees(), "calendar");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "dark");
+  for (const less of [false, true]) {
+    page.setLessMotion(less);
+    // Not even for a moment is it lit, or the page let go.
+    assert.deepEqual([wall.sees(), wall.released()], ["dark", 0]);
+  }
+  assert.deepEqual(wall.told, []);
+
+  // Set to them during the picture: the calendar comes back, and dark still counts from the last touch.
+  const during = idle();
+  during.clock.advance(50 * minute);
+  during.page.setLessMotion(true);
+  assert.equal(during.sees(), "calendar");
+  during.clock.advance(300 * minute);
+  assert.equal(during.sees(), "dark");
+});
+
+test("a touch while reduced effects keep the calendar on screen starts the ten minutes too, for a display that is then set to full effects", () => {
+  const page = inMemoryPage();
+  page.setLessMotion(true);
+  const wall = open({ page });
+  wall.clock.advance(15 * minute);
+  wall.inputs.press().lift();
+  page.setLessMotion(false);
+  wall.clock.advance(10 * minute - 1);
+  assert.equal(wall.sees(), "calendar");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "screensaver");
+});
+
+test("a page without a calendar goes dark, and one of a display that is not paired never does", () => {
+  const form = open({ page: inMemoryPage({ calendar: "none" }) });
+  form.clock.advance(360 * minute - 1);
+  assert.equal(form.sees(), "calendar");
+  form.clock.advance(1);
+  assert.equal(form.sees(), "dark");
+
+  const pairing = open({ page: inMemoryPage({ calendar: "none", paired: false }) });
+  pairing.clock.advance(24 * 60 * minute);
+  assert.deepEqual([pairing.sees(), pairing.clock.waiting()], ["calendar", 0]);
+  assert.equal(pairing.inputs.key("KeyA"), true);
+});
+
+for (const fails of ["start", "frame", "stop"] as const) {
+  test(`a display whose screensaver fails to ${fails === "frame" ? "draw" : fails} goes dark six hours after the last touch all the same`, () => {
+    const wall = open({ screensaver: inMemoryScreensaver({ fails }) });
+    wall.clock.advance(10 * minute);
+    if (fails === "frame") for (const time of [100, 200]) wall.layer.draws(time);
+    wall.clock.advance(350 * minute - 1);
+    assert.equal(wall.sees(), fails === "stop" ? "screensaver" : "calendar");
+    wall.clock.advance(1);
+    assert.deepEqual([wall.sees(), wall.layer.isDrawing()], ["dark", false]);
+    wall.inputs.press().lift();
+    assert.equal(wall.sees(), "calendar");
+  });
+}
+
+test("a page that the wall display puts in place of another six hours after the last touch is dark at once and starts no screensaver", () => {
+  const first = open();
+  first.clock.advance(360 * minute);
+  const second = open({ display: first.display, byItself: true });
+  assert.equal(second.sees(), "dark");
+  assert.deepEqual(second.told, []);
+});
+
+test("opening a page or starting the display again counts as a touch, however long ago the last one was: the calendar shows, and the ten minutes and the six hours start then", () => {
+  for (const idleFor of [20 * minute, 400 * minute, 48 * 60 * minute]) {
+    const first = open();
+    first.clock.advance(idleFor);
+    const second = open({ display: first.display });
+    assert.equal(second.sees(), "calendar");
+    second.clock.advance(10 * minute - 1);
+    assert.equal(second.sees(), "calendar");
+    second.clock.advance(1);
+    assert.equal(second.sees(), "screensaver");
+    second.clock.advance(350 * minute - 1);
+    assert.equal(second.sees(), "screensaver");
+    second.clock.advance(1);
+    assert.equal(second.sees(), "dark");
+  }
+});
+
+test("only the page that comes next, and within ten seconds, came by itself: any other counts as opened and shows the calendar", () => {
+  const nightLater = () => {
+    const wall = open();
+    wall.clock.advance(400 * minute);
+    return wall.display;
+  };
+  const takenLate = nightLater();
+  replaceByItself(takenLate);
+  takenLate.clock.advance(10 * second);
+  assert.equal(open({ display: takenLate }).sees(), "dark");
+  // It was used by that page.
+  assert.equal(open({ display: takenLate }).sees(), "calendar");
+
+  // A crash or a power cut before the next page came, and a start after it.
+  const old = nightLater();
+  replaceByItself(old);
+  old.clock.advance(10 * second + 1);
+  assert.equal(open({ display: old }).sees(), "calendar");
+
+  // The clock was set back meanwhile, so that how long ago it was cannot be told.
+  const setBack = nightLater();
+  replaceByItself(setBack);
+  setBack.clock.setBack(minute);
+  assert.equal(open({ display: setBack }).sees(), "calendar");
+
+  // Another window has a session of its own, and so has a browser that is started again.
+  const anotherWindow = nightLater();
+  replaceByItself(anotherWindow);
+  assert.equal(open({ display: { ...anotherWindow, session: inMemoryStorage() } }).sees(), "calendar");
+
+  const refused = nightLater();
+  refused.session.refuse();
+  replaceByItself(refused);
+  assert.equal(open({ display: refused }).sees(), "calendar");
+});
+
+test("a page that comes while the display is hidden, as while its screen has no power, is awake when it is shown, even if it is shown before the page has come", () => {
+  const wall = dark();
+  wall.page.hide();
+  replaceByItself(wall.display, { hidden: true });
+  assert.equal(open({ display: wall.display }).sees(), "calendar");
+});
+
+test("a screen that gets another size while the display is dark, as when an on-screen keyboard has gone, leaves it dark", () => {
+  const page = inMemoryPage({ calendar: "none" });
+  page.focusField();
+  const wall = dark({ page });
+  wall.clock.advance(0.3 * second);
+  page.resize();
+  wall.clock.advance(60 * minute);
+  page.resize();
+  assert.deepEqual([wall.sees(), wall.layer.over(), wall.released(), wall.clock.waiting()], ["dark", "black", 0, 0]);
+});
+
+test("an on-screen keyboard that comes back as a dark form wakes gives the page another size during the waking touch or after it: the touch reaches nothing, and nothing is left over the page", () => {
+  for (const heldFor of [0.1 * second, 5 * second]) {
+    const page = inMemoryPage({ calendar: "none" });
+    page.focusField();
+    const wall = dark({ page });
+    const touch = wall.inputs.press();
+    assert.deepEqual([page.focus(), wall.layer.over()], ["field", "clear layer"]);
+    wall.clock.advance(heldFor);
+    page.resize();
+    assert.equal(wall.layer.over(), "clear layer");
+    touch.lift();
+    page.resize();
+    wall.clock.advance(0.3 * second);
+    page.resize();
+    assert.deepEqual([touch.reachedPage(), wall.sees(), wall.layer.over(), page.focus()], [false, "calendar", "nothing", "field"]);
+    const next = wall.inputs.press();
+    next.lift();
+    assert.equal(next.reachedPage(), true);
+  }
+});
+
+test("a touch on another page of the display puts off dark here, and so does a clock that is set back, with the picture going on", () => {
+  const wall = idle();
+  const other = open({ display: wall.display, page: inMemoryPage({ calendar: "none" }) });
+  wall.clock.advance(100 * minute);
+  other.inputs.press().lift();
+  wall.clock.advance(360 * minute - 1);
+  assert.equal(wall.sees(), "screensaver");
+  wall.clock.advance(1);
+  assert.equal(wall.sees(), "dark");
+
+  const setBack = idle();
+  setBack.clock.setBack(400 * minute);
+  // As dark would have come, the last touch is later than the clock, and counts as now.
+  setBack.clock.advance(350 * minute);
+  assert.equal(setBack.sees(), "screensaver");
+  setBack.clock.advance(360 * minute - 1);
+  assert.equal(setBack.sees(), "screensaver");
+  setBack.clock.advance(1);
+  assert.equal(setBack.sees(), "dark");
+  assert.equal(starts(setBack.told), 1);
+});
+
+test("a field that gave up focus for the screensaver does not have it while the display goes dark, and has it again on wake", () => {
+  const page = inMemoryPage();
+  page.focusField();
+  const wall = idle({ page });
+  wall.clock.advance(350 * minute);
+  assert.deepEqual([wall.sees(), page.focus(), page.focusedTimes()], ["dark", "nothing", 0]);
+  wall.inputs.key("KeyA");
+  assert.deepEqual([page.focus(), page.focusedTimes()], ["field", 1]);
+});
+
+test("a field gives up focus as a page with no picture goes dark, and has it again on wake; so it has when a picture fails", () => {
+  const page = inMemoryPage({ calendar: "none" });
+  page.focusField();
+  const form = dark({ page });
+  assert.deepEqual([page.focus(), page.focusedTimes()], ["nothing", 0]);
+  form.inputs.press().lift();
+  assert.deepEqual([page.focus(), page.focusedTimes()], ["field", 1]);
+
+  const failing = inMemoryPage();
+  failing.focusField();
+  const wall = idle({ page: failing, screensaver: inMemoryScreensaver({ fails: "frame" }) });
+  assert.equal(failing.focus(), "nothing");
+  for (const time of [100, 200]) wall.layer.draws(time);
+  assert.deepEqual([wall.layer.over(), failing.focus()], ["nothing", "field"]);
+});
+
+test("the page is held through the picture and dark alike, and let go once, when the touch that ends dark is over or as the page is hidden", () => {
+  const wall = dark();
+  assert.deepEqual([wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], [true, true, 0]);
+  const touch = wall.inputs.press();
+  assert.deepEqual([wall.sees(), wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], ["calendar", true, true, 0]);
+  touch.lift();
+  wall.clock.advance(second);
+  assert.deepEqual([wall.idleness.holdsPage(), wall.idleness.holdsLostServer(), wall.released()], [false, false, 1]);
+  // Not so under a picture, nor under the touch that ends one, even after a night.
+  wall.clock.advance(10 * minute);
+  assert.deepEqual([wall.sees(), wall.idleness.holdsLostServer()], ["screensaver", false]);
+  wall.inputs.press();
+  assert.equal(wall.idleness.holdsLostServer(), false);
+
+  const hidden = dark();
+  hidden.page.hide();
+  assert.deepEqual([hidden.idleness.holdsPage(), hidden.idleness.holdsLostServer(), hidden.released()], [false, false, 1]);
+});
+
+test("a display whose access is gone ends its picture for good, and what is touched then reaches nothing", () => {
+  const running = idle();
+  running.idleness.end();
+  assert.equal(running.told.at(-1), "stop");
+  assert.equal(running.layer.isDrawing(), false);
+  assert.notEqual(running.sees(), "screensaver");
+  const touch = running.inputs.press();
+  touch.lift();
+  assert.equal(touch.reachedPage(), false);
+  running.clock.advance(20 * minute);
+  running.page.resize();
+  running.page.stateAppearanceAgain();
+  assert.equal(starts(running.told), 1);
+  assert.equal(running.clock.waiting(), 0);
+
+  // A dark display shows the page it leaves on, and does not go dark on it again.
+  const black = dark();
+  black.idleness.end();
+  assert.equal(black.layer.over(), "clear layer");
+  const pressed = black.inputs.press();
+  pressed.lift();
+  assert.equal(pressed.reachedPage(), false);
+  black.clock.advance(400 * minute);
+  assert.deepEqual([black.sees(), black.clock.waiting()], ["calendar", 0]);
+
+  // The answer comes while the waking touch is still down.
+  const waking = idle();
+  const down = waking.inputs.press();
+  waking.idleness.end();
+  waking.clock.advance(second);
+  down.lift();
+  assert.equal(down.reachedPage(), false);
+
+  // A display that somebody is using has no picture to end, and starts none.
+  const used = open();
+  used.idleness.end();
+  assert.equal(used.inputs.key("KeyA"), true);
+  used.clock.advance(20 * minute);
+  assert.deepEqual(used.told, []);
+});
+
+test("nights of picture, dark, wake and changed calendars leave no timer behind", () => {
+  const wall = open();
+  const waiting = wall.clock.waiting();
+  for (let night = 0; night < 50; night++) {
+    wall.clock.advance(10 * minute);
+    for (let check = 0; check < 20; check++) wall.idleness.showCalendar(replyWith([dayWith(`Event ${night} ${check}`)]));
+    wall.clock.advance(5 * minute);
+    if (night % 3 === 0) {
+      wall.clock.advance(400 * minute);
+      assert.equal(wall.sees(), "dark");
+    }
+    if (night % 2) wall.inputs.press().lift();
+    else wall.inputs.key("Space");
+    wall.clock.advance(second);
+    assert.equal(wall.clock.waiting(), waiting);
+  }
+});
 
 test("the wall script holds the idle module and not its in-memory adapters", () => {
   assert.match(wallScript, /^function startIdleDisplay\(/m);

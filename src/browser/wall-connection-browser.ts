@@ -12,13 +12,13 @@ import {
 } from "./wall-markup.ts";
 import { keepWeekHeadingsWhole } from "./text-size-fit.ts";
 import type {
-  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, WallClock,
+  CalendarView, DisconnectedScreen, DisconnectedView, EventDetailsView, FormSubject, FormView, LayoutEditorView, MealPlanView, WallClock, WallIdleness,
   WallNetwork, WallPage,
   WallReply, WallStorage, WallView,
 } from "./wall-connection.ts";
 import type { WallHook } from "./wall-markup.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
-import { countTouches } from "./last-touch.ts";
+import { countTouches, markReplacements } from "./last-touch.ts";
 
 export type PageElement = {
   dataset: Record<string, string | undefined>;
@@ -59,6 +59,7 @@ type SubmitButton = PageElement & { disabled: boolean; formNoValidate: boolean }
 /** The parts of a browser window the adapters use. A page passes its own global object. */
 export type BrowserWindow = {
   document: {
+    hidden: boolean;
     documentElement: Pick<PageElement, "dataset" | "setAttribute" | "removeAttribute">;
     querySelector(selector: string): PageElement | null;
     querySelectorAll(selector: string): Iterable<PageElement>;
@@ -79,6 +80,9 @@ export type BrowserWindow = {
     locks?: { request<T>(name: string, action: () => T): Promise<T> };
   };
   localStorage: Pick<WallStorage, "getItem" | "setItem" | "removeItem">;
+  sessionStorage: Pick<WallStorage, "getItem" | "setItem" | "removeItem">;
+  scrollY: number;
+  scrollTo(options: { top: number; behavior: "instant" }): void;
   performance: { now(): number };
   Date: { now(): number };
   /** Absent where the page's sizes are not followed, as in a test's browser. */
@@ -109,6 +113,15 @@ function browserStorage(browser: BrowserWindow): WallStorage {
     onChange(listener) {
       browser.addEventListener("storage", (event) => listener(event.key ?? null, event.newValue ?? null));
     },
+  };
+}
+
+/** What the browser keeps for this window alone. Reading `sessionStorage` itself can throw too. */
+export function browserSession(browser: Pick<BrowserWindow, "sessionStorage">): BrowserWindow["sessionStorage"] {
+  return {
+    getItem: (key) => browser.sessionStorage.getItem(key),
+    setItem: (key, value) => browser.sessionStorage.setItem(key, value),
+    removeItem: (key) => browser.sessionStorage.removeItem(key),
   };
 }
 
@@ -502,6 +515,22 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
   };
 }
 
+/** Where in the browser's session a page leaves its place for the page that replaces it. */
+const placeKey = "openskyframe.wall.place";
+
+/** The place left for the page at this address, or the top. It is there for the next page alone, whichever that is. */
+function placeLeftFor(browser: BrowserWindow) {
+  try {
+    const kept = browser.sessionStorage.getItem(placeKey);
+    browser.sessionStorage.removeItem(placeKey);
+    const left = JSON.parse(kept ?? "null");
+    return left?.url === browser.location.pathname + browser.location.search ? Number(left.top) || 0 : 0;
+  } catch {
+    // Without its session storage the browser opens the page at its top.
+    return 0;
+  }
+}
+
 function browserPage(browser: BrowserWindow): WallPage {
   const find = (hook: WallHook) => browser.document.querySelector(hookSelector(hook));
   const calendar = find(wallHooks.pairedCalendar);
@@ -537,6 +566,17 @@ function browserPage(browser: BrowserWindow): WallPage {
   const hidden = calendar?.closest("main") ?? snapshotCalendar ?? eventDetails?.closest("main") ?? layoutEditor?.closest("main")
     ?? mealPlan?.closest("main") ?? listsConfirmation?.closest("main") ?? chores?.closest("main");
   const formPage = form?.closest("main");
+  const placeLeft = placeLeftFor(browser);
+  const returnToPlace = () => { if (placeLeft > 0) browser.scrollTo({ top: placeLeft, behavior: "instant" }); };
+  // As far as the page reaches without its form, and all the way once that is revealed.
+  returnToPlace();
+  // Where the page was scrolled to when it was last seen: a hidden page has nothing to scroll.
+  let place = 0;
+  const hide = () => {
+    if (formPage && !formPage.hidden) place = browser.scrollY;
+    if (formPage) formPage.hidden = true;
+    else if (hidden) hidden.hidden = true;
+  };
   return {
     view,
     appearance() {
@@ -559,13 +599,22 @@ function browserPage(browser: BrowserWindow): WallPage {
         // A field the page was answered with an error about is focused once it is shown, which the browser cannot
         // do for a field that was hidden as the page opened.
         form.querySelector("[autofocus]")?.focus();
+        returnToPlace();
       } else if (hidden) hidden.hidden = false;
     },
-    hide() {
-      if (formPage) formPage.hidden = true;
-      else if (hidden) hidden.hidden = true;
+    hide,
+    hideEverything() {
+      hide();
+      for (const region of browser.document.querySelector("body")?.querySelectorAll(regionsOfFrame) ?? []) region.hidden = true;
     },
-    goTo: (url) => browser.location.replace(url),
+    goTo(url, keepsPlace) {
+      try {
+        if (keepsPlace) browser.sessionStorage.setItem(placeKey, JSON.stringify({ url, top: place }));
+      } catch {
+        // The page opens at its top.
+      }
+      browser.location.replace(url);
+    },
     reload: () => browser.location.reload(),
     listen(listener) {
       // Firefox tells the page it is about to unload before it cancels the page's requests (#56).
@@ -583,11 +632,12 @@ function browserPage(browser: BrowserWindow): WallPage {
   };
 }
 
-/** Starts the connection behaviour of the page this runs on, on the wall display it runs on. */
-export function connectBrowserWallDisplay(browser: BrowserWindow) {
-  const [storage, clock, page] = [browserStorage(browser), browserClock(browser), browserPage(browser)];
-  connectWallDisplay({ storage, clock, network: browserNetwork(browser), page });
+/** Starts the connection behaviour of the page this runs on, on the wall display it runs on, with its idle module if it has one. */
+export function connectBrowserWallDisplay(browser: BrowserWindow, idleness?: WallIdleness) {
+  const [storage, session, clock] = [browserStorage(browser), browserSession(browser), browserClock(browser)];
+  const page = markReplacements(browserPage(browser), () => browser.document.hidden, { clock, session });
+  connectWallDisplay({ storage, clock, network: browserNetwork(browser), page, idleness });
   // The live pages count touches with their idle module (wall-page-behaviours.ts). This page shows no screensaver, and
   // the live page it returns to counts the ten minutes from the last touch here.
-  if (page.view?.kind === "disconnected") countTouches(browser as unknown as Parameters<typeof countTouches>[0], { storage, clock });
+  if (page.view?.kind === "disconnected") countTouches(browser as unknown as Parameters<typeof countTouches>[0], { storage, session, clock });
 }

@@ -161,5 +161,5 @@ test("the server package installs the shared loop in /usr/lib/openskyframe, wher
   assert.match(readFileSync("packaging/server-package.ts", "utf8"), /\["update-loop\.sh", "usr\/lib\/openskyframe\/update-loop\.sh", 0o644\]/);
   assert.match(readFileSync("packaging/server/openskyframe-update", "utf8"), /^loop=\$\{OPENSKYFRAME_UPDATE_LOOP:-\/usr\/lib\/openskyframe\/update-loop\.sh\}$/m);
   assert.match(readFileSync("packaging/compose/compose.yaml", "utf8"), /^# The installation directory holds this file, its \.env \(from env\.example\), update\.sh, update-loop\.sh and\n# renew-certificate\.sh\./m);
-  assert.match(readFileSync("test/compose-path.sh", "utf8"), /^  cp "\$checkout"\/packaging\/compose\/\{compose\.yaml,backup-destination\.yaml,update\.sh,renew-certificate\.sh\} "\$INSTALL\/"\n  cp "\$checkout"\/packaging\/update-loop\.sh "\$INSTALL\/"$/m);
+  assert.match(readFileSync("test/compose-path.sh", "utf8"), /^  cp "\$checkout"\/packaging\/compose\/\{compose\.yaml,backup-destination\.yaml,update\.sh,renew-certificate\.sh\} "\$directory\/"\n  cp "\$checkout"\/packaging\/update-loop\.sh "\$directory\/"$/m);
 });

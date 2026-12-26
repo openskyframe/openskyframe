@@ -70,15 +70,22 @@ test("the install check, the certificate setup (spec #90) and the on-screen keyb
   }
 });
 
-test("the month view, with the picture that covers it when nobody touches it, the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, so each stays well under the limit (#386)", () => {
+test("the month view, the install check and the certificate setup are a group of their own, apart from the dark theme, pairing and the disconnected calendar and from the pages group, and the picture and the dark that cover a wall display nobody touches are a group each, apart from the layout, so each stays well under the limit (#360, #364, #386)", () => {
   const groupOf = (file: string) => groups.find((group) => filesOf(group).includes(file));
   const monthView = groupOf("test/browser/month-view.test.ts");
   const connection = groupOf("test/browser/disconnected-calendar.test.ts");
   assert.ok(monthView && connection);
   assert.deepEqual(filesOf(monthView), ["test/browser/month-view.test.ts", "test/browser/install-check.test.ts", "test/browser/certificate-setup.test.ts"]);
   assert.deepEqual(filesOf(connection), ["test/browser/dark-theme.test.ts", "test/browser/wall-display.test.ts", "test/browser/disconnected-calendar.test.ts",
-    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts"]);
+    "test/browser/kept-snapshot-markup.test.ts", "test/browser/reconnect.test.ts", "test/browser/review-changed-event.test.ts",
+    "test/browser/lists-posted-page.test.ts"]);
   assert.notEqual(groupOf("test/browser/keyboard-only.test.ts"), monthView);
+  const idleDisplay = groupOf("test/browser/idle-month-view.test.ts");
+  assert.ok(idleDisplay);
+  assert.deepEqual(filesOf(idleDisplay), ["test/browser/idle-month-view.test.ts"]);
+  const idleDark = groupOf("test/browser/idle-dark.test.ts");
+  assert.ok(idleDark);
+  assert.deepEqual(filesOf(idleDark), ["test/browser/idle-dark.test.ts"]);
 });
 
 test("npm run test:browser runs every group, each under its own limit", () => {

@@ -137,7 +137,7 @@ Values below are starting points for the prototype, not finalized branding. Use 
 | color.warning | #815400 | #F4CB78 |
 | color.error | #AA303A | #FFAAA9 |
 
-Every colour is one of these roles or made from them, with two deliberate exceptions. A shadow or a hairline in the dark theme is black at some opacity, since a shadow is darkness, not a colour role, and the primary text colour that shades the light theme is the lightest colour of the dark one. The liquid glass of section 5 has the colours it states: the wash, the event panel's backdrop, and the white of a lens edge, which is light rather than a colour role.
+Every colour is one of these roles or made from them, with three deliberate exceptions. A display that is dark (section 9) is plain black, since it is to give no light. A shadow or a hairline in the dark theme is black at some opacity, since a shadow is darkness, not a colour role, and the primary text colour that shades the light theme is the lightest colour of the dark one. The liquid glass of section 5 has the colours it states: the wash, the event panel's backdrop, and the white of a lens edge, which is light rather than a colour role.
 
 | Token group | Initial values |
 | --- | --- |
@@ -190,7 +190,7 @@ Use the same materials and navigation as the calendar. All native flows remain u
 
 Dedicated Home navigation uses the same material, typography, color and controls. Organize by overview/favorites and room; support only configured entities. Cards communicate state before action; climate and lighting controls need accessible labels, consistent units and visible feedback. A device with uncertain or stale state must not look safely off or secure.
 
-Provide an allowlisted camera gallery and an opt-in overlay from an administrator-mapped doorbell press. Use a tappable notice during editing and on protected screens. A sleeping or disconnected display does not open a feed, and missed rings do not replay on reconnect. Two feeds can appear side by side with independent dismiss controls and timeouts. The default is 30 seconds per feed. The remaining feed expands when one closes. A third ring offers a notice to replace a feed. Each feed starts muted and only one plays audio at a time. Show a brief camera-unavailable notice if the stream fails. Validate the mapping, playback and two-feed layout in the prototype and integration tests. Sensitive home actions remain server-authorized. See [doorbell overlays](../adr/0010-doorbell-overlays-preserve-work-in-progress.md).
+Provide an allowlisted camera gallery and an opt-in overlay from an administrator-mapped doorbell press. Use a tappable notice during editing and on protected screens. A sleeping or disconnected display does not open a feed, and missed rings do not replay on reconnect. Two feeds can appear side by side with independent dismiss controls and timeouts. The default is 30 seconds per feed. The remaining feed expands when one closes. A third ring offers a notice to replace a feed. Camera feeds are silent in v0.1: they show pictures only and offer no mute control. Show a brief camera-unavailable notice if the stream fails. Validate the mapping, playback and two-feed layout in the prototype and integration tests. Sensitive home actions remain server-authorized. See [doorbell overlays](../adr/0010-doorbell-overlays-preserve-work-in-progress.md).
 
 ## 9. Touch, accessibility and ambient behavior
 
@@ -199,6 +199,8 @@ Support touch, mouse and keyboard; never rely solely on hover or swipe. Provide 
 Light/dark theme and a reduced-effects mode are proposed MVP. Wallpaper customization and auto theme switching are candidates. Idle return to calendar, dimming, sleep/wake schedules and photo ambient mode require separate configuration; avoid waking users by bright nighttime transitions. Preserve unsaved work when idle. Physical display wake behavior is unverified.
 
 The screensaver of an idle wall display ([ADR-0025](../adr/0025-the-screensaver-runs-on-the-wall-page.md)) is the one exception to section 6's "no continuous decorative motion". It starts only when nobody has touched the display for 10 minutes, a touch ends it at once and does nothing else, and it never starts with reduced effects or in a browser that asks for less motion. No part of the screen flashes more than twice in any second.
+
+Six hours after the last touch, with or without a screensaver and with reduced effects too, the wall display goes dark: the whole window is plain black, with no scroll bar, focus outline or pointer. A touch brings the page back as it was left and does nothing else. A display that starts, or a page that somebody opens, always shows the calendar first, at night too: that counts as a touch. In an ordinary browser the screen itself stays powered.
 
 ## 10. Prototype review and acceptance
 
