@@ -139,6 +139,7 @@ test("no script sent to a wall display's browser names the page parser, and the 
 function openDisconnectedPage(
   script: string, clock: { now: number }, stored: Map<string, string>, search = "",
   fetch: () => Promise<unknown> = () => Promise.reject(new TypeError("The server is unreachable")),
+  session = new Map<string, string>(),
 ) {
   type Element = Record<string, unknown> & {
     textContent: string; innerHTML: string; hidden: boolean;
@@ -169,20 +170,28 @@ function openDisconnectedPage(
   const absent = ["[data-paired", "[data-event", "[data-stored", "[data-pairing", "[data-clear", "input", ".week-view"];
   const root = { dataset: {}, ...element("html") };
   const listeners: { type: string; listener: (event: object) => void }[] = [];
+  const visibilityListeners: (() => void)[] = [];
+  const document = {
+    documentElement: root,
+    hidden: false,
+    querySelector: (selector: string) => absent.some((start) => selector.startsWith(start)) ? null : element(selector),
+    addEventListener(type: string, listener: () => void) { if (type === "visibilitychange") visibilityListeners.push(listener); },
+  };
   const page = createContext({
     Date: class extends Date { static now() { return clock.now; } },
     performance: { now: () => 0 },
-    document: {
-      documentElement: root,
-      querySelector: (selector: string) => absent.some((start) => selector.startsWith(start)) ? null : element(selector),
-      addEventListener() {},
-    },
+    document,
     location: { pathname: "/wall/calendar", search, origin },
     navigator: {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => stored.set(key, value),
       removeItem: (key: string) => stored.delete(key),
+    },
+    sessionStorage: {
+      getItem: (key: string) => session.get(key) ?? null,
+      setItem: (key: string, value: string) => session.set(key, value),
+      removeItem: (key: string) => session.delete(key),
     },
     addEventListener: (type: string, listener: (event: object) => void) => { listeners.push({ type, listener }); },
     setTimeout: () => 0,
@@ -193,7 +202,12 @@ function openDisconnectedPage(
   runInContext(script, page);
   /** The browser tells the page of something a person did, or with `isTrusted` false of what a script did. */
   const happens = (type: string, event: object = {}) => { for (const each of listeners) if (each.type === type) each.listener({ isTrusted: true, ...event }); };
-  return { page, element, root, happens };
+  /** The browser hides the page, or shows it again. */
+  const turn = (hidden: boolean) => {
+    document.hidden = hidden;
+    for (const listener of visibilityListeners) listener();
+  };
+  return { page, element, root, happens, turn };
 }
 
 const juneSnapshot = {
@@ -203,6 +217,7 @@ const juneSnapshot = {
 
 const snapshotKey = "openskyframe.disconnectedCalendar";
 const lastTouchKey = "openskyframe.lastTouch";
+const replacedKey = "openskyframe.wall.replacedAt";
 
 /**
  * Runs the wall script the way a live wall page would, on a page that has only the given elements, by selector.
@@ -218,22 +233,33 @@ function openLiveWallPage(script: string, page: {
   hash?: string;
   /** The attributes of the page's root element, as its dataset holds them. */
   root?: Record<string, string>;
+  /** The browser does not show the page, as when the screen is off. */
+  hidden?: boolean;
 }) {
   const clock = page.clock;
   const stored = page.stored ?? new Map<string, string>();
+  const session = new Map<string, string>();
   const opened: string[] = [];
   const timers: { action: () => void; delay: number }[] = [];
   const listeners: { type: string; listener: () => void }[] = [];
   const browser: Record<string, unknown> = {
     Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
     performance: { now: () => 0 },
-    document: { documentElement: { dataset: page.root ?? {} }, querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {} },
+    document: {
+      documentElement: { dataset: page.root ?? {} }, hidden: page.hidden ?? false,
+      querySelector: (selector: string) => page.elements[selector] ?? null, addEventListener() {},
+    },
     location: { pathname: "/wall/calendar", search: "", hash: page.hash ?? "", origin, replace: (address: string) => { opened.push(address); }, reload() {} },
     navigator: page.navigator ?? {},
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => stored.set(key, value),
       removeItem: (key: string) => stored.delete(key),
+    },
+    sessionStorage: {
+      getItem: (key: string) => session.get(key) ?? null,
+      setItem: (key: string, value: string) => session.set(key, value),
+      removeItem: (key: string) => session.delete(key),
     },
     addEventListener: (type: string, listener: () => void) => { listeners.push({ type, listener }); },
     setTimeout: (action: () => void, delay: number) => timers.push({ action, delay }),
@@ -245,7 +271,7 @@ function openLiveWallPage(script: string, page: {
   runInNewContext(script, browser);
   /** The browser tells the page that something of this type happened. */
   const happens = (type: string) => { for (const each of listeners) if (each.type === type) each.listener(); };
-  return { stored, opened, timers, happens };
+  return { stored, session, opened, timers, happens };
 }
 
 test("the wall script on the connect page clears the kept snapshot and offers the server address the wall display last used", async (t) => {
@@ -497,9 +523,11 @@ test("the disconnected calendar page keeps when it was last touched, where the l
   const { monthPage, disconnectedPage } = await servedToWallDisplay(t);
   const stored = new Map([[lastTouchKey, String(noon)]]);
   const clock = { now: noon + 1_000 };
-  const { happens } = openDisconnectedPage(inlineScripts(disconnectedPage)[0], clock, stored);
+  // The live page went to it by itself, which is no touch, and what a script does is none either.
+  const session = new Map([[replacedKey, String(noon)]]);
+  const { happens, turn } = openDisconnectedPage(inlineScripts(disconnectedPage)[0], clock, stored, "", undefined, session);
   await settled();
-  // The page opens by itself, which is no touch, and what a script does is none either.
+  assert.equal(session.has(replacedKey), false);
   happens("click", { isTrusted: false });
   assert.equal(stored.get(lastTouchKey), String(noon));
   let at = 1;
@@ -513,7 +541,47 @@ test("the disconnected calendar page keeps when it was last touched, where the l
   clock.now += 60_000;
   happens("pointermove", { screenX: 5, screenY: 5 });
   assert.equal(stored.get(lastTouchKey), last);
+  // Being hidden is none either, and being shown again is one, as on a live page.
+  turn(true);
+  assert.equal(stored.get(lastTouchKey), last);
+  clock.now += 7 * 60 * 60_000;
+  turn(false);
+  assert.equal(stored.get(lastTouchKey), String(clock.now));
+  clock.now += 60_000;
   assert.match(inlineScripts(monthPage)[0], new RegExp(lastTouchKey));
+  // Opened with the server lost, as when the display starts then, it counts as a touch itself.
+  openDisconnectedPage(inlineScripts(disconnectedPage)[0], clock, stored);
+  assert.equal(stored.get(lastTouchKey), String(clock.now));
+});
+
+test("a live page that leaves by itself marks that in the browser's session, and one that is hidden as it leaves does not", async (t) => {
+  const script = inlineScripts((await servedToWallDisplay(t)).monthPage)[0];
+  for (const hidden of [false, true]) {
+    const calendar = {
+      dataset: { pairedCalendar: juneSnapshot.month, refreshedAt: String(juneSnapshot.refreshedAt), calendarRevision: "revision-1" },
+      cloneNode: () => ({ innerHTML: juneSnapshot.calendarHtml, querySelectorAll: () => [] }),
+      closest: () => ({ hidden: true }),
+    };
+    // The server does not answer, so the page goes to the disconnected calendar page.
+    const { opened, session } = openLiveWallPage(script, {
+      elements: { "[data-paired-calendar]": calendar, h1: { textContent: juneSnapshot.title } },
+      navigator: { serviceWorker: { register: () => Promise.resolve(), ready: Promise.resolve() } },
+      clock: { now: noon }, hidden,
+    });
+    await settled();
+    assert.equal(opened.length, 1);
+    assert.equal(session.get(replacedKey), hidden ? undefined : String(noon));
+  }
+});
+
+test("the place a page left for the next one is taken away by whichever page comes, also when it cannot be read", async (t) => {
+  const { disconnectedPage } = await servedToWallDisplay(t);
+  for (const left of [JSON.stringify({ url: "/wall/lists", top: 700 }), "not JSON", "7", "null"]) {
+    const session = new Map([["openskyframe.wall.place", left]]);
+    openDisconnectedPage(inlineScripts(disconnectedPage)[0], { now: noon }, new Map(), "", undefined, session);
+    await settled();
+    assert.equal(session.has("openskyframe.wall.place"), false, left);
+  }
 });
 
 // #47

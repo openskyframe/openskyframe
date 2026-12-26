@@ -1,4 +1,4 @@
-// Browser adapters for the idle module: what is done at the real window, the real page, and a canvas over it.
+// Browser adapters for the idle module: what is done at the real window, the real page, and what is laid over it.
 // Browser source (ADR-0013). The Firefox suite is what proves these; the module's own tests use the in-memory ones.
 import { startIdleDisplay } from "./idle-display.ts";
 import { pointerMoves, touchEvents } from "./last-touch.ts";
@@ -16,7 +16,7 @@ type IdleElement = ReadElement & {
   getBoundingClientRect(): { x: number; y: number; width: number; bottom: number };
 };
 type FocusedField = { matches(selector: string): boolean; blur(): void; focus(options: { preventScroll: boolean }): void };
-type LayerElement = PaintedCanvas & { className: string; setAttribute(name: string, value: string): void; remove(): void };
+type LayerElement = { className: string; setAttribute(name: string, value: string): void; remove(): void };
 
 /** An event of a pointer, a wheel, a key or a field, with what the adapter reads of it. */
 type InputEvent = {
@@ -82,12 +82,13 @@ const pictureColours = {
 };
 
 /**
- * Starts the idle module on a live wall page. A page without the month view starts no screensaver and counts its touches.
+ * Starts the idle module on a live wall page. A page without the month view starts no screensaver, counts its touches
+ * and goes dark as the others do.
  * Returns the connection module's side of it.
  */
-export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, displayTimeAtRefresh, whenResized }: OfThePage, screensaver: Screensaver) {
+export function startBrowserIdleDisplay(browser: IdleWindow, { clock, storage, session, displayTimeAtRefresh, whenResized }: OfThePage, screensaver: Screensaver) {
   const { inputs, layer } = coveredInputs(browser);
-  return startIdleDisplay({ clock, storage, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
+  return startIdleDisplay({ clock, storage, session, inputs, layer, screensaver, page: idlePage(browser, () => clock.now(), displayTimeAtRefresh, whenResized) });
 }
 
 function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtRefresh: number, whenResized: OfThePage["whenResized"]): IdlePage {
@@ -109,6 +110,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 
   return {
     hidden: () => document.hidden,
+    paired: () => find(hookSelector(wallHooks.clearCalendarSnapshot)) === null,
     calendar() {
       const calendar = calendarOnPage();
       const heading = find("h1");
@@ -164,7 +166,7 @@ function idlePage(browser: IdleWindow, displayTime: () => number, displayTimeAtR
 /** The window's input and the layer, which are one adapter: while the layer is there, it takes everything a pointer does. */
 function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLayer } {
   let tell: (input: IdleInput) => "swallow" | undefined = () => undefined;
-  let canvas: LayerElement | undefined;
+  let laid: LayerElement | undefined;
   const moves = pointerMoves();
 
   function inputOf(event: InputEvent): IdleInput | undefined {
@@ -188,11 +190,20 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
     event.stopImmediatePropagation();
   }
   const takeForPage: InputListener = (event) => {
-    if (!canvas) take(event);
+    if (!laid) take(event);
   };
   // A page that scrolls does not wait for a passive listener. The layer's are not passive: they stop the scroll.
   const passive = { capture: true, passive: true } as const;
   const stopping = { capture: true, passive: false } as const;
+
+  /** Lays an element over the page, in place of what is there. */
+  function lay(element: LayerElement) {
+    element.setAttribute("aria-hidden", "true");
+    browser.document.body.append(element);
+    laid?.remove();
+    laid = element;
+    for (const type of layerEvents) browser.addEventListener(type, take, stopping);
+  }
 
   const size = (): ScreenSize => ({ width: browser.innerWidth, height: browser.innerHeight, pixelRatio: browser.devicePixelRatio || 1 });
   return {
@@ -207,14 +218,17 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
       size,
       cover() {
         const { width, height, pixelRatio } = size();
-        canvas = browser.document.createElement("canvas") as LayerElement;
-        canvas.className = "screensaver";
-        canvas.setAttribute("aria-hidden", "true");
+        const canvas = browser.document.createElement("canvas") as LayerElement & PaintedCanvas;
+        canvas.className = "idle-layer";
         canvas.width = Math.round(width * pixelRatio);
         canvas.height = Math.round(height * pixelRatio);
-        browser.document.body.append(canvas);
-        for (const type of layerEvents) browser.addEventListener(type, take, stopping);
+        lay(canvas);
         return { canvas, size: { width, height, pixelRatio } };
+      },
+      coverInBlack() {
+        const black = browser.document.createElement("div") as LayerElement;
+        black.className = "idle-layer idle-dark";
+        lay(black);
       },
       eachFrame(draw) {
         let request = browser.requestAnimationFrame(function next(time) {
@@ -224,11 +238,11 @@ function coveredInputs(browser: IdleWindow): { inputs: IdleInputs; layer: IdleLa
         return () => browser.cancelAnimationFrame(request);
       },
       turnClear() {
-        if (canvas) canvas.className = "screensaver screensaver-over";
+        if (laid) laid.className = "idle-layer idle-over";
       },
       remove() {
-        canvas?.remove();
-        canvas = undefined;
+        laid?.remove();
+        laid = undefined;
         for (const type of layerEvents) browser.removeEventListener(type, take, stopping);
       },
     },

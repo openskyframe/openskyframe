@@ -195,6 +195,8 @@ export function inMemoryIdleness({ covered = true } = {}) {
     holdsPage: () => holds,
     onRelease(listener) { listeners.push(listener); },
     showCalendar(snapshot) { calendars.push(snapshot); },
+    // This one shows a picture. A test of a dark display runs the idle module itself.
+    holdsLostServer: () => false,
     end() { ended = true; holds = false; },
   };
   return {

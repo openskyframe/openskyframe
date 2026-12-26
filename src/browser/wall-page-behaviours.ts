@@ -13,7 +13,7 @@ import { showRecurrenceFields } from "./recurrence-fields.ts";
 import { startWidgetBehaviours } from "./widget-behaviours.ts";
 import { connectHandedOverAddress, rememberServerAddress } from "./server-address.ts";
 import { keepBarClear, keepEndRegionsInRoom } from "./text-size-fit.ts";
-import { connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
+import { browserSession, connectBrowserWallDisplay, fitWeekHeadings, installDisconnectedCalendarPage, keepFocusClear, resizeWatcher } from "./wall-connection-browser.ts";
 import {
   endRegionProperty, endRegionsAttribute, frameLengthProperties, hookDataKey, hookSelector, navigationBarHeightProperty, toolbarHeightProperty, wallFormFields, wallHooks,
 } from "./wall-markup.ts";
@@ -201,6 +201,7 @@ export function startWallPage(browser: WallPageWindow) {
       getItem: (key) => browser.localStorage.getItem(key),
       setItem: (key, value) => browser.localStorage.setItem(key, value),
     },
+    session: browserSession(browser),
     displayTimeAtRefresh,
     whenResized: (elements) => whenResized(elements as PageElement[]),
   }, fallingPieces);

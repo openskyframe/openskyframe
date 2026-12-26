@@ -41,17 +41,19 @@ export function inMemoryInputs() {
 const place: CalendarPlace = { rem: 18, calendar: { x: 24, y: 269, width: 1576, bottom: 960 }, title: { x: 57, y: 50 } };
 
 /** A page of the display. It shows a month with nothing on it, unless it is given another calendar, or none. */
-export function inMemoryPage({ calendar = { view: "month", title: "June 2027", weekdays: [], days: [], profiles: [], place } }: { calendar?: CalendarData | "none" } = {}) {
+export function inMemoryPage({ calendar = { view: "month", title: "June 2027", weekdays: [], days: [], profiles: [], place }, paired = true }: { calendar?: CalendarData | "none"; paired?: boolean } = {}) {
   let hidden = false;
   let lessMotion = false;
   let shown = calendar === "none" ? undefined : calendar;
   let focus: "field" | "nothing" = "nothing";
+  let focusedTimes = 0;
   let time = (): ReturnType<IdlePage["time"]> => ({ now: { instant: 0, time: "12:20 PM", date: "Thursday, June 10" }, untilNextMinute: 60_000 });
   let theme: ScreensaverTheme = { name: "light", colours: {} };
   const listeners: Parameters<IdlePage["listen"]>[0][] = [];
   const tell = (happened: Parameters<Parameters<IdlePage["listen"]>[0]>[0]) => { for (const listener of listeners) listener(happened); };
   const page: IdlePage = {
     hidden: () => hidden,
+    paired: () => paired,
     calendar: () => shown,
     // A snapshot whose calendar is written as the dates themselves, in JSON.
     calendarOf: ({ title, month, calendarHtml }) => month === undefined ? undefined
@@ -62,7 +64,10 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     releaseField() {
       const held = focus;
       focus = "nothing";
-      return () => { focus = held; };
+      return () => {
+        focus = held;
+        if (held === "field") focusedTimes++;
+      };
     },
     listen(listener) { listeners.push(listener); },
   };
@@ -88,12 +93,14 @@ export function inMemoryPage({ calendar = { view: "month", title: "June 2027", w
     },
     focusField() { focus = "field"; },
     focus: () => focus,
+    /** How many times a field was given its focus back. */
+    focusedTimes: () => focusedTimes,
   };
 }
 
 /** The layer over the page. */
 export function inMemoryLayer() {
-  let over: "nothing" | "picture" | "clear layer" = "nothing";
+  let over: "nothing" | "picture" | "black" | "clear layer" = "nothing";
   let size: ScreenSize = { width: 1920, height: 1080, pixelRatio: 1 };
   const drawing = new Set<(time: number) => void>();
   const layer: IdleLayer = {
@@ -101,6 +108,7 @@ export function inMemoryLayer() {
       over = "picture";
       return { canvas: { width: size.width, height: size.height, getContext: () => null }, size };
     },
+    coverInBlack() { over = "black"; },
     size: () => size,
     eachFrame(draw) {
       drawing.add(draw);
