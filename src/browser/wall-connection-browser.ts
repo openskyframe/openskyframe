@@ -629,9 +629,12 @@ function disconnectedView(browser: BrowserWindow, snapshotCalendar: PageElement)
     // The service worker answers a chore's Complete or Undo that cannot reach the server with this page, at the completion address.
     answersChorePress: browser.location.pathname === wallChoreCompletionPath,
     show(screen) {
+      // "Try again" has the calendar drawn anew, twice, while the household looks at it: it stays where it was scrolled to.
+      const place = placeOf(browser);
       drawDisconnected(browser, snapshotCalendar, screen);
       const drawing = ++drawings;
       drawRegions(browser, snapshotCalendar, screen.calendar, () => drawing === drawings);
+      scrollToPlace(browser, place);
     },
   };
 }
@@ -761,6 +764,12 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
   const formPage = form?.closest("main");
   const placeLeft = placeLeftFor(browser);
   const returnToPlace = () => scrollToPlace(browser, placeLeft);
+  /** Fits a calendar view that has just been put on screen. The regions first: they decide what room the calendar has. */
+  const fitCalendar = (centre: PageElement) => {
+    fitRegions?.();
+    fitWeekHeadings(browser, centre);
+    fitMonth(browser, centre);
+  };
   // As far as the page reaches without its form, and all the way once that is revealed.
   returnToPlace();
   // Where the page was scrolled to when it was last seen: a hidden page has nothing to scroll.
@@ -804,8 +813,13 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
         form.querySelector("[autofocus]")?.focus();
         returnToPlace();
       } else if (hidden) {
+        if (!hidden.hidden) return;
         hidden.hidden = false;
-        if (calendar) returnToPlace();
+        if (!calendar) return;
+        // While it was hidden nothing of it had a size. It is fitted before it is put in its place: a row of date
+        // headings that grows after that takes the week's hours along.
+        fitCalendar(hidden);
+        returnToPlace();
       }
     },
     hide,
@@ -821,10 +835,7 @@ function browserPage(browser: BrowserWindow, fitRegions?: () => void): WallPage 
       centre.hidden = false;
       const drawing = ++readOnlyDrawings;
       drawReadOnly(browser, calendar, centre, shown, () => drawing === readOnlyDrawings);
-      // The regions first, as on a page that opens: they decide what room the calendar has.
-      fitRegions?.();
-      fitWeekHeadings(browser, centre);
-      fitMonth(browser, centre);
+      fitCalendar(centre);
       scrollToPlace(browser, place);
     },
     goTo(url, keepsPlace) {
